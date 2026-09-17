@@ -33,7 +33,7 @@ Manual: `ssh neopoke ~/neopoke/deploy/deploy.sh`
 
 | Secret | Value |
 |---|---|
-| `TS_OAUTH_CLIENT_ID` / `TS_OAUTH_SECRET` | Tailscale OAuth client with `auth_keys` write scope, tag `tag:ci` |
+| `TS_OAUTH_CLIENT_ID` / `TS_AUDIENCE` | Tailscale workload identity (federated) credential for this repo, `auth_keys` write scope, tag `tag:ci` |
 | `DEPLOY_SSH_KEY` | private key whose public half is in the box's `authorized_keys` |
 | `DEPLOY_HOST` / `DEPLOY_USER` | the box's tailnet IP and login user |
 | `DEPLOY_KNOWN_HOSTS` | `ssh-keyscan -t ed25519 <tailnet ip>` |

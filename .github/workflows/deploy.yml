@@ -16,13 +16,17 @@ jobs:
   deploy:
     needs: check
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write   # lets the runner mint an OIDC token for Tailscale
+      contents: read
     steps:
       - name: Join tailnet
-        uses: tailscale/github-action@v3
+        uses: tailscale/github-action@v4
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          audience: ${{ secrets.TS_AUDIENCE }}
           tags: tag:ci
+          ping: ${{ secrets.DEPLOY_HOST }}
 
       - name: Configure SSH
         run: |

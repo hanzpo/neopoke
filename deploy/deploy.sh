@@ -18,7 +18,7 @@ $COMPOSE up -d --build --remove-orphans
 
 # Wait for the agent to report healthy.
 for i in $(seq 1 30); do
-  if curl -fsS http://127.0.0.1:3000/health | grep -q "\"sha\":\"$GIT_SHA\""; then
+  if curl -fsS http://127.0.0.1:3000/health 2>/dev/null | grep -q "\"sha\":\"$GIT_SHA\""; then
     echo "healthy at $GIT_SHA"
     docker image prune -f >/dev/null
     exit 0

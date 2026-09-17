@@ -38,7 +38,17 @@ Manual: `ssh neopoke ~/neopoke/deploy/deploy.sh`
 | `DEPLOY_HOST` / `DEPLOY_USER` | the box's tailnet IP and login user |
 | `DEPLOY_KNOWN_HOSTS` | `ssh-keyscan -t ed25519 <tailnet ip>` |
 
-Tailscale ACL needs `"tagOwners": {"tag:ci": ["autogroup:admin"]}`.
+Tailscale setup:
+
+- Policy file needs `"tagOwners": {"tag:ci": ["autogroup:admin"]}` and a
+  grant that lets `tag:ci` reach the box on port 22 (the default allow-all
+  grant covers it).
+- Trust credential subject must use GitHub's ID-qualified form, e.g.
+  `repo:hanzpo@<owner-id>/neopoke@<repo-id>:ref:refs/heads/main`. The
+  credential page shows the exact value it received after a failed attempt.
+- Tailscale SSH must be **off** on the box (`sudo tailscale set --ssh=false`).
+  When it is on, it intercepts port 22 for tailnet peers and rejects `tag:ci`
+  before the key-based login is ever tried.
 
 ### On the box
 

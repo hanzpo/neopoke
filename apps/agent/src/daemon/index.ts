@@ -16,6 +16,8 @@ import { loadNeopokeEnv } from "../../../../packages/router/src/env.ts";
 import { TaskStore, type Task } from "../tasks/store.ts";
 import { TaskRunner } from "../tasks/runner.ts";
 import { startApi } from "./api.ts";
+import { MemoryStore } from "../memory/store.ts";
+import { MemoryService } from "../memory/service.ts";
 
 interface Room {
   pi?: PiRpc;
@@ -34,6 +36,7 @@ class Daemon {
   private jev = new JevClient();
   private store: TaskStore;
   private runner: TaskRunner;
+  private memory: MemoryService;
   private apiUrl = "";
   private decisions = new DecisionLog(process.env.NEOPOKE_DECISIONS ?? join(process.env.HOME ?? "", ".neopoke", "decisions.jsonl"));
 
@@ -41,7 +44,10 @@ class Daemon {
     this.cfg = cfg;
     this.mx = new MatrixClient(cfg.matrix);
     mkdirSync(cfg.workspace, { recursive: true });
-    this.store = new TaskStore(join(dirname(cfg.workspace), "neopoke.db"));
+    const dbPath = join(dirname(cfg.workspace), "neopoke.db");
+    this.store = new TaskStore(dbPath);
+    this.memory = new MemoryService(new MemoryStore(dbPath), { jev: this.jev, log: this.decisions });
+    console.log(`[neopoke] memory: ${this.memory.store.count()} live fact(s)`);
     const orphaned = this.store.failOrphans("daemon restarted");
     if (orphaned) console.log(`[neopoke] marked ${orphaned} orphaned task(s) failed`);
     this.runner = new TaskRunner(this.store, {
@@ -67,7 +73,7 @@ class Daemon {
   }
 
   async start() {
-    const port = await startApi({ store: this.store, runner: this.runner }, Number(process.env.NEOPOKE_API_PORT ?? 7331));
+    const port = await startApi({ store: this.store, runner: this.runner, memory: this.memory }, Number(process.env.NEOPOKE_API_PORT ?? 7331));
     this.apiUrl = `http://127.0.0.1:${port}`;
     console.log(`[neopoke] task api on ${this.apiUrl}`);
     this.runner.pump();
@@ -151,10 +157,15 @@ class Daemon {
     await this.mx.setTyping(roomId, true).catch(() => {});
     const t0 = Date.now();
     try {
-      const reply = await room.pi.prompt(body);
+      const picks = await this.memory.recall(body, room.recent);
+      const block = this.memory.renderBlock(picks);
+      const reply = await room.pi.prompt(block ? `${block}\n\n${body}` : body);
       await this.mx.sendText(roomId, reply);
+      const priorRecent = room.recent;
       room.recent = pushTurn(pushTurn(room.recent, { role: "user", text: body }), { role: "assistant", text: reply });
       room.lastActivity = Date.now();
+      // Off the critical path: decide whether this message taught us something.
+      void this.memory.ingest(body, priorRecent, roomId).catch((err) => console.error("[memory] ingest error:", (err as Error).message));
       console.log(`[neopoke:${roomId}] replied in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
     } catch (err) {
       const msg = (err as Error).message;
@@ -211,6 +222,7 @@ class Daemon {
     this.runner.shutdown();
     for (const r of this.rooms.values()) r.pi?.close();
     this.store.close();
+    this.memory.store.close();
   }
 
   private resetThread(room: Room) {

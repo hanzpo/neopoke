@@ -26,6 +26,21 @@ or blocks, the daemon prompts the manager with a `[system]` notice and posts
 the manager's reply, so results arrive in neo's voice. Stop = RPC `abort`,
 redirect = RPC `steer`, blocked workers stay alive until answered.
 
+## Memory
+
+`src/memory/`: facts about Hanz in the same SQLite DB (`facts` + FTS5).
+Before each manager turn the daemon recalls: candidates = FTS hits + all live
+facts (cap 60), one Jev call scores each for relevance, the top 5 at
+"loosely related" or better are prepended to the prompt as a `[memory]` block.
+After each turn, off the critical path, the daemon ingests: a deterministic
+"remember/note that" check or a Jev gate (`has_fact` >= 0.5, or a confident
+non-none `kind` with >= 0.35) decides whether to run the one generation step,
+a toolless `pi -p` pinned to a cheap model that emits self-contained fact
+sentences. Each new fact is checked by Jev against existing ones and
+supersedes a restated/updated one (history kept). neo also has `remember`,
+`recall`, `forget` tools. Every decision is logged to `decisions.jsonl`
+(sites `memory.gate`, `memory.supersede`, `memory.recall`).
+
 ## Pieces
 
 - `matrix/client.ts` — zero-dep Matrix client-server API: `/sync` long-poll,

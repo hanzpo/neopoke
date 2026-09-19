@@ -3,6 +3,7 @@
 // Activated by NEOPOKE_DAEMON_URL + NEOPOKE_ROOM_ID in the environment, so an
 // interactive pi on the laptop never registers these.
 import { Type } from "typebox";
+import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 export default function managerTools(pi: ExtensionAPI) {
@@ -80,6 +81,46 @@ export default function managerTools(pi: ExtensionAPI) {
     async execute(_id, p) {
       const r = await api("POST", `/tasks/${p.id}/message`, { text: p.text });
       return text(r.message);
+    },
+  });
+
+  pi.registerTool({
+    name: "remember",
+    label: "Remember",
+    description: "Store a durable fact about Hanz for future conversations. Facts are also captured automatically; use this when he explicitly asks you to remember something or states something clearly worth keeping.",
+    promptSnippet: "Save a fact, preference, or goal about Hanz",
+    promptGuidelines: ["Use remember when Hanz says 'remember that ...' or states a lasting preference, fact, or goal. Write it as one self-contained third-person sentence."],
+    parameters: Type.Object({
+      text: Type.String({ description: "One self-contained sentence, e.g. 'Hanz prefers spaces over tabs.'" }),
+      kind: Type.Optional(StringEnum(["preference", "fact", "goal", "ephemeral"] as const)),
+    }),
+    async execute(_id, p) {
+      const f = await api("POST", "/memory", { text: p.text, kind: p.kind ?? "fact" });
+      return text(`remembered #${f.id}: ${f.text}`);
+    },
+  });
+
+  pi.registerTool({
+    name: "recall",
+    label: "Recall",
+    description: "Search stored facts about Hanz, or list recent ones.",
+    promptSnippet: "Look up what you know about Hanz",
+    parameters: Type.Object({ query: Type.Optional(Type.String({ description: "words to search for; omit to list recent facts" })) }),
+    async execute(_id, p) {
+      const list = await api("GET", p.query ? `/memory?q=${encodeURIComponent(p.query)}` : "/memory");
+      return text(list.length ? list.map((f: any) => `#${f.id} [${f.kind}] ${f.text}`).join("\n") : "nothing stored that matches");
+    },
+  });
+
+  pi.registerTool({
+    name: "forget",
+    label: "Forget",
+    description: "Retire a stored fact by id (when Hanz says it's wrong or no longer true).",
+    promptSnippet: "Retire a stored fact",
+    parameters: Type.Object({ id: Type.Number() }),
+    async execute(_id, p) {
+      const r = await api("POST", `/memory/${p.id}/forget`);
+      return text(r.forgotten ? `forgot #${p.id}` : `#${p.id} was not a live fact`);
     },
   });
 }

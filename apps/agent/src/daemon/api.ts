@@ -2,10 +2,12 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { TaskStore } from "../tasks/store.ts";
 import { TaskRunner } from "../tasks/runner.ts";
+import type { MemoryService } from "../memory/service.ts";
 
 export interface ApiDeps {
   store: TaskStore;
   runner: TaskRunner;
+  memory: MemoryService;
 }
 
 export function startApi(deps: ApiDeps, port: number): Promise<number> {
@@ -57,6 +59,22 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
         const b = await readJson(req);
         if (!b.text) return json(res, 400, { error: "text required" });
         return json(res, 200, { message: await deps.runner.message(id, String(b.text)) });
+      }
+    }
+    if (parts[0] === "memory") {
+      if (req.method === "POST" && parts.length === 1) {
+        const b = await readJson(req);
+        if (!b.text) return json(res, 400, { error: "text required" });
+        const kind = ["preference", "fact", "goal", "ephemeral"].includes(b.kind) ? b.kind : "fact";
+        return json(res, 201, await deps.memory.remember(String(b.text), kind, "tool"));
+      }
+      if (req.method === "GET" && parts.length === 1) {
+        const q = url.searchParams.get("q");
+        return json(res, 200, q ? deps.memory.store.search(q, 10) : deps.memory.store.live(30));
+      }
+      const id = Number(parts[1]);
+      if (req.method === "POST" && parts[2] === "forget" && Number.isInteger(id)) {
+        return json(res, 200, { forgotten: deps.memory.store.forget(id) });
       }
     }
     json(res, 404, { error: "not found" });

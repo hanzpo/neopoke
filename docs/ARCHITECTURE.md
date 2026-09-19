@@ -199,7 +199,7 @@ Nothing self-modifies at runtime. The model changes code only through PRs.
 | M1 ✅ | router with Jev route/new_task/complexity, `providers.yaml` (direct TypeSafe API) | talking to it is useful |
 | M2a ✅ | manager/worker split: neo delegates to background pi workers (SQLite task table, stop/steer/blocked) | conversation never blocks |
 | M2b | cron + jobs pipeline (`ashby/greenhouse/lever -> filter -> post`), `/apply/:id` | replaces the old jobs bot |
-| M3 | memory write gate + recall | it remembers |
+| M3 ✅ | memory: Jev-gated writes, deterministic remember override, Jev-reranked recall over all live facts (no embeddings needed at this scale), supersede history, neo tools | it remembers |
 | M4 | d2l recipe, browser sidecar, failure triage + escalation | recipes heal |
 | M5 | notify gate + daily digest, self-improvement PRs | proactive without being noisy |
 

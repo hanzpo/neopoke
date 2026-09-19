@@ -7,21 +7,23 @@ flowchart TB
         caddy --> tuwunel
     end
 
-    subgraph laptop["💻 Your laptop — runs the daemon (launchd, KeepAlive)"]
+    subgraph ec2["🖥️ neopoke box (EC2, ssh neopoke) — always on, runs the brain"]
         direction TB
-        daemon["neopoke daemon<br/>apps/agent/src/daemon"]
+        systemd["systemd: neopoke.service<br/>Restart=always, Node 24"]
+        daemon["neopoke daemon<br/>~/neopoke/apps/agent/src/daemon"]
         mxclient["MatrixClient<br/>/sync long-poll + send<br/>owner allowlist, no E2EE"]
         room["per-room session map<br/>/new, /ping"]
         pirpc["PiRpc<br/>spawns: pi --mode rpc"]
-        pi["pi (coding agent)<br/>carries your auth + tools<br/>Read/Write/Edit/Bash"]
+        pi["pi (coding agent)<br/>your copied auth (~/.pi/agent/auth.json)<br/>tools: Read/Write/Edit/Bash"]
 
         subgraph router["neopoke router (pi extension)"]
             direction TB
-            reg["providers.yaml<br/>(~/.neopoke override)"]
-            decide["route per turn<br/>hysteresis: margin>0.3, conf>0.5<br/>sticky for subprocess harnesses"]
+            reg["~/.neopoke/providers.yaml<br/>+ TYPESAFE_API_KEY in ~/.neopoke/.env"]
+            decide["route per turn<br/>hysteresis: margin>0.3, conf>0.5"]
             reg --> decide
         end
 
+        systemd --> daemon
         daemon --> mxclient
         daemon --> room
         room --> pirpc
@@ -30,9 +32,9 @@ flowchart TB
     end
 
     subgraph ext["☁️ External services"]
-        jev["Jev / TypeSafe API<br/>choice + score + noul<br/>~200ms, key in ~/.neopoke/.env"]
-        codexsub["Codex (ChatGPT sub)<br/>via pi openai-codex"]
-        claudesub["Claude (Claude sub)<br/>via pi anthropic / Opus"]
+        jev["Jev / TypeSafe API<br/>choice + score + noul, ~200ms"]
+        codexsub["Codex (ChatGPT sub)<br/>via pi openai-codex<br/>✅ LIVE — answers today"]
+        claudesub["Claude / Opus (Claude sub)<br/>via pi anthropic<br/>auth OK from EC2 but<br/>OUT OF USAGE — disabled until reset"]
     end
 
     %% message path
@@ -41,20 +43,18 @@ flowchart TB
     mxclient -->|"3 - owner? not encrypted?"| room
     decide -->|"4 - classify this turn"| jev
     jev -->|"5 - pick provider"| decide
-
-    decide -->|"chat"| codexsub
-    decide -->|"reasoning / coding<br/>(pi drives file+shell tools)"| claudesub
-    decide -.->|"claude-code subprocess<br/>DISABLED: claude -p auth broken"| ccx["claude -p harness"]
-
+    decide -->|"everything, for now"| codexsub
+    decide -.->|"reasoning / coding<br/>(re-enable when usage resets)"| claudesub
+    decide -.->|"claude-code subprocess<br/>no claude CLI on box"| ccx["claude -p harness"]
     pi -->|"6 - reply text"| mxclient
     mxclient -->|"7 - send to room"| tuwunel
     tuwunel -->|"8 - you see the reply"| you
 
-    subgraph ec2["🖥️ neopoke EC2 box (ssh neopoke) — built, NOT running the brain yet"]
-        health["health server + deploy pipeline<br/>push to main -> Tailscale -> compose<br/>waiting on an API key to host the daemon"]
+    subgraph laptop["💻 Your laptop — NOT needed anymore"]
+        lap["launchd daemon: unloaded<br/>interactive pi still has the router<br/>(Claude also disabled there until reset)"]
     end
 
     classDef disabled stroke-dasharray:5 5,stroke:#b00,color:#b00;
-    class ccx,ec2,health disabled;
+    class ccx,claudesub,laptop,lap disabled;
     classDef live fill:#e8f5e9,stroke:#2e7d32;
-    class daemon,router,decide,jev live;
+    class ec2,daemon,router,decide,jev,codexsub live;

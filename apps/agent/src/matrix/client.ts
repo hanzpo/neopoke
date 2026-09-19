@@ -1,0 +1,189 @@
+// Minimal Matrix client-server API client. Zero deps, no E2EE.
+// Long-polls /sync, sends markdown messages, joins rooms, shows typing.
+import { randomUUID } from "node:crypto";
+
+export interface MatrixConfig {
+  homeserver: string; // https://matrix.hanzpo.com
+  userId: string; // @neopoke:hanzpo.com
+  accessToken: string;
+  deviceId?: string;
+}
+
+export interface RoomMessage {
+  roomId: string;
+  eventId: string;
+  sender: string;
+  body: string;
+  ts: number;
+  encrypted: boolean;
+}
+
+type MessageHandler = (m: RoomMessage) => void | Promise<void>;
+
+export class MatrixClient {
+  private hs: string;
+  readonly userId: string;
+  private token: string;
+  private since?: string;
+  private stopped = false;
+  private handlers: MessageHandler[] = [];
+  private inviteHandlers: ((roomId: string, inviter: string) => void | Promise<void>)[] = [];
+
+  constructor(cfg: MatrixConfig) {
+    this.hs = cfg.homeserver.replace(/\/$/, "");
+    this.userId = cfg.userId;
+    this.token = cfg.accessToken;
+  }
+
+  private async api<T>(method: string, path: string, body?: unknown, query?: Record<string, string>): Promise<T> {
+    const url = new URL(this.hs + path);
+    for (const [k, v] of Object.entries(query ?? {})) url.searchParams.set(k, v);
+    const res = await fetch(url, {
+      method,
+      headers: { authorization: `Bearer ${this.token}`, ...(body ? { "content-type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`matrix ${method} ${path} -> ${res.status}: ${text.slice(0, 300)}`);
+    }
+    return (await res.json()) as T;
+  }
+
+  onMessage(h: MessageHandler) {
+    this.handlers.push(h);
+  }
+  onInvite(h: (roomId: string, inviter: string) => void | Promise<void>) {
+    this.inviteHandlers.push(h);
+  }
+
+  async whoami(): Promise<string> {
+    const r = await this.api<{ user_id: string }>("GET", "/_matrix/client/v3/account/whoami");
+    return r.user_id;
+  }
+
+  async joinRoom(roomIdOrAlias: string): Promise<string> {
+    const r = await this.api<{ room_id: string }>("POST", `/_matrix/client/v3/join/${encodeURIComponent(roomIdOrAlias)}`);
+    return r.room_id;
+  }
+
+  async createRoom(opts: { name?: string; invite?: string[]; topic?: string; isDirect?: boolean }): Promise<string> {
+    const r = await this.api<{ room_id: string }>("POST", "/_matrix/client/v3/createRoom", {
+      name: opts.name,
+      topic: opts.topic,
+      invite: opts.invite ?? [],
+      is_direct: opts.isDirect ?? false,
+      preset: "trusted_private_chat",
+      // deliberately no m.room.encryption -> stays unencrypted so the bot can read it
+    });
+    return r.room_id;
+  }
+
+  async sendText(roomId: string, text: string): Promise<string> {
+    const txn = randomUUID();
+    const content: Record<string, unknown> = { msgtype: "m.text", body: text };
+    const html = mdToHtml(text);
+    content.format = "org.matrix.custom.html";
+    content.formatted_body = html;
+    const r = await this.api<{ event_id: string }>("PUT", `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${txn}`, content);
+    return r.event_id;
+  }
+
+  async setTyping(roomId: string, typing: boolean, timeoutMs = 30_000): Promise<void> {
+    try {
+      await this.api("PUT", `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/typing/${encodeURIComponent(this.userId)}`, typing ? { typing: true, timeout: timeoutMs } : { typing: false });
+    } catch {
+      /* typing is best-effort */
+    }
+  }
+
+  async markRead(roomId: string, eventId: string): Promise<void> {
+    try {
+      await this.api("POST", `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(eventId)}`, {});
+    } catch {
+      /* best-effort */
+    }
+  }
+
+  stop() {
+    this.stopped = true;
+  }
+
+  /** Initial sync to grab a since-token without replaying history, then long-poll. */
+  async start() {
+    const first = await this.api<any>("GET", "/_matrix/client/v3/sync", undefined, { timeout: "0", filter: FILTER });
+    this.since = first.next_batch;
+    await this.handleInvites(first);
+    while (!this.stopped) {
+      let data: any;
+      try {
+        data = await this.api<any>("GET", "/_matrix/client/v3/sync", undefined, { since: this.since!, timeout: "30000", filter: FILTER });
+      } catch (err) {
+        console.error("[matrix] sync error, retrying in 3s:", (err as Error).message);
+        await sleep(3000);
+        continue;
+      }
+      this.since = data.next_batch;
+      await this.handleInvites(data);
+      await this.handleJoined(data);
+    }
+  }
+
+  private async handleInvites(data: any) {
+    const invites = data.rooms?.invite ?? {};
+    for (const [roomId, room] of Object.entries<any>(invites)) {
+      const ev = (room.invite_state?.events ?? []).find((e: any) => e.type === "m.room.member" && e.state_key === this.userId);
+      const inviter = ev?.sender ?? "unknown";
+      for (const h of this.inviteHandlers) await h(roomId, inviter);
+    }
+  }
+
+  private async handleJoined(data: any) {
+    const joined = data.rooms?.join ?? {};
+    for (const [roomId, room] of Object.entries<any>(joined)) {
+      const events = room.timeline?.events ?? [];
+      const encrypted = events.some((e: any) => e.type === "m.room.encrypted");
+      for (const e of events) {
+        if (e.type !== "m.room.message") continue;
+        if (e.sender === this.userId) continue;
+        if (e.content?.msgtype !== "m.text" && e.content?.msgtype !== "m.notice") continue;
+        const msg: RoomMessage = { roomId, eventId: e.event_id, sender: e.sender, body: String(e.content?.body ?? ""), ts: e.origin_server_ts ?? Date.now(), encrypted };
+        for (const h of this.handlers) await h(msg);
+      }
+    }
+  }
+}
+
+// Only sync room messages/members; skip presence, typing, account data noise.
+const FILTER = JSON.stringify({
+  room: { timeline: { limit: 20, types: ["m.room.message", "m.room.encrypted"] }, state: { types: ["m.room.member", "m.room.encryption"] } },
+  presence: { types: [] },
+  account_data: { types: [] },
+});
+
+function sleep(ms: number) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+const FENCE = ""; // private-use sentinel for extracted code fences
+
+/** Tiny markdown -> HTML for Matrix formatted_body (code, bold, italic, inline code, links). */
+export function mdToHtml(md: string): string {
+  const fences: string[] = [];
+  let s = md.replace(/```(\w*)\n?([\s\S]*?)```/g, (_m, lang, code) => {
+    fences.push(`<pre><code${lang ? ` class="language-${lang}"` : ""}>${escapeHtml(String(code).replace(/\n$/, ""))}</code></pre>`);
+    return `${FENCE}${fences.length - 1}${FENCE}`;
+  });
+  s = escapeHtml(s);
+  s = s.replace(/`([^`]+)`/g, (_m, c) => `<code>${c}</code>`);
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
+  s = s.replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '<a href="$2">$1</a>');
+  s = s.replace(/\n/g, "<br/>");
+  s = s.replace(new RegExp(`${FENCE}(\\d+)${FENCE}`, "g"), (_m, i) => fences[Number(i)]!);
+  return s;
+}

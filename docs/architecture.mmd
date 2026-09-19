@@ -1,0 +1,60 @@
+flowchart TB
+    you["👤 You (@hanz:hanzpo.com)<br/>Element / any Matrix client"]
+
+    subgraph mxbox["🖥️ Matrix box (EC2, ssh matrix) — always on"]
+        caddy["Caddy<br/>TLS 443, matrix.hanzpo.com"]
+        tuwunel["Tuwunel homeserver<br/>server_name hanzpo.com<br/>bot account @neopoke:hanzpo.com"]
+        caddy --> tuwunel
+    end
+
+    subgraph laptop["💻 Your laptop — runs the daemon (launchd, KeepAlive)"]
+        direction TB
+        daemon["neopoke daemon<br/>apps/agent/src/daemon"]
+        mxclient["MatrixClient<br/>/sync long-poll + send<br/>owner allowlist, no E2EE"]
+        room["per-room session map<br/>/new, /ping"]
+        pirpc["PiRpc<br/>spawns: pi --mode rpc"]
+        pi["pi (coding agent)<br/>carries your auth + tools<br/>Read/Write/Edit/Bash"]
+
+        subgraph router["neopoke router (pi extension)"]
+            direction TB
+            reg["providers.yaml<br/>(~/.neopoke override)"]
+            decide["route per turn<br/>hysteresis: margin>0.3, conf>0.5<br/>sticky for subprocess harnesses"]
+            reg --> decide
+        end
+
+        daemon --> mxclient
+        daemon --> room
+        room --> pirpc
+        pirpc --> pi
+        pi -->|loads| router
+    end
+
+    subgraph ext["☁️ External services"]
+        jev["Jev / TypeSafe API<br/>choice + score + noul<br/>~200ms, key in ~/.neopoke/.env"]
+        codexsub["Codex (ChatGPT sub)<br/>via pi openai-codex"]
+        claudesub["Claude (Claude sub)<br/>via pi anthropic / Opus"]
+    end
+
+    %% message path
+    you -->|"1 - message"| caddy
+    tuwunel -->|"2 - /sync delivers it"| mxclient
+    mxclient -->|"3 - owner? not encrypted?"| room
+    decide -->|"4 - classify this turn"| jev
+    jev -->|"5 - pick provider"| decide
+
+    decide -->|"chat"| codexsub
+    decide -->|"reasoning / coding<br/>(pi drives file+shell tools)"| claudesub
+    decide -.->|"claude-code subprocess<br/>DISABLED: claude -p auth broken"| ccx["claude -p harness"]
+
+    pi -->|"6 - reply text"| mxclient
+    mxclient -->|"7 - send to room"| tuwunel
+    tuwunel -->|"8 - you see the reply"| you
+
+    subgraph ec2["🖥️ neopoke EC2 box (ssh neopoke) — built, NOT running the brain yet"]
+        health["health server + deploy pipeline<br/>push to main -> Tailscale -> compose<br/>waiting on an API key to host the daemon"]
+    end
+
+    classDef disabled stroke-dasharray:5 5,stroke:#b00,color:#b00;
+    class ccx,ec2,health disabled;
+    classDef live fill:#e8f5e9,stroke:#2e7d32;
+    class daemon,router,decide,jev live;

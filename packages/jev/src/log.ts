@@ -22,7 +22,10 @@ export interface DecisionRecord {
 }
 
 export class DecisionLog {
-  constructor(private path: string) {}
+  private path: string;
+  constructor(path: string) {
+    this.path = path;
+  }
 
   record<Qs extends Questions>(site: string, state: JevState, questions: Qs, result: EvaluateResult<Qs>, meta?: Record<string, unknown>): DecisionRecord {
     const serialized = typeof state === "string" ? state : JSON.stringify(state);

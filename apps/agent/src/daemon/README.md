@@ -1,4 +1,4 @@
-# neopoke daemon (M0)
+# neopoke daemon (M0 + M2: manager/workers)
 
 Bridges Matrix to pi (with the neopoke router loaded as a pi extension).
 Each Matrix room is its own pi RPC session; the bot only acts on messages from
@@ -11,6 +11,20 @@ server. So the always-on daemon runs on the laptop, where pi is logged in, and
 connects **out** to the Matrix homeserver — no inbound needed, works behind NAT.
 Moving it to EC2 later means putting an API key (Anthropic or AI Gateway) on the
 box and routing through that instead.
+
+## Manager / workers
+
+neo (the per-room pi session) is the **manager**: it talks to Hanz and has no
+file/shell tools (`--no-builtin-tools`). It gets four tools from
+`src/manager/tools.ts` (a pi extension loaded with `-e`): `delegate`, `tasks`,
+`stop_task`, `message_task`. Those call the daemon's loopback HTTP API
+(`src/daemon/api.ts`, port 7331). Real work runs as **workers**: one
+`pi --mode rpc` per task with full tools in the shared workspace
+(`src/tasks/runner.ts`), tracked in SQLite (`~/.neopoke/neopoke.db`,
+`src/tasks/store.ts`, node:sqlite). Up to 3 run at once. When a worker finishes
+or blocks, the daemon prompts the manager with a `[system]` notice and posts
+the manager's reply, so results arrive in neo's voice. Stop = RPC `abort`,
+redirect = RPC `steer`, blocked workers stay alive until answered.
 
 ## Pieces
 

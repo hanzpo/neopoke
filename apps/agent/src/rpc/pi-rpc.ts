@@ -1,35 +1,47 @@
-// Wraps a `pi --mode rpc` subprocess. One instance per conversation.
+// Wraps a `pi --mode rpc` subprocess. One instance per conversation or worker.
 // pi already carries the user's auth, extensions (incl. the neopoke router),
-// and session persistence, so this just does prompt-in / reply-out.
+// and session persistence, so this just does prompt-in / reply-out, plus
+// steer (mid-run redirect) and abort (stop the run).
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
 export interface PiRpcOptions {
   cwd: string;
   sessionName?: string;
-  /** Extra args, e.g. ["--provider","anthropic"]. Model choice is left to the router. */
+  /** Extra args, e.g. ["--no-builtin-tools"]. Model choice is left to the router. */
   args?: string[];
   /** Persona file appended to pi's system prompt (passed via --append-system-prompt). */
   systemPromptFile?: string;
-  /** Per-session context (date, host, room) appended after the persona. */
+  /** Per-session context appended after the persona. */
   contextText?: string;
-  /** Called with the router status line / notices pi emits, if any. */
+  /** Extension files to load with -e (e.g. the manager's task tools). */
+  extensions?: string[];
+  /** Extra environment for the pi process. */
+  env?: Record<string, string>;
   onNotice?: (text: string) => void;
+  /** Called with each assistant text chunk as it streams (workers use this for progress). */
+  onDelta?: (delta: string) => void;
+  /** Called when a tool starts, for progress reporting. */
+  onTool?: (name: string) => void;
 }
 
 interface Pending {
+  message: string;
   resolve: (reply: string) => void;
   reject: (err: Error) => void;
   text: string;
-  timer: NodeJS.Timeout;
+  timer?: NodeJS.Timeout;
+  timeoutMs: number;
+  started: boolean;
 }
 
 export class PiRpc {
   private child: ChildProcessWithoutNullStreams;
   private buf = "";
-  private pending: Pending | null = null;
-  private ready: Promise<void>;
+  private queue: Pending[] = [];
+  private current: Pending | null = null;
   private closed = false;
   private opts: PiRpcOptions;
+  private aborting = false;
 
   constructor(opts: PiRpcOptions) {
     this.opts = opts;
@@ -39,9 +51,10 @@ export class PiRpc {
       ...(opts.sessionName ? ["--name", opts.sessionName] : []),
       ...(opts.systemPromptFile ? ["--append-system-prompt", opts.systemPromptFile] : []),
       ...(opts.contextText ? ["--append-system-prompt", opts.contextText] : []),
+      ...(opts.extensions ?? []).flatMap((e) => ["-e", e]),
       ...(opts.args ?? []),
     ];
-    this.child = spawn("pi", args, { cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], env: process.env });
+    this.child = spawn("pi", args, { cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...(opts.env ?? {}) } });
     this.child.stdout.setEncoding("utf8");
     this.child.stdout.on("data", (chunk: string) => this.onData(chunk));
     this.child.stderr.on("data", (d) => {
@@ -50,10 +63,17 @@ export class PiRpc {
     });
     this.child.on("exit", (code) => {
       this.closed = true;
-      if (this.pending) this.finishPending(new Error(`pi exited with code ${code}`));
+      const err = new Error(`pi exited with code ${code}`);
+      if (this.current) this.finish(err);
+      for (const p of this.queue.splice(0)) p.reject(err);
     });
-    // pi is ready to accept a prompt as soon as it is spawned; no handshake needed.
-    this.ready = Promise.resolve();
+  }
+
+  get busy(): boolean {
+    return this.current !== null;
+  }
+  get isClosed(): boolean {
+    return this.closed;
   }
 
   private onData(chunk: string) {
@@ -75,55 +95,84 @@ export class PiRpc {
   }
 
   private onEvent(ev: any) {
-    if (!this.pending) {
-      // Router notices arrive as extension notifications; surface them if wanted.
-      return;
-    }
+    if (!this.current) return;
     switch (ev.type) {
+      case "message_update": {
+        const e = ev.assistantMessageEvent;
+        if (e?.type === "text_delta" && this.opts.onDelta) this.opts.onDelta(e.delta);
+        if (e?.type === "toolcall_start" && this.opts.onTool) this.opts.onTool(e.toolName);
+        break;
+      }
       case "message_end": {
-        // Authoritative assistant text for this message.
         const msg = ev.message;
         if (msg?.role === "assistant" && Array.isArray(msg.content)) {
           const text = msg.content.filter((c: any) => c.type === "text").map((c: any) => c.text).join("");
-          if (text.trim()) this.pending.text = text;
+          if (text.trim()) this.current.text = text;
         }
         break;
       }
-      case "agent_settled": {
-        // Turn fully done: nothing more will come automatically.
-        this.finishPending();
+      case "agent_settled":
+        this.finish();
         break;
-      }
-      case "extension_error": {
-        if (this.opts.onNotice) this.opts.onNotice(`extension error: ${ev.error ?? ev.message ?? "unknown"}`);
+      case "extension_error":
+        this.opts.onNotice?.(`extension error: ${ev.error ?? ev.message ?? "unknown"}`);
         break;
-      }
     }
   }
 
-  private finishPending(err?: Error) {
-    if (!this.pending) return;
-    const p = this.pending;
-    this.pending = null;
-    clearTimeout(p.timer);
+  private finish(err?: Error) {
+    const p = this.current;
+    if (!p) return;
+    this.current = null;
+    if (p.timer) clearTimeout(p.timer);
     if (err) p.reject(err);
-    else p.resolve(p.text || "(no response)");
+    else if (this.aborting) {
+      this.aborting = false;
+      p.resolve(p.text || "(stopped)");
+    } else p.resolve(p.text || "(no response)");
+    this.pump();
   }
 
-  /** Send a prompt and resolve with the assistant's final text when the turn settles. */
-  async prompt(message: string, timeoutMs = 300_000): Promise<string> {
-    await this.ready;
-    if (this.closed) throw new Error("pi process is closed");
-    if (this.pending) throw new Error("a prompt is already in flight for this session");
+  private pump() {
+    if (this.current || this.closed) return;
+    const next = this.queue.shift();
+    if (!next) return;
+    this.current = next;
+    next.started = true;
+    next.timer = setTimeout(() => this.finish(new Error("pi prompt timed out")), next.timeoutMs);
+    this.send({ type: "prompt", message: next.message });
+  }
+
+  /** Send a prompt; resolves with the assistant's final text when that turn settles. Serialized per process. */
+  prompt(message: string, timeoutMs = 300_000): Promise<string> {
+    if (this.closed) return Promise.reject(new Error("pi process is closed"));
     return new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => this.finishPending(new Error("pi prompt timed out")), timeoutMs);
-      this.pending = { resolve, reject, text: "", timer };
-      this.send({ type: "prompt", message });
+      this.queue.push({ message, resolve, reject, text: "", timeoutMs, started: false });
+      this.pump();
     });
   }
 
+  /** Mid-run redirect: delivered before the next model call. No-op if idle (use prompt instead). */
+  steer(message: string): boolean {
+    if (this.closed || !this.current) return false;
+    this.send({ type: "steer", message });
+    return true;
+  }
+
+  /** Stop the current run. The in-flight prompt resolves with whatever text exists. */
+  abort(): boolean {
+    if (this.closed || !this.current) return false;
+    this.aborting = true;
+    this.send({ type: "abort" });
+    return true;
+  }
+
   private send(obj: unknown) {
-    this.child.stdin.write(JSON.stringify(obj) + "\n");
+    try {
+      this.child.stdin.write(JSON.stringify(obj) + "\n");
+    } catch {
+      /* exit handler will reject */
+    }
   }
 
   close() {

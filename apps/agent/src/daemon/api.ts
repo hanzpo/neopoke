@@ -1,0 +1,66 @@
+// Localhost HTTP API the manager's pi tools call into. Loopback only.
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { TaskStore } from "../tasks/store.ts";
+import { TaskRunner } from "../tasks/runner.ts";
+
+export interface ApiDeps {
+  store: TaskStore;
+  runner: TaskRunner;
+}
+
+export function startApi(deps: ApiDeps, port: number): Promise<number> {
+  const server = createServer((req, res) => void handle(deps, req, res));
+  return new Promise((resolve) => {
+    server.listen(port, "127.0.0.1", () => resolve((server.address() as { port: number }).port));
+  });
+}
+
+async function readJson(req: IncomingMessage): Promise<any> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  const raw = Buffer.concat(chunks).toString("utf8");
+  return raw ? JSON.parse(raw) : {};
+}
+
+function json(res: ServerResponse, status: number, body: unknown) {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
+}
+
+async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) {
+  const url = new URL(req.url ?? "/", "http://localhost");
+  const parts = url.pathname.split("/").filter(Boolean);
+  try {
+    if (req.method === "GET" && url.pathname === "/health") return json(res, 200, { ok: true });
+
+    if (parts[0] === "tasks") {
+      if (req.method === "POST" && parts.length === 1) {
+        const b = await readJson(req);
+        if (!b.roomId || !b.goal) return json(res, 400, { error: "roomId and goal required" });
+        const t = deps.store.create(String(b.roomId), String(b.goal), b.context ? String(b.context) : undefined);
+        deps.runner.pump();
+        return json(res, 201, deps.store.get(t.id));
+      }
+      if (req.method === "GET" && parts.length === 1) {
+        const roomId = url.searchParams.get("roomId") ?? undefined;
+        const active = url.searchParams.get("active") === "1";
+        return json(res, 200, deps.store.list(roomId, active));
+      }
+      const id = Number(parts[1]);
+      if (!Number.isInteger(id)) return json(res, 404, { error: "not found" });
+      if (req.method === "GET" && parts.length === 2) {
+        const t = deps.store.get(id);
+        return t ? json(res, 200, { ...t, events: deps.store.events(id, 15) }) : json(res, 404, { error: "not found" });
+      }
+      if (req.method === "POST" && parts[2] === "stop") return json(res, 200, { message: deps.runner.stop(id) });
+      if (req.method === "POST" && parts[2] === "message") {
+        const b = await readJson(req);
+        if (!b.text) return json(res, 400, { error: "text required" });
+        return json(res, 200, { message: await deps.runner.message(id, String(b.text)) });
+      }
+    }
+    json(res, 404, { error: "not found" });
+  } catch (err) {
+    json(res, 500, { error: (err as Error).message });
+  }
+}

@@ -13,6 +13,9 @@ import { PiRpc } from "../rpc/pi-rpc.ts";
 import { DEFAULT_POLICY, SESSION_QUESTIONS, idleDecision, topicDecision, pushTurn, type Turn, type FreshDecision } from "./session-policy.ts";
 import { JevClient, DecisionLog } from "../../../../packages/jev/src/index.ts";
 import { loadNeopokeEnv } from "../../../../packages/router/src/env.ts";
+import { TaskStore, type Task } from "../tasks/store.ts";
+import { TaskRunner } from "../tasks/runner.ts";
+import { startApi } from "./api.ts";
 
 interface Room {
   pi?: PiRpc;
@@ -29,12 +32,25 @@ class Daemon {
   private mx: MatrixClient;
   private rooms = new Map<string, Room>();
   private jev = new JevClient();
+  private store: TaskStore;
+  private runner: TaskRunner;
+  private apiUrl = "";
   private decisions = new DecisionLog(process.env.NEOPOKE_DECISIONS ?? join(process.env.HOME ?? "", ".neopoke", "decisions.jsonl"));
 
   constructor(cfg: DaemonConfig) {
     this.cfg = cfg;
     this.mx = new MatrixClient(cfg.matrix);
     mkdirSync(cfg.workspace, { recursive: true });
+    this.store = new TaskStore(join(dirname(cfg.workspace), "neopoke.db"));
+    const orphaned = this.store.failOrphans("daemon restarted");
+    if (orphaned) console.log(`[neopoke] marked ${orphaned} orphaned task(s) failed`);
+    this.runner = new TaskRunner(this.store, {
+      workspace: cfg.workspace,
+      workerPromptFile: WORKER_FILE,
+      maxConcurrent: 3,
+      onFinished: (t) => this.onTaskFinished(t),
+      onBlocked: (t, q) => this.onTaskBlocked(t, q),
+    });
   }
 
   private room(roomId: string): Room {
@@ -51,6 +67,10 @@ class Daemon {
   }
 
   async start() {
+    const port = await startApi({ store: this.store, runner: this.runner }, Number(process.env.NEOPOKE_API_PORT ?? 7331));
+    this.apiUrl = `http://127.0.0.1:${port}`;
+    console.log(`[neopoke] task api on ${this.apiUrl}`);
+    this.runner.pump();
     const who = await this.mx.whoami();
     console.log(`[neopoke] logged in as ${who}; owners=${this.cfg.owners.join(", ")}`);
 
@@ -125,13 +145,7 @@ class Daemon {
     room.lastActivity = Date.now();
 
     if (!room.pi) {
-      room.pi = new PiRpc({
-        cwd: this.cfg.workspace,
-        sessionName: `matrix:${roomId.slice(0, 12)}`,
-        systemPromptFile: PERSONA_FILE,
-        contextText: sessionContext(roomId, this.cfg),
-        onNotice: (t) => console.log(`[neopoke:${roomId}] ${t}`),
-      });
+      room.pi = this.spawnManager(roomId);
     }
 
     await this.mx.setTyping(roomId, true).catch(() => {});
@@ -153,6 +167,52 @@ class Daemon {
       await this.mx.setTyping(roomId, false).catch(() => {});
     }
   }
+  private spawnManager(roomId: string): PiRpc {
+    return new PiRpc({
+      cwd: this.cfg.workspace,
+      sessionName: `matrix:${roomId.slice(0, 12)}`,
+      systemPromptFile: PERSONA_FILE,
+      contextText: sessionContext(roomId, this.cfg),
+      extensions: [MANAGER_TOOLS_FILE],
+      args: ["--no-builtin-tools"],
+      env: { NEOPOKE_DAEMON_URL: this.apiUrl, NEOPOKE_ROOM_ID: roomId },
+      onNotice: (t) => console.log(`[neopoke:${roomId}] ${t}`),
+    });
+  }
+
+  /** Tell the manager something happened; it phrases the update for Hanz. */
+  private async relayToManager(roomId: string, notice: string) {
+    const room = this.room(roomId);
+    if (!room.pi) room.pi = this.spawnManager(roomId);
+    room.lastActivity = Date.now();
+    await this.mx.setTyping(roomId, true).catch(() => {});
+    try {
+      const reply = await room.pi.prompt(notice);
+      await this.mx.sendText(roomId, reply);
+      room.recent = pushTurn(pushTurn(room.recent, { role: "user", text: notice }), { role: "assistant", text: reply });
+    } catch (err) {
+      console.error(`[neopoke:${roomId}] relay error:`, (err as Error).message);
+      await this.mx.sendText(roomId, notice).catch(() => {}); // fall back to raw
+    } finally {
+      await this.mx.setTyping(roomId, false).catch(() => {});
+    }
+  }
+
+  private async onTaskFinished(t: Task) {
+    const outcome = t.status === "done" ? `finished.\n\nWorker report:\n${t.result ?? "(empty)"}` : t.status === "stopped" ? "was stopped." : `failed: ${t.error ?? "unknown error"}`;
+    await this.relayToManager(t.room_id, `[system] Task #${t.id} ("${t.goal.slice(0, 120)}") ${outcome}\n\nRelay this to Hanz in your own words.`);
+  }
+
+  private async onTaskBlocked(t: Task, question: string) {
+    await this.relayToManager(t.room_id, `[system] Task #${t.id} ("${t.goal.slice(0, 120)}") is blocked and asks: ${question}\n\nPut the question to Hanz. When he answers, pass it back with message_task(${t.id}, ...).`);
+  }
+
+  shutdown() {
+    this.runner.shutdown();
+    for (const r of this.rooms.values()) r.pi?.close();
+    this.store.close();
+  }
+
   private resetThread(room: Room) {
     room.pi?.close();
     room.pi = undefined;
@@ -177,7 +237,10 @@ class Daemon {
   }
 }
 
-const PERSONA_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "prompts", "neo.md");
+const HERE = dirname(fileURLToPath(import.meta.url));
+const PERSONA_FILE = join(HERE, "..", "..", "prompts", "neo.md");
+const WORKER_FILE = join(HERE, "..", "..", "prompts", "worker.md");
+const MANAGER_TOOLS_FILE = join(HERE, "..", "manager", "tools.ts");
 
 /** Live facts pi can't know on its own. Appended after the persona at session start. */
 function sessionContext(roomId: string, cfg: DaemonConfig): string {
@@ -186,7 +249,7 @@ function sessionContext(roomId: string, cfg: DaemonConfig): string {
   return [
     "## Session context",
     `- Session started: ${et} (America/Toronto). Check the clock with bash if you need the current time later.`,
-    `- Server: ${hostname()}. Workspace (your cwd): ${cfg.workspace}. Your source: ~/neopoke.`,
+    `- Server: ${hostname()}. Workers' workspace: ${cfg.workspace}. System source: ~/neopoke.`,
     `- Matrix room: ${roomId}. Owner: ${cfg.owners.join(", ")}.`,
   ].join("\n");
 }
@@ -200,5 +263,8 @@ daemon.start().catch((err) => {
 });
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
-  process.on(sig, () => process.exit(0));
+  process.on(sig, () => {
+    daemon.shutdown();
+    process.exit(0);
+  });
 }

@@ -1,0 +1,85 @@
+// pi extension loaded ONLY into the manager (neo) session. Gives it tools to
+// delegate work to background workers via the daemon's localhost API.
+// Activated by NEOPOKE_DAEMON_URL + NEOPOKE_ROOM_ID in the environment, so an
+// interactive pi on the laptop never registers these.
+import { Type } from "typebox";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+export default function managerTools(pi: ExtensionAPI) {
+  const base = process.env.NEOPOKE_DAEMON_URL;
+  const roomId = process.env.NEOPOKE_ROOM_ID;
+  if (!base || !roomId) return;
+
+  async function api(method: string, path: string, body?: unknown): Promise<any> {
+    const res = await fetch(base + path, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error ?? `${res.status}`);
+    return data;
+  }
+  const text = (s: string) => ({ content: [{ type: "text" as const, text: s }] });
+  const fmt = (t: any) => `#${t.id} [${t.status}] ${t.goal}${t.progress ? ` — ${t.progress}` : ""}`;
+
+  pi.registerTool({
+    name: "delegate",
+    label: "Delegate",
+    description: "Start a background worker on a task. Returns immediately with the task id. The worker has file and shell tools in the workspace; you do not.",
+    promptSnippet: "Hand real work to a background worker and get a task id back",
+    promptGuidelines: [
+      "Use delegate for anything that needs files, commands, research, or more than a quick reply. Never attempt such work yourself.",
+      "Give delegate a complete, self-contained goal plus any context from the conversation the worker would otherwise lack.",
+    ],
+    parameters: Type.Object({
+      goal: Type.String({ description: "What to accomplish, self-contained, with the definition of done" }),
+      context: Type.Optional(Type.String({ description: "Relevant details from the conversation, file paths, constraints" })),
+    }),
+    async execute(_id, p) {
+      const t = await api("POST", "/tasks", { roomId, goal: p.goal, context: p.context });
+      return text(`started task #${t.id}. Tell Hanz it's running; you'll be told when it finishes.`);
+    },
+  });
+
+  pi.registerTool({
+    name: "tasks",
+    label: "Tasks",
+    description: "List background tasks for this conversation, or get one task's status and recent events.",
+    promptSnippet: "Check status of background work",
+    parameters: Type.Object({
+      id: Type.Optional(Type.Number({ description: "task id for details; omit to list active tasks" })),
+    }),
+    async execute(_id, p) {
+      if (p.id !== undefined) {
+        const t = await api("GET", `/tasks/${p.id}`);
+        const ev = (t.events ?? []).slice(-8).map((e: any) => `  ${e.ts.slice(11, 19)} ${e.kind}: ${e.text}`).join("\n");
+        return text(`${fmt(t)}${t.result ? `\nresult: ${t.result}` : ""}${t.error ? `\nerror: ${t.error}` : ""}\n${ev}`);
+      }
+      const list = await api("GET", `/tasks?roomId=${encodeURIComponent(roomId)}&active=1`);
+      return text(list.length ? list.map(fmt).join("\n") : "no active tasks");
+    },
+  });
+
+  pi.registerTool({
+    name: "stop_task",
+    label: "Stop task",
+    description: "Stop a running or queued background task.",
+    promptSnippet: "Stop a background task",
+    promptGuidelines: ["Use stop_task immediately when Hanz says to stop, cancel, or kill something in progress."],
+    parameters: Type.Object({ id: Type.Number() }),
+    async execute(_id, p) {
+      const r = await api("POST", `/tasks/${p.id}/stop`);
+      return text(r.message);
+    },
+  });
+
+  pi.registerTool({
+    name: "message_task",
+    label: "Message task",
+    description: "Send an instruction to a running worker (it changes course mid-task) or answer a blocked worker's question.",
+    promptSnippet: "Redirect a running task or answer its question",
+    promptGuidelines: ["Use message_task when Hanz changes his mind about work in progress, or answers a question a task asked."],
+    parameters: Type.Object({ id: Type.Number(), text: Type.String() }),
+    async execute(_id, p) {
+      const r = await api("POST", `/tasks/${p.id}/message`, { text: p.text });
+      return text(r.message);
+    },
+  });
+}

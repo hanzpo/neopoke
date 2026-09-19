@@ -195,9 +195,10 @@ Nothing self-modifies at runtime. The model changes code only through PRs.
 
 | Milestone | Delivers | Proves |
 |---|---|---|
-| M0 | daemon skeleton on pi SDK, Discord echo, SQLite, `decisions` log, `#ops` | plumbing, deploy loop |
-| M1 | router with Jev route/new_task/background, `providers.yaml`, gateway | talking to it is useful |
-| M2 | tasks + cron + jobs pipeline (`ashby/greenhouse/lever -> filter -> post`), `/apply/:id` | replaces the old jobs bot |
+| M0 ✅ | daemon on pi RPC, Matrix (not Discord), auto thread boundaries, `decisions` log | plumbing, deploy loop |
+| M1 ✅ | router with Jev route/new_task/complexity, `providers.yaml` (direct TypeSafe API) | talking to it is useful |
+| M2a ✅ | manager/worker split: neo delegates to background pi workers (SQLite task table, stop/steer/blocked) | conversation never blocks |
+| M2b | cron + jobs pipeline (`ashby/greenhouse/lever -> filter -> post`), `/apply/:id` | replaces the old jobs bot |
 | M3 | memory write gate + recall | it remembers |
 | M4 | d2l recipe, browser sidecar, failure triage + escalation | recipes heal |
 | M5 | notify gate + daily digest, self-improvement PRs | proactive without being noisy |

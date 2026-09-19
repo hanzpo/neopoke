@@ -10,18 +10,26 @@ import { fileURLToPath } from "node:url";
 import { loadConfig, type DaemonConfig } from "./config.ts";
 import { MatrixClient, type RoomMessage } from "../matrix/client.ts";
 import { PiRpc } from "../rpc/pi-rpc.ts";
+import { DEFAULT_POLICY, SESSION_QUESTIONS, idleDecision, topicDecision, pushTurn, type Turn, type FreshDecision } from "./session-policy.ts";
+import { JevClient, DecisionLog } from "../../../../packages/jev/src/index.ts";
+import { loadNeopokeEnv } from "../../../../packages/router/src/env.ts";
 
 interface Room {
   pi?: PiRpc;
   busy: boolean;
   queue: RoomMessage[];
   warnedEncrypted: boolean;
+  /** compact transcript of the current thread, for the session policy */
+  recent: Turn[];
+  lastActivity: number;
 }
 
 class Daemon {
   private cfg: DaemonConfig;
   private mx: MatrixClient;
   private rooms = new Map<string, Room>();
+  private jev = new JevClient();
+  private decisions = new DecisionLog(process.env.NEOPOKE_DECISIONS ?? join(process.env.HOME ?? "", ".neopoke", "decisions.jsonl"));
 
   constructor(cfg: DaemonConfig) {
     this.cfg = cfg;
@@ -32,7 +40,7 @@ class Daemon {
   private room(roomId: string): Room {
     let r = this.rooms.get(roomId);
     if (!r) {
-      r = { busy: false, queue: [], warnedEncrypted: false };
+      r = { busy: false, queue: [], warnedEncrypted: false, recent: [], lastActivity: 0 };
       this.rooms.set(roomId, r);
     }
     return r;
@@ -99,8 +107,7 @@ class Daemon {
 
     // Lightweight built-in commands handled by the daemon (neo's prompt documents these).
     if (body === "/new") {
-      room.pi?.close();
-      room.pi = undefined;
+      this.resetThread(room);
       await this.mx.sendText(roomId, "Started a fresh thread.");
       return;
     }
@@ -108,6 +115,14 @@ class Daemon {
       await this.mx.sendText(roomId, "pong");
       return;
     }
+
+    // Automatic thread boundaries: idle timeout, or a clear topic change (Jev).
+    const decision = await this.freshDecision(room, body);
+    if (decision.fresh) {
+      console.log(`[neopoke:${roomId}] new thread (${decision.reason})`);
+      this.resetThread(room);
+    }
+    room.lastActivity = Date.now();
 
     if (!room.pi) {
       room.pi = new PiRpc({
@@ -124,6 +139,8 @@ class Daemon {
     try {
       const reply = await room.pi.prompt(body);
       await this.mx.sendText(roomId, reply);
+      room.recent = pushTurn(pushTurn(room.recent, { role: "user", text: body }), { role: "assistant", text: reply });
+      room.lastActivity = Date.now();
       console.log(`[neopoke:${roomId}] replied in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
     } catch (err) {
       const msg = (err as Error).message;
@@ -134,6 +151,28 @@ class Daemon {
       await this.mx.sendText(roomId, `Something went wrong: ${msg}`).catch(() => {});
     } finally {
       await this.mx.setTyping(roomId, false).catch(() => {});
+    }
+  }
+  private resetThread(room: Room) {
+    room.pi?.close();
+    room.pi = undefined;
+    room.recent = [];
+  }
+
+  private async freshDecision(room: Room, prompt: string): Promise<FreshDecision> {
+    const idle = idleDecision(room.pi !== undefined, room.lastActivity, Date.now(), DEFAULT_POLICY);
+    if (idle) return idle;
+    if (room.recent.length === 0) return { fresh: false, reason: "continue" };
+    if (!this.jev.configured) return { fresh: false, reason: "jev-unavailable" };
+    const state = { recent_turns: room.recent, prompt };
+    try {
+      const res = await this.jev.evaluate(state, SESSION_QUESTIONS);
+      const d = topicDecision(res.answers, DEFAULT_POLICY);
+      this.decisions.record("daemon.session", state, SESSION_QUESTIONS, res, { fresh: d.fresh, reason: d.reason });
+      return d;
+    } catch (err) {
+      console.error("[neopoke] session policy jev error:", (err as Error).message);
+      return { fresh: false, reason: "jev-unavailable" };
     }
   }
 }
@@ -152,6 +191,7 @@ function sessionContext(roomId: string, cfg: DaemonConfig): string {
   ].join("\n");
 }
 
+loadNeopokeEnv();
 const cfg = loadConfig();
 const daemon = new Daemon(cfg);
 daemon.start().catch((err) => {

@@ -8,7 +8,8 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.daemon.json",
-    "daemon": "node --experimental-strip-types src/daemon/index.ts"
+    "daemon": "node --experimental-strip-types src/daemon/index.ts",
+    "test": "node --test --experimental-strip-types test/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

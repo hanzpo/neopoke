@@ -10,6 +10,9 @@
   "include": [
     "src/daemon",
     "src/matrix",
-    "src/rpc"
+    "src/rpc",
+    "test",
+    "../../packages/jev/src",
+    "../../packages/router/src/env.ts"
   ]
 }

@@ -1,7 +1,10 @@
 packages:
   - apps/*
   - packages/*
+
+# Transitive dev-only deps (via @earendil-works/pi-ai) whose postinstall
+# build scripts we don't need. Explicitly declined so CI installs cleanly.
 allowBuilds:
-  '@google/genai': set this to true or false
-  esbuild: set this to true or false
-  protobufjs: set this to true or false
+  '@google/genai': false
+  esbuild: false
+  protobufjs: false

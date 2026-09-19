@@ -3,11 +3,13 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { TaskStore } from "../tasks/store.ts";
 import { TaskRunner } from "../tasks/runner.ts";
 import type { MemoryService } from "../memory/service.ts";
+import type { HistoryService } from "../history/service.ts";
 
 export interface ApiDeps {
   store: TaskStore;
   runner: TaskRunner;
   memory: MemoryService;
+  history: HistoryService;
 }
 
 export function startApi(deps: ApiDeps, port: number): Promise<number> {
@@ -76,6 +78,12 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
       if (req.method === "POST" && parts[2] === "forget" && Number.isInteger(id)) {
         return json(res, 200, { forgotten: deps.memory.store.forget(id) });
       }
+    }
+    if (parts[0] === "history" && req.method === "GET") {
+      const q = url.searchParams.get("q") ?? "";
+      if (!q.trim()) return json(res, 400, { error: "q required" });
+      const results = await deps.history.search(q);
+      return json(res, 200, { count: results.length, text: deps.history.render(results) });
     }
     json(res, 404, { error: "not found" });
   } catch (err) {

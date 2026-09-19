@@ -1,0 +1,28 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { HistoryStore, toFtsQuery } from "../src/history/store.ts";
+
+test("turns: add, search with neighbours, thread isolation", () => {
+  const h = new HistoryStore(":memory:");
+  h.add("!r", "t1", "user", "should we use postgres or sqlite for neopoke?");
+  h.add("!r", "t1", "assistant", "sqlite until it hurts; one file, litestream to s3.");
+  h.add("!r", "t1", "user", "ok sqlite it is");
+  h.add("!r", "t2", "user", "what's for dinner");
+  h.add("!r", "t2", "worker", "Created hello.txt containing hi.", 4);
+  assert.equal(h.count(), 5);
+  const hits = h.search("did we decide on a database? postgres sqlite");
+  assert.ok(hits.length >= 2);
+  const first = hits.find((x) => x.text.startsWith("sqlite until"))!;
+  assert.equal(first.before[0]!.text, "should we use postgres or sqlite for neopoke?");
+  assert.equal(first.after[0]!.text, "ok sqlite it is");
+  assert.ok(hits.every((x) => x.thread === "t1"));
+  const w = h.search("hello.txt")[0]!;
+  assert.equal(w.role, "worker");
+  assert.equal(w.task_id, 4);
+  assert.equal(w.before.length, 1); // only same-thread neighbours
+  h.close();
+});
+
+test("history query drops chatter words", () => {
+  assert.equal(toFtsQuery("what did we say about litestream last week"), '"litestream"');
+});

@@ -41,6 +41,20 @@ supersedes a restated/updated one (history kept). neo also has `remember`,
 `recall`, `forget` tools. Every decision is logged to `decisions.jsonl`
 (sites `memory.gate`, `memory.supersede`, `memory.recall`).
 
+## History (episodic)
+
+`src/history/`: every manager turn (user, neo, system notices) and each worker's
+goal + final report go into a `turns` table (+FTS5) keyed by room and pi
+thread. neo's `search_history` tool -> `/history?q=` -> FTS top 30 with ±1
+neighbour turns -> one Jev call scores each excerpt -> top 8 rendered with
+Toronto-time stamps. Facts are the summary; this is the record.
+
+## Runtime model truth
+
+The router appends a `## Runtime` line naming the actually-selected
+`provider/model` to each turn's system prompt, so "which model are you" is
+answered from data (models misreport their own version). `/router why` shows it.
+
 ## Pieces
 
 - `matrix/client.ts` — zero-dep Matrix client-server API: `/sync` long-poll,

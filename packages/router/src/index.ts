@@ -26,7 +26,7 @@ interface RouterState {
   sticky?: string; // subprocess provider id whose harness session is live
   disabled: string[];
   harnessSessions: Record<string, string>;
-  last?: Decision & { at: string; prompt: string };
+  last?: Decision & { at: string; prompt: string; model?: string };
 }
 
 const freshState = (): RouterState => ({ auto: true, disabled: [], harnessSessions: {} });
@@ -92,13 +92,13 @@ export default function neopokeRouter(pi: ExtensionAPI) {
     return reg.providers.find((p) => p.kind === "pi" && p.model === key)?.id ?? null;
   }
 
-  async function applyProvider(ctx: ExtensionContext, id: string, thinking?: Decision["thinking"]): Promise<boolean> {
+  async function applyProvider(ctx: ExtensionContext, id: string, thinking?: Decision["thinking"]): Promise<string | null> {
     const p = findProvider(reg, id);
-    if (!p) return false;
+    if (!p) return null;
     const model = p.kind === "pi" ? ctx.modelRegistry.find(...splitModel(p.model)) : ctx.modelRegistry.find(HARNESS_PROVIDER_ID, p.id);
     if (!model) {
       notify(ctx, `router: model for "${id}" not found in pi (${p.kind === "pi" ? p.model : "harness"})`, "error");
-      return false;
+      return null;
     }
     applying = true;
     try {
@@ -109,7 +109,7 @@ export default function neopokeRouter(pi: ExtensionAPI) {
         dbg(`setModel returned ${ok}`);
         if (!ok) {
           notify(ctx, `router: no auth for ${model.provider}/${model.id}`, "error");
-          return false;
+          return null;
         }
       }
       if (thinking && p.kind === "pi") pi.setThinkingLevel(thinking);
@@ -117,7 +117,7 @@ export default function neopokeRouter(pi: ExtensionAPI) {
       applying = false;
     }
     if (p.kind === "subprocess") state.sticky = p.id;
-    return true;
+    return `${model.provider}/${model.id}`;
   }
 
   function status(ctx: ExtensionContext) {
@@ -150,33 +150,34 @@ export default function neopokeRouter(pi: ExtensionAPI) {
 
   pi.on("before_agent_start", async (event, ctx) => {
     dbg(`before_agent_start auto=${state.auto} pinned=${state.pinned} sticky=${state.sticky} model=${ctx.model?.provider}/${ctx.model?.id}`);
-    if (!state.auto) return;
+    const current = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null;
+    const withRuntime = (label: string | null) => ({ systemPrompt: runtimeNote(event.systemPrompt, label ?? current) });
+    if (!state.auto) return withRuntime(current);
     if (state.pinned) {
-      await applyProvider(ctx, state.pinned);
+      const label = await applyProvider(ctx, state.pinned);
       status(ctx);
-      return;
+      return withRuntime(label);
     }
     if (state.sticky) {
-      await applyProvider(ctx, state.sticky);
+      const label = await applyProvider(ctx, state.sticky);
       status(ctx);
-      return;
+      return withRuntime(label);
     }
 
-    const current = currentProviderId(ctx);
+    const currentId = currentProviderId(ctx);
     const exclude = new Set(state.disabled);
     if (state.last && (state.last as any).failed) exclude.add(state.last.provider);
     const providers = activeProviders(reg, exclude);
-    if (providers.length === 0) return;
+    if (providers.length === 0) return withRuntime(current);
 
-    const decision = await route(ctx, providers, current, event.prompt);
-    state.last = { ...decision, at: new Date().toISOString(), prompt: event.prompt.slice(0, 200) };
+    const decision = await route(ctx, providers, currentId, event.prompt);
+    const label = await applyProvider(ctx, decision.provider, decision.thinking);
+    state.last = { ...decision, model: label ?? undefined, at: new Date().toISOString(), prompt: event.prompt.slice(0, 200) };
     persist();
-
-    await applyProvider(ctx, decision.provider, decision.thinking);
     status(ctx);
 
     if (decision.switched && ctx.hasUI) notify(ctx, `router: ${decision.provider} (${decision.reason})`, "info");
-    if (decision.background && ctx.hasUI) notify(ctx, "router: looks like a long task; background tasks arrive in M2", "info");
+    return withRuntime(label);
   });
 
   pi.on("agent_end", async (ev: any, _ctx) => {
@@ -255,7 +256,7 @@ export default function neopokeRouter(pi: ExtensionAPI) {
           break;
         }
         case "why":
-          say(state.last ? `router: ${state.last.provider} — ${state.last.reason}\n  complexity=${state.last.complexity} newTask=${state.last.newTask} background=${state.last.background}\n  p=${JSON.stringify(state.last.probabilities)}` : "router: no decision yet");
+          say(state.last ? `router: ${state.last.provider} -> ${state.last.model ?? "?"} — ${state.last.reason}\n  complexity=${state.last.complexity} newTask=${state.last.newTask} background=${state.last.background}\n  p=${JSON.stringify(state.last.probabilities)}` : "router: no decision yet");
           break;
         case "reload":
           reg = loadRegistry();
@@ -269,6 +270,12 @@ export default function neopokeRouter(pi: ExtensionAPI) {
       status(ctx);
     },
   });
+}
+
+/** Append the actually-selected model so the assistant can report it truthfully instead of guessing. */
+function runtimeNote(systemPrompt: string, label: string | null): string {
+  if (!label) return systemPrompt;
+  return `${systemPrompt}\n\n## Runtime\nThe model producing this reply is \`${label}\` (selected per turn by the neopoke router). If asked which model you are, report exactly that; you cannot know it any other way.`;
 }
 
 function dbg(msg: string) {

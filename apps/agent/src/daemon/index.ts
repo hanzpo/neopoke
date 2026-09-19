@@ -18,6 +18,8 @@ import { TaskRunner } from "../tasks/runner.ts";
 import { startApi } from "./api.ts";
 import { MemoryStore } from "../memory/store.ts";
 import { MemoryService } from "../memory/service.ts";
+import { HistoryStore } from "../history/store.ts";
+import { HistoryService } from "../history/service.ts";
 
 interface Room {
   pi?: PiRpc;
@@ -27,6 +29,8 @@ interface Room {
   /** compact transcript of the current thread, for the session policy */
   recent: Turn[];
   lastActivity: number;
+  /** id of the current pi session, for the history store */
+  thread: string;
 }
 
 class Daemon {
@@ -37,6 +41,7 @@ class Daemon {
   private store: TaskStore;
   private runner: TaskRunner;
   private memory: MemoryService;
+  private history: HistoryService;
   private apiUrl = "";
   private decisions = new DecisionLog(process.env.NEOPOKE_DECISIONS ?? join(process.env.HOME ?? "", ".neopoke", "decisions.jsonl"));
 
@@ -47,7 +52,8 @@ class Daemon {
     const dbPath = join(dirname(cfg.workspace), "neopoke.db");
     this.store = new TaskStore(dbPath);
     this.memory = new MemoryService(new MemoryStore(dbPath), { jev: this.jev, log: this.decisions });
-    console.log(`[neopoke] memory: ${this.memory.store.count()} live fact(s)`);
+    this.history = new HistoryService(new HistoryStore(dbPath), this.jev, this.decisions);
+    console.log(`[neopoke] memory: ${this.memory.store.count()} live fact(s), history: ${this.history.store.count()} turn(s)`);
     const orphaned = this.store.failOrphans("daemon restarted");
     if (orphaned) console.log(`[neopoke] marked ${orphaned} orphaned task(s) failed`);
     this.runner = new TaskRunner(this.store, {
@@ -62,7 +68,7 @@ class Daemon {
   private room(roomId: string): Room {
     let r = this.rooms.get(roomId);
     if (!r) {
-      r = { busy: false, queue: [], warnedEncrypted: false, recent: [], lastActivity: 0 };
+      r = { busy: false, queue: [], warnedEncrypted: false, recent: [], lastActivity: 0, thread: newThreadId() };
       this.rooms.set(roomId, r);
     }
     return r;
@@ -73,7 +79,7 @@ class Daemon {
   }
 
   async start() {
-    const port = await startApi({ store: this.store, runner: this.runner, memory: this.memory }, Number(process.env.NEOPOKE_API_PORT ?? 7331));
+    const port = await startApi({ store: this.store, runner: this.runner, memory: this.memory, history: this.history }, Number(process.env.NEOPOKE_API_PORT ?? 7331));
     this.apiUrl = `http://127.0.0.1:${port}`;
     console.log(`[neopoke] task api on ${this.apiUrl}`);
     this.runner.pump();
@@ -164,6 +170,8 @@ class Daemon {
       const priorRecent = room.recent;
       room.recent = pushTurn(pushTurn(room.recent, { role: "user", text: body }), { role: "assistant", text: reply });
       room.lastActivity = Date.now();
+      this.history.store.add(roomId, room.thread, "user", body);
+      this.history.store.add(roomId, room.thread, "assistant", reply);
       // Off the critical path: decide whether this message taught us something.
       void this.memory.ingest(body, priorRecent, roomId).catch((err) => console.error("[memory] ingest error:", (err as Error).message));
       console.log(`[neopoke:${roomId}] replied in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
@@ -201,6 +209,8 @@ class Daemon {
       const reply = await room.pi.prompt(notice);
       await this.mx.sendText(roomId, reply);
       room.recent = pushTurn(pushTurn(room.recent, { role: "user", text: notice }), { role: "assistant", text: reply });
+      this.history.store.add(roomId, room.thread, "system", notice);
+      this.history.store.add(roomId, room.thread, "assistant", reply);
     } catch (err) {
       console.error(`[neopoke:${roomId}] relay error:`, (err as Error).message);
       await this.mx.sendText(roomId, notice).catch(() => {}); // fall back to raw
@@ -210,6 +220,8 @@ class Daemon {
   }
 
   private async onTaskFinished(t: Task) {
+    const room = this.room(t.room_id);
+    this.history.store.add(t.room_id, room.thread, "worker", `Task #${t.id} (${t.status}): ${t.goal}\n\n${t.result ?? t.error ?? ""}`.trim(), t.id);
     const outcome = t.status === "done" ? `finished.\n\nWorker report:\n${t.result ?? "(empty)"}` : t.status === "stopped" ? "was stopped." : `failed: ${t.error ?? "unknown error"}`;
     await this.relayToManager(t.room_id, `[system] Task #${t.id} ("${t.goal.slice(0, 120)}") ${outcome}\n\nRelay this to Hanz in your own words.`);
   }
@@ -223,12 +235,14 @@ class Daemon {
     for (const r of this.rooms.values()) r.pi?.close();
     this.store.close();
     this.memory.store.close();
+    this.history.store.close();
   }
 
   private resetThread(room: Room) {
     room.pi?.close();
     room.pi = undefined;
     room.recent = [];
+    room.thread = newThreadId();
   }
 
   private async freshDecision(room: Room, prompt: string): Promise<FreshDecision> {
@@ -250,6 +264,10 @@ class Daemon {
 }
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+let threadSeq = 0;
+function newThreadId(): string {
+  return `${Date.now().toString(36)}-${(threadSeq++).toString(36)}`;
+}
 const PERSONA_FILE = join(HERE, "..", "..", "prompts", "neo.md");
 const WORKER_FILE = join(HERE, "..", "..", "prompts", "worker.md");
 const MANAGER_TOOLS_FILE = join(HERE, "..", "manager", "tools.ts");

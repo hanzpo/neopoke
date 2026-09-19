@@ -123,4 +123,17 @@ export default function managerTools(pi: ExtensionAPI) {
       return text(r.forgotten ? `forgot #${p.id}` : `#${p.id} was not a live fact`);
     },
   });
+
+  pi.registerTool({
+    name: "search_history",
+    label: "Search history",
+    description: "Search past conversations and worker reports (all threads, dated). Use when Hanz refers to something discussed or done earlier that is not in the current thread.",
+    promptSnippet: "Find what was said or done in earlier conversations",
+    promptGuidelines: ["Use search_history when Hanz asks what was discussed, decided, or done before ('what did we say about X', 'that thing from last week', 'what did the worker do'). Facts in [memory] are summaries; search_history has the actual exchanges."],
+    parameters: Type.Object({ query: Type.String({ description: "topic words to look for; names, tools, files, decisions" }) }),
+    async execute(_id, p) {
+      const r = await api("GET", `/history?q=${encodeURIComponent(p.query)}`);
+      return text(r.text);
+    },
+  });
 }

@@ -4,13 +4,13 @@ Bridges Matrix to pi (with the neopoke router loaded as a pi extension).
 Each Matrix room is its own pi RPC session; the bot only acts on messages from
 configured owners; encrypted rooms are skipped (this client has no E2EE).
 
-## Why it runs on the laptop, not EC2
+## Where it runs
 
-pi's model auth is subscription OAuth (Claude + Codex), which must not run on a
-server. So the always-on daemon runs on the laptop, where pi is logged in, and
-connects **out** to the Matrix homeserver — no inbound needed, works behind NAT.
-Moving it to EC2 later means putting an API key (Anthropic or AI Gateway) on the
-box and routing through that instead.
+On the neopoke EC2 box under `systemd neopoke.service` (Restart=always,
+Node 24 via `n`). pi's subscription auth (`~/.pi/agent/auth.json`) was copied
+to the box; the daemon dials out to the Matrix homeserver, so nothing inbound
+is needed. `deploy/deploy.sh` restarts the service on every push to main. Logs:
+`~/.neopoke/daemon.log`. The laptop launchd agent is retired.
 
 ## Manager / workers
 

@@ -54,7 +54,7 @@ class Daemon {
       try {
         await this.mx.joinRoom(roomId);
         console.log(`[neopoke] joined ${roomId} (invited by ${inviter})`);
-        await this.mx.sendText(roomId, "Bob here. Ask me anything. `/new` starts a fresh thread, `/ping` checks I'm alive.");
+        await this.mx.sendText(roomId, "Neo here. Ask me anything. `/new` starts a fresh thread, `/ping` checks I'm alive.");
       } catch (err) {
         console.error(`[neopoke] failed to join ${roomId}:`, (err as Error).message);
       }
@@ -97,7 +97,7 @@ class Daemon {
   private async handle(roomId: string, room: Room, m: RoomMessage) {
     const body = m.body.trim();
 
-    // Lightweight built-in commands handled by the daemon (Bob's prompt documents these).
+    // Lightweight built-in commands handled by the daemon (Neo's prompt documents these).
     if (body === "/new") {
       room.pi?.close();
       room.pi = undefined;
@@ -138,7 +138,7 @@ class Daemon {
   }
 }
 
-const PERSONA_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "prompts", "bob.md");
+const PERSONA_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "prompts", "neo.md");
 
 /** Live facts pi can't know on its own. Appended after the persona at session start. */
 function sessionContext(roomId: string, cfg: DaemonConfig): string {

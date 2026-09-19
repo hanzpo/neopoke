@@ -8,6 +8,10 @@ export interface PiRpcOptions {
   sessionName?: string;
   /** Extra args, e.g. ["--provider","anthropic"]. Model choice is left to the router. */
   args?: string[];
+  /** Persona file appended to pi's system prompt (passed via --append-system-prompt). */
+  systemPromptFile?: string;
+  /** Per-session context (date, host, room) appended after the persona. */
+  contextText?: string;
   /** Called with the router status line / notices pi emits, if any. */
   onNotice?: (text: string) => void;
 }
@@ -29,7 +33,14 @@ export class PiRpc {
 
   constructor(opts: PiRpcOptions) {
     this.opts = opts;
-    const args = ["--mode", "rpc", ...(opts.sessionName ? ["--name", opts.sessionName] : []), ...(opts.args ?? [])];
+    const args = [
+      "--mode",
+      "rpc",
+      ...(opts.sessionName ? ["--name", opts.sessionName] : []),
+      ...(opts.systemPromptFile ? ["--append-system-prompt", opts.systemPromptFile] : []),
+      ...(opts.contextText ? ["--append-system-prompt", opts.contextText] : []),
+      ...(opts.args ?? []),
+    ];
     this.child = spawn("pi", args, { cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], env: process.env });
     this.child.stdout.setEncoding("utf8");
     this.child.stdout.on("data", (chunk: string) => this.onData(chunk));

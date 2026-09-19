@@ -16,6 +16,11 @@ echo "deploying $GIT_SHA"
 
 $COMPOSE up -d --build --remove-orphans
 
+# The daemon runs from this checkout under systemd; pick up the new code.
+if systemctl list-unit-files neopoke.service >/dev/null 2>&1 && systemctl is-enabled neopoke >/dev/null 2>&1; then
+  sudo systemctl restart neopoke && echo "restarted neopoke daemon"
+fi
+
 # Wait for the agent to report healthy.
 for i in $(seq 1 30); do
   if curl -fsS http://127.0.0.1:3000/health 2>/dev/null | grep -q "\"sha\":\"$GIT_SHA\""; then

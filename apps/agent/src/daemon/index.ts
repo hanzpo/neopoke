@@ -4,6 +4,9 @@
 // The bot only acts on messages from configured owners. Encrypted rooms are
 // skipped with a one-time notice, because this client has no E2EE.
 import { mkdirSync } from "node:fs";
+import { hostname } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { loadConfig, type DaemonConfig } from "./config.ts";
 import { MatrixClient, type RoomMessage } from "../matrix/client.ts";
 import { PiRpc } from "../rpc/pi-rpc.ts";
@@ -51,7 +54,7 @@ class Daemon {
       try {
         await this.mx.joinRoom(roomId);
         console.log(`[neopoke] joined ${roomId} (invited by ${inviter})`);
-        await this.mx.sendText(roomId, "neopoke here. Ask me anything, or say `/new` to start a fresh thread.");
+        await this.mx.sendText(roomId, "Bob here. Ask me anything. `/new` starts a fresh thread, `/ping` checks I'm alive.");
       } catch (err) {
         console.error(`[neopoke] failed to join ${roomId}:`, (err as Error).message);
       }
@@ -94,7 +97,7 @@ class Daemon {
   private async handle(roomId: string, room: Room, m: RoomMessage) {
     const body = m.body.trim();
 
-    // Lightweight built-in commands handled by the daemon.
+    // Lightweight built-in commands handled by the daemon (Bob's prompt documents these).
     if (body === "/new") {
       room.pi?.close();
       room.pi = undefined;
@@ -110,6 +113,8 @@ class Daemon {
       room.pi = new PiRpc({
         cwd: this.cfg.workspace,
         sessionName: `matrix:${roomId.slice(0, 12)}`,
+        systemPromptFile: PERSONA_FILE,
+        contextText: sessionContext(roomId, this.cfg),
         onNotice: (t) => console.log(`[neopoke:${roomId}] ${t}`),
       });
     }
@@ -131,6 +136,20 @@ class Daemon {
       await this.mx.setTyping(roomId, false).catch(() => {});
     }
   }
+}
+
+const PERSONA_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "prompts", "bob.md");
+
+/** Live facts pi can't know on its own. Appended after the persona at session start. */
+function sessionContext(roomId: string, cfg: DaemonConfig): string {
+  const now = new Date();
+  const et = now.toLocaleString("en-US", { timeZone: "America/Toronto", dateStyle: "full", timeStyle: "short" });
+  return [
+    "## Session context",
+    `- Session started: ${et} (America/Toronto). Check the clock with bash if you need the current time later.`,
+    `- Server: ${hostname()}. Workspace (your cwd): ${cfg.workspace}. Your source: ~/neopoke.`,
+    `- Matrix room: ${roomId}. Owner: ${cfg.owners.join(", ")}.`,
+  ].join("\n");
 }
 
 const cfg = loadConfig();

@@ -71,7 +71,9 @@ API keys and tokens live in `~/.neopoke/.env` on the box and the laptop, mode
   the box. If the service is not active, its restart counter climbed, or the
   API is silent, it posts to Hanz's Matrix room via `deploy/alert.sh` using the
   bot token directly (no dependency on the daemon), rate-limited to one alert
-  per 30 minutes, plus one "healthy again" notice on recovery. Alert room:
+  per 30 minutes, plus one "healthy again" notice on recovery. It needs two
+  consecutive bad checks (a lone bad check is usually a restart in progress)
+  and stands down while `~/.neopoke/.deploying` exists (deploy.sh sets it). Alert room:
   `NEOPOKE_ALERT_ROOM` in `~/.neopoke/.env`.
 - **Units live in the repo** (`deploy/systemd/`) and are installed on every
   deploy. Do not hand-edit `/etc/systemd/system/neopoke*`.

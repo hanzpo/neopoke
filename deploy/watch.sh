@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 # Watchdog, run by neopoke-watch.timer every 2 minutes.
 # Unhealthy = service not active, or restart counter climbing, or API not answering.
-# Alerts once (rate-limited) while unhealthy, and once on recovery.
+# Two strikes before alerting (a single bad check is usually a restart in
+# progress), skips entirely during a deploy, alerts once (rate-limited) while
+# unhealthy, and once on recovery.
 set -uo pipefail
+DEPLOYING="$HOME/.neopoke/.deploying"
+if [ -f "$DEPLOYING" ] && [ $(( $(date +%s) - $(stat -c %Y "$DEPLOYING") )) -lt 600 ]; then
+  echo "deploy in progress; skipping"; exit 0
+fi
 STATE="$HOME/.neopoke/.watch-state"      # "ok" or "bad"
 RESTARTS_FILE="$HOME/.neopoke/.watch-restarts"
 ALERT="$HOME/neopoke/deploy/alert.sh"
@@ -18,6 +24,9 @@ problems=()
 [ -n "$api" ] || problems+=("task API not answering")
 
 if [ ${#problems[@]} -gt 0 ]; then
+  if [ "$prev" = "ok" ]; then
+    echo "suspect" > "$STATE"; echo "suspect: $(IFS='; '; echo "${problems[*]}")"; exit 0   # strike one, no alert
+  fi
   echo "bad" > "$STATE"
   tail=$(tail -n 6 "$HOME/.neopoke/daemon.log" 2>/dev/null | cut -c1-200 | sed 's/^/  /')
   "$ALERT" "⚠️ neo daemon unhealthy on $(hostname): $(IFS='; '; echo "${problems[*]}")
@@ -26,7 +35,6 @@ $tail
 check: journalctl -u neopoke -n 20"
 else
   if [ "$prev" = "bad" ]; then
-    echo "ok" > "$STATE"
     "$ALERT" "✅ neo daemon healthy again on $(hostname) (active, API answering)." --force
   fi
   echo "ok" > "$STATE"

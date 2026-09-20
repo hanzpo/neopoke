@@ -19,6 +19,9 @@ fi
 export GIT_SHA
 GIT_SHA="$(git rev-parse --short HEAD)"
 echo "deploying $GIT_SHA"
+# Tell the watchdog to stand down while we restart things.
+mkdir -p "$HOME/.neopoke" && touch "$HOME/.neopoke/.deploying"
+trap 'rm -f "$HOME/.neopoke/.deploying"' EXIT
 
 $COMPOSE up -d --build --remove-orphans
 

@@ -33,21 +33,25 @@ def fetch_as_me(url, method="GET", body=None, headers=None):
     ensure_daemon()
     from urllib.parse import urlsplit
 
-    origin = "{0.scheme}://{0.netloc}/".format(urlsplit(url))
+    origin = "{0.scheme}://{0.netloc}".format(urlsplit(url))
     target = cdp("Target.createTarget", url="about:blank", background=True)["targetId"]
     session = cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
     try:
-        cdp("Page.navigate", url=origin, session_id=session)
-        # about:blank is already "complete"; wait until the tab is actually on the target origin.
+        # Navigate to the requested URL itself (an origin's root may bounce to SSO even
+        # when logged in); the document then lives on the right origin for a same-origin fetch.
+        cdp("Page.navigate", url=url, session_id=session)
         deadline = time.time() + 20
+        val = ""
         while time.time() < deadline:
             r = cdp("Runtime.evaluate", session_id=session, returnByValue=True, expression="location.origin + ' ' + document.readyState")
             val = str(r.get("result", {}).get("value", ""))
-            if val.startswith(origin.rstrip("/")) and val.endswith("complete"):
+            if val.startswith(origin) and val.endswith("complete"):
                 break
+            if val.endswith("complete") and not val.startswith(origin) and not val.startswith("null"):
+                raise RuntimeError(f"redirected off-origin to {val.split()[0]} (not logged in, or session expired)")
             time.sleep(0.1)
         else:
-            raise RuntimeError(f"tab never reached {origin} (last: {val!r}); site may redirect off-origin")
+            raise RuntimeError(f"tab never settled on {origin} (last: {val!r})")
         expr = (
             "(async()=>{const r=await fetch(%s,{method:%s,credentials:'include',headers:%s,body:%s});"
             "const h={};r.headers.forEach((v,k)=>h[k]=v);return {status:r.status,headers:h,text:(await r.text()).slice(0,%d)};})()"

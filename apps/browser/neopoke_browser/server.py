@@ -26,6 +26,71 @@ from browser_harness.admin import ensure_daemon
 from browser_harness.helpers import cdp
 
 MAX_FETCH_CHARS = int(os.environ.get("NEOPOKE_FETCH_MAX_CHARS", "200000"))
+COOKIE_FILE = Path(os.environ.get("NEOPOKE_COOKIE_FILE", str(Path.home() / ".neopoke" / "cookies.json")))
+COOKIE_SAVE_EVERY_S = int(os.environ.get("NEOPOKE_COOKIE_SAVE_SECONDS", "300"))
+
+
+def _browser_session():
+    """A browser-level CDP session (cookie jar is per profile, not per tab)."""
+    t = cdp("Target.createTarget", url="about:blank", background=True)["targetId"]
+    s = cdp("Target.attachToTarget", targetId=t, flatten=True)["sessionId"]
+    return t, s
+
+
+def save_cookies():
+    """Persist the whole cookie jar (including session cookies, which Chrome drops on restart)."""
+    ensure_daemon()
+    t, s = _browser_session()
+    try:
+        cookies = cdp("Network.getAllCookies", session_id=s).get("cookies", [])
+    finally:
+        cdp("Target.closeTarget", targetId=t)
+    COOKIE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = COOKIE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"saved_at": time.time(), "cookies": cookies}))
+    tmp.chmod(0o600)
+    tmp.replace(COOKIE_FILE)
+    return len(cookies)
+
+
+def restore_cookies():
+    """After a Chrome restart the jar has only persistent cookies; put the saved session cookies back."""
+    if not COOKIE_FILE.exists():
+        return 0
+    data = json.loads(COOKIE_FILE.read_text())
+    saved = data.get("cookies", [])
+    ensure_daemon()
+    t, s = _browser_session()
+    try:
+        have = {(c["name"], c["domain"], c["path"]) for c in cdp("Network.getAllCookies", session_id=s).get("cookies", [])}
+        missing = []
+        for c in saved:
+            if (c["name"], c["domain"], c["path"]) in have:
+                continue
+            item = {k: c[k] for k in ("name", "value", "domain", "path", "secure", "httpOnly") if k in c}
+            if c.get("expires", -1) not in (-1, 0):
+                if c["expires"] < time.time():
+                    continue
+                item["expires"] = c["expires"]
+            if c.get("sameSite"):
+                item["sameSite"] = c["sameSite"]
+            missing.append(item)
+        if missing:
+            cdp("Network.setCookies", session_id=s, cookies=missing)
+    finally:
+        cdp("Target.closeTarget", targetId=t)
+    return len(missing)
+
+
+def cookie_saver():
+    while True:
+        time.sleep(COOKIE_SAVE_EVERY_S)
+        try:
+            with LOCK:
+                n = save_cookies()
+            print(f"[browser] saved {n} cookies", flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"[browser] cookie save failed: {e}", flush=True)
 
 
 def fetch_as_me(url, method="GET", body=None, headers=None):
@@ -125,10 +190,24 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
-            return self._json(200, {"ok": True, "busy": LOCK.locked()})
+            return self._json(200, {"ok": True, "busy": LOCK.locked(), "cookie_file": COOKIE_FILE.exists()})
         self._json(404, {"error": "not found"})
 
     def do_POST(self):
+        if self.path == "/cookies/save":
+            try:
+                with LOCK:
+                    n = save_cookies()
+                return self._json(200, {"saved": n})
+            except Exception as e:  # noqa: BLE001
+                return self._json(500, {"error": str(e)[:300]})
+        if self.path == "/cookies/restore":
+            try:
+                with LOCK:
+                    n = restore_cookies()
+                return self._json(200, {"restored": n})
+            except Exception as e:  # noqa: BLE001
+                return self._json(500, {"error": str(e)[:300]})
         if self.path == "/fetch":
             try:
                 n = int(self.headers.get("content-length") or 0)
@@ -159,6 +238,13 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     port = int(os.environ.get("NEOPOKE_BROWSER_PORT", "7332"))
+    # Chrome may have just (re)started with an empty session-cookie jar; refill it.
+    try:
+        n = restore_cookies()
+        print(f"[browser] restored {n} saved cookie(s)", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"[browser] cookie restore skipped: {e}", flush=True)
+    threading.Thread(target=cookie_saver, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print(f"[browser] jev-ultrafast sidecar on http://127.0.0.1:{port}", flush=True)
     srv.serve_forever()

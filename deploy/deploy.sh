@@ -32,10 +32,20 @@ if command -v "$HOME/.local/bin/uv" >/dev/null 2>&1; then
 fi
 
 # systemd units are versioned in the repo; install them so the box never drifts.
+# Chrome holds logged-in sessions (session cookies die with the process), so it is
+# only restarted when its unit file actually changed.
+CHROME_CHANGED=0
+if ! cmp -s "$REPO_DIR/deploy/systemd/neopoke-chrome.service" /etc/systemd/system/neopoke-chrome.service; then CHROME_CHANGED=1; fi
 sudo cp "$REPO_DIR"/deploy/systemd/*.service "$REPO_DIR"/deploy/systemd/*.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now neopoke-watch.timer >/dev/null 2>&1 || true
-for u in neopoke-chrome neopoke-textshim neopoke-browser; do
+sudo systemctl enable neopoke-chrome >/dev/null 2>&1 || true
+if [ "$CHROME_CHANGED" = "1" ] || [ "$(systemctl is-active neopoke-chrome)" != "active" ]; then
+  sudo systemctl restart neopoke-chrome && echo "restarted neopoke-chrome (unit changed or was down)"
+else
+  echo "neopoke-chrome left running (sessions preserved)"
+fi
+for u in neopoke-textshim neopoke-browser; do
   sudo systemctl enable "$u" >/dev/null 2>&1 || true
   sudo systemctl restart "$u" && echo "restarted $u"
 done

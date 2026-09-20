@@ -16,10 +16,27 @@ echo "deploying $GIT_SHA"
 
 $COMPOSE up -d --build --remove-orphans
 
-# The daemon runs from this checkout under systemd; pick up the new code.
-if systemctl list-unit-files neopoke.service >/dev/null 2>&1 && systemctl is-enabled neopoke >/dev/null 2>&1; then
-  sudo systemctl restart neopoke && echo "restarted neopoke daemon"
-fi
+# systemd units are versioned in the repo; install them so the box never drifts.
+sudo cp "$REPO_DIR"/deploy/systemd/*.service "$REPO_DIR"/deploy/systemd/*.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now neopoke-watch.timer >/dev/null 2>&1 || true
+
+# Graceful restart of the daemon (SIGTERM -> shutdown handler), then gate on it.
+sudo systemctl enable neopoke >/dev/null 2>&1 || true
+sudo systemctl restart neopoke && echo "restarted neopoke daemon"
+for i in $(seq 1 30); do
+  if [ "$(systemctl is-active neopoke)" = "active" ] && curl -fsS -m 3 http://127.0.0.1:7331/health >/dev/null 2>&1; then
+    echo "neopoke daemon healthy"
+    break
+  fi
+  if [ "$i" -eq 30 ]; then
+    echo "neopoke daemon did not become healthy after restart" >&2
+    sudo journalctl -u neopoke --no-pager -n 10 >&2
+    tail -n 30 "$HOME/.neopoke/daemon.log" >&2
+    exit 1
+  fi
+  sleep 2
+done
 
 # Wait for the agent to report healthy.
 for i in $(seq 1 30); do

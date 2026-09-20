@@ -1,0 +1,20 @@
+[Unit]
+Description=neopoke daemon (Matrix <-> pi with router)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/neopoke/apps/agent
+Environment=HOME=/home/ubuntu
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=NEOPOKE_OWNERS=@hanz:hanzpo.com
+EnvironmentFile=-/home/ubuntu/.neopoke/.env
+ExecStart=/usr/local/bin/node --experimental-strip-types src/daemon/index.ts
+Restart=always
+RestartSec=5
+StandardOutput=append:/home/ubuntu/.neopoke/daemon.log
+StandardError=append:/home/ubuntu/.neopoke/daemon.log
+
+[Install]
+WantedBy=multi-user.target

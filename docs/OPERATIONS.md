@@ -61,3 +61,19 @@ hours of crash-looping over one parameter property.)
 
 API keys and tokens live in `~/.neopoke/.env` on the box and the laptop, mode
 600, and are gitignored. Never commit them, never print them into logs or chat.
+
+## 5. Observability
+
+- **Deploy gate:** `deploy/deploy.sh` fails (and so the GitHub Actions run goes
+  red, which emails Hanz) unless the daemon is `active` and its API answers
+  within 60 s of the restart. A broken daemon can no longer ship green.
+- **Watchdog:** `neopoke-watch.timer` runs `deploy/watch.sh` every 2 minutes on
+  the box. If the service is not active, its restart counter climbed, or the
+  API is silent, it posts to Hanz's Matrix room via `deploy/alert.sh` using the
+  bot token directly (no dependency on the daemon), rate-limited to one alert
+  per 30 minutes, plus one "healthy again" notice on recovery. Alert room:
+  `NEOPOKE_ALERT_ROOM` in `~/.neopoke/.env`.
+- **Units live in the repo** (`deploy/systemd/`) and are installed on every
+  deploy. Do not hand-edit `/etc/systemd/system/neopoke*`.
+- Not covered: the box itself being down. That needs an external check
+  (e.g. healthchecks.io pinged by the watchdog); add when it matters.

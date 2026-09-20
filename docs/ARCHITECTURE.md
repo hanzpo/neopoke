@@ -114,6 +114,7 @@ task_events(task_id, ts, level, message)      -- streamed to the Discord thread
 - `blocked` tasks post their question in the thread; next reply unblocks.
   Blocked > 24 h -> failed.
 - Browser is a lease: one task holds it at a time.
+- Workers can queue validated screenshots, rendered diagrams, and source-verified web images in per-task allowlisted artifact directories; the daemon uploads them to Matrix and cleans them after delivery (see `ARTIFACTS.md`).
 - Workers read memory, never write it. The task's final summary is ingested
   by the main loop through the memory gate.
 

@@ -1,6 +1,7 @@
 // Runs tasks as worker subagents: one `pi --mode rpc` per task, full tools,
 // in the shared workspace. Reports completion to whoever is listening (the
 // daemon, which tells the manager, which tells the user).
+import { join } from "node:path";
 import { PiRpc } from "../rpc/pi-rpc.ts";
 import { TaskStore, type Task } from "./store.ts";
 
@@ -47,7 +48,7 @@ export class TaskRunner {
       sessionName: `task-${task.id}`,
       systemPromptFile: this.opts.workerPromptFile,
       extensions: this.opts.workerExtensions,
-      env: this.opts.workerEnv,
+      env: { ...this.opts.workerEnv, NEOPOKE_ARTIFACT_DIR: join(this.opts.workspace, ".artifacts", `task-${task.id}`) },
       contextText: `## Task #${task.id}\n\nGoal: ${task.goal}${task.context ? `\n\nContext from the manager:\n${task.context}` : ""}`,
       onDelta: () => {},
       onTool: (name) => this.store.progress(task.id, `using ${name}`),

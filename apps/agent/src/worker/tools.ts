@@ -3,11 +3,80 @@
 // model only writes what to type). Activated by NEOPOKE_BROWSER_URL.
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { extname } from "node:path";
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
+import { MAX_ARTIFACT_BYTES, saveArtifact } from "../artifacts/service.ts";
+
+function privateAddress(ip: string): boolean {
+  if (ip === "::1" || ip === "::" || ip.startsWith("fc") || ip.startsWith("fd") || ip.startsWith("fe80:")) return true;
+  const v4 = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+  if (!isIP(v4) || v4.includes(":")) return false;
+  const [a, b] = v4.split(".").map(Number);
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 168) || a! >= 224;
+}
+async function requirePublicHost(url: URL): Promise<void> {
+  if (url.hostname === "localhost" || url.hostname.endsWith(".local")) throw new Error("local/private hosts are forbidden");
+  const addresses = await lookup(url.hostname, { all: true });
+  if (!addresses.length || addresses.some((x) => privateAddress(x.address))) throw new Error("local/private destination is forbidden");
+}
+
+async function boundedBody(res: Response): Promise<Uint8Array> {
+  const declared = Number(res.headers.get("content-length") || 0);
+  if (declared > MAX_ARTIFACT_BYTES) throw new Error(`download is ${declared} bytes; limit is ${MAX_ARTIFACT_BYTES}`);
+  const reader = res.body?.getReader();
+  if (!reader) throw new Error("response has no body");
+  const chunks: Uint8Array[] = []; let total = 0;
+  while (true) { const { done, value } = await reader.read(); if (done) break; total += value.length; if (total > MAX_ARTIFACT_BYTES) { await reader.cancel(); throw new Error(`download exceeded ${MAX_ARTIFACT_BYTES} bytes`); } chunks.push(value); }
+  const out = new Uint8Array(total); let at = 0; for (const c of chunks) { out.set(c, at); at += c.length; } return out;
+}
 
 export default function workerTools(pi: ExtensionAPI) {
   const base = process.env.NEOPOKE_BROWSER_URL;
-  if (!base) return;
+  const artifactRoot = process.env.NEOPOKE_ARTIFACT_DIR;
   const text = (s: string) => ({ content: [{ type: "text" as const, text: s }], details: {} });
+
+  if (artifactRoot) {
+    pi.registerTool({
+      name: "download_image",
+      label: "Download verified image",
+      description: "Download and queue a genuine web image for Matrix delivery. Requires a direct image URL, source-page URL, caption, and identity verification. Never mark verified based on filename alone; use authoritative/reputable page captions or metadata and reject uncertain or AI-generated sources.",
+      promptSnippet: "Download an authentic, source-verified web image and queue it for Matrix",
+      promptGuidelines: ["Use official agencies/manufacturers/museums or adequately sourced Wikimedia Commons. Verify the exact requested subject/variant from source caption/metadata; provide attribution/license when available. Explicitly reject uncertain, mislabeled, generated, or lookalike images."],
+      parameters: Type.Object({ url: Type.String({ description: "direct HTTPS image URL" }), source_url: Type.String({ description: "human-readable provenance page URL" }), caption: Type.String(), attribution: Type.Optional(Type.String()), verified: Type.Boolean(), verification: Type.String({ description: "specific source evidence supporting identity" }), filename: Type.Optional(Type.String()) }),
+      async execute(_id, p, signal) {
+        try {
+          const u = new URL(p.url); const source = new URL(p.source_url);
+          if (u.protocol !== "https:" || !["https:", "http:"].includes(source.protocol)) throw new Error("HTTPS direct URL and HTTP(S) source URL required");
+          await requirePublicHost(u);
+          if (!p.verified) throw new Error("image not queued: identity was not verified");
+          const res = await fetch(u, { signal, redirect: "follow", headers: { "user-agent": "neopoke-artifact/1.0" } });
+          if (!res.ok) throw new Error(`download HTTP ${res.status}`);
+          if (new URL(res.url).protocol !== "https:") throw new Error("download redirected to a non-HTTPS URL");
+          const data = await boundedBody(res);
+          const rec = await saveArtifact(artifactRoot, { data, name: p.filename || `image${extname(u.pathname) || ".jpg"}`, declaredMime: res.headers.get("content-type") || "", caption: p.caption, sourceUrl: source.toString(), attribution: p.attribution, verified: true, verification: p.verification });
+          return text(`queued ${rec.name} (${rec.mime}, ${rec.size} bytes) for Matrix delivery\nsource: ${rec.sourceUrl}\nsha256: ${rec.sha256}`);
+        } catch (e) { return text(`image rejected: ${(e as Error).message}`); }
+      },
+    });
+    pi.registerTool({
+      name: "render_mermaid",
+      label: "Render Mermaid",
+      description: "Render Mermaid source through Kroki to SVG or PNG and queue it for Matrix delivery.",
+      promptSnippet: "Render a Mermaid diagram and queue the image for Matrix",
+      parameters: Type.Object({ source: Type.String(), format: Type.Optional(Type.Union([Type.Literal("svg"), Type.Literal("png")])), caption: Type.String(), filename: Type.Optional(Type.String()) }),
+      async execute(_id, p, signal) {
+        try { const format = p.format || "png"; const res = await fetch(`https://kroki.io/mermaid/${format}`, { method: "POST", headers: { "content-type": "text/plain" }, body: p.source, signal }); if (!res.ok) throw new Error(`Kroki HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`); const rec = await saveArtifact(artifactRoot, { data: await boundedBody(res), name: p.filename || `diagram.${format}`, declaredMime: res.headers.get("content-type") || (format === "png" ? "image/png" : "image/svg+xml"), caption: p.caption, sourceUrl: "https://kroki.io/" }); return text(`queued ${rec.name} (${rec.size} bytes) for Matrix delivery`); } catch (e) { return text(`Mermaid render failed: ${(e as Error).message}`); }
+      },
+    });
+    if (base) pi.registerTool({
+      name: "capture_screenshot", label: "Capture screenshot", description: "Capture a viewport, full-page, or CSS-selector screenshot and queue it for Matrix delivery.", promptSnippet: "Capture a webpage screenshot and queue it for Matrix",
+      parameters: Type.Object({ url: Type.String(), caption: Type.String(), full_page: Type.Optional(Type.Boolean()), selector: Type.Optional(Type.String()) }),
+      async execute(_id, p, signal) { try { const res = await fetch(`${base}/screenshot`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(p), signal }); const r: any = await res.json(); if (!res.ok || r.error) throw new Error(r.error || `HTTP ${res.status}`); const rec = await saveArtifact(artifactRoot, { data: Buffer.from(r.data, "base64"), name: "screenshot.png", declaredMime: "image/png", caption: p.caption, sourceUrl: r.url }); return text(`queued screenshot (${rec.size} bytes) for Matrix delivery`); } catch (e) { return text(`screenshot failed: ${(e as Error).message}`); } },
+    });
+  }
+
+  if (!base) return;
 
   pi.registerTool({
     name: "browse",

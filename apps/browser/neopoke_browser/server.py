@@ -5,6 +5,8 @@ POST /browse  {"url": str, "goal": str, "max_steps": int?, "screenshot": bool?}
       "elapsed_ms", "screenshot_path"?}
 POST /fetch   {"url": str, "method": str?, "body": str?, "headers": {}?}
   -> {"status": int, "headers": {}, "text": str}
+POST /screenshot {"url": str, "full_page": bool?, "selector": str?}
+  -> PNG data as base64; selector takes precedence over full_page.
   Runs fetch() inside the logged-in Chrome profile (cookies included), so any
   site Hanz has logged into once is reachable as him, no scraping of shadow DOM.
 
@@ -137,6 +139,42 @@ MAX_WALL_S = int(os.environ.get("NEOPOKE_BROWSE_MAX_SECONDS", "300"))
 SHOTS = Path(os.environ.get("NEOPOKE_BROWSE_SHOTS", str(Path.home() / ".neopoke" / "shots")))
 
 
+def capture_screenshot(url, full_page=False, selector=None):
+    """Deterministic CDP screenshot; supports viewport, full document, or one element."""
+    ensure_daemon()
+    target = cdp("Target.createTarget", url="about:blank", background=True)["targetId"]
+    session = cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+    try:
+        cdp("Page.enable", session_id=session)
+        cdp("Page.navigate", url=url, session_id=session)
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            ready = cdp("Runtime.evaluate", session_id=session, returnByValue=True, expression="document.readyState")
+            if ready.get("result", {}).get("value") == "complete":
+                break
+            time.sleep(.1)
+        time.sleep(.5)
+        clip = None
+        if selector:
+            expr = "(()=>{const e=document.querySelector(%s);if(!e)return null;const r=e.getBoundingClientRect();return {x:r.left+scrollX,y:r.top+scrollY,width:r.width,height:r.height,scale:1}})()" % json.dumps(selector)
+            clip = cdp("Runtime.evaluate", session_id=session, returnByValue=True, expression=expr).get("result", {}).get("value")
+            if not clip or clip["width"] <= 0 or clip["height"] <= 0:
+                raise ValueError(f"selector not found or not visible: {selector}")
+        elif full_page:
+            size = cdp("Page.getLayoutMetrics", session_id=session)["contentSize"]
+            clip = {"x": 0, "y": 0, "width": min(size["width"], 10000), "height": min(size["height"], 30000), "scale": 1}
+        args = {"format": "png", "captureBeyondViewport": bool(clip), "fromSurface": True}
+        if clip:
+            args["clip"] = clip
+        shot = cdp("Page.captureScreenshot", session_id=session, **args)
+        return {"data": shot["data"], "url": url, "full_page": bool(full_page), "selector": selector}
+    finally:
+        try:
+            cdp("Target.closeTarget", targetId=target)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def browse(url, goal, max_steps=None, screenshot=False):
     max_steps = max_steps or MAX_STEPS_DEFAULT
     started = time.time()
@@ -208,6 +246,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"restored": n})
             except Exception as e:  # noqa: BLE001
                 return self._json(500, {"error": str(e)[:300]})
+        if self.path == "/screenshot":
+            try:
+                n = int(self.headers.get("content-length") or 0)
+                body = json.loads(self.rfile.read(n) or b"{}")
+                if not body.get("url"):
+                    return self._json(400, {"error": "url required"})
+                with LOCK:
+                    result = capture_screenshot(body["url"], bool(body.get("full_page")), body.get("selector"))
+                return self._json(200, result)
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                return self._json(500, {"error": f"{type(e).__name__}: {e}"[:500]})
         if self.path == "/fetch":
             try:
                 n = int(self.headers.get("content-length") or 0)

@@ -16,6 +16,8 @@ to neo, who relays it. Nobody is watching you work in real time.
   is logged into on the server (D2L at learn.uwaterloo.ca, others he adds),
   use `fetch_as_hanz`, which fetches with his session cookies; D2L in
   particular has a JSON API (`/d2l/api/...`) that beats scraping its UI.
+- For visual deliverables, use `capture_screenshot` (viewport, full-page, or CSS selector), `render_mermaid`, and `download_image`; queued artifacts are automatically uploaded to Hanz's Matrix room when the task finishes. Do not merely report a server path.
+- For requested real-world photos, search authoritative sources first (official agencies, manufacturers, museums, or well-sourced Wikimedia Commons). Read the source page and verify the exact requested subject/variant from its caption/metadata before calling `download_image`. Include the source page and attribution/license when available. Reject AI-generated imagery, search-result thumbnails, ambiguous labels, and lookalikes; say when identity is uncertain rather than bluffing. A filename alone is not identity evidence.
 - Finish the whole task. Don't stop at a plan or a partial result.
 - If you truly cannot proceed without an answer from Hanz, reply with exactly
   one line starting with `BLOCKED:` followed by the question, and nothing else.

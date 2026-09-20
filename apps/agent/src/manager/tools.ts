@@ -85,6 +85,28 @@ export default function managerTools(pi: ExtensionAPI) {
   });
 
   pi.registerTool({
+    name: "schedules",
+    label: "Schedules",
+    description: "Add, list, enable, disable, remove, run, or inspect scheduled script/agent jobs. Scripts must be executable files in ~/.neopoke/scripts (or configured approved directory). Cron uses five fields and an IANA timezone.",
+    promptSnippet: "Manage persistent cron jobs and scheduled workers",
+    parameters: Type.Object({
+      action: StringEnum(["list","add","enable","disable","remove","run","history"] as const),
+      id: Type.Optional(Type.Number()), name: Type.Optional(Type.String()), expression: Type.Optional(Type.String()), timezone: Type.Optional(Type.String()),
+      kind: Type.Optional(StringEnum(["script","agent"] as const)),
+      payload: Type.Optional(Type.Object({ path: Type.Optional(Type.String()), args: Type.Optional(Type.Array(Type.String())), goal: Type.Optional(Type.String()), context: Type.Optional(Type.String()) })),
+      allowOverlap: Type.Optional(Type.Boolean()), timeoutSeconds: Type.Optional(Type.Number()),
+    }),
+    async execute(_id,p) {
+      if(p.action==="list") { const x=await api("GET","/schedules"); return text(x.length?x.map((j:any)=>`#${j.id} [${j.enabled?"on":"off"}] ${j.name}: ${j.expression} (${j.timezone}) ${j.kind}`).join("\n"):"no schedules"); }
+      if(p.action==="add") { if(!p.name||!p.expression||!p.kind||!p.payload) throw new Error("add requires name, expression, kind and payload"); const j=await api("POST","/schedules",{...p,roomId}); return text(`added schedule #${j.id} ${j.name}`); }
+      if(p.id===undefined) throw new Error(`${p.action} requires id`);
+      if(p.action==="history") {const x=await api("GET",`/schedules/${p.id}/runs`);return text(x.length?x.map((r:any)=>`#${r.id} [${r.status}] ${r.scheduled_for}${r.error?` — ${r.error}`:""}`).join("\n"):"no runs");}
+      if(p.action==="remove") return text((await api("DELETE",`/schedules/${p.id}`)).removed?"removed":"not found");
+      const r=await api("POST",`/schedules/${p.id}/${p.action}`);return text(JSON.stringify(r));
+    },
+  });
+
+  pi.registerTool({
     name: "remember",
     label: "Remember",
     description: "Store a durable fact about Hanz for future conversations. Facts are also captured automatically; use this when he explicitly asks you to remember something or states something clearly worth keeping.",

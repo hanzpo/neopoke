@@ -4,12 +4,14 @@ import { TaskStore } from "../tasks/store.ts";
 import { TaskRunner } from "../tasks/runner.ts";
 import type { MemoryService } from "../memory/service.ts";
 import type { HistoryService } from "../history/service.ts";
+import type { Scheduler } from "../scheduler/service.ts";
 
 export interface ApiDeps {
   store: TaskStore;
   runner: TaskRunner;
   memory: MemoryService;
   history: HistoryService;
+  scheduler: Scheduler;
 }
 
 export function startApi(deps: ApiDeps, port: number): Promise<number> {
@@ -78,6 +80,18 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
       if (req.method === "POST" && parts[2] === "forget" && Number.isInteger(id)) {
         return json(res, 200, { forgotten: deps.memory.store.forget(id) });
       }
+    }
+    if (parts[0] === "schedules") {
+      if (req.method === "GET" && parts.length === 1) return json(res, 200, deps.scheduler.store.list());
+      if (req.method === "POST" && parts.length === 1) {
+        const b = await readJson(req);
+        return json(res, 201, deps.scheduler.store.add({ name:String(b.name??""), expression:String(b.expression??""), timezone:String(b.timezone??"UTC"), kind:b.kind, payload:JSON.stringify(b.payload??{}), roomId:String(b.roomId??""), enabled:b.enabled, allowOverlap:b.allowOverlap, timeoutSeconds:b.timeoutSeconds }));
+      }
+      const id=Number(parts[1]); if(!Number.isInteger(id)) return json(res,404,{error:"not found"});
+      if(req.method==="GET"&&parts[2]==="runs") return json(res,200,deps.scheduler.store.history(id));
+      if(req.method==="POST"&&parts[2]==="run") return json(res,202,await deps.scheduler.runNow(id));
+      if(req.method==="POST"&&(parts[2]==="enable"||parts[2]==="disable")) return json(res,200,{updated:deps.scheduler.store.enable(id,parts[2]==="enable")});
+      if(req.method==="DELETE"&&parts.length===2) return json(res,200,{removed:deps.scheduler.store.remove(id)});
     }
     if (parts[0] === "history" && req.method === "GET") {
       const q = url.searchParams.get("q") ?? "";

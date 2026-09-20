@@ -20,6 +20,8 @@ import { MemoryStore } from "../memory/store.ts";
 import { MemoryService } from "../memory/service.ts";
 import { HistoryStore } from "../history/store.ts";
 import { HistoryService } from "../history/service.ts";
+import { ScheduleStore } from "../scheduler/store.ts";
+import { Scheduler } from "../scheduler/service.ts";
 
 interface Room {
   pi?: PiRpc;
@@ -42,6 +44,7 @@ class Daemon {
   private runner: TaskRunner;
   private memory: MemoryService;
   private history: HistoryService;
+  private scheduler: Scheduler;
   private apiUrl = "";
   private decisions = new DecisionLog(process.env.NEOPOKE_DECISIONS ?? join(process.env.HOME ?? "", ".neopoke", "decisions.jsonl"));
 
@@ -63,6 +66,7 @@ class Daemon {
       onFinished: (t) => this.onTaskFinished(t),
       onBlocked: (t, q) => this.onTaskBlocked(t, q),
     });
+    this.scheduler = new Scheduler(new ScheduleStore(dbPath), this.store, this.runner, process.env.NEOPOKE_SCRIPTS_DIR ?? join(dirname(cfg.workspace), "scripts"), (j,e)=>this.relayToManager(j.room_id, `[system] Scheduled job "${j.name}" failed: ${e}`));
   }
 
   private room(roomId: string): Room {
@@ -79,10 +83,11 @@ class Daemon {
   }
 
   async start() {
-    const port = await startApi({ store: this.store, runner: this.runner, memory: this.memory, history: this.history }, Number(process.env.NEOPOKE_API_PORT ?? 7331));
+    const port = await startApi({ store: this.store, runner: this.runner, memory: this.memory, history: this.history, scheduler: this.scheduler }, Number(process.env.NEOPOKE_API_PORT ?? 7331));
     this.apiUrl = `http://127.0.0.1:${port}`;
     console.log(`[neopoke] task api on ${this.apiUrl}`);
     this.runner.pump();
+    this.scheduler.start();
     const who = await this.mx.whoami();
     console.log(`[neopoke] logged in as ${who}; owners=${this.cfg.owners.join(", ")}`);
 
@@ -231,6 +236,8 @@ class Daemon {
   }
 
   shutdown() {
+    this.scheduler.shutdown();
+    this.scheduler.store.close();
     this.runner.shutdown();
     for (const r of this.rooms.values()) r.pi?.close();
     this.store.close();

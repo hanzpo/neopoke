@@ -234,15 +234,20 @@ class Daemon {
     this.history.store.add(t.room_id, room.thread, "worker", `Task #${t.id} (${t.status}): ${t.goal}\n\n${t.result ?? t.error ?? ""}`.trim(), t.id);
     const artifactRoot = join(this.cfg.workspace, ".artifacts", `task-${t.id}`);
     let delivered = 0; const artifactErrors: string[] = [];
+    const artifacts = await loadArtifacts(artifactRoot);
     try {
-      for (const artifact of await loadArtifacts(artifactRoot)) {
+      for (const artifact of artifacts) {
         try {
-          const provenance = [artifact.caption, artifact.sourceUrl ? `Source: ${artifact.sourceUrl}` : "", artifact.attribution ? `Attribution: ${artifact.attribution}` : "", artifact.verification ? `Verified: ${artifact.verification}` : ""].filter(Boolean).join("\n");
+          const provenance = artifact.artifactOnly ? undefined : [artifact.caption, artifact.sourceUrl ? `Source: ${artifact.sourceUrl}` : "", artifact.attribution ? `Attribution: ${artifact.attribution}` : "", artifact.verification ? `Verified: ${artifact.verification}` : ""].filter(Boolean).join("\n");
           await this.mx.sendMedia(t.room_id, artifact.data, { name: artifact.name, mime: artifact.mime, caption: provenance });
           delivered++;
         } catch (err) { artifactErrors.push((err as Error).message); }
       }
     } finally { await cleanupArtifacts(artifactRoot).catch(() => {}); }
+    // A successful image-retrieval task is complete when its requested images
+    // arrive. Keep its worker report and provenance in history/manifests rather
+    // than following the images with unsolicited explanatory chat.
+    if (t.status === "done" && artifacts.length > 0 && delivered === artifacts.length && artifacts.every((artifact) => artifact.artifactOnly)) return;
     const artifactNote = delivered || artifactErrors.length ? `\n\nArtifacts: ${delivered} delivered${artifactErrors.length ? `; ${artifactErrors.length} failed (${artifactErrors.join("; ").slice(0, 400)})` : ""}.` : "";
     const outcome = t.status === "done" ? `finished.\n\nWorker report:\n${t.result ?? "(empty)"}` : t.status === "stopped" ? "was stopped." : `failed: ${t.error ?? "unknown error"}`;
     await this.relayToManager(t.room_id, `[system] Task #${t.id} ("${t.goal.slice(0, 120)}") ${outcome}${artifactNote}\n\nRelay this to Hanz in your own words.`);

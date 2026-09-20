@@ -26,5 +26,10 @@ test("uploads media then sends an image event with caption and metadata", async 
     assert.equal(event.msgtype, "m.image");
     assert.equal(event.url, "mxc://test/abc");
     assert.equal(event["org.matrix.msc1767.caption"], "Source: official");
+
+    await mx.sendMedia("!room:test", Buffer.from("png"), { name: "picture.png", mime: "image/png" });
+    const uncaptioned = JSON.parse(seen[3]!.body.toString());
+    assert.equal(uncaptioned.body, "picture.png", "Matrix keeps its required filename fallback");
+    assert.equal("org.matrix.msc1767.caption" in uncaptioned, false, "image-only delivery exposes no caption metadata");
   } finally { server.close(); }
 });

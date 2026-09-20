@@ -90,14 +90,15 @@ export class MatrixClient {
   }
 
   /** Upload bytes to Matrix media storage, then send an image/file event with a caption. */
-  async sendMedia(roomId: string, data: Uint8Array, opts: { name: string; mime: string; caption: string }): Promise<string> {
+  async sendMedia(roomId: string, data: Uint8Array, opts: { name: string; mime: string; caption?: string }): Promise<string> {
     const url = new URL(this.hs + "/_matrix/media/v3/upload");
     url.searchParams.set("filename", opts.name);
     const upload = await fetch(url, { method: "POST", headers: { authorization: `Bearer ${this.token}`, "content-type": opts.mime }, body: data as BodyInit });
     if (!upload.ok) throw new Error(`matrix media upload -> ${upload.status}: ${(await upload.text()).slice(0, 300)}`);
     const { content_uri } = await upload.json() as { content_uri: string };
     const image = opts.mime.startsWith("image/");
-    const content: Record<string, unknown> = { msgtype: image ? "m.image" : "m.file", body: opts.caption || opts.name, filename: opts.name, url: content_uri, info: { mimetype: opts.mime, size: data.byteLength }, "org.matrix.msc1767.caption": opts.caption };
+    const content: Record<string, unknown> = { msgtype: image ? "m.image" : "m.file", body: opts.caption || opts.name, filename: opts.name, url: content_uri, info: { mimetype: opts.mime, size: data.byteLength } };
+    if (opts.caption) content["org.matrix.msc1767.caption"] = opts.caption;
     const r = await this.api<{ event_id: string }>("PUT", `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${randomUUID()}`, content);
     return r.event_id;
   }

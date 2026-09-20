@@ -15,6 +15,8 @@ export interface ArtifactRecord {
   attribution?: string;
   verified?: boolean;
   verification?: string;
+  /** Suppress task commentary and visible metadata; verification remains in this internal manifest. */
+  artifactOnly?: boolean;
   sha256: string;
   size: number;
 }
@@ -45,7 +47,7 @@ function safeSvg(data: Uint8Array): boolean {
   return !/<script\b|<foreignobject\b|\son[a-z]+\s*=|(?:href|src)\s*=\s*["']\s*(?:https?:|data:|javascript:)/i.test(svg);
 }
 
-export async function saveArtifact(root: string, input: { data: Uint8Array; name: string; declaredMime?: string; caption: string; sourceUrl?: string; attribution?: string; verified?: boolean; verification?: string }): Promise<ArtifactRecord> {
+export async function saveArtifact(root: string, input: { data: Uint8Array; name: string; declaredMime?: string; caption: string; sourceUrl?: string; attribution?: string; verified?: boolean; verification?: string; artifactOnly?: boolean }): Promise<ArtifactRecord> {
   if (!input.data.length) throw new Error("artifact is empty");
   if (input.data.length > MAX_ARTIFACT_BYTES) throw new Error(`artifact exceeds ${MAX_ARTIFACT_BYTES} byte limit`);
   const mime = sniffMime(input.data, input.declaredMime);
@@ -56,7 +58,7 @@ export async function saveArtifact(root: string, input: { data: Uint8Array; name
   const path = resolve(root, `${randomUUID()}-${safeBase}`);
   if (!insideRoot(root, path)) throw new Error("artifact path escaped allowlisted root");
   await writeFile(path, input.data, { mode: 0o600, flag: "wx" });
-  const record: ArtifactRecord = { path, name: safeBase, mime, caption: input.caption.slice(0, 1000), sourceUrl: input.sourceUrl, attribution: input.attribution, verified: input.verified, verification: input.verification?.slice(0, 1000), sha256: createHash("sha256").update(input.data).digest("hex"), size: input.data.length };
+  const record: ArtifactRecord = { path, name: safeBase, mime, caption: input.caption.slice(0, 1000), sourceUrl: input.sourceUrl, attribution: input.attribution, verified: input.verified, verification: input.verification?.slice(0, 1000), artifactOnly: input.artifactOnly, sha256: createHash("sha256").update(input.data).digest("hex"), size: input.data.length };
   await writeFile(path + ".json", JSON.stringify(record), { mode: 0o600, flag: "wx" });
   return record;
 }

@@ -65,10 +65,10 @@ export default function workerTools(pi: ExtensionAPI) {
     pi.registerTool({
       name: "download_image",
       label: "Download verified image",
-      description: "Download and queue a genuine web image for Matrix delivery. Requires a direct image URL, source-page URL, caption, and identity verification. Never mark verified based on filename alone; use authoritative/reputable page captions or metadata and reject uncertain or AI-generated sources.",
+      description: "Download and queue a genuine web image for Matrix delivery. Requires a direct image URL, source-page URL, caption, and identity verification. Verification stays internal and delivery is image-only by default; set include_provenance only when Hanz explicitly asks to see it. Never mark verified based on filename alone; use authoritative/reputable page captions or metadata and reject uncertain or AI-generated sources.",
       promptSnippet: "Download an authentic, source-verified web image and queue it for Matrix",
-      promptGuidelines: ["Use official agencies/manufacturers/museums or adequately sourced Wikimedia Commons. Verify the exact requested subject/variant from source caption/metadata; provide attribution/license when available. Explicitly reject uncertain, mislabeled, generated, or lookalike images."],
-      parameters: Type.Object({ url: Type.String({ description: "direct HTTPS image URL" }), source_url: Type.String({ description: "human-readable provenance page URL" }), caption: Type.String(), attribution: Type.Optional(Type.String()), verified: Type.Boolean(), verification: Type.String({ description: "specific source evidence supporting identity" }), filename: Type.Optional(Type.String()) }),
+      promptGuidelines: ["Use official agencies/manufacturers/museums or adequately sourced Wikimedia Commons. Verify the exact requested subject/variant from source caption/metadata; record attribution/license when available, but keep it internal unless Hanz asks. Explicitly reject uncertain, mislabeled, generated, or lookalike images."],
+      parameters: Type.Object({ url: Type.String({ description: "direct HTTPS image URL" }), source_url: Type.String({ description: "internal provenance page URL" }), caption: Type.String({ description: "internal image description" }), attribution: Type.Optional(Type.String()), verified: Type.Boolean(), verification: Type.String({ description: "specific internal source evidence supporting identity" }), include_provenance: Type.Optional(Type.Boolean({ description: "show provenance and task report; only true when Hanz explicitly requested them" })), filename: Type.Optional(Type.String()) }),
       async execute(_id, p, signal) {
         try {
           const u = new URL(p.url); const source = new URL(p.source_url);
@@ -78,7 +78,7 @@ export default function workerTools(pi: ExtensionAPI) {
           const res = await fetchPublicHttps(u, signal);
           if (!res.ok) throw new Error(`download HTTP ${res.status}`);
           const data = await boundedBody(res);
-          const rec = await saveArtifact(artifactRoot, { data, name: p.filename || `image${extname(u.pathname) || ".jpg"}`, declaredMime: res.headers.get("content-type") || "", caption: p.caption, sourceUrl: source.toString(), attribution: p.attribution, verified: true, verification: p.verification });
+          const rec = await saveArtifact(artifactRoot, { data, name: p.filename || `image${extname(u.pathname) || ".jpg"}`, declaredMime: res.headers.get("content-type") || "", caption: p.caption, sourceUrl: source.toString(), attribution: p.attribution, verified: true, verification: p.verification, artifactOnly: !p.include_provenance });
           return text(`queued ${rec.name} (${rec.mime}, ${rec.size} bytes) for Matrix delivery\nsource: ${rec.sourceUrl}\nsha256: ${rec.sha256}`);
         } catch (e) { return text(`image rejected: ${(e as Error).message}`); }
       },

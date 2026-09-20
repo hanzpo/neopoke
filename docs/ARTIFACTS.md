@@ -6,7 +6,7 @@ Workers can create Matrix-deliverable artifacts with three tools:
 - `render_mermaid`: Mermaid to PNG/SVG via Kroki's HTTPS API.
 - `download_image`: download an image only after the worker supplies a source page and explicit identity evidence.
 
-Artifacts are written to `NEOPOKE_WORKSPACE/.artifacts/task-<id>` with mode 0600 and a sidecar manifest. The daemon, not the worker, reads that allowlisted task directory through non-symlink file descriptors, validates the SHA-256 digest, real file signature, MIME, size (20 MiB maximum), path containment, and SVG safety, then uploads those exact validated bytes through Matrix's media API as `m.image` or `m.file`. Captions include provenance, attribution, and verification evidence. The task directory is removed after delivery, including on upload errors. Workers cannot use these tools to upload arbitrary filesystem paths.
+Artifacts are written to `NEOPOKE_WORKSPACE/.artifacts/task-<id>` with mode 0600 and a sidecar manifest. The daemon, not the worker, reads that allowlisted task directory through non-symlink file descriptors, validates the SHA-256 digest, real file signature, MIME, size (20 MiB maximum), path containment, and SVG safety, then uploads those exact validated bytes through Matrix's media API as `m.image` or `m.file`. For retrieved images, provenance, attribution, and verification evidence remain in the internal manifest while Matrix receives the pictures alone by default; visible provenance and a task report are included only when Hanz explicitly requests them. The task directory is removed after delivery, including on upload errors. Workers cannot use these tools to upload arbitrary filesystem paths.
 
 ## Authentic image policy
 

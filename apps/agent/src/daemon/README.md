@@ -55,6 +55,15 @@ The router appends a `## Runtime` line naming the actually-selected
 `provider/model` to each turn's system prompt, so "which model are you" is
 answered from data (models misreport their own version). `/router why` shows it.
 
+## Worker tools
+
+Workers get pi's built-ins (read, write, edit, bash) plus whatever pi packages
+are installed on the box (`~/.pi/agent/settings.json` → `packages`). Currently
+`npm:pi-web-access`: `web_search` (OpenAI search via the Codex login, Exa
+zero-config fallback), `fetch_content`, `source_check`, `parallel`. That is
+runtime config on the box (`pi install npm:<pkg>`), not repo code. The manager
+is pinned to its own tools by an allowlist in `spawnManager`.
+
 ## Pieces
 
 - `matrix/client.ts` — zero-dep Matrix client-server API: `/sync` long-poll,

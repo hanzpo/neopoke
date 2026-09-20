@@ -200,7 +200,7 @@ class Daemon {
       extensions: [MANAGER_TOOLS_FILE],
       // The manager gets exactly its own tools. Package tools (web search etc.)
       // belong to workers; drop the allowlist to let neo use them directly.
-      args: ["--no-builtin-tools", "--tools", MANAGER_TOOLS.join(",")],
+      args: ["--no-builtin-tools"], // the manager extension pins its own tool set at session_start
       env: { NEOPOKE_DAEMON_URL: this.apiUrl, NEOPOKE_ROOM_ID: roomId },
       onNotice: (t) => console.log(`[neopoke:${roomId}] ${t}`),
     });
@@ -280,7 +280,6 @@ function newThreadId(): string {
 const PERSONA_FILE = join(HERE, "..", "..", "prompts", "neo.md");
 const WORKER_FILE = join(HERE, "..", "..", "prompts", "worker.md");
 const MANAGER_TOOLS_FILE = join(HERE, "..", "manager", "tools.ts");
-const MANAGER_TOOLS = ["delegate", "tasks", "stop_task", "message_task", "schedules", "remember", "recall", "forget", "search_history"];
 
 /** Live facts pi can't know on its own. Appended after the persona at session start. */
 function sessionContext(roomId: string, cfg: DaemonConfig): string {

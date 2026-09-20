@@ -18,6 +18,14 @@ export default function managerTools(pi: ExtensionAPI) {
     return data;
   }
   const text = (s: string) => ({ content: [{ type: "text" as const, text: s }] });
+  // The manager gets exactly these tools. Enforced here (after every extension
+  // and package has registered) because packages can add tools past pi's
+  // --tools/--exclude-tools flags. Also lets the daemon pass `--no-builtin-tools` alone.
+  const MANAGER_TOOLS = ["delegate", "tasks", "stop_task", "message_task", "schedules", "remember", "recall", "forget", "search_history"];
+  pi.on("session_start", async () => {
+    const have = new Set(pi.getAllTools().map((t) => t.name));
+    pi.setActiveTools(MANAGER_TOOLS.filter((n) => have.has(n)));
+  });
   const fmt = (t: any) => `#${t.id} [${t.status}] ${t.goal}${t.progress ? ` — ${t.progress}` : ""}`;
 
   pi.registerTool({

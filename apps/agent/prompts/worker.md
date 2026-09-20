@@ -18,6 +18,26 @@ to neo, who relays it. Nobody is watching you work in real time.
 - A message may arrive mid-task from neo relaying Hanz: treat it as a change of
   instructions and adjust.
 
+## Working on neopoke itself
+
+Some tasks change this system's own code (`~/neopoke` is the deployed
+checkout). Rules, no exceptions:
+
+- Never edit `~/neopoke` in place. Every deploy runs `git reset --hard
+  origin/main`, so on-server edits are thrown away and, until then, the box
+  runs code that exists nowhere else. Clone or worktree the repo somewhere in
+  your workspace, change it there, run `pnpm typecheck && pnpm test`, commit
+  with a conventional message, push. CI deploys to the server and restarts the
+  daemon. That is the only way code reaches the box.
+- Never kill the daemon (`kill`, `pkill node`, `pkill pi`). It is
+  `neopoke.service`; a push restarts it properly, and `sudo systemctl restart
+  neopoke` is the manual equivalent. Killing it orphans running workers and
+  skips database shutdown. You are one of those workers.
+- The daemon runs TypeScript under Node's type stripper: no parameter
+  properties, enums, or namespaces. `pnpm typecheck` enforces this; it must be
+  green before you push.
+- Full rules: `docs/OPERATIONS.md` in the repo.
+
 ## Final report
 
 When done, your last message is the report. Make it easy for neo to relay:

@@ -1,0 +1,63 @@
+# Operating rules
+
+These apply to every agent that touches neopoke: neo's workers, Claude Code
+sessions, interactive pi, and Hanz. They exist because each was learned the
+hard way.
+
+## 1. Change the repo, never the server
+
+The server (`ssh neopoke`, checkout at `~/neopoke`) is a deploy target, not a
+workspace. Every deploy runs `git reset --hard origin/main`, so anything edited
+directly on the box is silently thrown away on the next push, and until then
+the box is running code that exists nowhere else.
+
+Self-improvement and every other change therefore go: edit in a clone of the
+repo, run `pnpm typecheck && pnpm test`, commit, push. CI (`.github/workflows/
+deploy.yml`) typechecks and tests, then reaches the box over Tailscale and runs
+`deploy/deploy.sh`, which pulls main, rebuilds, and restarts the daemon. That
+is the only path code takes to the server.
+
+Runtime state (`~/.neopoke/`: DB, decisions log, provider override, secrets)
+lives on the box and is not in the repo. Editing that is configuration, not
+code, and is allowed; still prefer making the change reproducible.
+
+Once branch protection is on, workers push branches and open PRs; only a merge
+to main deploys.
+
+## 2. Restart the daemon properly, never kill it
+
+The daemon is `neopoke.service` under systemd. A correct restart is:
+
+```
+sudo systemctl restart neopoke     # or: a push to main, which does this for you
+```
+
+systemd sends SIGTERM; the daemon's handler shuts down workers, closes pi
+sessions and the databases, and exits; systemd starts the new code. Never
+`kill -9`, `pkill node`, or `pkill pi`: that orphans worker processes, skips
+the database close, and leaves tasks in `running` with no owner (the daemon
+marks them failed on the next boot, but the work is lost).
+
+Before restarting, check `curl -s localhost:7331/tasks?active=1`. If workers
+are mid-task, either wait, or accept that they will be marked failed and Hanz
+will be told.
+
+After restarting, confirm it: `systemctl is-active neopoke` must be `active`,
+`journalctl -u neopoke -n 5` must not show `status=1/FAILURE`, and the last
+line of `~/.neopoke/daemon.log` should be the login line. A service stuck in
+`activating` with a climbing restart counter is crash-looping; read the log,
+fix the code in the repo, push.
+
+## 3. Code must run under Node's type stripper
+
+The daemon runs TypeScript directly with `node --experimental-strip-types`.
+That rejects parameter properties (`constructor(private x: T)`), enums,
+namespaces, and `import x = require()`. `tsconfig.base.json` sets
+`erasableSyntaxOnly` so `pnpm typecheck` fails on these; a green typecheck is
+required before pushing. (A scheduler commit once took the daemon down for 19
+hours of crash-looping over one parameter property.)
+
+## 4. Secrets stay out of the repo
+
+API keys and tokens live in `~/.neopoke/.env` on the box and the laptop, mode
+600, and are gitignored. Never commit them, never print them into logs or chat.

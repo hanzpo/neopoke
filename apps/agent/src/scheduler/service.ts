@@ -9,7 +9,18 @@ import { TaskRunner } from "../tasks/runner.ts";
 export class Scheduler {
   private timer?: NodeJS.Timeout;
   private controllers = new Map<number, AbortController>();
-  constructor(public store:ScheduleStore, private tasks:TaskStore, private runner:TaskRunner, private scriptsDir:string, private onFailure?:(job:ScheduleJob,error:string)=>void|Promise<void>){}
+  readonly store: ScheduleStore;
+  private tasks: TaskStore;
+  private runner: TaskRunner;
+  private scriptsDir: string;
+  private onFailure?: (job: ScheduleJob, error: string) => void | Promise<void>;
+  constructor(store: ScheduleStore, tasks: TaskStore, runner: TaskRunner, scriptsDir: string, onFailure?: (job: ScheduleJob, error: string) => void | Promise<void>) {
+    this.store = store;
+    this.tasks = tasks;
+    this.runner = runner;
+    this.scriptsDir = scriptsDir;
+    this.onFailure = onFailure;
+  }
   start(){ const orphaned=this.store.failOrphans("daemon restarted"); if(orphaned)console.log(`[scheduler] marked ${orphaned} orphaned run(s) failed`); this.tick(); this.timer=setInterval(()=>this.tick(),15_000); this.timer.unref(); }
   shutdown(){if(this.timer)clearInterval(this.timer); for(const c of this.controllers.values())c.abort();}
   async runNow(id:number){const j=this.store.get(id);if(!j)throw new Error("schedule not found");return this.launch(j,new Date().toISOString(),true);}

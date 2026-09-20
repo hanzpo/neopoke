@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, open, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, resolve, sep } from "node:path";
 
 export const MAX_ARTIFACT_BYTES = 20 * 1024 * 1024;
@@ -16,6 +17,10 @@ export interface ArtifactRecord {
   verification?: string;
   sha256: string;
   size: number;
+}
+
+export interface LoadedArtifact extends ArtifactRecord {
+  data: Uint8Array;
 }
 
 export function insideRoot(root: string, candidate: string): boolean {
@@ -35,15 +40,17 @@ export function sniffMime(data: Uint8Array, declared = ""): string | undefined {
   if (declared.split(";")[0] === "text/plain") return "text/plain";
 }
 
+function safeSvg(data: Uint8Array): boolean {
+  const svg = Buffer.from(data).toString("utf8");
+  return !/<script\b|<foreignobject\b|\son[a-z]+\s*=|(?:href|src)\s*=\s*["']\s*(?:https?:|data:|javascript:)/i.test(svg);
+}
+
 export async function saveArtifact(root: string, input: { data: Uint8Array; name: string; declaredMime?: string; caption: string; sourceUrl?: string; attribution?: string; verified?: boolean; verification?: string }): Promise<ArtifactRecord> {
   if (!input.data.length) throw new Error("artifact is empty");
   if (input.data.length > MAX_ARTIFACT_BYTES) throw new Error(`artifact exceeds ${MAX_ARTIFACT_BYTES} byte limit`);
   const mime = sniffMime(input.data, input.declaredMime);
   if (!mime || !ALLOWED_MIME.has(mime)) throw new Error(`unsupported or mismatched artifact type (${input.declaredMime || "unknown"})`);
-  if (mime === "image/svg+xml") {
-    const svg = Buffer.from(input.data).toString("utf8").toLowerCase();
-    if (/<script\b|<foreignobject\b|\son[a-z]+\s*=|(?:href|src)\s*=\s*["']\s*(?:https?:|data:|javascript:)/i.test(svg)) throw new Error("unsafe active or externally-referencing SVG rejected");
-  }
+  if (mime === "image/svg+xml" && !safeSvg(input.data)) throw new Error("unsafe active or externally-referencing SVG rejected");
   await mkdir(root, { recursive: true, mode: 0o700 });
   const safeBase = basename(input.name).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100) || "artifact";
   const path = resolve(root, `${randomUUID()}-${safeBase}`);
@@ -54,21 +61,34 @@ export async function saveArtifact(root: string, input: { data: Uint8Array; name
   return record;
 }
 
-export async function loadArtifacts(root: string): Promise<ArtifactRecord[]> {
+export async function loadArtifacts(root: string): Promise<LoadedArtifact[]> {
   let names: string[];
   try { names = await readdir(root); } catch { return []; }
-  const out: ArtifactRecord[] = [];
+  const out: LoadedArtifact[] = [];
   for (const name of names) {
     if (!name.endsWith(".json")) continue;
+    let manifest;
+    let artifact;
     try {
-      const record = JSON.parse(await readFile(resolve(root, name), "utf8")) as ArtifactRecord;
+      // O_NOFOLLOW prevents a worker-controlled symlink from making the daemon
+      // read a file outside the per-task artifact directory.
+      manifest = await open(resolve(root, name), constants.O_RDONLY | constants.O_NOFOLLOW);
+      const record = JSON.parse(await manifest.readFile({ encoding: "utf8" })) as ArtifactRecord;
+      if (!record || typeof record.path !== "string" || typeof record.name !== "string" || typeof record.mime !== "string" || typeof record.caption !== "string" || typeof record.sha256 !== "string" || typeof record.size !== "number") continue;
       if (!insideRoot(root, record.path) || resolve(record.path + ".json") !== resolve(root, name)) continue;
-      const s = await stat(record.path);
-      if (!s.isFile() || s.size !== record.size || s.size > MAX_ARTIFACT_BYTES || !ALLOWED_MIME.has(record.mime)) continue;
-      const fh = await open(record.path, "r"); const buf = Buffer.alloc(Math.min(s.size, 1024)); await fh.read(buf, 0, buf.length, 0); await fh.close();
-      if (sniffMime(buf, record.mime) !== record.mime) continue;
-      out.push(record);
-    } catch { /* malformed manifests are ignored */ }
+      if (record.size <= 0 || record.size > MAX_ARTIFACT_BYTES || !ALLOWED_MIME.has(record.mime)) continue;
+      artifact = await open(record.path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const s = await artifact.stat();
+      if (!s.isFile() || s.size !== record.size) continue;
+      // Read through the validated descriptor and return those exact bytes. This
+      // closes both checksum-tampering and validate-then-swap races.
+      const data = await artifact.readFile();
+      if (createHash("sha256").update(data).digest("hex") !== record.sha256) continue;
+      if (sniffMime(data, record.mime) !== record.mime) continue;
+      if (record.mime === "image/svg+xml" && !safeSvg(data)) continue;
+      out.push({ ...record, data });
+    } catch { /* malformed manifests and symlinks are ignored */ }
+    finally { await artifact?.close().catch(() => {}); await manifest?.close().catch(() => {}); }
   }
   return out;
 }

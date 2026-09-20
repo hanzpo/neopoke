@@ -6,11 +6,11 @@ Workers can create Matrix-deliverable artifacts with three tools:
 - `render_mermaid`: Mermaid to PNG/SVG via Kroki's HTTPS API.
 - `download_image`: download an image only after the worker supplies a source page and explicit identity evidence.
 
-Artifacts are written to `NEOPOKE_WORKSPACE/.artifacts/task-<id>` with mode 0600 and a sidecar manifest. The daemon, not the worker, reads that allowlisted task directory, validates the real file signature, MIME, size (20 MiB maximum), path containment, and manifest/file size, then uploads it through Matrix's media API as `m.image` or `m.file`. Captions include provenance, attribution, and verification evidence. The task directory is removed after delivery, including on upload errors. Workers cannot use these tools to upload arbitrary filesystem paths.
+Artifacts are written to `NEOPOKE_WORKSPACE/.artifacts/task-<id>` with mode 0600 and a sidecar manifest. The daemon, not the worker, reads that allowlisted task directory through non-symlink file descriptors, validates the SHA-256 digest, real file signature, MIME, size (20 MiB maximum), path containment, and SVG safety, then uploads those exact validated bytes through Matrix's media API as `m.image` or `m.file`. Captions include provenance, attribution, and verification evidence. The task directory is removed after delivery, including on upload errors. Workers cannot use these tools to upload arbitrary filesystem paths.
 
 ## Authentic image policy
 
-For photos of real subjects, use official agencies, manufacturers, museums, or adequately sourced Wikimedia Commons. The source-page caption/metadata must identify the exact requested subject or variant; filenames and visual resemblance alone are insufficient. Include attribution/license when available. Reject AI-generated images, ambiguous search thumbnails, mislabeled subjects, and close lookalikes. Report uncertainty instead of sending a guess.
+For photos of real subjects, use official agencies, manufacturers, museums, or adequately sourced Wikimedia Commons. Image downloads, every redirect, and source hosts must resolve publicly; local/private destinations are rejected. The source-page caption/metadata must identify the exact requested subject or variant; filenames and visual resemblance alone are insufficient. Include attribution/license when available. Reject AI-generated images, ambiguous search thumbnails, mislabeled subjects, and close lookalikes. Report uncertainty instead of sending a guess.
 
 For example, an F/A-18E/F request must be sourced as Super Hornet (and preferably identify E or F), not merely “Hornet”; exclude legacy F/A-18A/B/C/D, EA-18G, F-16, and generated imagery unless requested.
 

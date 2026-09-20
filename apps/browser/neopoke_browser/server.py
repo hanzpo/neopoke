@@ -22,6 +22,7 @@ import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from jev_ultrafast import Agent
 from browser_harness.admin import ensure_daemon
@@ -141,6 +142,9 @@ SHOTS = Path(os.environ.get("NEOPOKE_BROWSE_SHOTS", str(Path.home() / ".neopoke"
 
 def capture_screenshot(url, full_page=False, selector=None):
     """Deterministic CDP screenshot; supports viewport, full document, or one element."""
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.username or parsed.password:
+        raise ValueError("screenshot URL must be HTTP(S) without embedded credentials")
     ensure_daemon()
     target = cdp("Target.createTarget", url="about:blank", background=True)["targetId"]
     session = cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
@@ -167,7 +171,8 @@ def capture_screenshot(url, full_page=False, selector=None):
         if clip:
             args["clip"] = clip
         shot = cdp("Page.captureScreenshot", session_id=session, **args)
-        return {"data": shot["data"], "url": url, "full_page": bool(full_page), "selector": selector}
+        final_url = cdp("Runtime.evaluate", session_id=session, returnByValue=True, expression="location.href").get("result", {}).get("value", url)
+        return {"data": shot["data"], "url": final_url, "full_page": bool(full_page), "selector": selector}
     finally:
         try:
             cdp("Target.closeTarget", targetId=target)

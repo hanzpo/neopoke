@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleanupArtifacts, insideRoot, loadArtifacts, saveArtifact, sniffMime } from "../src/artifacts/service.ts";
@@ -18,9 +18,17 @@ test("stores, validates and cleans a task artifact", async () => {
   const saved = await saveArtifact(root, { data: PNG, name: "../shot.png", declaredMime: "image/png", caption: "A screenshot" });
   assert.equal(saved.name, "shot.png");
   assert.ok(insideRoot(root, saved.path));
-  assert.deepEqual((await loadArtifacts(root)).map((x) => x.name), ["shot.png"]);
-  await writeFile(saved.path, Buffer.from("tampered"));
-  assert.equal((await loadArtifacts(root)).length, 0);
+  const loaded = await loadArtifacts(root);
+  assert.deepEqual(loaded.map((x) => x.name), ["shot.png"]);
+  assert.deepEqual(Buffer.from(loaded[0]!.data), PNG);
+  await writeFile(saved.path, Buffer.from([137,80,78,71,13,10,26,10,1,1,1,1]));
+  assert.equal((await loadArtifacts(root)).length, 0, "same-size checksum tampering is rejected");
+
+  const outside = join(parent, "outside.png");
+  await writeFile(outside, PNG);
+  await rename(saved.path, saved.path + ".old");
+  await symlink(outside, saved.path);
+  assert.equal((await loadArtifacts(root)).length, 0, "artifact symlinks are rejected");
   await cleanupArtifacts(root);
   await assert.rejects(readFile(saved.path));
 });

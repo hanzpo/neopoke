@@ -8,17 +8,42 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { MAX_ARTIFACT_BYTES, saveArtifact } from "../artifacts/service.ts";
 
-function privateAddress(ip: string): boolean {
-  if (ip === "::1" || ip === "::" || ip.startsWith("fc") || ip.startsWith("fd") || ip.startsWith("fe80:")) return true;
-  const v4 = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
-  if (!isIP(v4) || v4.includes(":")) return false;
-  const [a, b] = v4.split(".").map(Number);
+function privateAddress(input: string): boolean {
+  const ip = input.replace(/^\[|\]$/g, "").toLowerCase();
+  const family = isIP(ip);
+  if (family === 6) {
+    if (ip.startsWith("::ffff:")) {
+      const mapped = ip.slice(7);
+      if (isIP(mapped) === 4) return privateAddress(mapped);
+      const groups = mapped.split(":");
+      if (groups.length === 2) return privateAddress(`${parseInt(groups[0]!, 16) >> 8}.${parseInt(groups[0]!, 16) & 255}.${parseInt(groups[1]!, 16) >> 8}.${parseInt(groups[1]!, 16) & 255}`);
+    }
+    // Only globally routable unicast IPv6 (currently 2000::/3) is accepted.
+    return !/^[23]/.test(ip);
+  }
+  if (family !== 4) return true;
+  const [a, b] = ip.split(".").map(Number);
   return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 168) || a! >= 224;
 }
 async function requirePublicHost(url: URL): Promise<void> {
-  if (url.hostname === "localhost" || url.hostname.endsWith(".local")) throw new Error("local/private hosts are forbidden");
-  const addresses = await lookup(url.hostname, { all: true });
+  const hostname = url.hostname.replace(/^\[|\]$/g, "");
+  if (hostname === "localhost" || hostname.endsWith(".local")) throw new Error("local/private hosts are forbidden");
+  const addresses = await lookup(hostname, { all: true });
   if (!addresses.length || addresses.some((x) => privateAddress(x.address))) throw new Error("local/private destination is forbidden");
+}
+
+async function fetchPublicHttps(url: URL, signal?: AbortSignal): Promise<Response> {
+  let current = url;
+  for (let redirects = 0; redirects <= 5; redirects++) {
+    if (current.protocol !== "https:") throw new Error("image download and every redirect must use HTTPS");
+    await requirePublicHost(current);
+    const res = await fetch(current, { signal, redirect: "manual", headers: { "user-agent": "neopoke-artifact/1.0" } });
+    if (![301, 302, 303, 307, 308].includes(res.status)) return res;
+    const location = res.headers.get("location");
+    if (!location) throw new Error(`redirect ${res.status} omitted Location`);
+    current = new URL(location, current);
+  }
+  throw new Error("image download exceeded 5 redirects");
 }
 
 async function boundedBody(res: Response): Promise<Uint8Array> {
@@ -48,11 +73,10 @@ export default function workerTools(pi: ExtensionAPI) {
         try {
           const u = new URL(p.url); const source = new URL(p.source_url);
           if (u.protocol !== "https:" || !["https:", "http:"].includes(source.protocol)) throw new Error("HTTPS direct URL and HTTP(S) source URL required");
-          await requirePublicHost(u);
-          if (!p.verified) throw new Error("image not queued: identity was not verified");
-          const res = await fetch(u, { signal, redirect: "follow", headers: { "user-agent": "neopoke-artifact/1.0" } });
+          if (!p.verified || !p.verification.trim() || !p.caption.trim()) throw new Error("image not queued: caption and specific identity verification are required");
+          await requirePublicHost(source);
+          const res = await fetchPublicHttps(u, signal);
           if (!res.ok) throw new Error(`download HTTP ${res.status}`);
-          if (new URL(res.url).protocol !== "https:") throw new Error("download redirected to a non-HTTPS URL");
           const data = await boundedBody(res);
           const rec = await saveArtifact(artifactRoot, { data, name: p.filename || `image${extname(u.pathname) || ".jpg"}`, declaredMime: res.headers.get("content-type") || "", caption: p.caption, sourceUrl: source.toString(), attribution: p.attribution, verified: true, verification: p.verification });
           return text(`queued ${rec.name} (${rec.mime}, ${rec.size} bytes) for Matrix delivery\nsource: ${rec.sourceUrl}\nsha256: ${rec.sha256}`);

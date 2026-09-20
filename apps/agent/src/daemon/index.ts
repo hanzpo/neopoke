@@ -23,7 +23,6 @@ import { HistoryService } from "../history/service.ts";
 import { ScheduleStore } from "../scheduler/store.ts";
 import { Scheduler } from "../scheduler/service.ts";
 import { cleanupArtifacts, loadArtifacts } from "../artifacts/service.ts";
-import { readFile } from "node:fs/promises";
 
 interface Room {
   pi?: PiRpc;
@@ -239,7 +238,7 @@ class Daemon {
       for (const artifact of await loadArtifacts(artifactRoot)) {
         try {
           const provenance = [artifact.caption, artifact.sourceUrl ? `Source: ${artifact.sourceUrl}` : "", artifact.attribution ? `Attribution: ${artifact.attribution}` : "", artifact.verification ? `Verified: ${artifact.verification}` : ""].filter(Boolean).join("\n");
-          await this.mx.sendMedia(t.room_id, await readFile(artifact.path), { name: artifact.name, mime: artifact.mime, caption: provenance });
+          await this.mx.sendMedia(t.room_id, artifact.data, { name: artifact.name, mime: artifact.mime, caption: provenance });
           delivered++;
         } catch (err) { artifactErrors.push((err as Error).message); }
       }

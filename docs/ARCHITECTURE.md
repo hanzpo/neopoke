@@ -200,7 +200,8 @@ Nothing self-modifies at runtime. The model changes code only through PRs.
 | M2a ✅ | manager/worker split: neo delegates to background pi workers (SQLite task table, stop/steer/blocked) | conversation never blocks |
 | M2b | cron + jobs pipeline (`ashby/greenhouse/lever -> filter -> post`), `/apply/:id` | replaces the old jobs bot |
 | M3 ✅ | memory: Jev-gated writes, deterministic remember override, Jev-reranked recall over all live facts (no embeddings needed at this scale), supersede history, neo tools | it remembers |
-| M4 | d2l recipe, browser sidecar, failure triage + escalation | recipes heal |
+| M4a ✅ | browser sidecar (jev-ultrafast, headless Chrome, text shim) + worker `browse` tool | workers can drive sites |
+| M4b | d2l recipe, failure triage + escalation | recipes heal |
 | M5 | notify gate + daily digest, self-improvement PRs | proactive without being noisy |
 
 ## Decisions already made (do not relitigate without reason)

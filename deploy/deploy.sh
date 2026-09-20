@@ -25,10 +25,19 @@ trap 'rm -f "$HOME/.neopoke/.deploying"' EXIT
 
 $COMPOSE up -d --build --remove-orphans
 
+# Browser sidecar (python): sync its venv from the lockfile.
+if command -v "$HOME/.local/bin/uv" >/dev/null 2>&1; then
+  (cd "$REPO_DIR/apps/browser" && "$HOME/.local/bin/uv" sync --frozen -q) && echo "browser sidecar deps synced"
+fi
+
 # systemd units are versioned in the repo; install them so the box never drifts.
 sudo cp "$REPO_DIR"/deploy/systemd/*.service "$REPO_DIR"/deploy/systemd/*.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now neopoke-watch.timer >/dev/null 2>&1 || true
+for u in neopoke-chrome neopoke-textshim neopoke-browser; do
+  sudo systemctl enable "$u" >/dev/null 2>&1 || true
+  sudo systemctl restart "$u" && echo "restarted $u"
+done
 
 # Graceful restart of the daemon (SIGTERM -> shutdown handler), then gate on it.
 sudo systemctl enable neopoke >/dev/null 2>&1 || true

@@ -17,7 +17,7 @@ export default function managerTools(pi: ExtensionAPI) {
     if (!res.ok) throw new Error(data.error ?? `${res.status}`);
     return data;
   }
-  const text = (s: string) => ({ content: [{ type: "text" as const, text: s }] });
+  const text = (s: string) => ({ content: [{ type: "text" as const, text: s }], details: {} });
   // The manager gets exactly these tools. Enforced here (after every extension
   // and package has registered) because packages can add tools past pi's
   // --tools/--exclude-tools flags. Also lets the daemon pass `--no-builtin-tools` alone.

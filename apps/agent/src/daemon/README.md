@@ -64,6 +64,21 @@ zero-config fallback), `fetch_content`, `source_check`, `parallel`. That is
 runtime config on the box (`pi install npm:<pkg>`), not repo code. The manager
 is pinned to its own tools by an allowlist in `spawnManager`.
 
+## Browser (jev-ultrafast)
+
+Workers have a `browse(url, goal)` tool (`src/worker/tools.ts`, loaded with
+`-e` into every worker). It calls the python sidecar in `apps/browser`
+(`neopoke-browser.service`, loopback :7332), which runs jev-ultrafast: Jev picks
+each operation and target from the page's element table; a text model writes
+only what to type. Chrome runs headless as `neopoke-chrome.service` with CDP on
+:9222, and browser-harness attaches in "cdp" mode via `BU_CDP_URL` (the
+desktop chrome://inspect permission flow does not apply). The typing model is
+`neopoke-textshim.service` (`src/browser/text-shim.ts`, :7333): an
+OpenAI-compatible endpoint that answers via toolless pi on the Codex login, so
+no API key is needed. One browse runs at a time. Set an OpenRouter/OpenAI key in
+`TEXT_MODEL_API_KEY`/`TEXT_MODEL_BASE_URL` (in `~/.neopoke/.env`) to replace
+the shim.
+
 ## Pieces
 
 - `matrix/client.ts` — zero-dep Matrix client-server API: `/sync` long-poll,

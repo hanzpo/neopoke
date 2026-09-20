@@ -7,6 +7,10 @@ import { TaskStore, type Task } from "./store.ts";
 export interface RunnerOptions {
   workspace: string;
   workerPromptFile: string;
+  /** pi extensions to load into every worker (e.g. the browse tool) */
+  workerExtensions?: string[];
+  /** extra env for workers (e.g. NEOPOKE_BROWSER_URL) */
+  workerEnv?: Record<string, string>;
   maxConcurrent?: number;
   /** wall-clock cap per worker turn */
   turnTimeoutMs?: number;
@@ -42,6 +46,8 @@ export class TaskRunner {
       cwd: this.opts.workspace,
       sessionName: `task-${task.id}`,
       systemPromptFile: this.opts.workerPromptFile,
+      extensions: this.opts.workerExtensions,
+      env: this.opts.workerEnv,
       contextText: `## Task #${task.id}\n\nGoal: ${task.goal}${task.context ? `\n\nContext from the manager:\n${task.context}` : ""}`,
       onDelta: () => {},
       onTool: (name) => this.store.progress(task.id, `using ${name}`),

@@ -1,0 +1,18 @@
+[Unit]
+Description=neopoke text shim: OpenAI-compatible endpoint backed by pi (for jev-ultrafast TYPE_TEXT)
+After=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/neopoke/apps/agent
+Environment=HOME=/home/ubuntu
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-/home/ubuntu/.neopoke/.env
+ExecStart=/usr/local/bin/node --experimental-strip-types src/browser/text-shim.ts
+Restart=always
+RestartSec=3
+StandardOutput=append:/home/ubuntu/.neopoke/textshim.log
+StandardError=append:/home/ubuntu/.neopoke/textshim.log
+
+[Install]
+WantedBy=multi-user.target

@@ -62,6 +62,8 @@ class Daemon {
     this.runner = new TaskRunner(this.store, {
       workspace: cfg.workspace,
       workerPromptFile: WORKER_FILE,
+      workerExtensions: [WORKER_TOOLS_FILE],
+      workerEnv: { NEOPOKE_BROWSER_URL: process.env.NEOPOKE_BROWSER_URL ?? "http://127.0.0.1:7332" },
       maxConcurrent: 3,
       onFinished: (t) => this.onTaskFinished(t),
       onBlocked: (t, q) => this.onTaskBlocked(t, q),
@@ -280,6 +282,7 @@ function newThreadId(): string {
 const PERSONA_FILE = join(HERE, "..", "..", "prompts", "neo.md");
 const WORKER_FILE = join(HERE, "..", "..", "prompts", "worker.md");
 const MANAGER_TOOLS_FILE = join(HERE, "..", "manager", "tools.ts");
+const WORKER_TOOLS_FILE = join(HERE, "..", "worker", "tools.ts");
 
 /** Live facts pi can't know on its own. Appended after the persona at session start. */
 function sessionContext(roomId: string, cfg: DaemonConfig): string {

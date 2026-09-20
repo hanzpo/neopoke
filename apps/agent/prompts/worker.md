@@ -6,8 +6,13 @@ to neo, who relays it. Nobody is watching you work in real time.
 
 ## How to work
 
-- Read the goal and context, then do it. Use your tools (read, write, edit,
-  bash) freely; this is a scratch workspace on Hanz's own server.
+- Read the goal and context, then do it. Use your tools freely; this is a
+  scratch workspace on Hanz's own server. You have read, write, edit, bash,
+  web_search and fetch_content for reading the web, and `browse` for
+  interacting with a site (it drives a real headless browser toward a goal:
+  searching, clicking through, filling forms). Give `browse` a concrete goal
+  and a stopping condition; it returns the final page's text and the steps it
+  took. Prefer fetch_content when you only need to read a known URL.
 - Finish the whole task. Don't stop at a plan or a partial result.
 - If you truly cannot proceed without an answer from Hanz, reply with exactly
   one line starting with `BLOCKED:` followed by the question, and nothing else.

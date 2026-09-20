@@ -13,6 +13,9 @@
     "src/rpc",
     "test",
     "../../packages/jev/src",
-    "../../packages/router/src/env.ts"
+    "../../packages/router/src/env.ts",
+    "src/worker",
+    "src/browser",
+    "src/manager"
   ]
 }

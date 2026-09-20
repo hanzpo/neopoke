@@ -8,8 +8,14 @@ BRANCH="${BRANCH:-main}"
 COMPOSE="docker compose -f $REPO_DIR/deploy/docker-compose.yml"
 
 cd "$REPO_DIR"
-git fetch --quiet origin "$BRANCH"
-git reset --hard --quiet "origin/$BRANCH"
+# Update the checkout, then re-exec this script from the fresh checkout so a
+# changed deploy.sh takes effect now, not on the next deploy (bash buffers the
+# running script; editing it underneath is undefined).
+if [ "${1:-}" != "--updated" ]; then
+  git fetch --quiet origin "$BRANCH"
+  git reset --hard --quiet "origin/$BRANCH"
+  exec "$REPO_DIR/deploy/deploy.sh" --updated
+fi
 export GIT_SHA
 GIT_SHA="$(git rev-parse --short HEAD)"
 echo "deploying $GIT_SHA"

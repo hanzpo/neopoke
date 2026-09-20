@@ -27,7 +27,8 @@ $COMPOSE up -d --build --remove-orphans
 
 # Browser sidecar (python): sync its venv from the lockfile.
 if command -v "$HOME/.local/bin/uv" >/dev/null 2>&1; then
-  (cd "$REPO_DIR/apps/browser" && "$HOME/.local/bin/uv" sync --frozen -q) && echo "browser sidecar deps synced"
+  (cd "$REPO_DIR/apps/browser" && "$HOME/.local/bin/uv" sync --frozen -q) || { echo "browser sidecar uv sync failed" >&2; exit 1; }
+  echo "browser sidecar deps synced"
 fi
 
 # systemd units are versioned in the repo; install them so the box never drifts.
@@ -53,6 +54,15 @@ for i in $(seq 1 30); do
     tail -n 30 "$HOME/.neopoke/daemon.log" >&2
     exit 1
   fi
+  sleep 2
+done
+
+# Gate on the browser sidecar too (it restarts under systemd; give it 40s).
+for i in $(seq 1 20); do
+  if [ "$(systemctl is-active neopoke-browser)" = "active" ] && curl -fsS -m 3 http://127.0.0.1:7332/health >/dev/null 2>&1; then
+    echo "browser sidecar healthy"; break
+  fi
+  if [ "$i" -eq 20 ]; then echo "browser sidecar did not become healthy" >&2; tail -n 20 "$HOME/.neopoke/browser.log" >&2; exit 1; fi
   sleep 2
 done
 

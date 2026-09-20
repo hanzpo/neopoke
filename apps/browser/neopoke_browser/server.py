@@ -3,6 +3,10 @@
 POST /browse  {"url": str, "goal": str, "max_steps": int?, "screenshot": bool?}
   -> {"status": "done"|"blocked"|"error", "url", "title", "text", "steps": [...],
       "elapsed_ms", "screenshot_path"?}
+POST /fetch   {"url": str, "method": str?, "body": str?, "headers": {}?}
+  -> {"status": int, "headers": {}, "text": str}
+  Runs fetch() inside the logged-in Chrome profile (cookies included), so any
+  site Hanz has logged into once is reachable as him, no scraping of shadow DOM.
 
 One browse at a time (a single headless Chrome; Jev drives one tab). Requests
 queue behind a lock so a worker never gets a half-shared browser.
@@ -18,6 +22,41 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from jev_ultrafast import Agent
+from browser_harness.admin import ensure_daemon
+from browser_harness.helpers import cdp
+
+MAX_FETCH_CHARS = int(os.environ.get("NEOPOKE_FETCH_MAX_CHARS", "200000"))
+
+
+def fetch_as_me(url, method="GET", body=None, headers=None):
+    """Same-origin fetch from a background tab on the URL's origin, with the profile's cookies."""
+    ensure_daemon()
+    from urllib.parse import urlsplit
+
+    origin = "{0.scheme}://{0.netloc}/".format(urlsplit(url))
+    target = cdp("Target.createTarget", url="about:blank", background=True)["targetId"]
+    session = cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+    try:
+        cdp("Page.navigate", url=origin, session_id=session)
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            r = cdp("Runtime.evaluate", session_id=session, returnByValue=True, expression="document.readyState")
+            if r.get("result", {}).get("value") == "complete":
+                break
+            time.sleep(0.05)
+        expr = (
+            "(async()=>{const r=await fetch(%s,{method:%s,credentials:'include',headers:%s,body:%s});"
+            "const h={};r.headers.forEach((v,k)=>h[k]=v);return {status:r.status,headers:h,text:(await r.text()).slice(0,%d)};})()"
+        ) % (json.dumps(url), json.dumps(method), json.dumps(headers or {}), json.dumps(body) if body is not None else "undefined", MAX_FETCH_CHARS)
+        r = cdp("Runtime.evaluate", session_id=session, awaitPromise=True, returnByValue=True, expression=expr, _response_timeout=60)
+        if r.get("exceptionDetails"):
+            raise RuntimeError(r["exceptionDetails"].get("text") or "fetch failed in page")
+        return r["result"]["value"]
+    finally:
+        try:
+            cdp("Target.closeTarget", targetId=target)
+        except Exception:  # noqa: BLE001
+            pass
 
 LOCK = threading.Lock()
 MAX_STEPS_DEFAULT = int(os.environ.get("NEOPOKE_BROWSE_MAX_STEPS", "40"))
@@ -82,6 +121,18 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
     def do_POST(self):
+        if self.path == "/fetch":
+            try:
+                n = int(self.headers.get("content-length") or 0)
+                body = json.loads(self.rfile.read(n) or b"{}")
+                if not body.get("url"):
+                    return self._json(400, {"error": "url required"})
+                with LOCK:
+                    result = fetch_as_me(body["url"], body.get("method", "GET"), body.get("body"), body.get("headers"))
+                return self._json(200, result)
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                return self._json(500, {"error": f"{type(e).__name__}: {e}"[:500]})
         if self.path != "/browse":
             return self._json(404, {"error": "not found"})
         try:

@@ -44,4 +44,28 @@ export default function workerTools(pi: ExtensionAPI) {
       );
     },
   });
+
+  pi.registerTool({
+    name: "fetch_as_hanz",
+    label: "Fetch as Hanz",
+    description:
+      "Fetch a URL from inside Hanz's logged-in browser profile on the server, cookies included. Use for sites and APIs he has logged into " +
+      "(D2L at learn.uwaterloo.ca, etc.). Returns HTTP status, headers and body text. Supports JSON APIs: pass method/body/headers.",
+    promptSnippet: "GET/POST a URL with Hanz's saved logins (D2L and other signed-in sites)",
+    promptGuidelines: [
+      "Use fetch_as_hanz for pages or APIs behind a login Hanz already has in the server browser (e.g. D2L: https://learn.uwaterloo.ca/d2l/api/...). Prefer a site's JSON API over its HTML when one exists.",
+    ],
+    parameters: Type.Object({
+      url: Type.String(),
+      method: Type.Optional(Type.String({ description: "GET (default), POST, PUT..." })),
+      body: Type.Optional(Type.String({ description: "request body for POST/PUT (string; JSON.stringify objects)" })),
+      headers: Type.Optional(Type.Record(Type.String(), Type.String())),
+    }),
+    async execute(_id, p, signal) {
+      const res = await fetch(`${base}/fetch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(p), signal });
+      const r: any = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+      if (r.error) return text(`fetch failed: ${r.error}`);
+      return text(`HTTP ${r.status}\ncontent-type: ${r.headers?.["content-type"] ?? "?"}\n\n${String(r.text ?? "").slice(0, 60_000)}`);
+    },
+  });
 }

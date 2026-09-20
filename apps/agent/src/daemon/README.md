@@ -79,6 +79,14 @@ no API key is needed. One browse runs at a time. Set an OpenRouter/OpenAI key in
 `TEXT_MODEL_API_KEY`/`TEXT_MODEL_BASE_URL` (in `~/.neopoke/.env`) to replace
 the shim.
 
+The Chrome profile (`~/.neopoke/chrome-profile`) persists logins. Log into a
+site once via DevTools (`ssh -N -L 9222:127.0.0.1:9222 neopoke`, then
+`chrome://inspect` → Configure `localhost:9222` → inspect the tab; open a tab
+with `curl -X PUT "http://localhost:9222/json/new?<url>"`). Workers then use
+`fetch_as_hanz` (sidecar `POST /fetch`: a same-origin `fetch()` run inside the
+profile, cookies included) for that site's pages and JSON APIs. jev-ultrafast
+does not traverse shadow DOM, so on shadow-DOM apps like D2L prefer the API.
+
 ## Pieces
 
 - `matrix/client.ts` — zero-dep Matrix client-server API: `/sync` long-poll,

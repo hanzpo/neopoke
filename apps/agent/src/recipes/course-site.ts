@@ -71,7 +71,12 @@ export function parseCourseTables(html: string, now = new Date()): SiteDeadline[
       const c = cells(r);
       if (c.length <= dueCol) continue;
       const title = c[titleCol];
-      const due = parseDueDate(c[dueCol], now);
+      let due = parseDueDate(c[dueCol], now);
+      // Exams: the "due" column holds the end time; the start is what matters. Take the earliest time in the row.
+      if (due && /\b(exam|midterm|final|test)\b/i.test(title)) {
+        const times = c.filter((_, i) => i !== titleCol).map((x) => parseDueDate(x, now)).filter((x): x is string => Boolean(x));
+        if (times.length) due = times.sort()[0];
+      }
       if (!title || !due) continue;
       const key = title.toLowerCase();
       if (seen.has(key)) continue;

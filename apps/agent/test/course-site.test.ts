@@ -26,7 +26,7 @@ test("parseCourseTables reads the CS 240 assignments table shape (unclosed td/tr
   const items = parseCourseTables(html, now);
   assert.deepEqual(items, [
     { title: "Assignment 1", due: "2026-09-22T21:00:00.000Z" },
-    { title: "Midterm Exam (In-person)", due: "2026-10-22T22:20:00.000Z" },
+    { title: "Midterm Exam (In-person)", due: "2026-10-22T20:30:00.000Z" }, // exam start, not end
   ]);
 });
 

@@ -341,8 +341,10 @@ async function main() {
 
   const fresh: Item[] = [];
   const changed: Item[] = [];
+  const nowIso = new Date().toISOString();
   for (const it of found) {
     const r = store.upsert(it);
+    if (it.due <= nowIso) continue; // record history quietly; only announce what is still ahead
     if (r === "new") fresh.push(it);
     else if (r === "changed") changed.push(it);
   }

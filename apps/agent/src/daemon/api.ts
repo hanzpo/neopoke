@@ -14,6 +14,7 @@ import type { SettingsStore } from "../settings/store.ts";
 import type { Scheduler } from "../scheduler/service.ts";
 import type { Gmail } from "../google/gmail.ts";
 import type { GoogleAuth } from "../google/auth.ts";
+import type { Calendar } from "../google/calendar.ts";
 
 export interface ApiDeps {
   /** Bearer token required on every route except /health. Generated per daemon boot. */
@@ -28,6 +29,7 @@ export interface ApiDeps {
   scheduler: Scheduler;
   google: GoogleAuth;
   gmail: Gmail;
+  calendar: Calendar;
 }
 
 export function startApi(deps: ApiDeps, port: number): Promise<number> {
@@ -131,6 +133,26 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
         const b = await readJson(req);
         if (!b.to || !b.body) return json(res, 400, { error: "to and body required" });
         return json(res, 201, await deps.gmail.draft({ to: String(b.to), cc: b.cc ? String(b.cc) : undefined, subject: String(b.subject ?? ""), body: String(b.body), replyToMessageId: b.replyToMessageId ? String(b.replyToMessageId) : undefined }));
+      }
+    }
+    if (parts[0] === "calendar") {
+      if (!deps.google.configured) return json(res, 503, { error: "calendar not connected: Hanz has to run the Google consent script on his laptop first" });
+      if (req.method === "GET" && parts[1] === "events" && !parts[2]) {
+        const now = new Date();
+        const timeMin = url.searchParams.get("from") ?? now.toISOString();
+        const timeMax = url.searchParams.get("to") ?? new Date(now.getTime() + 7 * 86400_000).toISOString();
+        return json(res, 200, await deps.calendar.list(timeMin, timeMax, url.searchParams.get("q") ?? undefined, Number(url.searchParams.get("max") ?? 50)));
+      }
+      if (req.method === "GET" && parts[1] === "events" && parts[2]) return json(res, 200, await deps.calendar.get(parts[2]));
+      if (req.method === "POST" && parts[1] === "events" && !parts[2]) {
+        const b = await readJson(req);
+        if (!b.summary || !b.start) return json(res, 400, { error: "summary and start required" });
+        return json(res, 201, b.neoKey ? await deps.calendar.upsert(b) : await deps.calendar.create(b));
+      }
+      if (req.method === "PATCH" && parts[1] === "events" && parts[2]) return json(res, 200, await deps.calendar.update(parts[2], await readJson(req)));
+      if (req.method === "DELETE" && parts[1] === "events" && parts[2]) {
+        await deps.calendar.remove(parts[2]);
+        return json(res, 200, { removed: parts[2] });
       }
     }
     if (parts[0] === "settings") {

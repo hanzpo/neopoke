@@ -18,6 +18,7 @@ import { TaskRunner } from "../tasks/runner.ts";
 import { startApi } from "./api.ts";
 import { GoogleAuth } from "../google/auth.ts";
 import { Gmail } from "../google/gmail.ts";
+import { Calendar } from "../google/calendar.ts";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { MemoryStore } from "../memory/store.ts";
@@ -57,6 +58,7 @@ class Daemon {
   private apiToken = "";
   private google: GoogleAuth;
   private gmail: Gmail;
+  private calendar: Calendar;
   /** Append-only action log at $NEOPOKE_HOME/audit.jsonl: manager API mutations and worker tool calls. */
   audit(entry: Record<string, unknown>) {
     try {
@@ -76,6 +78,7 @@ class Daemon {
     this.settings = new SettingsStore(dbPath);
     this.google = new GoogleAuth(join(cfg.home, "secrets"));
     this.gmail = new Gmail(this.google);
+    this.calendar = new Calendar(this.google);
     this.memory = new MemoryService(new MemoryStore(dbPath), { jev: this.jev, log: this.decisions });
     this.history = new HistoryService(new HistoryStore(dbPath), this.jev, this.decisions);
     console.log(`[neopoke] google: ${this.google.configured ? "connected (" + this.google.scopes().length + " scopes)" : "not connected"}`);
@@ -125,7 +128,7 @@ class Daemon {
     // Written 0600 so deploy.sh (as neo) can drain; workers run as another user and never see it.
     this.apiToken = randomBytes(24).toString("hex");
     writeFileSync(join(this.cfg.home, ".api-token"), this.apiToken, { mode: 0o600 });
-    const port = await startApi({ token: this.apiToken, audit: (e) => this.audit(e), store: this.store, runner: this.runner, memory: this.memory, history: this.history, scheduler: this.scheduler, settings: this.settings, google: this.google, gmail: this.gmail }, Number(process.env.NEOPOKE_API_PORT ?? 7331));
+    const port = await startApi({ token: this.apiToken, audit: (e) => this.audit(e), store: this.store, runner: this.runner, memory: this.memory, history: this.history, scheduler: this.scheduler, settings: this.settings, google: this.google, gmail: this.gmail, calendar: this.calendar }, Number(process.env.NEOPOKE_API_PORT ?? 7331));
     this.apiUrl = `http://127.0.0.1:${port}`;
     console.log(`[neopoke] task api on ${this.apiUrl}`);
     this.runner.pump();

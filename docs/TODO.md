@@ -31,9 +31,9 @@ calendar token reaches the box. Items marked ✅ are done; ⏳ in progress.
 
 ## 2. Calendar (Google, main calendar)
 
-- [ ] Calendar integration: list events, create/update/delete; scope
-      `calendar.events`.
-- [ ] Manager tools `calendar_today`, `calendar_add`, `calendar_find`.
+- [x] Calendar integration: list events, create/update/delete, keyed upsert for
+      recipes; scope `calendar.events`.
+- [x] Manager tools `calendar_events`, `calendar_add`, `calendar_update`, `calendar_delete`.
 
 ## 3. Proactive messages
 

@@ -23,7 +23,7 @@ export default function managerTools(pi: ExtensionAPI) {
   // The manager gets exactly these tools. Enforced here (after every extension
   // and package has registered) because packages can add tools past pi's
   // --tools/--exclude-tools flags. Also lets the daemon pass `--no-builtin-tools` alone.
-  const MANAGER_TOOLS = ["delegate", "tasks", "stop_task", "message_task", "schedules", "remember", "recall", "forget", "search_history", "settings", "email_search", "email_read", "email_draft"];
+  const MANAGER_TOOLS = ["delegate", "tasks", "stop_task", "message_task", "schedules", "remember", "recall", "forget", "search_history", "settings", "email_search", "email_read", "email_draft", "calendar_events", "calendar_add", "calendar_update", "calendar_delete"];
   pi.on("session_start", async () => {
     const have = new Set(pi.getAllTools().map((t) => t.name));
     pi.setActiveTools(MANAGER_TOOLS.filter((n) => have.has(n)));
@@ -244,6 +244,80 @@ export default function managerTools(pi: ExtensionAPI) {
     async execute(_id, p) {
       const d = await api("POST", "/email/drafts", p);
       return text(`draft saved in Gmail (not sent): ${d.url}`);
+    },
+  });
+
+
+  // ---- calendar (Hanz's main Google Calendar) ----
+  const fmtEv = (e: any) => `${e.id} | ${e.start}${e.allDay ? " (all day)" : ` – ${e.end}`} | ${e.summary}${e.location ? ` @ ${e.location}` : ""}`;
+  pi.registerTool({
+    name: "calendar_events",
+    label: "Calendar",
+    description: "List events on Hanz's calendar in a time window (defaults to the next 7 days), optionally filtered by text.",
+    promptSnippet: "See what's on Hanz's calendar",
+    promptGuidelines: ["Times are America/Toronto. For 'today' pass from=start of today and to=end of today as ISO datetimes."],
+    parameters: Type.Object({
+      from: Type.Optional(Type.String({ description: "ISO datetime or YYYY-MM-DD; default now" })),
+      to: Type.Optional(Type.String({ description: "ISO datetime or YYYY-MM-DD; default now + 7 days" })),
+      query: Type.Optional(Type.String({ description: "free-text filter" })),
+    }),
+    async execute(_id, p) {
+      const qs = new URLSearchParams();
+      if (p.from) qs.set("from", p.from);
+      if (p.to) qs.set("to", p.to);
+      if (p.query) qs.set("q", p.query);
+      const list = await api("GET", `/calendar/events?${qs}`);
+      return text(list.length ? list.map(fmtEv).join("\n") : "nothing on the calendar in that window");
+    },
+  });
+  pi.registerTool({
+    name: "calendar_add",
+    label: "Add event",
+    description: "Create an event on Hanz's main calendar.",
+    promptSnippet: "Put something on Hanz's calendar",
+    promptGuidelines: ["Use ISO datetimes with the -04:00/-05:00 Toronto offset, or YYYY-MM-DD for all-day. If Hanz gave a time, don't make it all-day."],
+    parameters: Type.Object({
+      summary: Type.String(),
+      start: Type.String({ description: "ISO datetime with offset, or YYYY-MM-DD for all-day" }),
+      end: Type.Optional(Type.String({ description: "default: start + 1h" })),
+      location: Type.Optional(Type.String()),
+      description: Type.Optional(Type.String()),
+      reminderMinutes: Type.Optional(Type.Array(Type.Number(), { description: "popup reminders, minutes before start" })),
+    }),
+    async execute(_id, p) {
+      const e = await api("POST", "/calendar/events", p);
+      return text(`added: ${fmtEv(e)}\n${e.link}`);
+    },
+  });
+  pi.registerTool({
+    name: "calendar_update",
+    label: "Update event",
+    description: "Change fields on an existing event (only the fields given).",
+    promptSnippet: "Move or edit a calendar event",
+    parameters: Type.Object({
+      id: Type.String(),
+      summary: Type.Optional(Type.String()),
+      start: Type.Optional(Type.String()),
+      end: Type.Optional(Type.String()),
+      location: Type.Optional(Type.String()),
+      description: Type.Optional(Type.String()),
+      reminderMinutes: Type.Optional(Type.Array(Type.Number())),
+    }),
+    async execute(_id, p) {
+      const { id, ...patch } = p;
+      const e = await api("PATCH", `/calendar/events/${encodeURIComponent(id)}`, patch);
+      return text(`updated: ${fmtEv(e)}`);
+    },
+  });
+  pi.registerTool({
+    name: "calendar_delete",
+    label: "Delete event",
+    description: "Delete an event. Only after Hanz has confirmed which one, in this conversation.",
+    promptSnippet: "Remove a calendar event (with confirmation)",
+    parameters: Type.Object({ id: Type.String() }),
+    async execute(_id, p) {
+      await api("DELETE", `/calendar/events/${encodeURIComponent(p.id)}`);
+      return text(`deleted event ${p.id}`);
     },
   });
 

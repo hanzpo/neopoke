@@ -103,7 +103,12 @@ export class Scheduler {
         shell: false,
         stdio: ["ignore", "pipe", "pipe"],
         signal: ctl.signal,
-        env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? root },
+        env: {
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+          HOME: process.env.HOME ?? root,
+          ...(process.env.NEOPOKE_HOME ? { NEOPOKE_HOME: process.env.NEOPOKE_HOME } : {}),
+          ...(process.env.NEOPOKE_REPO ? { NEOPOKE_REPO: process.env.NEOPOKE_REPO } : {}),
+        },
       });
       for (const s of [child.stdout, child.stderr])
         s.on("data", (d) => {

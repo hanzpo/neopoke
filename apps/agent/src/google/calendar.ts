@@ -24,6 +24,9 @@ export interface EventOut {
   summary: string;
   start: string;
   end: string;
+  /** ISO instants (all-day events: local midnight in Toronto) */
+  startAt: string;
+  endAt: string;
   allDay: boolean;
   location: string;
   description: string;
@@ -51,12 +54,39 @@ export function fmtTime(t: { date?: string; dateTime?: string } | undefined): st
   return new Date(t.dateTime!).toLocaleString("en-CA", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
+function toIso(t: { date?: string; dateTime?: string } | undefined): string {
+  if (!t) return "";
+  if (t.dateTime) return new Date(t.dateTime).toISOString();
+  return t.date ? startOfDayTz(t.date).toISOString() : "";
+}
+
+function tzParts(d: Date, tz = TZ) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(d).filter((x) => x.type !== "literal").map((x) => [x.type, Number(x.value)]));
+  return p as { year: number; month: number; day: number; hour: number; minute: number; second: number };
+}
+
+/** Local midnight in Toronto for a YYYY-MM-DD (or the day containing an instant), as a UTC instant. */
+export function startOfDayTz(dayOrInstant: string | Date, tz = TZ): Date {
+  let y: number, m: number, d: number;
+  if (typeof dayOrInstant === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dayOrInstant)) [y, m, d] = dayOrInstant.split("-").map(Number) as [number, number, number];
+  else {
+    const p = tzParts(typeof dayOrInstant === "string" ? new Date(dayOrInstant) : dayOrInstant, tz);
+    [y, m, d] = [p.year, p.month, p.day];
+  }
+  const guess = Date.UTC(y, m - 1, d);
+  const p = tzParts(new Date(guess), tz);
+  const offset = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - guess;
+  return new Date(guess - offset);
+}
+
 export function toOut(e: any): EventOut {
   return {
     id: e.id,
     summary: e.summary ?? "(no title)",
     start: fmtTime(e.start),
     end: fmtTime(e.end),
+    startAt: toIso(e.start),
+    endAt: toIso(e.end),
     allDay: Boolean(e.start?.date),
     location: e.location ?? "",
     description: e.description ?? "",

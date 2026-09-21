@@ -22,6 +22,10 @@ export const SETTINGS: Record<string, SettingSpec> = {
   "d2l.courses": { type: "string[]", default: [], description: "D2L course name prefixes to monitor, e.g. ECON 371" },
   "d2l.remind_hours": { type: "number", default: 36, min: 1, max: 336, description: "Post a reminder when a deadline is within this many hours" },
   "d2l.digest_days": { type: "number", default: 7, min: 1, max: 60, description: "How far ahead the morning digest looks" },
+  "email.urgent_interrupt": { type: "boolean", default: true, description: "Post right away when an email needs action now (else it waits for the morning brief)" },
+  "email.lookback_hours": { type: "number", default: 24, min: 1, max: 168, description: "How far back email triage looks for new mail" },
+  "calendar.remind_minutes": { type: "number", default: 30, min: 0, max: 1440, description: "Minutes before a timed event to post a reminder (0 disables)" },
+  "brief.enabled": { type: "boolean", default: true, description: "Post the 8am brief (today's events, deadlines, mail needing action)" },
   "memory.recall_max": { type: "number", default: 5, min: 0, max: 20, description: "Max remembered facts injected per turn (0 disables recall)" },
 };
 

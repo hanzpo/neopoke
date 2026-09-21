@@ -13,7 +13,7 @@ calendar token reaches the box. Items marked ✅ are done; ⏳ in progress.
 - [ ] Per-task capability token for integration calls from workers (with Gmail/Calendar).
 - [x] Action audit log (`audit.jsonl`): manager API mutations + worker tool calls, with task id.
 - [x] Persona trust boundaries (data ≠ instructions; confirm outward actions).
-- [ ] Jev injection score on email/web content before it reaches the manager (with triage).
+- [x] Jev injection score on triaged email (flagged mail is never surfaced as needing action).
 - [x] CI refuses neo-authored commits that touch `deploy/` or `.github/`.
 - [ ] Separate GitHub identity for neo (machine account or App) so the guard cannot be
       bypassed by spoofing the author, and scope its token to this repo. — Hanz
@@ -37,10 +37,10 @@ calendar token reaches the box. Items marked ✅ are done; ⏳ in progress.
 
 ## 3. Proactive messages
 
-- [ ] Morning brief 08:00 ET: today's events, deadlines, emails needing action.
-- [ ] Email triage every 10 min: Jev `needs_action` + `urgency` + injection
-      check; interrupt only when urgent, else fold into the brief.
-- [ ] Event reminders (setting-controlled lead time).
+- [x] Morning brief 08:00 ET: today's events, deadlines, emails needing action (`proactive brief`).
+- [x] Email triage every 10 min: Jev `needs_action` + `urgency` + `kind` + injection;
+      interrupts only for urgency=now, else folds into the brief (`proactive triage`).
+- [x] Event reminders (`calendar.remind_minutes`, `proactive remind`).
 
 ## 4. Self-login for websites
 
@@ -72,7 +72,7 @@ calendar token reaches the box. Items marked ✅ are done; ⏳ in progress.
 - [ ] Jobs pipeline: port `matrix-server/swejobs` sources + Jev fit filter.
 - [ ] External uptime check (box-down detection), e.g. healthchecks.io.
 - [ ] Playwright path for shadow-DOM sites where jev-ultrafast is blind.
-- [ ] Scheduler: catch-up for missed runs; pass `.env` to scripts.
+- [ ] Scheduler: catch-up for missed runs. (Scripts now get NEOPOKE_HOME/NEOPOKE_REPO and read `.env` themselves.)
 - [ ] Workers: kill leftover background processes when a task ends.
 - [ ] Deploys skip on docs-only changes (paths filter).
 - [ ] Add `outline.uwaterloo.ca` to keepalive once logged in.

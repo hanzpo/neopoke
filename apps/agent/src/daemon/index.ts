@@ -56,7 +56,7 @@ class Daemon {
   /** Append-only action log at $NEOPOKE_HOME/audit.jsonl: manager API mutations and worker tool calls. */
   audit(entry: Record<string, unknown>) {
     try {
-      appendFileSync(join(this.config.home, "audit.jsonl"), JSON.stringify({ ts: new Date().toISOString(), ...entry }) + "\n", { mode: 0o600 });
+      appendFileSync(join(this.cfg.home, "audit.jsonl"), JSON.stringify({ ts: new Date().toISOString(), ...entry }) + "\n", { mode: 0o600 });
     } catch (e) {
       console.error("[neopoke] audit write failed", e);
     }
@@ -117,7 +117,7 @@ class Daemon {
     // Loopback API token: fresh per boot, held by the daemon and its manager sessions only.
     // Written 0600 so deploy.sh (as neo) can drain; workers run as another user and never see it.
     this.apiToken = randomBytes(24).toString("hex");
-    writeFileSync(join(this.config.home, ".api-token"), this.apiToken, { mode: 0o600 });
+    writeFileSync(join(this.cfg.home, ".api-token"), this.apiToken, { mode: 0o600 });
     const port = await startApi({ token: this.apiToken, audit: (e) => this.audit(e), store: this.store, runner: this.runner, memory: this.memory, history: this.history, scheduler: this.scheduler, settings: this.settings }, Number(process.env.NEOPOKE_API_PORT ?? 7331));
     this.apiUrl = `http://127.0.0.1:${port}`;
     console.log(`[neopoke] task api on ${this.apiUrl}`);

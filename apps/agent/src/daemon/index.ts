@@ -16,6 +16,8 @@ import { loadNeopokeEnv } from "../../../../packages/router/src/env.ts";
 import { TaskStore, type Task } from "../tasks/store.ts";
 import { TaskRunner } from "../tasks/runner.ts";
 import { startApi } from "./api.ts";
+import { GoogleAuth } from "../google/auth.ts";
+import { Gmail } from "../google/gmail.ts";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { MemoryStore } from "../memory/store.ts";
@@ -53,6 +55,8 @@ class Daemon {
   private scheduler: Scheduler;
   private apiUrl = "";
   private apiToken = "";
+  private google: GoogleAuth;
+  private gmail: Gmail;
   /** Append-only action log at $NEOPOKE_HOME/audit.jsonl: manager API mutations and worker tool calls. */
   audit(entry: Record<string, unknown>) {
     try {
@@ -70,8 +74,11 @@ class Daemon {
     const dbPath = join(dirname(cfg.workspace), "neopoke.db");
     this.store = new TaskStore(dbPath);
     this.settings = new SettingsStore(dbPath);
+    this.google = new GoogleAuth(join(cfg.home, "secrets"));
+    this.gmail = new Gmail(this.google);
     this.memory = new MemoryService(new MemoryStore(dbPath), { jev: this.jev, log: this.decisions });
     this.history = new HistoryService(new HistoryStore(dbPath), this.jev, this.decisions);
+    console.log(`[neopoke] google: ${this.google.configured ? "connected (" + this.google.scopes().length + " scopes)" : "not connected"}`);
     console.log(`[neopoke] memory: ${this.memory.store.count()} live fact(s), history: ${this.history.store.count()} turn(s)`);
     const orphanRows = this.store.list(undefined, true).filter((t) => t.status === "running" || t.status === "blocked");
     const orphaned = this.store.failOrphans("daemon restarted");
@@ -118,7 +125,7 @@ class Daemon {
     // Written 0600 so deploy.sh (as neo) can drain; workers run as another user and never see it.
     this.apiToken = randomBytes(24).toString("hex");
     writeFileSync(join(this.cfg.home, ".api-token"), this.apiToken, { mode: 0o600 });
-    const port = await startApi({ token: this.apiToken, audit: (e) => this.audit(e), store: this.store, runner: this.runner, memory: this.memory, history: this.history, scheduler: this.scheduler, settings: this.settings }, Number(process.env.NEOPOKE_API_PORT ?? 7331));
+    const port = await startApi({ token: this.apiToken, audit: (e) => this.audit(e), store: this.store, runner: this.runner, memory: this.memory, history: this.history, scheduler: this.scheduler, settings: this.settings, google: this.google, gmail: this.gmail }, Number(process.env.NEOPOKE_API_PORT ?? 7331));
     this.apiUrl = `http://127.0.0.1:${port}`;
     console.log(`[neopoke] task api on ${this.apiUrl}`);
     this.runner.pump();

@@ -12,6 +12,8 @@ import type { MemoryService } from "../memory/service.ts";
 import type { HistoryService } from "../history/service.ts";
 import type { SettingsStore } from "../settings/store.ts";
 import type { Scheduler } from "../scheduler/service.ts";
+import type { Gmail } from "../google/gmail.ts";
+import type { GoogleAuth } from "../google/auth.ts";
 
 export interface ApiDeps {
   /** Bearer token required on every route except /health. Generated per daemon boot. */
@@ -24,6 +26,8 @@ export interface ApiDeps {
   history: HistoryService;
   settings: SettingsStore;
   scheduler: Scheduler;
+  google: GoogleAuth;
+  gmail: Gmail;
 }
 
 export function startApi(deps: ApiDeps, port: number): Promise<number> {
@@ -114,6 +118,21 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
       const results = await deps.history.search(q);
       return json(res, 200, { count: results.length, text: deps.history.render(results) });
     }
+    if (parts[0] === "email") {
+      if (req.method === "GET" && parts[1] === "status") return json(res, 200, { connected: deps.google.configured, scopes: deps.google.scopes() });
+      if (!deps.google.configured) return json(res, 503, { error: "email not connected: Hanz has to run the Google consent script on his laptop first" });
+      if (req.method === "GET" && parts[1] === "search") {
+        const q = url.searchParams.get("q") ?? "";
+        return json(res, 200, await deps.gmail.search(q, Number(url.searchParams.get("max") ?? 10)));
+      }
+      if (req.method === "GET" && parts[1] === "messages" && parts[2]) return json(res, 200, await deps.gmail.read(parts[2]));
+      if (req.method === "GET" && parts[1] === "threads" && parts[2]) return json(res, 200, await deps.gmail.thread(parts[2]));
+      if (req.method === "POST" && parts[1] === "drafts") {
+        const b = await readJson(req);
+        if (!b.to || !b.body) return json(res, 400, { error: "to and body required" });
+        return json(res, 201, await deps.gmail.draft({ to: String(b.to), cc: b.cc ? String(b.cc) : undefined, subject: String(b.subject ?? ""), body: String(b.body), replyToMessageId: b.replyToMessageId ? String(b.replyToMessageId) : undefined }));
+      }
+    }
     if (parts[0] === "settings") {
       if (req.method === "GET" && parts.length === 1) return json(res, 200, deps.settings.list());
       const key = parts.slice(1).join("/");
@@ -131,6 +150,7 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
     }
     json(res, 404, { error: "not found" });
   } catch (err) {
-    json(res, 500, { error: (err as Error).message });
+    const status = typeof (err as { status?: unknown }).status === "number" ? (err as { status: number }).status : 500;
+    json(res, status, { error: (err as Error).message });
   }
 }

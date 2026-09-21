@@ -17,16 +17,17 @@ calendar token reaches the box. Items marked ✅ are done; ⏳ in progress.
 - [x] CI refuses neo-authored commits that touch `deploy/` or `.github/`.
 - [ ] Separate GitHub identity for neo (machine account or App) so the guard cannot be
       bypassed by spoofing the author, and scope its token to this repo. — Hanz
-- [ ] Rotate the TypeSafe key (pasted in chat on 2026-09-19). — Hanz
+- [~] Rotate the TypeSafe key: Hanz says not needed (free tier), dropped.
 - [x] Secrets dir `/home/neo/.neopoke/secrets/` mode 700, files 600.
 
 ## 1. Email (Gmail, read + draft)
 
-- [ ] Google OAuth client (Desktop app) — Hanz creates; consent flow runs on
-      the laptop with PKCE loopback; token file moved to the box secrets dir.
-- [ ] Gmail integration in the daemon: search, read, thread, create draft;
+- [ ] Google OAuth client (Desktop app) — Hanz creates (`docs/GOOGLE.md`). Consent
+      script + install one-liner are done; waiting on the client JSON.
+- [x] Gmail integration in the daemon: search, read, thread, create draft;
       token refresh; scopes `gmail.readonly` + `gmail.compose`.
-- [ ] Manager tools `email_search`, `email_read`, `email_draft`; worker read tools.
+- [x] Manager tools `email_search`, `email_read`, `email_draft`.
+- [ ] Worker read access via per-task capability token (only if a task needs it).
 
 ## 2. Calendar (Google, main calendar)
 

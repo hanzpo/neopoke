@@ -1,5 +1,11 @@
 // Localhost HTTP API the manager's pi tools call into. Loopback only.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { timingSafeEqual } from "node:crypto";
+
+function safeEqual(a: string, b: string): boolean {
+  const x = Buffer.from(a), y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
 import { TaskStore } from "../tasks/store.ts";
 import { TaskRunner } from "../tasks/runner.ts";
 import type { MemoryService } from "../memory/service.ts";
@@ -8,6 +14,10 @@ import type { SettingsStore } from "../settings/store.ts";
 import type { Scheduler } from "../scheduler/service.ts";
 
 export interface ApiDeps {
+  /** Bearer token required on every route except /health. Generated per daemon boot. */
+  token: string;
+  /** Audit sink for mutating calls (who/what/when). */
+  audit: (entry: Record<string, unknown>) => void;
   store: TaskStore;
   runner: TaskRunner;
   memory: MemoryService;
@@ -40,6 +50,9 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
   const parts = url.pathname.split("/").filter(Boolean);
   try {
     if (req.method === "GET" && url.pathname === "/health") return json(res, 200, { ok: true });
+    const auth = req.headers.authorization ?? "";
+    if (!auth.startsWith("Bearer ") || !safeEqual(auth.slice(7), deps.token)) return json(res, 401, { error: "unauthorized" });
+    if (req.method !== "GET") deps.audit({ actor: "manager", method: req.method, path: url.pathname, room: req.headers["x-neopoke-room"] ?? null });
 
     if (parts[0] === "tasks") {
       if (req.method === "POST" && parts.length === 1) {

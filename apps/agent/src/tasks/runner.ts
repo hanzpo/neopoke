@@ -14,6 +14,8 @@ export interface RunnerOptions {
   workerEnv?: Record<string, string>;
   /** run workers as this OS user (privilege split); undefined = same user as the daemon */
   workerUser?: string;
+  /** audit sink: every worker tool call is recorded with its task id */
+  audit?: (entry: Record<string, unknown>) => void;
   maxConcurrent?: number | (() => number);
   /** wall-clock cap per worker turn */
   turnTimeoutMs?: number;
@@ -55,7 +57,10 @@ export class TaskRunner {
       runAs: this.opts.workerUser,
       contextText: `## Task #${task.id}\n\nGoal: ${task.goal}${task.context ? `\n\nContext from the manager:\n${task.context}` : ""}`,
       onDelta: () => {},
-      onTool: (name) => this.store.progress(task.id, `using ${name}`),
+      onTool: (name) => {
+        this.store.progress(task.id, `using ${name}`);
+        this.opts.audit?.({ actor: "worker", task: task.id, tool: name });
+      },
       onNotice: (t) => this.store.event(task.id, "message", t),
     });
     this.workers.set(task.id, worker);

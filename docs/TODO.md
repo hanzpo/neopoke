@@ -5,19 +5,20 @@ calendar token reaches the box. Items marked ✅ are done; ⏳ in progress.
 
 ## 0. Security baseline (before tokens)
 
-- [ ] Privilege split on the box: `neo` service user (daemon, sidecar, shim,
+- [x] Privilege split on the box: `neo` service user (daemon, sidecar, shim,
       manager sessions, secrets) and `neo-worker` user for worker sessions
       (spawned via a sudoers-limited `sudo -u neo-worker pi`). No sudo for
       either beyond that one rule. Workers cannot read `~neo/.neopoke/secrets/`.
-- [ ] Per-task capability token: the daemon's loopback API requires a token it
-      hands each worker in its environment; integration calls are authorized
-      and logged per task.
-- [ ] Action audit log: every send/write/spend/delete tool call, with task id.
-- [ ] Persona + Jev gate: content from email/web is never an instruction;
-      confirmation required for anything outward-facing (send, spend, delete).
-- [ ] CI path whitelist for autonomous commits (prompts, criteria, settings only).
+- [x] Loopback API bearer token (per boot; manager only, workers never see it).
+- [ ] Per-task capability token for integration calls from workers (with Gmail/Calendar).
+- [x] Action audit log (`audit.jsonl`): manager API mutations + worker tool calls, with task id.
+- [x] Persona trust boundaries (data ≠ instructions; confirm outward actions).
+- [ ] Jev injection score on email/web content before it reaches the manager (with triage).
+- [x] CI refuses neo-authored commits that touch `deploy/` or `.github/`.
+- [ ] Separate GitHub identity for neo (machine account or App) so the guard cannot be
+      bypassed by spoofing the author, and scope its token to this repo. — Hanz
 - [ ] Rotate the TypeSafe key (pasted in chat on 2026-09-19). — Hanz
-- [ ] Secrets dir `~neo/.neopoke/secrets/` mode 700, files 600, gitignored.
+- [x] Secrets dir `/home/neo/.neopoke/secrets/` mode 700, files 600.
 
 ## 1. Email (Gmail, read + draft)
 

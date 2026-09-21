@@ -16,6 +16,8 @@ import { loadNeopokeEnv } from "../../../../packages/router/src/env.ts";
 import { TaskStore, type Task } from "../tasks/store.ts";
 import { TaskRunner } from "../tasks/runner.ts";
 import { startApi } from "./api.ts";
+import { randomBytes } from "node:crypto";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { MemoryStore } from "../memory/store.ts";
 import { MemoryService } from "../memory/service.ts";
 import { HistoryStore } from "../history/store.ts";
@@ -50,6 +52,15 @@ class Daemon {
   private orphanNotices: { room: string; text: string }[] = [];
   private scheduler: Scheduler;
   private apiUrl = "";
+  private apiToken = "";
+  /** Append-only action log at $NEOPOKE_HOME/audit.jsonl: manager API mutations and worker tool calls. */
+  audit(entry: Record<string, unknown>) {
+    try {
+      appendFileSync(join(this.config.home, "audit.jsonl"), JSON.stringify({ ts: new Date().toISOString(), ...entry }) + "\n", { mode: 0o600 });
+    } catch (e) {
+      console.error("[neopoke] audit write failed", e);
+    }
+  }
   private decisions = new DecisionLog(process.env.NEOPOKE_DECISIONS ?? join(process.env.NEOPOKE_HOME ?? join(process.env.HOME ?? "", ".neopoke"), "decisions.jsonl"));
 
   constructor(cfg: DaemonConfig) {
@@ -71,6 +82,7 @@ class Daemon {
       workerPromptFile: WORKER_FILE,
       workerExtensions: [WORKER_TOOLS_FILE],
       workerUser: process.env.NEOPOKE_WORKER_USER || undefined,
+      audit: (e) => this.audit(e),
       workerEnv: {
         NEOPOKE_BROWSER_URL: process.env.NEOPOKE_BROWSER_URL ?? "http://127.0.0.1:7332",
         NEOPOKE_ROLE: "worker",
@@ -102,7 +114,11 @@ class Daemon {
   }
 
   async start() {
-    const port = await startApi({ store: this.store, runner: this.runner, memory: this.memory, history: this.history, scheduler: this.scheduler, settings: this.settings }, Number(process.env.NEOPOKE_API_PORT ?? 7331));
+    // Loopback API token: fresh per boot, held by the daemon and its manager sessions only.
+    // Written 0600 so deploy.sh (as neo) can drain; workers run as another user and never see it.
+    this.apiToken = randomBytes(24).toString("hex");
+    writeFileSync(join(this.config.home, ".api-token"), this.apiToken, { mode: 0o600 });
+    const port = await startApi({ token: this.apiToken, audit: (e) => this.audit(e), store: this.store, runner: this.runner, memory: this.memory, history: this.history, scheduler: this.scheduler, settings: this.settings }, Number(process.env.NEOPOKE_API_PORT ?? 7331));
     this.apiUrl = `http://127.0.0.1:${port}`;
     console.log(`[neopoke] task api on ${this.apiUrl}`);
     this.runner.pump();
@@ -224,7 +240,7 @@ class Daemon {
       // The manager gets exactly its own tools. Package tools (web search etc.)
       // belong to workers; drop the allowlist to let neo use them directly.
       args: ["--no-builtin-tools"], // the manager extension pins its own tool set at session_start
-      env: { NEOPOKE_DAEMON_URL: this.apiUrl, NEOPOKE_ROOM_ID: roomId },
+      env: { NEOPOKE_DAEMON_URL: this.apiUrl, NEOPOKE_ROOM_ID: roomId, NEOPOKE_API_TOKEN: this.apiToken },
       onNotice: (t) => console.log(`[neopoke:${roomId}] ${t}`),
     });
   }

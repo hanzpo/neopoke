@@ -20,6 +20,26 @@ jobs:
       id-token: write   # lets the runner mint an OIDC token for Tailscale
       contents: read
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # neo can push its own improvements, but a commit it authored may never change the
+      # deploy/privilege boundary (deploy/, .github/). Those need Hanz's laptop.
+      - name: Guard privileged paths for autonomous commits
+        if: github.event_name == 'push'
+        run: |
+          before="${{ github.event.before }}"
+          case "$before" in 0000000000000000000000000000000000000000) before="${{ github.sha }}~1";; esac
+          for c in $(git rev-list "$before..${{ github.sha }}"); do
+            if [ "$(git log -1 --format=%ae "$c")" = "neo@hanzpo.com" ]; then
+              if git diff-tree --no-commit-id --name-only -r "$c" | grep -E '^(deploy/|\.github/)'; then
+                echo "::error::neo-authored commit $c touches privileged paths; refusing to deploy" >&2
+                exit 1
+              fi
+            fi
+          done
+
       - name: Join tailnet
         uses: tailscale/github-action@v4
         with:
@@ -39,4 +59,4 @@ jobs:
         run: |
           ssh -i ~/.ssh/deploy -o ConnectTimeout=20 \
             ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }} \
-            'BRANCH=main /opt/neopoke/deploy/deploy.sh 2>/dev/null || BRANCH=main ~/neopoke/deploy/deploy.sh'
+            'BRANCH=main /opt/neopoke/deploy/deploy.sh'

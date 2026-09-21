@@ -12,7 +12,9 @@ export default function managerTools(pi: ExtensionAPI) {
   if (!base || !roomId) return;
 
   async function api(method: string, path: string, body?: unknown): Promise<any> {
-    const res = await fetch(base + path, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+    const headers: Record<string, string> = { authorization: `Bearer ${process.env.NEOPOKE_API_TOKEN ?? ""}`, "x-neopoke-room": process.env.NEOPOKE_ROOM_ID ?? "" };
+    if (body) headers["content-type"] = "application/json";
+    const res = await fetch(base + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error ?? `${res.status}`);
     return data;

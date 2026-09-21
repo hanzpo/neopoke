@@ -59,7 +59,8 @@ done
 
 # Drain: only genuinely running workers hold a deploy (queued haven't started, blocked wait on Hanz).
 for i in $(seq 1 90); do
-  ACTIVE=$(curl -fsS -m 3 "http://127.0.0.1:7331/tasks?active=1" 2>/dev/null | python3 -c "import json,sys; print(sum(1 for t in json.load(sys.stdin) if t['status']=='running'))" 2>/dev/null || echo 0)
+  TOKEN=$(sudo -u neo cat "$STATE_DIR/.api-token" 2>/dev/null || true)
+  ACTIVE=$(curl -fsS -m 3 -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:7331/tasks?active=1" 2>/dev/null | python3 -c "import json,sys; print(sum(1 for t in json.load(sys.stdin) if t['status']=='running'))" 2>/dev/null || echo 0)
   [ "$ACTIVE" = "0" ] && break
   [ "$i" -eq 1 ] && echo "waiting for $ACTIVE active task(s) before restarting the daemon..."
   sleep 10

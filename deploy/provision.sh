@@ -35,8 +35,10 @@ if [ -f /home/ubuntu/.config/gh/hosts.yml ]; then
   for u in neo neo-worker; do
     H=$(getent passwd "$u" | cut -d: -f6)
     sudo mkdir -p "$H/.config/gh" && sudo cp /home/ubuntu/.config/gh/hosts.yml "$H/.config/gh/hosts.yml"
-    sudo chown -R "$u:$u" "$H/.config/gh" && sudo chmod 600 "$H/.config/gh/hosts.yml"
+    sudo chown "$u:$u" "$H/.config" && sudo chown -R "$u:$u" "$H/.config/gh" && sudo chmod 600 "$H/.config/gh/hosts.yml"
     sudo -u "$u" -H git config --global credential."https://github.com".helper '!/usr/bin/gh auth git-credential'
+    sudo -u "$u" -H git config --global user.name neo
+    sudo -u "$u" -H git config --global user.email neo@hanzpo.com
   done
 fi
 
@@ -61,7 +63,7 @@ if [ -d "$OLD_STATE" ] && [ ! -f "$STATE/.migrated" ]; then
 fi
 sudo mkdir -p "$STATE/secrets" "$STATE/workspace" "$STATE/scripts" "$STATE/shots"
 sudo chown -R neo:neopoke "$STATE"
-sudo chmod 750 "$STATE"
+sudo chmod 710 "$STATE"   # workers may traverse to workspace/, not list state
 sudo chmod 700 "$STATE/secrets" "$STATE/chrome-profile" 2>/dev/null || true
 sudo find "$STATE" -maxdepth 1 -type f -exec chmod 600 {} \;
 # workers own the workspace; group setgid so the daemon can read artifacts

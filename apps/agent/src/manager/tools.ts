@@ -166,4 +166,28 @@ export default function managerTools(pi: ExtensionAPI) {
       return text(r.text);
     },
   });
+
+  pi.registerTool({
+    name: "settings",
+    label: "Settings",
+    description: "Read or change neo's runtime settings (reminder windows, monitored courses, idle timeout, worker limits...). Changes apply immediately; no deploy. `list` shows every key with its description.",
+    promptSnippet: "View or change a tunable setting (courses, reminder hours, timeouts)",
+    promptGuidelines: ["Use settings when Hanz wants a behaviour tuned rather than built: 'remind me 48h before', 'add CS 240 to the courses', 'reset after 30 minutes'. Run list first if unsure of the key."],
+    parameters: Type.Object({
+      action: StringEnum(["list", "get", "set", "reset"] as const),
+      key: Type.Optional(Type.String()),
+      value: Type.Optional(Type.String({ description: "new value; lists as comma-separated" })),
+    }),
+    async execute(_id, p) {
+      if (p.action === "list") {
+        const l = await api("GET", "/settings");
+        return text(l.map((x: any) => `${x.key} = ${JSON.stringify(x.value)}${x.overridden ? "" : " (default)"} — ${x.description}`).join("\n"));
+      }
+      if (!p.key) return text("key required");
+      if (p.action === "get") return text(JSON.stringify((await api("GET", `/settings/${p.key}`)).value));
+      if (p.action === "reset") return text((await api("DELETE", `/settings/${p.key}`)).reset ? `${p.key} reset to default` : `${p.key} was already default`);
+      const r = await api("PUT", `/settings/${p.key}`, { value: p.value });
+      return text(`${r.key} = ${JSON.stringify(r.value)}`);
+    },
+  });
 }

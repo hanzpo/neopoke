@@ -12,7 +12,7 @@ export interface RunnerOptions {
   workerExtensions?: string[];
   /** extra env for workers (e.g. NEOPOKE_BROWSER_URL) */
   workerEnv?: Record<string, string>;
-  maxConcurrent?: number;
+  maxConcurrent?: number | (() => number);
   /** wall-clock cap per worker turn */
   turnTimeoutMs?: number;
   onFinished: (task: Task) => void | Promise<void>;
@@ -33,7 +33,8 @@ export class TaskRunner {
 
   /** Start queued tasks up to the concurrency cap. Call after every state change. */
   pump() {
-    const max = this.opts.maxConcurrent ?? 3;
+    const mc = this.opts.maxConcurrent;
+    const max = typeof mc === "function" ? mc() : (mc ?? 3);
     while (this.store.countRunning() < max) {
       const next = this.store.nextQueued();
       if (!next) break;

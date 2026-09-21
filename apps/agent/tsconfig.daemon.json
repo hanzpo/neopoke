@@ -17,6 +17,8 @@
     "src/worker",
     "src/browser",
     "src/manager",
-    "src/recipes"
+    "src/recipes",
+    "src/settings",
+    "src/lib"
   ]
 }

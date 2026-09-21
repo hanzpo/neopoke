@@ -79,3 +79,11 @@ API keys and tokens live in `~/.neopoke/.env` on the box and the laptop, mode
   deploy. Do not hand-edit `/etc/systemd/system/neopoke*`.
 - Not covered: the box itself being down. That needs an external check
   (e.g. healthchecks.io pinged by the watchdog); add when it matters.
+
+## 6. Settings vs prompts vs code
+
+Three tiers, cheapest first. A **setting** (numbers, lists, switches) changes
+through neo's `settings` tool or the daemon API and applies immediately. A
+**prompt** change (`apps/agent/prompts/*.md`, provider criteria) is a push;
+workers may do these without review. **Code** is a push with green typecheck
+and tests. Don't solve a settings problem with code.

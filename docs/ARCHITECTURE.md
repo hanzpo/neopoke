@@ -192,6 +192,15 @@ themselves in SOPS-encrypted `deploy/secrets.yaml` decrypted at start.
 
 Nothing self-modifies at runtime. The model changes code only through PRs.
 
+## Current state (2026-09-21)
+
+Live on the EC2 box: Matrix daemon (manager/worker split), Jev router, memory
++ history, background tasks with stop/steer, cron scheduler, browser sidecar
+(jev-ultrafast + logged-in fetch + cookie keepalive), file/image delivery,
+D2L deadline monitor for configured courses, runtime settings, watchdog +
+deploy gates. Not yet: calendar/email, jobs pipeline, labels/evals, privilege
+drop, CI path whitelist for bot commits.
+
 ## Build order inside neopoke
 
 | Milestone | Delivers | Proves |

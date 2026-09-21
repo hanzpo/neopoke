@@ -20,6 +20,7 @@ import { MemoryStore } from "../memory/store.ts";
 import { MemoryService } from "../memory/service.ts";
 import { HistoryStore } from "../history/store.ts";
 import { HistoryService } from "../history/service.ts";
+import { SettingsStore } from "../settings/store.ts";
 import { ScheduleStore } from "../scheduler/store.ts";
 import { Scheduler } from "../scheduler/service.ts";
 import { cleanupArtifacts, loadArtifacts } from "../artifacts/service.ts";
@@ -45,6 +46,7 @@ class Daemon {
   private runner: TaskRunner;
   private memory: MemoryService;
   private history: HistoryService;
+  private settings: SettingsStore;
   private scheduler: Scheduler;
   private apiUrl = "";
   private decisions = new DecisionLog(process.env.NEOPOKE_DECISIONS ?? join(process.env.HOME ?? "", ".neopoke", "decisions.jsonl"));
@@ -55,6 +57,7 @@ class Daemon {
     mkdirSync(cfg.workspace, { recursive: true });
     const dbPath = join(dirname(cfg.workspace), "neopoke.db");
     this.store = new TaskStore(dbPath);
+    this.settings = new SettingsStore(dbPath);
     this.memory = new MemoryService(new MemoryStore(dbPath), { jev: this.jev, log: this.decisions });
     this.history = new HistoryService(new HistoryStore(dbPath), this.jev, this.decisions);
     console.log(`[neopoke] memory: ${this.memory.store.count()} live fact(s), history: ${this.history.store.count()} turn(s)`);
@@ -65,7 +68,7 @@ class Daemon {
       workerPromptFile: WORKER_FILE,
       workerExtensions: [WORKER_TOOLS_FILE],
       workerEnv: { NEOPOKE_BROWSER_URL: process.env.NEOPOKE_BROWSER_URL ?? "http://127.0.0.1:7332" },
-      maxConcurrent: 3,
+      maxConcurrent: () => this.settings.get<number>("workers.max_concurrent"),
       onFinished: (t) => this.onTaskFinished(t),
       onBlocked: (t, q) => this.onTaskBlocked(t, q),
     });
@@ -86,7 +89,7 @@ class Daemon {
   }
 
   async start() {
-    const port = await startApi({ store: this.store, runner: this.runner, memory: this.memory, history: this.history, scheduler: this.scheduler }, Number(process.env.NEOPOKE_API_PORT ?? 7331));
+    const port = await startApi({ store: this.store, runner: this.runner, memory: this.memory, history: this.history, scheduler: this.scheduler, settings: this.settings }, Number(process.env.NEOPOKE_API_PORT ?? 7331));
     this.apiUrl = `http://127.0.0.1:${port}`;
     console.log(`[neopoke] task api on ${this.apiUrl}`);
     this.runner.pump();
@@ -171,7 +174,8 @@ class Daemon {
     await this.mx.setTyping(roomId, true).catch(() => {});
     const t0 = Date.now();
     try {
-      const picks = await this.memory.recall(body, room.recent);
+      const recallMax = this.settings.get<number>("memory.recall_max");
+      const picks = recallMax > 0 ? (await this.memory.recall(body, room.recent)).slice(0, recallMax) : [];
       const block = this.memory.renderBlock(picks);
       const reply = await room.pi.prompt(block ? `${block}\n\n${body}` : body);
       if (isRealReply(reply)) await this.mx.sendText(roomId, reply);
@@ -267,6 +271,7 @@ class Daemon {
     this.store.close();
     this.memory.store.close();
     this.history.store.close();
+    this.settings.close();
   }
 
   private resetThread(room: Room) {
@@ -277,14 +282,15 @@ class Daemon {
   }
 
   private async freshDecision(room: Room, prompt: string): Promise<FreshDecision> {
-    const idle = idleDecision(room.pi !== undefined, room.lastActivity, Date.now(), DEFAULT_POLICY);
+    const policy = { ...DEFAULT_POLICY, idleMs: this.settings.get<number>("thread.idle_minutes") * 60_000 };
+    const idle = idleDecision(room.pi !== undefined, room.lastActivity, Date.now(), policy);
     if (idle) return idle;
     if (room.recent.length === 0) return { fresh: false, reason: "continue" };
     if (!this.jev.configured) return { fresh: false, reason: "jev-unavailable" };
     const state = { recent_turns: room.recent, prompt };
     try {
       const res = await this.jev.evaluate(state, SESSION_QUESTIONS);
-      const d = topicDecision(res.answers, DEFAULT_POLICY);
+      const d = topicDecision(res.answers, policy);
       this.decisions.record("daemon.session", state, SESSION_QUESTIONS, res, { fresh: d.fresh, reason: d.reason });
       return d;
     } catch (err) {

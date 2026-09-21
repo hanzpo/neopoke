@@ -118,9 +118,30 @@ def keepalive():
                         print(f"[browser] alert failed: {e2}", flush=True)
 
 
+def sweep_blank_tabs():
+    """Close about:blank pages that aren't our warm origin tabs (leaks from aborted calls)."""
+    keep = {t for t, _ in ORIGIN_TABS.values()}
+    closed = 0
+    for t in cdp("Target.getTargets").get("targetInfos", []):
+        if t.get("type") == "page" and t.get("url") == "about:blank" and t["targetId"] not in keep:
+            try:
+                cdp("Target.closeTarget", targetId=t["targetId"])
+                closed += 1
+            except Exception:  # noqa: BLE001
+                pass
+    return closed
+
+
 def cookie_saver():
     while True:
         time.sleep(COOKIE_SAVE_EVERY_S)
+        try:
+            with LOCK:
+                n = sweep_blank_tabs()
+            if n:
+                print(f"[browser] closed {n} leaked blank tab(s)", flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"[browser] tab sweep failed: {e}", flush=True)
         try:
             with LOCK:
                 n = save_cookies()

@@ -87,13 +87,32 @@ with `curl -X PUT "http://localhost:9222/json/new?<url>"`). Workers then use
 profile, cookies included) for that site's pages and JSON APIs. jev-ultrafast
 does not traverse shadow DOM, so on shadow-DOM apps like D2L prefer the API.
 
+## Settings
+
+`src/settings/store.ts`: a `settings` key/value table with a typed catalogue
+(`SETTINGS`): thread idle minutes, worker concurrency, notify room, D2L courses
+and reminder/digest windows, memory recall cap. neo's `settings` tool and the
+daemon API (`GET/PUT/DELETE /settings[/key]`) change them live; the daemon,
+recipes and runner read them at use time. Rule of thumb: behaviour that is a
+number, a list, or a switch is a setting; wording is a prompt; logic is code.
+
+## Recipes and the scheduler
+
+`src/recipes/*.ts` are deterministic jobs (no model) run by the scheduler as
+script jobs via wrappers in `deploy/scripts/` (installed to
+`~/.neopoke/scripts/` on deploy). `d2l-deadlines` polls D2L for due dates and
+posts new/changed/due-soon items; `--digest` posts the week ahead. Schedules
+live in the DB (`schedule_jobs`), managed through neo's `schedules` tool.
+
 ## Pieces
 
 - `matrix/client.ts` — zero-dep Matrix client-server API: `/sync` long-poll,
   send (markdown → HTML), join, typing, read receipts.
 - `rpc/pi-rpc.ts` — spawns `pi --mode rpc`; prompt in, assistant reply out.
   pi carries auth, extensions, and session persistence.
-- `daemon/index.ts` — glue: owner allowlist, room→session map, `/new`, `/ping`.
+- `daemon/index.ts` — glue: owner allowlist, room→session map, `/new`, `/ping`, task relay, settings.
+- `lib/fts.ts` — shared FTS5 query builder for memory and history.
+- `settings/store.ts`, `recipes/`, `scheduler/`, `artifacts/`, `history/`, `memory/`, `tasks/` — see sections above.
 
 ## Config
 

@@ -1,7 +1,7 @@
 // Recipe: watch D2L courses for deadlines and tell Hanz about new or changed ones.
 //
 // Runs as a scheduler script job (deploy/scripts/d2l-deadlines wraps it).
-// Deterministic: no model. Reads course names from ~/.neopoke/d2l.json,
+// Deterministic: no model. Reads courses/room/windows from the settings table,
 // resolves them to org units via the enrollments API, pulls every dated item
 // from a set of endpoints through the sidecar's logged-in fetch, stores them in
 // the shared SQLite, diffs against last run, and posts changes to Matrix.
@@ -9,11 +9,12 @@
 //   d2l-deadlines            # poll, post new/changed/due-soon
 //   d2l-deadlines --digest   # post the next 7 days (for a morning schedule)
 //   d2l-deadlines --dry-run  # print what would be posted, post nothing
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
+import { SettingsStore } from "../settings/store.ts";
 
 const HOME = process.env.HOME ?? homedir();
 const NEO = join(HOME, ".neopoke");
@@ -28,6 +29,8 @@ const TZ = "America/Toronto";
 interface Config {
   courses: string[]; // name prefixes, e.g. "ECON 371", "STAT 231"
   room: string;
+  remindHours: number;
+  digestDays: number;
 }
 
 interface Item {
@@ -42,10 +45,23 @@ interface Item {
 
 // ---- config + io -------------------------------------------------------------
 
-function loadConfig(): Config {
-  const cfg = JSON.parse(readFileSync(join(NEO, "d2l.json"), "utf8")) as Partial<Config>;
-  if (!cfg.courses?.length || !cfg.room) throw new Error("~/.neopoke/d2l.json needs {courses: [...], room}");
-  return cfg as Config;
+function loadConfig(db: DatabaseSync): Config {
+  const settings = new SettingsStore(join(NEO, "neopoke.db"));
+  try {
+    let courses = settings.get<string[]>("d2l.courses");
+    let room = settings.get<string>("notify.room");
+    // One-time migration from the old ~/.neopoke/d2l.json.
+    if ((!courses.length || !room) && existsSync(join(NEO, "d2l.json"))) {
+      const legacy = JSON.parse(readFileSync(join(NEO, "d2l.json"), "utf8")) as { courses?: string[]; room?: string };
+      if (!courses.length && legacy.courses?.length) courses = settings.set("d2l.courses", legacy.courses) as string[];
+      if (!room && legacy.room) room = settings.set("notify.room", legacy.room) as string;
+    }
+    if (!courses.length || !room) throw new Error("set d2l.courses and notify.room (neo: settings set ...)");
+    return { courses, room, remindHours: settings.get<number>("d2l.remind_hours"), digestDays: settings.get<number>("d2l.digest_days") };
+  } finally {
+    settings.close();
+  }
+  void db;
 }
 
 async function fetchAsHanz(path: string): Promise<{ status: number; text: string }> {
@@ -210,13 +226,13 @@ const fmt = (d: string) => new Date(d).toLocaleString("en-US", { timeZone: TZ, w
 const line = (it: Item) => `• **${it.course}** — ${it.title} — ${fmt(it.due)}`;
 
 async function main() {
-  const cfg = loadConfig();
+  const store = new Store();
+  const cfg = loadConfig(store.db);
   const enr = (await json(`/d2l/api/lp/${LP}/enrollments/myenrollments/?orgUnitTypeId=3&isActive=true`)) as { Items: { OrgUnit: { Id: number; Name: string } }[] };
   const targets = enr.Items.map((i) => i.OrgUnit).filter((o) => cfg.courses.some((c) => o.Name.startsWith(c)));
   if (targets.length === 0) throw new Error(`none of ${cfg.courses.join(", ")} found among active enrollments`);
   const short = (n: string) => n.replace(/\s+-\s+.*$/, "");
 
-  const store = new Store();
   if (DRY) store.db.exec("begin");
   const collected: Item[] = [];
   const problems: string[] = [];
@@ -245,8 +261,8 @@ async function main() {
 
   if (DIGEST) {
     for (const it of found) store.upsert(it);
-    const up = store.upcoming(7);
-    await postMatrix(cfg.room, up.length ? `📅 Due in the next 7 days:\n${up.map(line).join("\n")}` : "📅 Nothing due in the next 7 days for " + targets.map((t) => short(t.Name)).join(", ") + ".");
+    const up = store.upcoming(cfg.digestDays);
+    await postMatrix(cfg.room, up.length ? `📅 Due in the next ${cfg.digestDays} days:\n${up.map(line).join("\n")}` : `📅 Nothing due in the next ${cfg.digestDays} days for ` + targets.map((t) => short(t.Name)).join(", ") + ".");
     console.log(`digest: ${up.length} item(s)`);
     if (DRY) store.db.exec("rollback");
     return;
@@ -259,11 +275,11 @@ async function main() {
     if (r === "new") fresh.push(it);
     else if (r === "changed") changed.push(it);
   }
-  const soon = store.dueSoon(36);
+  const soon = store.dueSoon(cfg.remindHours);
   const parts: string[] = [];
   if (fresh.length) parts.push(`🆕 New deadlines:\n${fresh.map(line).join("\n")}`);
   if (changed.length) parts.push(`✏️ Changed deadlines:\n${changed.map(line).join("\n")}`);
-  if (soon.length) parts.push(`⏰ Due within 36h:\n${soon.map(line).join("\n")}`);
+  if (soon.length) parts.push(`⏰ Due within ${cfg.remindHours}h:\n${soon.map(line).join("\n")}`);
   if (parts.length) {
     await postMatrix(cfg.room, parts.join("\n\n"));
     for (const it of soon) store.markReminded(it);

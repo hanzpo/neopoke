@@ -4,6 +4,7 @@ import { TaskStore } from "../tasks/store.ts";
 import { TaskRunner } from "../tasks/runner.ts";
 import type { MemoryService } from "../memory/service.ts";
 import type { HistoryService } from "../history/service.ts";
+import type { SettingsStore } from "../settings/store.ts";
 import type { Scheduler } from "../scheduler/service.ts";
 
 export interface ApiDeps {
@@ -11,6 +12,7 @@ export interface ApiDeps {
   runner: TaskRunner;
   memory: MemoryService;
   history: HistoryService;
+  settings: SettingsStore;
   scheduler: Scheduler;
 }
 
@@ -98,6 +100,21 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
       if (!q.trim()) return json(res, 400, { error: "q required" });
       const results = await deps.history.search(q);
       return json(res, 200, { count: results.length, text: deps.history.render(results) });
+    }
+    if (parts[0] === "settings") {
+      if (req.method === "GET" && parts.length === 1) return json(res, 200, deps.settings.list());
+      const key = parts.slice(1).join("/");
+      if (!key) return json(res, 400, { error: "key required" });
+      if (req.method === "PUT") {
+        const b = await readJson(req);
+        try {
+          return json(res, 200, { key, value: deps.settings.set(key, b.value) });
+        } catch (err) {
+          return json(res, 400, { error: (err as Error).message });
+        }
+      }
+      if (req.method === "DELETE") return json(res, 200, { key, reset: deps.settings.reset(key) });
+      if (req.method === "GET") return json(res, 200, { key, value: deps.settings.get(key) });
     }
     json(res, 404, { error: "not found" });
   } catch (err) {

@@ -47,6 +47,7 @@ class Daemon {
   private memory: MemoryService;
   private history: HistoryService;
   private settings: SettingsStore;
+  private orphanNotices: { room: string; text: string }[] = [];
   private scheduler: Scheduler;
   private apiUrl = "";
   private decisions = new DecisionLog(process.env.NEOPOKE_DECISIONS ?? join(process.env.HOME ?? "", ".neopoke", "decisions.jsonl"));
@@ -61,8 +62,10 @@ class Daemon {
     this.memory = new MemoryService(new MemoryStore(dbPath), { jev: this.jev, log: this.decisions });
     this.history = new HistoryService(new HistoryStore(dbPath), this.jev, this.decisions);
     console.log(`[neopoke] memory: ${this.memory.store.count()} live fact(s), history: ${this.history.store.count()} turn(s)`);
+    const orphanRows = this.store.list(undefined, true).filter((t) => t.status === "running" || t.status === "blocked");
     const orphaned = this.store.failOrphans("daemon restarted");
     if (orphaned) console.log(`[neopoke] marked ${orphaned} orphaned task(s) failed`);
+    this.orphanNotices = orphanRows.map((t) => ({ room: t.room_id, text: `Task #${t.id} ("${t.goal.slice(0, 80)}") was interrupted by a restart${t.status === "blocked" ? " while waiting on you" : ""}; ask again if you still want it.` }));
     this.runner = new TaskRunner(this.store, {
       workspace: cfg.workspace,
       workerPromptFile: WORKER_FILE,
@@ -112,6 +115,8 @@ class Daemon {
     });
 
     this.mx.onMessage((m) => this.onMessage(m));
+
+    for (const n of this.orphanNotices.splice(0)) await this.mx.sendText(n.room, n.text).catch(() => {});
 
     // Announce readiness to owners who share a DM will happen when they message.
     await this.mx.start();

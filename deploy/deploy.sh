@@ -60,7 +60,9 @@ done
 # active tasks to finish first, up to 15 minutes. A worker that pushed this very
 # commit gets to file its report before the daemon it lives in is restarted.
 for i in $(seq 1 90); do
-  ACTIVE=$(curl -fsS -m 3 "http://127.0.0.1:7331/tasks?active=1" 2>/dev/null | python3 -c "import json,sys; print(len(json.load(sys.stdin)))" 2>/dev/null || echo 0)
+  # Only genuinely running workers hold a deploy; queued ones haven't started and
+  # blocked ones are waiting on Hanz (possibly forever).
+  ACTIVE=$(curl -fsS -m 3 "http://127.0.0.1:7331/tasks?active=1" 2>/dev/null | python3 -c "import json,sys; print(sum(1 for t in json.load(sys.stdin) if t['status']=='running'))" 2>/dev/null || echo 0)
   [ "$ACTIVE" = "0" ] && break
   [ "$i" -eq 1 ] && echo "waiting for $ACTIVE active task(s) before restarting the daemon..."
   sleep 10

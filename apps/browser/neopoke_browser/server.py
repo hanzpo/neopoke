@@ -279,16 +279,22 @@ def capture_screenshot(url, full_page=False, selector=None):
 # ---- scripted login (deterministic, no model) -------------------------------------
 # Drives a username -> password -> Duo push flow with DOM heuristics until the tab
 # lands on `done_origin`. Credentials arrive per request from the daemon (which owns
-# the secrets dir); nothing is stored here.
+# the secrets dir); nothing is stored here. Each distinct page is screenshotted to
+# STATE_DIR/shots/login-N.png for debugging.
 
 _INSPECT_JS = r"""
 (() => {
   const vis = (e) => { const r = e.getBoundingClientRect(); const st = getComputedStyle(e); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
-  const inputs = [...document.querySelectorAll('input')].filter(e => vis(e) && !e.disabled && !['hidden','submit','button','checkbox','radio'].includes(e.type)).map((e, i) => ({ i, type: e.type, name: e.name, id: e.id, placeholder: e.placeholder, auto: e.autocomplete, value_len: e.value.length }));
-  const buttons = [...document.querySelectorAll('button, input[type=submit], a[role=button]')].filter(vis).map((e, i) => ({ i, text: (e.innerText || e.value || '').trim().slice(0, 60), id: e.id, type: e.type }));
-  return { href: location.href, origin: location.origin, title: document.title, text: (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').slice(0, 600), inputs, buttons };
+  const inputs = [...document.querySelectorAll('input')].filter(e => vis(e) && !e.disabled && !['hidden','submit','button','checkbox','radio'].includes(e.type)).map((e, i) => ({ i, type: e.type, name: e.name, id: e.id, placeholder: e.placeholder, value_len: e.value.length }));
+  const btnSel = 'button, input[type=submit], input[type=button], a[role=button], [role=button], span.submit, #submitButton, .submit';
+  const buttons = [...document.querySelectorAll(btnSel)].filter(vis).map((e, i) => ({ i, text: (e.innerText || e.value || '').trim().slice(0, 60), id: e.id }));
+  const iframes = [...document.querySelectorAll('iframe')].filter(vis).map(f => f.src || '');
+  return { href: location.href, origin: location.origin, title: document.title, text: (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').slice(0, 800), inputs, buttons, iframes };
 })()
 """
+
+_BTN_SEL = "button, input[type=submit], input[type=button], a[role=button], [role=button], span.submit, #submitButton, .submit"
+
 
 def _js(session, expr, **kw):
     r = cdp("Runtime.evaluate", session_id=session, returnByValue=True, expression=expr, **kw)
@@ -298,8 +304,8 @@ def _js(session, expr, **kw):
 
 
 def _type_into(session, selector_js, text):
-    """Focus the element chosen by selector_js (an expression returning an element) and type via CDP so frameworks see real input events."""
-    ok = _js(session, "(() => { const e = %s; if (!e) return false; e.focus(); e.select && e.select(); return true; })()" % selector_js)
+    """Focus the element chosen by selector_js and type via CDP so frameworks see real input events."""
+    ok = _js(session, "(() => { const e = %s; if (!e) return false; e.focus(); e.value = ''; return true; })()" % selector_js)
     if not ok:
         raise RuntimeError("field not found")
     cdp("Input.insertText", session_id=session, text=text)
@@ -309,23 +315,53 @@ def _click_button(session, pattern):
     return _js(session, r"""(() => {
       const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
       const re = new RegExp(%s, 'i');
-      const b = [...document.querySelectorAll('button, input[type=submit], a[role=button]')].filter(vis).find(e => re.test((e.innerText || e.value || '') + ' ' + e.id));
-      if (!b) return false; b.click(); return true; })()""" % json.dumps(pattern))
+      const b = [...document.querySelectorAll(%s)].filter(vis).find(e => re.test((e.innerText || e.value || '') + ' ' + e.id + ' ' + e.className));
+      if (!b) return false; b.click(); return true; })()""" % (json.dumps(pattern), json.dumps(_BTN_SEL)))
+
+
+def _submit(session):
+    """Submit the current form: a submit-ish control first, then Enter, then form.requestSubmit()."""
+    if _click_button(session, r"log ?in|sign ?in|submit|continue|next|^ok$"):
+        return "clicked submit"
+    cdp("Input.dispatchKeyEvent", session_id=session, type="keyDown", key="Enter", code="Enter", windowsVirtualKeyCode=13, text="\r")
+    cdp("Input.dispatchKeyEvent", session_id=session, type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13)
+    time.sleep(1.5)
+    if _js(session, "(() => { const f = document.querySelector('form'); if (!f) return false; try { f.requestSubmit ? f.requestSubmit() : f.submit(); return true; } catch (e) { return false; } })()"):
+        return "enter + form.submit()"
+    return "enter"
+
+
+def _shot(session, n):
+    try:
+        SHOTS.mkdir(parents=True, exist_ok=True)
+        d = cdp("Page.captureScreenshot", session_id=session, format="png", _response_timeout=10)["data"]
+        (SHOTS / f"login-{n}.png").write_bytes(base64.b64decode(d))
+    except Exception as e:  # noqa: BLE001
+        print(f"[browser] login screenshot {n} failed: {e}", flush=True)
+
+
+def _duo_iframe_session(target_url_part="duosecurity"):
+    """Attach to a cross-origin Duo iframe (an out-of-process frame shows up as its own target)."""
+    for t in cdp("Target.getTargets").get("targetInfos", []):
+        if t.get("type") == "iframe" and target_url_part in t.get("url", ""):
+            return cdp("Target.attachToTarget", targetId=t["targetId"], flatten=True)["sessionId"]
+    return None
 
 
 def login_site(start_url, username, password, done_origin, timeout_s=150):
     ensure_daemon()
     target = cdp("Target.createTarget", url="about:blank")["targetId"]
     session = cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
-    log, filled = [], {"username": 0, "password": 0, "push": 0, "trust": 0}
-    deadline = time.time() + timeout_s
-    push_sent_at = None
+    log, filled = [], {"username": 0, "password": 0, "push": 0, "trust": 0, "resubmit": 0}
+    started = time.time()
+    deadline = started + timeout_s
+    shots = 0
     try:
         cdp("Page.enable", session_id=session)
         cdp("Page.navigate", url=start_url, session_id=session)
-        last_sig = None
+        last_sig, last_action_at = None, time.time()
         while time.time() < deadline:
-            time.sleep(0.6)
+            time.sleep(0.7)
             try:
                 st = _js(session, _INSPECT_JS)
             except Exception as e:  # noqa: BLE001  (mid-navigation)
@@ -336,44 +372,59 @@ def login_site(start_url, username, password, done_origin, timeout_s=150):
             if st["origin"] == done_origin:
                 log.append(f"landed on {st['href']}")
                 save_cookies()
-                return {"ok": True, "url": st["href"], "log": log, "elapsed_s": round(timeout_s - (deadline - time.time()), 1)}
-            sig = (st["href"], tuple((i["type"], i["name"], i["id"]) for i in st["inputs"]), tuple(b["text"] for b in st["buttons"]))
+                return {"ok": True, "url": st["href"], "log": log, "elapsed_s": round(time.time() - started, 1)}
+            sig = (st["href"].split("?")[0], tuple((i["type"], i["name"], i["id"]) for i in st["inputs"]), tuple(b["text"] for b in st["buttons"]), st["text"][:200])
+            text = st["text"].lower()
             if sig == last_sig:
-                # nothing changed since our last action; give pages a moment, but re-act on stale forms after a while
+                # Page did not change after our last action. Retry submission a couple of times, then keep waiting (Duo push).
+                if time.time() - last_action_at > 5 and filled["resubmit"] < 2 and (filled["username"] or filled["password"]) and st["inputs"]:
+                    how = _submit(session)
+                    filled["resubmit"] += 1
+                    last_action_at = time.time()
+                    log.append(f"resubmitted ({how})")
                 continue
             last_sig = sig
-            log.append(f"{st['href'][:90]} inputs={[(i['type'], i['name'] or i['id']) for i in st['inputs']]} buttons={[b['text'] for b in st['buttons']][:6]}")
+            shots += 1
+            _shot(session, shots)
+            log.append(f"{st['href'][:100]} inputs={[(i['type'], i['name'] or i['id']) for i in st['inputs']]} buttons={[b['text'] or b['id'] for b in st['buttons']][:6]} iframes={len(st['iframes'])}")
             pw = [i for i in st["inputs"] if i["type"] == "password"]
             txt = [i for i in st["inputs"] if i["type"] in ("text", "email", "tel", "")]
-            text = st["text"].lower()
+            if txt and filled["username"] < 3 and not (pw and filled["username"]):
+                _type_into(session, "[...document.querySelectorAll('input')].find(e => ['text','email','tel',''].includes(e.type) && e.getBoundingClientRect().width > 0 && !e.disabled)", username)
+                filled["username"] += 1
+                log.append("username typed")
             if pw and filled["password"] < 3:
                 _type_into(session, "[...document.querySelectorAll('input[type=password]')].find(e => e.getBoundingClientRect().width > 0)", password)
                 filled["password"] += 1
-                if not _click_button(session, r"log ?in|sign ?in|submit|continue|next"):
-                    cdp("Input.dispatchKeyEvent", session_id=session, type="keyDown", key="Enter", code="Enter", windowsVirtualKeyCode=13, text="\r")
-                    cdp("Input.dispatchKeyEvent", session_id=session, type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13)
-                log.append("password submitted")
+                log.append("password typed")
+            if (txt or pw) and (filled["username"] or filled["password"]) and (pw or not txt or filled["password"] == 0):
+                how = _submit(session)
+                last_action_at = time.time()
+                log.append(f"submitted ({how})")
                 continue
-            if txt and filled["username"] < 3 and not pw:
-                _type_into(session, "[...document.querySelectorAll('input')].find(e => ['text','email','tel',''].includes(e.type) && e.getBoundingClientRect().width > 0)", username)
-                filled["username"] += 1
-                if not _click_button(session, r"log ?in|sign ?in|submit|continue|next"):
-                    cdp("Input.dispatchKeyEvent", session_id=session, type="keyDown", key="Enter", code="Enter", windowsVirtualKeyCode=13, text="\r")
-                    cdp("Input.dispatchKeyEvent", session_id=session, type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13)
-                log.append("username submitted")
-                continue
-            if re_search(r"yes,? this is my device|trust (this )?browser|remember me", text) and filled["trust"] < 2:
-                if _click_button(session, r"yes,? this is my device|trust|remember"):
-                    filled["trust"] += 1
-                    log.append("trusted device")
-                    continue
-            if re_search(r"duo push|send me a push|push notification|other options", text) and not re_search(r"pushed a login request|check your|sent a duo push|waiting", text) and filled["push"] < 2:
-                if _click_button(session, r"send me a push|duo push|push"):
-                    filled["push"] += 1
-                    push_sent_at = time.time()
-                    log.append("push requested")
-                    continue
-            if re_search(r"incorrect|invalid|denied|try again|not recognized", text) and filled["password"]:
+            # Duo: universal prompt (same tab) or classic prompt inside an iframe
+            duo_session = session if "duosecurity" in st["href"] else (_duo_iframe_session() if any("duosecurity" in f for f in st["iframes"]) else None)
+            if duo_session:
+                try:
+                    dst = _js(duo_session, _INSPECT_JS) or {}
+                    dtext = (dst.get("text") or "").lower()
+                    if re_search(r"yes,? this is my device|trust (this )?browser", dtext) and filled["trust"] < 2:
+                        if _click_button(duo_session, r"yes,? this is my device|trust"):
+                            filled["trust"] += 1
+                            last_action_at = time.time()
+                            log.append("trusted device")
+                            continue
+                    if re_search(r"send me a push|duo push|other options|choose an authentication", dtext) and not re_search(r"pushed a login request|check your (phone|device)|sent .*push|waiting for", dtext) and filled["push"] < 2:
+                        if _click_button(duo_session, r"send me a push|duo push|push"):
+                            filled["push"] += 1
+                            last_action_at = time.time()
+                            log.append("push requested")
+                            continue
+                    if dtext and "duo" in dtext:
+                        log.append(f"duo: {dst.get('text', '')[:160]}")
+                except Exception as e:  # noqa: BLE001
+                    log.append(f"duo frame: {e}")
+            if re_search(r"incorrect user id or password|incorrect|invalid credentials|denied|not recognized", text) and filled["password"]:
                 log.append("site reported an error: " + st["text"][:200])
                 return {"ok": False, "error": "login rejected", "url": st["href"], "log": log}
         return {"ok": False, "error": "timed out (Duo push not approved, or an unexpected page)", "log": log}
@@ -387,7 +438,6 @@ def login_site(start_url, username, password, done_origin, timeout_s=150):
 def re_search(pattern, text):
     import re
     return re.search(pattern, text) is not None
-
 
 def browse(url, goal, max_steps=None, screenshot=False):
     max_steps = max_steps or MAX_STEPS_DEFAULT

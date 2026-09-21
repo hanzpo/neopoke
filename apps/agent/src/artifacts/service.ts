@@ -53,13 +53,13 @@ export async function saveArtifact(root: string, input: { data: Uint8Array; name
   const mime = sniffMime(input.data, input.declaredMime);
   if (!mime || !ALLOWED_MIME.has(mime)) throw new Error(`unsupported or mismatched artifact type (${input.declaredMime || "unknown"})`);
   if (mime === "image/svg+xml" && !safeSvg(input.data)) throw new Error("unsafe active or externally-referencing SVG rejected");
-  await mkdir(root, { recursive: true, mode: 0o700 });
+  await mkdir(root, { recursive: true, mode: 0o2770 });
   const safeBase = basename(input.name).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100) || "artifact";
   const path = resolve(root, `${randomUUID()}-${safeBase}`);
   if (!insideRoot(root, path)) throw new Error("artifact path escaped allowlisted root");
-  await writeFile(path, input.data, { mode: 0o600, flag: "wx" });
+  await writeFile(path, input.data, { mode: 0o640, flag: "wx" });
   const record: ArtifactRecord = { path, name: safeBase, mime, caption: input.caption.slice(0, 1000), sourceUrl: input.sourceUrl, attribution: input.attribution, verified: input.verified, verification: input.verification?.slice(0, 1000), artifactOnly: input.artifactOnly, sha256: createHash("sha256").update(input.data).digest("hex"), size: input.data.length };
-  await writeFile(path + ".json", JSON.stringify(record), { mode: 0o600, flag: "wx" });
+  await writeFile(path + ".json", JSON.stringify(record), { mode: 0o640, flag: "wx" });
   return record;
 }
 

@@ -10,7 +10,7 @@ flowchart TB
     subgraph ec2["🖥️ neopoke box (EC2, ssh neopoke) — always on, runs the brain"]
         direction TB
         systemd["systemd: neopoke.service<br/>Restart=always, Node 24"]
-        daemon["neopoke daemon<br/>~/neopoke/apps/agent/src/daemon"]
+        daemon["neopoke daemon<br/>/opt/neopoke/apps/agent/src/daemon"]
         mxclient["MatrixClient<br/>/sync long-poll + send<br/>owner allowlist, no E2EE"]
         room["per-room session map<br/>/new, /ping"]
         pirpc["PiRpc<br/>spawns: pi --mode rpc"]

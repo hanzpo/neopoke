@@ -3,9 +3,10 @@ Description=neopoke headless Chrome (CDP on 127.0.0.1:9222) for the browser side
 After=network-online.target
 
 [Service]
-User=ubuntu
-Environment=HOME=/home/ubuntu
-ExecStart=/usr/bin/google-chrome --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --remote-debugging-port=9222 --remote-allow-origins=* --user-data-dir=/home/ubuntu/.neopoke/chrome-profile --window-size=1120,780 about:blank
+User=neo
+Group=neopoke
+Environment=HOME=/home/neo
+ExecStart=/usr/bin/google-chrome --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --remote-debugging-port=9222 --remote-allow-origins=* --user-data-dir=/home/neo/.neopoke/chrome-profile --window-size=1120,780 about:blank
 Restart=always
 RestartSec=3
 

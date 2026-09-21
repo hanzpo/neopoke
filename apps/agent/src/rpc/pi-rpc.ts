@@ -17,6 +17,9 @@ export interface PiRpcOptions {
   extensions?: string[];
   /** Extra environment for the pi process. */
   env?: Record<string, string>;
+  /** Run pi as this user via sudo (sudoers must allow it). The env is then NOT inherited
+   *  from the daemon: only `env` plus PATH/LANG are passed, so secrets stay with the daemon. */
+  runAs?: string;
   onNotice?: (text: string) => void;
   /** Called with each assistant text chunk as it streams (workers use this for progress). */
   onDelta?: (delta: string) => void;
@@ -54,7 +57,14 @@ export class PiRpc {
       ...(opts.extensions ?? []).flatMap((e) => ["-e", e]),
       ...(opts.args ?? []),
     ];
-    this.child = spawn("pi", args, { cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...(opts.env ?? {}) } });
+    if (opts.runAs) {
+      const env = { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", LANG: process.env.LANG ?? "C.UTF-8", ...(opts.env ?? {}) };
+      // sudoers grants SETENV for this one command, so VAR=value args are the whole env.
+      const envArgs = Object.entries(env).filter(([, v]) => v !== "").map(([k, v]) => `${k}=${v}`);
+      this.child = spawn("sudo", ["-n", "-u", opts.runAs, "-H", ...envArgs, "/usr/local/bin/pi", ...args], { cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], env });
+    } else {
+      this.child = spawn("pi", args, { cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...(opts.env ?? {}) } });
+    }
     this.child.stdout.setEncoding("utf8");
     this.child.stdout.on("data", (chunk: string) => this.onData(chunk));
     this.child.stderr.on("data", (d) => {

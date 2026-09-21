@@ -4,22 +4,25 @@ After=network-online.target neopoke-chrome.service neopoke-textshim.service
 Wants=neopoke-chrome.service neopoke-textshim.service
 
 [Service]
-User=ubuntu
-WorkingDirectory=/home/ubuntu/neopoke/apps/browser
-Environment=HOME=/home/ubuntu
-Environment=PATH=/home/ubuntu/.local/bin:/usr/local/bin:/usr/bin:/bin
+User=neo
+Group=neopoke
+WorkingDirectory=/opt/neopoke/apps/browser
+Environment=HOME=/home/neo
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=NEOPOKE_HOME=/home/neo/.neopoke
+Environment=NEOPOKE_REPO=/opt/neopoke
 Environment=BU_CDP_URL=http://127.0.0.1:9222
 Environment=BU_NAME=neopoke
 Environment=TEXT_MODEL_API_KEY=shim
 Environment=TEXT_MODEL_BASE_URL=http://127.0.0.1:7333/v1
 Environment=TEXT_MODEL=openai-codex/gpt-5.6-sol
 Environment=TEXT_MODEL_REASONING=none
-EnvironmentFile=-/home/ubuntu/.neopoke/.env
-ExecStart=/home/ubuntu/.local/bin/uv run --frozen neopoke-browser
+EnvironmentFile=-/home/neo/.neopoke/.env
+ExecStart=/usr/local/bin/uv run --frozen neopoke-browser
 Restart=always
 RestartSec=3
-StandardOutput=append:/home/ubuntu/.neopoke/browser.log
-StandardError=append:/home/ubuntu/.neopoke/browser.log
+StandardOutput=append:/home/neo/.neopoke/browser.log
+StandardError=append:/home/neo/.neopoke/browser.log
 
 [Install]
 WantedBy=multi-user.target

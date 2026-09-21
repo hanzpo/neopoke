@@ -17,7 +17,7 @@ import { randomUUID } from "node:crypto";
 import { SettingsStore } from "../settings/store.ts";
 
 const HOME = process.env.HOME ?? homedir();
-const NEO = join(HOME, ".neopoke");
+const NEO = process.env.NEOPOKE_HOME ?? join(HOME, ".neopoke");
 const SIDECAR = process.env.NEOPOKE_BROWSER_URL ?? "http://127.0.0.1:7332";
 const BASE = "https://learn.uwaterloo.ca";
 const LE = process.env.NEOPOKE_D2L_LE ?? "1.97";

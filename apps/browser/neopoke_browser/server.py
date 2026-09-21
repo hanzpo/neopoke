@@ -29,7 +29,8 @@ from browser_harness.admin import ensure_daemon
 from browser_harness.helpers import cdp
 
 MAX_FETCH_CHARS = int(os.environ.get("NEOPOKE_FETCH_MAX_CHARS", "200000"))
-COOKIE_FILE = Path(os.environ.get("NEOPOKE_COOKIE_FILE", str(Path.home() / ".neopoke" / "cookies.json")))
+STATE_DIR = Path(os.environ.get("NEOPOKE_HOME", str(Path.home() / ".neopoke")))
+COOKIE_FILE = Path(os.environ.get("NEOPOKE_COOKIE_FILE", str(STATE_DIR / "cookies.json")))
 COOKIE_SAVE_EVERY_S = int(os.environ.get("NEOPOKE_COOKIE_SAVE_SECONDS", "300"))
 
 
@@ -87,7 +88,7 @@ def restore_cookies():
 
 KEEPALIVE_URLS = [u.strip() for u in os.environ.get("NEOPOKE_KEEPALIVE_URLS", "").split(",") if u.strip()]
 KEEPALIVE_EVERY_S = int(os.environ.get("NEOPOKE_KEEPALIVE_SECONDS", "600"))
-ALERT_SCRIPT = Path.home() / "neopoke" / "deploy" / "alert.sh"
+ALERT_SCRIPT = Path(os.environ.get("NEOPOKE_REPO", "/opt/neopoke")) / "deploy" / "alert.sh"
 _keepalive_bad = set()
 
 
@@ -210,7 +211,7 @@ def fetch_as_me(url, method="GET", body=None, headers=None):
 LOCK = threading.Lock()
 MAX_STEPS_DEFAULT = int(os.environ.get("NEOPOKE_BROWSE_MAX_STEPS", "40"))
 MAX_WALL_S = int(os.environ.get("NEOPOKE_BROWSE_MAX_SECONDS", "300"))
-SHOTS = Path(os.environ.get("NEOPOKE_BROWSE_SHOTS", str(Path.home() / ".neopoke" / "shots")))
+SHOTS = Path(os.environ.get("NEOPOKE_BROWSE_SHOTS", str(STATE_DIR / "shots")))
 
 
 def capture_screenshot(url, full_page=False, selector=None):

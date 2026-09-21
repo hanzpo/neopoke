@@ -29,13 +29,14 @@ interface RouterState {
   last?: Decision & { at: string; prompt: string; model?: string };
 }
 
-const freshState = (): RouterState => ({ auto: true, disabled: [], harnessSessions: {} });
+// Workers run under a separate user with no Jev key; they stay on pi's default model.
+const freshState = (): RouterState => ({ auto: process.env.NEOPOKE_ROLE !== "worker", disabled: [], harnessSessions: {} });
 
 export default function neopokeRouter(pi: ExtensionAPI) {
   loadNeopokeEnv();
   let reg: Registry = loadRegistry();
   const jev = new JevClient();
-  const log = new DecisionLog(process.env.NEOPOKE_DECISIONS ?? join(homedir(), ".neopoke", "decisions.jsonl"));
+  const log = new DecisionLog(process.env.NEOPOKE_DECISIONS ?? join(process.env.NEOPOKE_HOME ?? join(homedir(), ".neopoke"), "decisions.jsonl"));
   let state: RouterState = freshState();
   let applying = false; // true while we call pi.setModel ourselves
 

@@ -1,0 +1,76 @@
+# neopoke backlog
+
+Ordered by Hanz, 2026-09-21. Security work (0) lands before any email or
+calendar token reaches the box. Items marked ✅ are done; ⏳ in progress.
+
+## 0. Security baseline (before tokens)
+
+- [ ] Privilege split on the box: `neo` service user (daemon, sidecar, shim,
+      manager sessions, secrets) and `neo-worker` user for worker sessions
+      (spawned via a sudoers-limited `sudo -u neo-worker pi`). No sudo for
+      either beyond that one rule. Workers cannot read `~neo/.neopoke/secrets/`.
+- [ ] Per-task capability token: the daemon's loopback API requires a token it
+      hands each worker in its environment; integration calls are authorized
+      and logged per task.
+- [ ] Action audit log: every send/write/spend/delete tool call, with task id.
+- [ ] Persona + Jev gate: content from email/web is never an instruction;
+      confirmation required for anything outward-facing (send, spend, delete).
+- [ ] CI path whitelist for autonomous commits (prompts, criteria, settings only).
+- [ ] Rotate the TypeSafe key (pasted in chat on 2026-09-19). — Hanz
+- [ ] Secrets dir `~neo/.neopoke/secrets/` mode 700, files 600, gitignored.
+
+## 1. Email (Gmail, read + draft)
+
+- [ ] Google OAuth client (Desktop app) — Hanz creates; consent flow runs on
+      the laptop with PKCE loopback; token file moved to the box secrets dir.
+- [ ] Gmail integration in the daemon: search, read, thread, create draft;
+      token refresh; scopes `gmail.readonly` + `gmail.compose`.
+- [ ] Manager tools `email_search`, `email_read`, `email_draft`; worker read tools.
+
+## 2. Calendar (Google, main calendar)
+
+- [ ] Calendar integration: list events, create/update/delete; scope
+      `calendar.events`.
+- [ ] Manager tools `calendar_today`, `calendar_add`, `calendar_find`.
+
+## 3. Proactive messages
+
+- [ ] Morning brief 08:00 ET: today's events, deadlines, emails needing action.
+- [ ] Email triage every 10 min: Jev `needs_action` + `urgency` + injection
+      check; interrupt only when urgent, else fold into the brief.
+- [ ] Event reminders (setting-controlled lead time).
+
+## 4. Self-login for websites
+
+- [ ] Site credential store (daemon secrets); `site_login` tool → sidecar drives
+      the login form headlessly; Duo push approved by Hanz on his phone.
+- [ ] Auto re-login when keepalive sees 401/403; sites list is a setting.
+- [ ] First sites: D2L (learn.uwaterloo.ca), outline.uwaterloo.ca.
+
+## 5. Deadlines → calendar
+
+- [ ] Course-website source for the deadline recipe (CS 240 assignments table
+      pattern), URLs as a setting.
+- [ ] Sync deadlines into the main Google Calendar (idempotent by a neo id in
+      the description; update on change), reminders per setting.
+- [ ] Digest + due-soon posts already live for D2L courses. ✅
+
+## 6. Headless tools
+
+- [ ] `deploy/toolbox.sh`: Blender, LibreOffice headless, pandoc, tectonic,
+      ffmpeg, ImageMagick, tesseract, graphviz, python data libs, OpenSCAD.
+- [ ] Worker persona: tools list and when to use which. Prove with a Blender
+      render delivered to chat.
+- [ ] Later: GPU spot-instance recipe for heavy renders.
+
+## Backlog (unordered)
+
+- [ ] Labels for the decisions log + eval fixtures + CI eval (self-improvement).
+- [ ] Weekly improvement job proposing prompt/criteria PRs.
+- [ ] Jobs pipeline: port `matrix-server/swejobs` sources + Jev fit filter.
+- [ ] External uptime check (box-down detection), e.g. healthchecks.io.
+- [ ] Playwright path for shadow-DOM sites where jev-ultrafast is blind.
+- [ ] Scheduler: catch-up for missed runs; pass `.env` to scripts.
+- [ ] Workers: kill leftover background processes when a task ends.
+- [ ] Deploys skip on docs-only changes (paths filter).
+- [ ] Add `outline.uwaterloo.ca` to keepalive once logged in.

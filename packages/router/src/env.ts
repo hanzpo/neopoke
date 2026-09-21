@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 /** Load KEY=value lines from ~/.neopoke/.env into process.env (existing vars win). */
-export function loadNeopokeEnv(path = join(homedir(), ".neopoke", ".env")): string[] {
+export function loadNeopokeEnv(path = join(process.env.NEOPOKE_HOME ?? join(homedir(), ".neopoke"), ".env")): string[] {
   let text: string;
   try {
     text = readFileSync(path, "utf8");

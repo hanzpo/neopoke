@@ -3,7 +3,9 @@ Description=neopoke watchdog: alert Hanz on Matrix if the daemon is down or rest
 
 [Service]
 Type=oneshot
-User=ubuntu
-Environment=HOME=/home/ubuntu
-EnvironmentFile=-/home/ubuntu/.neopoke/.env
-ExecStart=/home/ubuntu/neopoke/deploy/watch.sh
+User=neo
+Group=neopoke
+Environment=HOME=/home/neo
+Environment=NEOPOKE_REPO=/opt/neopoke
+EnvironmentFile=-/home/neo/.neopoke/.env
+ExecStart=/opt/neopoke/deploy/watch.sh

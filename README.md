@@ -27,7 +27,7 @@ Push to `main`. The `deploy` workflow joins the tailnet as an ephemeral
 `main`, rebuilds the images on the box, restarts, and waits for `/health`
 to report the new sha.
 
-Manual: `ssh neopoke ~/neopoke/deploy/deploy.sh`
+Manual: `ssh neopoke /opt/neopoke/deploy/deploy.sh`
 
 ### Secrets (GitHub Actions)
 
@@ -52,6 +52,6 @@ Tailscale setup:
 
 ### On the box
 
-The repo is checked out at `~/neopoke` via a read-only deploy key. Runtime
-config lives in `~/neopoke/deploy/.env` (never committed). Persistent data is
+The repo is checked out at `/opt/neopoke` (owned by the `neo` service user; see `deploy/provision.sh`). Runtime
+config lives in `/home/neo/.neopoke/.env` (never committed). Persistent data is
 the `neopoke_data` docker volume, mounted at `/data`.

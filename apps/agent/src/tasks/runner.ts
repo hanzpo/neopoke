@@ -12,6 +12,8 @@ export interface RunnerOptions {
   workerExtensions?: string[];
   /** extra env for workers (e.g. NEOPOKE_BROWSER_URL) */
   workerEnv?: Record<string, string>;
+  /** run workers as this OS user (privilege split); undefined = same user as the daemon */
+  workerUser?: string;
   maxConcurrent?: number | (() => number);
   /** wall-clock cap per worker turn */
   turnTimeoutMs?: number;
@@ -50,6 +52,7 @@ export class TaskRunner {
       systemPromptFile: this.opts.workerPromptFile,
       extensions: this.opts.workerExtensions,
       env: { ...this.opts.workerEnv, NEOPOKE_ARTIFACT_DIR: join(this.opts.workspace, ".artifacts", `task-${task.id}`) },
+      runAs: this.opts.workerUser,
       contextText: `## Task #${task.id}\n\nGoal: ${task.goal}${task.context ? `\n\nContext from the manager:\n${task.context}` : ""}`,
       onDelta: () => {},
       onTool: (name) => this.store.progress(task.id, `using ${name}`),

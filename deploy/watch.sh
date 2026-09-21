@@ -11,7 +11,7 @@ if [ -f "$DEPLOYING" ] && [ $(( $(date +%s) - $(stat -c %Y "$DEPLOYING") )) -lt 
 fi
 STATE="$HOME/.neopoke/.watch-state"      # "ok" or "bad"
 RESTARTS_FILE="$HOME/.neopoke/.watch-restarts"
-ALERT="$HOME/neopoke/deploy/alert.sh"
+ALERT="${NEOPOKE_REPO:-/opt/neopoke}/deploy/alert.sh"
 active=$(systemctl is-active neopoke 2>/dev/null || echo unknown)
 restarts=$(systemctl show neopoke -p NRestarts --value 2>/dev/null || echo 0)
 prev_restarts=$(cat "$RESTARTS_FILE" 2>/dev/null || echo 0); echo "$restarts" > "$RESTARTS_FILE"

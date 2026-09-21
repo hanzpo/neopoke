@@ -46,7 +46,7 @@ export function detectHost(): Host {
 
 export function registryPath(): string {
   if (process.env.NEOPOKE_PROVIDERS) return process.env.NEOPOKE_PROVIDERS;
-  const user = join(homedir(), ".neopoke", "providers.yaml");
+  const user = join(process.env.NEOPOKE_HOME ?? join(homedir(), ".neopoke"), "providers.yaml");
   if (existsSync(user)) return user;
   return join(dirname(fileURLToPath(import.meta.url)), "..", "providers.yaml");
 }

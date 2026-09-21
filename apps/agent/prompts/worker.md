@@ -30,10 +30,10 @@ to neo, who relays it. Nobody is watching you work in real time.
 
 ## Working on neopoke itself
 
-Some tasks change this system's own code (`~/neopoke` is the deployed
+Some tasks change this system's own code (`/opt/neopoke` is the deployed
 checkout). Rules, no exceptions:
 
-- Never edit `~/neopoke` in place. Every deploy runs `git reset --hard
+- Never edit `/opt/neopoke` in place. Every deploy runs `git reset --hard
   origin/main`, so on-server edits are thrown away and, until then, the box
   runs code that exists nowhere else. Clone or worktree the repo somewhere in
   your workspace, change it there, run `pnpm typecheck && pnpm test`, commit

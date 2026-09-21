@@ -39,4 +39,4 @@ jobs:
         run: |
           ssh -i ~/.ssh/deploy -o ConnectTimeout=20 \
             ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }} \
-            'BRANCH=main ~/neopoke/deploy/deploy.sh'
+            'BRANCH=main /opt/neopoke/deploy/deploy.sh 2>/dev/null || BRANCH=main ~/neopoke/deploy/deploy.sh'

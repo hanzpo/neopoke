@@ -1,40 +1,41 @@
 #!/usr/bin/env bash
-# Runs ON the EC2 box. Invoked by .github/workflows/deploy.yml over SSH,
-# or by hand: ssh neopoke ~/neopoke/deploy/deploy.sh
+# Runs ON the EC2 box as ubuntu (CI ssh user). All repo work happens as the `neo`
+# service user in /opt/neopoke; state lives in /home/neo/.neopoke.
+# Invoked by .github/workflows/deploy.yml, or by hand: ssh neopoke /opt/neopoke/deploy/deploy.sh
 set -euo pipefail
 
-REPO_DIR="${REPO_DIR:-$HOME/neopoke}"
+REPO_DIR="${REPO_DIR:-/opt/neopoke}"
+STATE_DIR="${STATE_DIR:-/home/neo/.neopoke}"
 BRANCH="${BRANCH:-main}"
+AS_NEO="sudo -u neo -H env HOME=/home/neo PATH=/usr/local/bin:/usr/bin:/bin"
 COMPOSE="docker compose -f $REPO_DIR/deploy/docker-compose.yml"
 
-cd "$REPO_DIR"
-# Update the checkout, then re-exec this script from the fresh checkout so a
-# changed deploy.sh takes effect now, not on the next deploy (bash buffers the
-# running script; editing it underneath is undefined).
+# Update the checkout (as neo), then re-exec this script from the fresh checkout
+# so a changed deploy.sh takes effect now (bash buffers the running script).
 if [ "${1:-}" != "--updated" ]; then
-  git fetch --quiet origin "$BRANCH"
-  git reset --hard --quiet "origin/$BRANCH"
+  $AS_NEO git -C "$REPO_DIR" fetch --quiet origin "$BRANCH"
+  $AS_NEO git -C "$REPO_DIR" reset --hard --quiet "origin/$BRANCH"
   exec "$REPO_DIR/deploy/deploy.sh" --updated
 fi
 export GIT_SHA
-GIT_SHA="$(git rev-parse --short HEAD)"
+GIT_SHA="$($AS_NEO git -C "$REPO_DIR" rev-parse --short HEAD)"
 echo "deploying $GIT_SHA"
 # Tell the watchdog to stand down while we restart things.
-mkdir -p "$HOME/.neopoke" && touch "$HOME/.neopoke/.deploying"
-trap 'rm -f "$HOME/.neopoke/.deploying"' EXIT
+sudo -u neo mkdir -p "$STATE_DIR" && sudo -u neo touch "$STATE_DIR/.deploying"
+trap 'sudo -u neo rm -f "$STATE_DIR/.deploying"' EXIT
 
+sudo chmod -R o+rX "$REPO_DIR"
 $COMPOSE up -d --build --remove-orphans
 
-# Browser sidecar (python): sync its venv from the lockfile.
-if command -v "$HOME/.local/bin/uv" >/dev/null 2>&1; then
-  (cd "$REPO_DIR/apps/browser" && "$HOME/.local/bin/uv" sync --frozen -q) || { echo "browser sidecar uv sync failed" >&2; exit 1; }
-  echo "browser sidecar deps synced"
-fi
+# Node deps (host, for the daemon) and the browser sidecar venv, as neo.
+$AS_NEO bash -c "cd $REPO_DIR && pnpm install --frozen-lockfile -s" || { echo "pnpm install failed" >&2; exit 1; }
+$AS_NEO bash -c "cd $REPO_DIR/apps/browser && /usr/local/bin/uv sync --frozen -q" || { echo "browser sidecar uv sync failed" >&2; exit 1; }
+echo "deps synced"
 
-# Scheduler scripts are versioned in the repo; the scheduler only runs executables under ~/.neopoke/scripts.
-mkdir -p "$HOME/.neopoke/scripts" && cp "$REPO_DIR"/deploy/scripts/* "$HOME/.neopoke/scripts/" && chmod +x "$HOME/.neopoke/scripts"/* && echo "scheduler scripts installed"
+# Scheduler scripts are versioned in the repo; the scheduler only runs executables under the state scripts dir.
+sudo -u neo mkdir -p "$STATE_DIR/scripts" && sudo cp "$REPO_DIR"/deploy/scripts/* "$STATE_DIR/scripts/" && sudo chown neo:neopoke "$STATE_DIR"/scripts/* && sudo chmod 755 "$STATE_DIR"/scripts/* && echo "scheduler scripts installed"
 
-# Log rotation for ~/.neopoke/*.log (services append; copytruncate keeps handles valid).
+# Log rotation.
 sudo cp "$REPO_DIR/deploy/logrotate.conf" /etc/logrotate.d/neopoke
 
 # systemd units are versioned in the repo; install them so the box never drifts.
@@ -56,12 +57,8 @@ for u in neopoke-textshim neopoke-browser; do
   sudo systemctl restart "$u" && echo "restarted $u"
 done
 
-# Drain: a restart kills running workers (they'd be marked failed), so wait for
-# active tasks to finish first, up to 15 minutes. A worker that pushed this very
-# commit gets to file its report before the daemon it lives in is restarted.
+# Drain: only genuinely running workers hold a deploy (queued haven't started, blocked wait on Hanz).
 for i in $(seq 1 90); do
-  # Only genuinely running workers hold a deploy; queued ones haven't started and
-  # blocked ones are waiting on Hanz (possibly forever).
   ACTIVE=$(curl -fsS -m 3 "http://127.0.0.1:7331/tasks?active=1" 2>/dev/null | python3 -c "import json,sys; print(sum(1 for t in json.load(sys.stdin) if t['status']=='running'))" 2>/dev/null || echo 0)
   [ "$ACTIVE" = "0" ] && break
   [ "$i" -eq 1 ] && echo "waiting for $ACTIVE active task(s) before restarting the daemon..."
@@ -73,13 +70,12 @@ sudo systemctl enable neopoke >/dev/null 2>&1 || true
 sudo systemctl restart neopoke && echo "restarted neopoke daemon"
 for i in $(seq 1 30); do
   if [ "$(systemctl is-active neopoke)" = "active" ] && curl -fsS -m 3 http://127.0.0.1:7331/health >/dev/null 2>&1; then
-    echo "neopoke daemon healthy"
-    break
+    echo "neopoke daemon healthy"; break
   fi
   if [ "$i" -eq 30 ]; then
     echo "neopoke daemon did not become healthy after restart" >&2
     sudo journalctl -u neopoke --no-pager -n 10 >&2
-    tail -n 30 "$HOME/.neopoke/daemon.log" >&2
+    sudo tail -n 30 "$STATE_DIR/daemon.log" >&2
     exit 1
   fi
   sleep 2
@@ -90,11 +86,11 @@ for i in $(seq 1 20); do
   if [ "$(systemctl is-active neopoke-browser)" = "active" ] && curl -fsS -m 3 http://127.0.0.1:7332/health >/dev/null 2>&1; then
     echo "browser sidecar healthy"; break
   fi
-  if [ "$i" -eq 20 ]; then echo "browser sidecar did not become healthy" >&2; tail -n 20 "$HOME/.neopoke/browser.log" >&2; exit 1; fi
+  if [ "$i" -eq 20 ]; then echo "browser sidecar did not become healthy" >&2; sudo tail -n 20 "$STATE_DIR/browser.log" >&2; exit 1; fi
   sleep 2
 done
 
-# Wait for the agent to report healthy.
+# Wait for the docker agent image to report healthy.
 for i in $(seq 1 30); do
   if curl -fsS http://127.0.0.1:3000/health 2>/dev/null | grep -q "\"sha\":\"$GIT_SHA\""; then
     echo "healthy at $GIT_SHA"
@@ -103,7 +99,6 @@ for i in $(seq 1 30); do
   fi
   sleep 2
 done
-
 echo "agent did not become healthy at $GIT_SHA" >&2
 $COMPOSE logs --tail=50 agent >&2
 exit 1

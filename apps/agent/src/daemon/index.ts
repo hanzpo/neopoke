@@ -50,7 +50,7 @@ class Daemon {
   private orphanNotices: { room: string; text: string }[] = [];
   private scheduler: Scheduler;
   private apiUrl = "";
-  private decisions = new DecisionLog(process.env.NEOPOKE_DECISIONS ?? join(process.env.HOME ?? "", ".neopoke", "decisions.jsonl"));
+  private decisions = new DecisionLog(process.env.NEOPOKE_DECISIONS ?? join(process.env.NEOPOKE_HOME ?? join(process.env.HOME ?? "", ".neopoke"), "decisions.jsonl"));
 
   constructor(cfg: DaemonConfig) {
     this.cfg = cfg;
@@ -70,7 +70,17 @@ class Daemon {
       workspace: cfg.workspace,
       workerPromptFile: WORKER_FILE,
       workerExtensions: [WORKER_TOOLS_FILE],
-      workerEnv: { NEOPOKE_BROWSER_URL: process.env.NEOPOKE_BROWSER_URL ?? "http://127.0.0.1:7332" },
+      workerUser: process.env.NEOPOKE_WORKER_USER || undefined,
+      workerEnv: {
+        NEOPOKE_BROWSER_URL: process.env.NEOPOKE_BROWSER_URL ?? "http://127.0.0.1:7332",
+        NEOPOKE_ROLE: "worker",
+        ...(process.env.NEOPOKE_WORKER_USER
+          ? {
+              HOME: process.env.NEOPOKE_WORKER_HOME ?? `/home/${process.env.NEOPOKE_WORKER_USER}`,
+              ...(process.env.PI_CODING_AGENT_DIR ? { PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR } : {}),
+            }
+          : {}),
+      },
       maxConcurrent: () => this.settings.get<number>("workers.max_concurrent"),
       onFinished: (t) => this.onTaskFinished(t),
       onBlocked: (t, q) => this.onTaskBlocked(t, q),

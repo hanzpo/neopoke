@@ -6,7 +6,7 @@ hard way.
 
 ## 1. Change the repo, never the server
 
-The server (`ssh neopoke`, checkout at `~/neopoke`) is a deploy target, not a
+The server (`ssh neopoke`, checkout at `/opt/neopoke`, services run as the `neo` user, workers as `neo-worker`) is a deploy target, not a
 workspace. Every deploy runs `git reset --hard origin/main`, so anything edited
 directly on the box is silently thrown away on the next push, and until then
 the box is running code that exists nowhere else.
@@ -87,3 +87,19 @@ through neo's `settings` tool or the daemon API and applies immediately. A
 **prompt** change (`apps/agent/prompts/*.md`, provider criteria) is a push;
 workers may do these without review. **Code** is a push with green typecheck
 and tests. Don't solve a settings problem with code.
+
+## 7. Privilege split
+
+Provisioned once by `deploy/provision.sh` (run as ubuntu). Three principals:
+
+| who | runs | can read |
+|---|---|---|
+| `neo` | daemon, sidecar, text shim, Chrome, manager sessions, scheduler scripts, git | `/home/neo/.neopoke` (state + `secrets/`, mode 700), shared pi dir |
+| `neo-worker` | worker sessions only, spawned by the daemon via `sudo -n -u neo-worker pi` | workspace (`/home/neo/.neopoke/workspace`, owned by it), shared pi dir, the checkout. Not the state dir, not `.env`, not secrets |
+| `ubuntu` | CI ssh + `deploy.sh` (full sudo) | everything |
+
+The only sudoers rule is `neo -> neo-worker` for `/usr/local/bin/pi` with `SETENV`, so the
+daemon can hand a worker a curated environment (`NEOPOKE_ROLE=worker`, browser URL, artifact
+dir, `PI_CODING_AGENT_DIR`) and nothing else. Workers write artifacts group-readable (umask 0007)
+so the daemon can deliver them. Integration tokens (Google etc.) go under `/home/neo/.neopoke/secrets/`
+and are only ever used by the daemon; workers ask the daemon's loopback API instead.

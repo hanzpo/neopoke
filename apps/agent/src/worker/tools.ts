@@ -127,7 +127,9 @@ export default function workerTools(pi: ExtensionAPI) {
         return text(`send_file failed: cannot read ${abs}: ${(err as Error).message}`);
       }
       try {
-        const rec = await saveArtifact(dir, { data, name: basename(abs), caption: p.caption ?? basename(abs), artifactOnly: true });
+        const ext = (abs.split(".").pop() ?? "").toLowerCase();
+        const declared: Record<string, string> = { txt: "text/plain", md: "text/plain", csv: "text/plain", log: "text/plain", json: "text/plain", pdf: "application/pdf", svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+        const rec = await saveArtifact(dir, { data, name: basename(abs), declaredMime: declared[ext], caption: p.caption ?? basename(abs), artifactOnly: true });
         return text(`queued ${rec.name} (${rec.mime}, ${rec.size} bytes) for delivery to Hanz; it is sent when this task finishes.`);
       } catch (err) {
         return text(`send_file failed: ${(err as Error).message}`);

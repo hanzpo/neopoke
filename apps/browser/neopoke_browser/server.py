@@ -85,6 +85,39 @@ def restore_cookies():
     return len(missing)
 
 
+KEEPALIVE_URLS = [u.strip() for u in os.environ.get("NEOPOKE_KEEPALIVE_URLS", "").split(",") if u.strip()]
+KEEPALIVE_EVERY_S = int(os.environ.get("NEOPOKE_KEEPALIVE_SECONDS", "600"))
+ALERT_SCRIPT = Path.home() / "neopoke" / "deploy" / "alert.sh"
+_keepalive_bad = set()
+
+
+def keepalive():
+    """Touch logged-in sites periodically so idle-timeout sessions stay alive; alert once when one dies."""
+    import subprocess
+
+    while True:
+        time.sleep(KEEPALIVE_EVERY_S)
+        for url in KEEPALIVE_URLS:
+            try:
+                with LOCK:
+                    r = fetch_as_me(url)
+                status = r.get("status")
+                if status in (401, 403):
+                    raise RuntimeError(f"HTTP {status}")
+                if url in _keepalive_bad:
+                    _keepalive_bad.discard(url)
+                    print(f"[browser] keepalive {url}: session back", flush=True)
+            except Exception as e:  # noqa: BLE001
+                print(f"[browser] keepalive {url}: {e}", flush=True)
+                if url not in _keepalive_bad:
+                    _keepalive_bad.add(url)
+                    host = url.split("/")[2]
+                    try:
+                        subprocess.run([str(ALERT_SCRIPT), f"🔐 neo's login to {host} has expired ({e}). Log in again via chrome://inspect (see docs) so workers can use it.", "--force"], timeout=30, check=False)
+                    except Exception as e2:  # noqa: BLE001
+                        print(f"[browser] alert failed: {e2}", flush=True)
+
+
 def cookie_saver():
     while True:
         time.sleep(COOKIE_SAVE_EVERY_S)
@@ -313,6 +346,9 @@ def main():
     except Exception as e:  # noqa: BLE001
         print(f"[browser] cookie restore skipped: {e}", flush=True)
     threading.Thread(target=cookie_saver, daemon=True).start()
+    if KEEPALIVE_URLS:
+        threading.Thread(target=keepalive, daemon=True).start()
+        print(f"[browser] keepalive every {KEEPALIVE_EVERY_S}s for {len(KEEPALIVE_URLS)} url(s)", flush=True)
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print(f"[browser] jev-ultrafast sidecar on http://127.0.0.1:{port}", flush=True)
     srv.serve_forever()

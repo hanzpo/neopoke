@@ -390,9 +390,15 @@ def login_site(start_url, username, password, done_origin, timeout_s=150):
             pw = [i for i in st["inputs"] if i["type"] == "password"]
             txt = [i for i in st["inputs"] if i["type"] in ("text", "email", "tel", "")]
             if txt and filled["username"] < 3 and not (pw and filled["username"]):
-                _type_into(session, "[...document.querySelectorAll('input')].find(e => ['text','email','tel',''].includes(e.type) && e.getBoundingClientRect().width > 0 && !e.disabled)", username)
+                # Some IdPs (ADFS) insist on user@domain; take the domain from the page's own hint.
+                uname = username
+                import re as _re
+                m = _re.search(r"(?:username|user ?id|user)@([a-z0-9.-]+\.[a-z]{2,})", text)
+                if m and "@" not in username:
+                    uname = f"{username}@{m.group(1)}"
+                _type_into(session, "[...document.querySelectorAll('input')].find(e => ['text','email','tel',''].includes(e.type) && e.getBoundingClientRect().width > 0 && !e.disabled)", uname)
                 filled["username"] += 1
-                log.append("username typed")
+                log.append(f"username typed ({uname.split('@')[0]}{'@' + uname.split('@')[1] if '@' in uname else ''})")
             if pw and filled["password"] < 3:
                 _type_into(session, "[...document.querySelectorAll('input[type=password]')].find(e => e.getBoundingClientRect().width > 0)", password)
                 filled["password"] += 1

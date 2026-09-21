@@ -136,11 +136,27 @@ const sources: { kind: string; path: (ou: number) => string; extract: Extract }[
   },
   {
     kind: "calendar",
-    path: (ou) => `/d2l/api/le/${LE}/${ou}/calendar/events/upcoming/?count=50`,
+    // Date-range endpoint (the /upcoming/ one is a 404 on this D2L). Keep events
+    // that are tied to a quiz/assignment/etc., or whose title reads like a
+    // deadline; skip the institutional academic calendar (drop dates, holidays).
+    path: (ou) => {
+      const from = new Date(Date.now() - 86_400_000).toISOString();
+      const to = new Date(Date.now() + 150 * 86_400_000).toISOString();
+      return `/d2l/api/le/${LE}/${ou}/calendar/events/?startDateTime=${encodeURIComponent(from)}&endDateTime=${encodeURIComponent(to)}`;
+    },
     extract: (ou, course, data) =>
       (Array.isArray(data) ? data : []).flatMap((e: any) => {
-        const due = iso(e.EndDateTime) ?? iso(e.StartDateTime);
-        return due ? [{ course, ou, kind: "calendar", key: String(e.CalendarEventId ?? e.Id), title: String(e.Title ?? "event"), due, url: `${BASE}/d2l/le/calendar/${ou}/event/${e.CalendarEventId ?? e.Id}/detailsview` }] : [];
+        const title = String(e.Title ?? "").trim();
+        const entity = String(e.AssociatedEntity?.AssociatedEntityType ?? "");
+        // Quizzes and assignments have their own sources with real due dates; their
+        // calendar entries include "opens"/"closes" events that are not deadlines.
+        if (/Quizzing|Dropbox/i.test(entity)) return [];
+        const linked = Boolean(e.IsAssociatedWithEntity || entity);
+        const deadlineish = /\b(due|deadline|exam|midterm|final|test|quiz|assignment|project|lab|submission|hand[- ]?in)\b/i.test(title);
+        if (!linked && !deadlineish) return [];
+        const due = iso(e.EndDateTime) ?? iso(e.StartDateTime) ?? iso(e.EndDay) ?? iso(e.StartDay);
+        if (!due) return [];
+        return [{ course, ou, kind: "calendar", key: String(e.CalendarEventId), title: title || "event", due, url: `${BASE}/d2l/le/calendar/${ou}/event/${e.CalendarEventId}/detailsview` }];
       }),
   },
 ];
@@ -201,13 +217,14 @@ async function main() {
   const short = (n: string) => n.replace(/\s+-\s+.*$/, "");
 
   const store = new Store();
-  const found: Item[] = [];
+  if (DRY) store.db.exec("begin");
+  const collected: Item[] = [];
   const problems: string[] = [];
   for (const o of targets) {
     for (const s of sources) {
       try {
         const data = await json(s.path(o.Id));
-        found.push(...s.extract(o.Id, short(o.Name), data));
+        collected.push(...s.extract(o.Id, short(o.Name), data));
       } catch (err) {
         const msg = (err as Error).message;
         if (/session expired/.test(msg)) throw err;
@@ -216,11 +233,22 @@ async function main() {
     }
   }
 
+  // Dedupe across sources: a quiz shows up in the quiz list and as calendar events.
+  const seen = new Set<string>();
+  const found: Item[] = [];
+  for (const it of [...collected.filter((i) => i.kind !== "calendar"), ...collected.filter((i) => i.kind === "calendar")]) {
+    const sig = `${it.course}|${it.title.toLowerCase().replace(/\s+/g, " ")}|${it.due.slice(0, 16)}`;
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    found.push(it);
+  }
+
   if (DIGEST) {
     for (const it of found) store.upsert(it);
     const up = store.upcoming(7);
     await postMatrix(cfg.room, up.length ? `📅 Due in the next 7 days:\n${up.map(line).join("\n")}` : "📅 Nothing due in the next 7 days for " + targets.map((t) => short(t.Name)).join(", ") + ".");
     console.log(`digest: ${up.length} item(s)`);
+    if (DRY) store.db.exec("rollback");
     return;
   }
 
@@ -241,6 +269,7 @@ async function main() {
     for (const it of soon) store.markReminded(it);
   }
   console.log(`scanned ${targets.length} course(s): ${found.length} dated item(s), ${fresh.length} new, ${changed.length} changed, ${soon.length} due soon${problems.length ? `; skipped: ${problems.join("; ")}` : ""}`);
+  if (DRY) store.db.exec("rollback");
 }
 
 main().catch((err) => {

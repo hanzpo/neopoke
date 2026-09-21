@@ -28,6 +28,7 @@ export const SETTINGS: Record<string, SettingSpec> = {
   "brief.enabled": { type: "boolean", default: true, description: "Post the 8am brief (today's events, deadlines, mail needing action)" },
   "courses.sites": { type: "string[]", default: [], description: "Public course pages with deadline tables, as 'COURSE|URL', e.g. CS 240|https://student.cs.uwaterloo.ca/~cs240/f26/assignments.phtml" },
   "deadlines.sync_calendar": { type: "boolean", default: true, description: "Mirror upcoming deadlines into the main Google Calendar (with 1-day and 2-hour reminders)" },
+  "sites.logins": { type: "string[]", default: ["uwaterloo|learn.uwaterloo.ca,outline.uwaterloo.ca|https://learn.uwaterloo.ca/d2l/login?target=%2fd2l%2fhome|https://learn.uwaterloo.ca"], description: "Sites neo can log into itself, as 'SITE|host1,host2|login URL|done origin'; credentials live in secrets/site-SITE.json" },
   "memory.recall_max": { type: "number", default: 5, min: 0, max: 20, description: "Max remembered facts injected per turn (0 disables recall)" },
 };
 

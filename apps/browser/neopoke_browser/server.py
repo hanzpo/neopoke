@@ -5,6 +5,7 @@ POST /browse  {"url": str, "goal": str, "max_steps": int?, "screenshot": bool?}
       "elapsed_ms", "screenshot_path"?}
 POST /fetch   {"url": str, "method": str?, "body": str?, "headers": {}?}
   -> {"status": int, "headers": {}, "text": str}
+POST /login   {"url", "username", "password", "done_origin"} -> scripted login (Duo push) + cookie save
 POST /screenshot {"url": str, "full_page": bool?, "selector": str?}
   -> PNG data as base64; selector takes precedence over full_page.
   Runs fetch() inside the logged-in Chrome profile (cookies included), so any
@@ -92,6 +93,23 @@ ALERT_SCRIPT = Path(os.environ.get("NEOPOKE_REPO", "/opt/neopoke")) / "deploy" /
 _keepalive_bad = set()
 
 
+def _ask_daemon_relogin(host):
+    """The daemon owns site credentials; ask it to log this host back in (it drives /login here)."""
+    try:
+        token = (STATE_DIR / ".api-token").read_text().strip()
+    except OSError:
+        return False
+    try:
+        import urllib.request
+
+        req = urllib.request.Request(os.environ.get("NEOPOKE_DAEMON_URL", "http://127.0.0.1:7331") + "/sites/relogin", data=json.dumps({"host": host}).encode(), method="POST", headers={"authorization": f"Bearer {token}", "content-type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status < 300
+    except Exception as e:  # noqa: BLE001
+        print(f"[browser] relogin request failed: {e}", flush=True)
+        return False
+
+
 def keepalive():
     """Touch logged-in sites periodically so idle-timeout sessions stay alive; alert once when one dies."""
     import subprocess
@@ -113,6 +131,10 @@ def keepalive():
                 if url not in _keepalive_bad:
                     _keepalive_bad.add(url)
                     host = url.split("/")[2]
+                    if _ask_daemon_relogin(host):
+                        _keepalive_bad.discard(url)
+                        print(f"[browser] keepalive {url}: re-login requested from the daemon", flush=True)
+                        continue
                     try:
                         subprocess.run([str(ALERT_SCRIPT), f"🔐 neo's login to {host} has expired ({e}). Log in again via chrome://inspect (see docs) so workers can use it.", "--force"], timeout=30, check=False)
                     except Exception as e2:  # noqa: BLE001
@@ -254,6 +276,119 @@ def capture_screenshot(url, full_page=False, selector=None):
             pass
 
 
+# ---- scripted login (deterministic, no model) -------------------------------------
+# Drives a username -> password -> Duo push flow with DOM heuristics until the tab
+# lands on `done_origin`. Credentials arrive per request from the daemon (which owns
+# the secrets dir); nothing is stored here.
+
+_INSPECT_JS = r"""
+(() => {
+  const vis = (e) => { const r = e.getBoundingClientRect(); const st = getComputedStyle(e); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
+  const inputs = [...document.querySelectorAll('input')].filter(e => vis(e) && !e.disabled && !['hidden','submit','button','checkbox','radio'].includes(e.type)).map((e, i) => ({ i, type: e.type, name: e.name, id: e.id, placeholder: e.placeholder, auto: e.autocomplete, value_len: e.value.length }));
+  const buttons = [...document.querySelectorAll('button, input[type=submit], a[role=button]')].filter(vis).map((e, i) => ({ i, text: (e.innerText || e.value || '').trim().slice(0, 60), id: e.id, type: e.type }));
+  return { href: location.href, origin: location.origin, title: document.title, text: (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').slice(0, 600), inputs, buttons };
+})()
+"""
+
+def _js(session, expr, **kw):
+    r = cdp("Runtime.evaluate", session_id=session, returnByValue=True, expression=expr, **kw)
+    if r.get("exceptionDetails"):
+        raise RuntimeError(r["exceptionDetails"].get("text") or "js error")
+    return r.get("result", {}).get("value")
+
+
+def _type_into(session, selector_js, text):
+    """Focus the element chosen by selector_js (an expression returning an element) and type via CDP so frameworks see real input events."""
+    ok = _js(session, "(() => { const e = %s; if (!e) return false; e.focus(); e.select && e.select(); return true; })()" % selector_js)
+    if not ok:
+        raise RuntimeError("field not found")
+    cdp("Input.insertText", session_id=session, text=text)
+
+
+def _click_button(session, pattern):
+    return _js(session, r"""(() => {
+      const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const re = new RegExp(%s, 'i');
+      const b = [...document.querySelectorAll('button, input[type=submit], a[role=button]')].filter(vis).find(e => re.test((e.innerText || e.value || '') + ' ' + e.id));
+      if (!b) return false; b.click(); return true; })()""" % json.dumps(pattern))
+
+
+def login_site(start_url, username, password, done_origin, timeout_s=150):
+    ensure_daemon()
+    target = cdp("Target.createTarget", url="about:blank")["targetId"]
+    session = cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+    log, filled = [], {"username": 0, "password": 0, "push": 0, "trust": 0}
+    deadline = time.time() + timeout_s
+    push_sent_at = None
+    try:
+        cdp("Page.enable", session_id=session)
+        cdp("Page.navigate", url=start_url, session_id=session)
+        last_sig = None
+        while time.time() < deadline:
+            time.sleep(0.6)
+            try:
+                st = _js(session, _INSPECT_JS)
+            except Exception as e:  # noqa: BLE001  (mid-navigation)
+                log.append(f"inspect: {e}")
+                continue
+            if not st:
+                continue
+            if st["origin"] == done_origin:
+                log.append(f"landed on {st['href']}")
+                save_cookies()
+                return {"ok": True, "url": st["href"], "log": log, "elapsed_s": round(timeout_s - (deadline - time.time()), 1)}
+            sig = (st["href"], tuple((i["type"], i["name"], i["id"]) for i in st["inputs"]), tuple(b["text"] for b in st["buttons"]))
+            if sig == last_sig:
+                # nothing changed since our last action; give pages a moment, but re-act on stale forms after a while
+                continue
+            last_sig = sig
+            log.append(f"{st['href'][:90]} inputs={[(i['type'], i['name'] or i['id']) for i in st['inputs']]} buttons={[b['text'] for b in st['buttons']][:6]}")
+            pw = [i for i in st["inputs"] if i["type"] == "password"]
+            txt = [i for i in st["inputs"] if i["type"] in ("text", "email", "tel", "")]
+            text = st["text"].lower()
+            if pw and filled["password"] < 3:
+                _type_into(session, "[...document.querySelectorAll('input[type=password]')].find(e => e.getBoundingClientRect().width > 0)", password)
+                filled["password"] += 1
+                if not _click_button(session, r"log ?in|sign ?in|submit|continue|next"):
+                    cdp("Input.dispatchKeyEvent", session_id=session, type="keyDown", key="Enter", code="Enter", windowsVirtualKeyCode=13, text="\r")
+                    cdp("Input.dispatchKeyEvent", session_id=session, type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13)
+                log.append("password submitted")
+                continue
+            if txt and filled["username"] < 3 and not pw:
+                _type_into(session, "[...document.querySelectorAll('input')].find(e => ['text','email','tel',''].includes(e.type) && e.getBoundingClientRect().width > 0)", username)
+                filled["username"] += 1
+                if not _click_button(session, r"log ?in|sign ?in|submit|continue|next"):
+                    cdp("Input.dispatchKeyEvent", session_id=session, type="keyDown", key="Enter", code="Enter", windowsVirtualKeyCode=13, text="\r")
+                    cdp("Input.dispatchKeyEvent", session_id=session, type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13)
+                log.append("username submitted")
+                continue
+            if re_search(r"yes,? this is my device|trust (this )?browser|remember me", text) and filled["trust"] < 2:
+                if _click_button(session, r"yes,? this is my device|trust|remember"):
+                    filled["trust"] += 1
+                    log.append("trusted device")
+                    continue
+            if re_search(r"duo push|send me a push|push notification|other options", text) and not re_search(r"pushed a login request|check your|sent a duo push|waiting", text) and filled["push"] < 2:
+                if _click_button(session, r"send me a push|duo push|push"):
+                    filled["push"] += 1
+                    push_sent_at = time.time()
+                    log.append("push requested")
+                    continue
+            if re_search(r"incorrect|invalid|denied|try again|not recognized", text) and filled["password"]:
+                log.append("site reported an error: " + st["text"][:200])
+                return {"ok": False, "error": "login rejected", "url": st["href"], "log": log}
+        return {"ok": False, "error": "timed out (Duo push not approved, or an unexpected page)", "log": log}
+    finally:
+        try:
+            cdp("Target.closeTarget", targetId=target)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def re_search(pattern, text):
+    import re
+    return re.search(pattern, text) is not None
+
+
 def browse(url, goal, max_steps=None, screenshot=False):
     max_steps = max_steps or MAX_STEPS_DEFAULT
     started = time.time()
@@ -334,6 +469,19 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     result = capture_screenshot(body["url"], bool(body.get("full_page")), body.get("selector"))
                 return self._json(200, result)
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                return self._json(500, {"error": f"{type(e).__name__}: {e}"[:500]})
+        if self.path == "/login":
+            try:
+                n = int(self.headers.get("content-length") or 0)
+                body = json.loads(self.rfile.read(n) or b"{}")
+                for k in ("url", "username", "password", "done_origin"):
+                    if not body.get(k):
+                        return self._json(400, {"error": f"{k} required"})
+                with LOCK:
+                    result = login_site(body["url"], body["username"], body["password"], body["done_origin"], int(body.get("timeout_s") or 150))
+                return self._json(200 if result.get("ok") else 502, result)
             except Exception as e:  # noqa: BLE001
                 traceback.print_exc()
                 return self._json(500, {"error": f"{type(e).__name__}: {e}"[:500]})

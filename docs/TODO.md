@@ -15,8 +15,8 @@ calendar token reaches the box. Items marked ✅ are done; ⏳ in progress.
 - [x] Persona trust boundaries (data ≠ instructions; confirm outward actions).
 - [x] Jev injection score on triaged email (flagged mail is never surfaced as needing action).
 - [x] CI refuses neo-authored commits that touch `deploy/` or `.github/`.
-- [ ] Separate GitHub identity for neo (machine account or App) so the guard cannot be
-      bypassed by spoofing the author, and scope its token to this repo. — Hanz
+- [~] Separate GitHub identity for neo: Hanz decided to skip (2026-09-21). Accepted risk:
+      a hijacked worker could author a commit as Hanz and change deploy/ or .github/.
 - [~] Rotate the TypeSafe key: Hanz says not needed (free tier), dropped.
 - [x] Secrets dir `/home/neo/.neopoke/secrets/` mode 700, files 600.
 
@@ -44,10 +44,11 @@ calendar token reaches the box. Items marked ✅ are done; ⏳ in progress.
 
 ## 4. Self-login for websites
 
-- [ ] Site credential store (daemon secrets); `site_login` tool → sidecar drives
-      the login form headlessly; Duo push approved by Hanz on his phone.
-- [ ] Auto re-login when keepalive sees 401/403; sites list is a setting.
-- [ ] First sites: D2L (learn.uwaterloo.ca), outline.uwaterloo.ca.
+- [x] Site credential store (`secrets/site-<site>.json`); `site_login` tool → sidecar
+      `/login` drives username/password/Duo with DOM heuristics; Hanz approves the push.
+- [x] Auto re-login: keepalive 401/403 → daemon `/sites/relogin`; D2L recipe retries after
+      login; `sites.logins` setting maps site → hosts, login URL, done origin.
+- [ ] Verify outline.uwaterloo.ca rides the same Duo SSO session (add to keepalive).
 
 ## 5. Deadlines → calendar
 

@@ -15,6 +15,7 @@ import type { Scheduler } from "../scheduler/service.ts";
 import type { Gmail } from "../google/gmail.ts";
 import type { GoogleAuth } from "../google/auth.ts";
 import type { Calendar } from "../google/calendar.ts";
+import type { SiteLogin } from "../sites/login.ts";
 
 export interface ApiDeps {
   /** Bearer token required on every route except /health. Generated per daemon boot. */
@@ -30,6 +31,9 @@ export interface ApiDeps {
   google: GoogleAuth;
   gmail: Gmail;
   calendar: Calendar;
+  sites: SiteLogin;
+  /** post an operator alert to the notify room */
+  alert: (text: string) => void;
 }
 
 export function startApi(deps: ApiDeps, port: number): Promise<number> {
@@ -153,6 +157,21 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
       if (req.method === "DELETE" && parts[1] === "events" && parts[2]) {
         await deps.calendar.remove(parts[2]);
         return json(res, 200, { removed: parts[2] });
+      }
+    }
+    if (parts[0] === "sites") {
+      if (req.method === "GET" && parts.length === 1) return json(res, 200, deps.sites.sites().map((s) => ({ ...s, credentials: deps.sites.hasCredentials(s.site) })));
+      if (req.method === "POST" && (parts[1] === "login" || parts[1] === "relogin")) {
+        const b = await readJson(req);
+        const key = String(b.site ?? b.host ?? "");
+        if (!key) return json(res, 400, { error: "site or host required" });
+        if (parts[1] === "relogin") {
+          // fire-and-forget for the sidecar's keepalive; failures are alerted
+          void deps.sites.login(key).then((r) => { if (!r.ok) deps.alert(`🔐 auto re-login failed: ${r.message}`); });
+          return json(res, 202, { started: true });
+        }
+        const r = await deps.sites.login(key);
+        return json(res, r.ok ? 200 : 502, r);
       }
     }
     if (parts[0] === "settings") {

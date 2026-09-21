@@ -140,6 +140,15 @@ async function syncCalendar(items: { course: string; kind: string; key: string; 
   return `calendar: ${counts.created} created, ${counts.updated} updated, ${counts.unchanged} unchanged${counts.failed ? `, ${counts.failed} failed` : ""}`;
 }
 
+/** Ask the daemon to re-login a host (it holds the credentials); resolves when the login attempt finished. */
+async function relogin(host: string): Promise<void> {
+  const token = readFileSync(join(NEO, ".api-token"), "utf8").trim();
+  const api = process.env.NEOPOKE_DAEMON_URL ?? "http://127.0.0.1:7331";
+  const res = await fetch(`${api}/sites/login`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ host }), signal: AbortSignal.timeout(180_000) });
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) throw new Error(`re-login failed: ${data.message ?? data.error ?? res.status}`);
+}
+
 // ---- D2L sources --------------------------------------------------------------
 // Each source lists (kind, path, extractor). Extractors are defensive: D2L
 // varies by version and by what a course actually uses.
@@ -298,7 +307,16 @@ async function main() {
   let targets: { Id: number; Name: string }[] = [];
   if (cfg.courses.length) {
     try {
-      const enr = (await json(`/d2l/api/lp/${LP}/enrollments/myenrollments/?orgUnitTypeId=3&isActive=true`)) as { Items: { OrgUnit: { Id: number; Name: string } }[] };
+      const enrollments = () => json(`/d2l/api/lp/${LP}/enrollments/myenrollments/?orgUnitTypeId=3&isActive=true`) as Promise<{ Items: { OrgUnit: { Id: number; Name: string } }[] }>;
+      let enr: { Items: { OrgUnit: { Id: number; Name: string } }[] };
+      try {
+        enr = await enrollments();
+      } catch (err) {
+        if (!/session expired/.test((err as Error).message) || DRY) throw err;
+        console.log("d2l session expired; asking the daemon to log in again");
+        await relogin("learn.uwaterloo.ca");
+        enr = await enrollments();
+      }
       targets = enr.Items.map((i) => i.OrgUnit).filter((o) => cfg.courses.some((c) => o.Name.startsWith(c)));
       if (targets.length === 0) problems.push(`d2l: none of ${cfg.courses.join(", ")} found among active enrollments`);
     } catch (err) {

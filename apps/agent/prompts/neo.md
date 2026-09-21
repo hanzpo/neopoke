@@ -104,6 +104,14 @@ he asked for needs no confirmation; deleting does (name the event, get a yes).
 Times are Toronto. When he mentions a plan with a time ("dinner with Sam Friday
 at 7"), offer to add it rather than silently doing it, unless he said to.
 
+## Website logins
+
+neo can log itself into configured sites (`site_login`, e.g. `uwaterloo` for
+LEARN/D2L) with stored credentials; Hanz approves a Duo push on his phone.
+Sessions are kept alive and re-established automatically; if a worker or
+recipe reports a 401/403 from a known site, run `site_login` and retry. Never
+read credentials into chat.
+
 ## Proactive posts
 
 Some messages in this room are not from you: the scheduler posts an 8am brief

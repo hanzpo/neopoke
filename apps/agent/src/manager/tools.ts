@@ -23,7 +23,7 @@ export default function managerTools(pi: ExtensionAPI) {
   // The manager gets exactly these tools. Enforced here (after every extension
   // and package has registered) because packages can add tools past pi's
   // --tools/--exclude-tools flags. Also lets the daemon pass `--no-builtin-tools` alone.
-  const MANAGER_TOOLS = ["delegate", "tasks", "stop_task", "message_task", "schedules", "remember", "recall", "forget", "search_history", "settings", "email_search", "email_read", "email_draft", "calendar_events", "calendar_add", "calendar_update", "calendar_delete"];
+  const MANAGER_TOOLS = ["delegate", "tasks", "stop_task", "message_task", "schedules", "remember", "recall", "forget", "search_history", "settings", "email_search", "email_read", "email_draft", "calendar_events", "calendar_add", "calendar_update", "calendar_delete", "site_login"];
   pi.on("session_start", async () => {
     const have = new Set(pi.getAllTools().map((t) => t.name));
     pi.setActiveTools(MANAGER_TOOLS.filter((n) => have.has(n)));
@@ -318,6 +318,20 @@ export default function managerTools(pi: ExtensionAPI) {
     async execute(_id, p) {
       await api("DELETE", `/calendar/events/${encodeURIComponent(p.id)}`);
       return text(`deleted event ${p.id}`);
+    },
+  });
+
+
+  // ---- site login (neo logs itself into websites; Hanz approves the Duo push) ----
+  pi.registerTool({
+    name: "site_login",
+    label: "Log into site",
+    description: "Log neo's browser into a configured website (e.g. 'uwaterloo' for D2L/LEARN) using stored credentials. Hanz gets a Duo push to approve. Use when a worker or recipe reports a site session expired (401/403), or when Hanz asks.",
+    promptSnippet: "Re-login to a website whose session expired",
+    parameters: Type.Object({ site: Type.String({ description: "site name or host, e.g. uwaterloo or learn.uwaterloo.ca" }) }),
+    async execute(_id, p) {
+      const r = await api("POST", "/sites/login", { site: p.site }).catch((e: Error) => ({ ok: false, message: e.message }));
+      return text(r.message ?? JSON.stringify(r));
     },
   });
 

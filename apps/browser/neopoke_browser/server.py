@@ -118,12 +118,18 @@ def keepalive():
                         print(f"[browser] alert failed: {e2}", flush=True)
 
 
+def _is_ours(url):
+    """Tabs the sidecar opens: blank ones and API endpoints used as warm origin tabs."""
+    return url == "about:blank" or "/api/" in url
+
+
 def sweep_blank_tabs():
-    """Close about:blank pages that aren't our warm origin tabs (leaks from aborted calls)."""
+    """Close tabs we opened that aren't the current warm origin tabs (leaks from aborted
+    calls and from previous sidecar processes, which forgot their warm tabs on restart)."""
     keep = {t for t, _ in ORIGIN_TABS.values()}
     closed = 0
     for t in cdp("Target.getTargets").get("targetInfos", []):
-        if t.get("type") == "page" and t.get("url") == "about:blank" and t["targetId"] not in keep:
+        if t.get("type") == "page" and _is_ours(t.get("url", "")) and t["targetId"] not in keep:
             try:
                 cdp("Target.closeTarget", targetId=t["targetId"])
                 closed += 1
@@ -366,6 +372,12 @@ def main():
         print(f"[browser] restored {n} saved cookie(s)", flush=True)
     except Exception as e:  # noqa: BLE001
         print(f"[browser] cookie restore skipped: {e}", flush=True)
+    try:
+        n = sweep_blank_tabs()
+        if n:
+            print(f"[browser] closed {n} tab(s) left by a previous sidecar", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"[browser] startup tab sweep skipped: {e}", flush=True)
     threading.Thread(target=cookie_saver, daemon=True).start()
     if KEEPALIVE_URLS:
         threading.Thread(target=keepalive, daemon=True).start()

@@ -51,10 +51,10 @@ calendar token reaches the box. Items marked ✅ are done; ⏳ in progress.
 
 ## 5. Deadlines → calendar
 
-- [ ] Course-website source for the deadline recipe (CS 240 assignments table
-      pattern), URLs as a setting.
-- [ ] Sync deadlines into the main Google Calendar (idempotent by a neo id in
-      the description; update on change), reminders per setting.
+- [x] Course-website source for the deadline recipe (header-detected due column,
+      unclosed-tag tolerant), URLs in `courses.sites`.
+- [x] Sync deadlines into the main Google Calendar (idempotent by neoKey, updated on
+      change, 1-day + 2-hour reminders; `deadlines.sync_calendar`).
 - [ ] Digest + due-soon posts already live for D2L courses. ✅
 
 ## 6. Headless tools

@@ -26,6 +26,8 @@ export const SETTINGS: Record<string, SettingSpec> = {
   "email.lookback_hours": { type: "number", default: 24, min: 1, max: 168, description: "How far back email triage looks for new mail" },
   "calendar.remind_minutes": { type: "number", default: 30, min: 0, max: 1440, description: "Minutes before a timed event to post a reminder (0 disables)" },
   "brief.enabled": { type: "boolean", default: true, description: "Post the 8am brief (today's events, deadlines, mail needing action)" },
+  "courses.sites": { type: "string[]", default: [], description: "Public course pages with deadline tables, as 'COURSE|URL', e.g. CS 240|https://student.cs.uwaterloo.ca/~cs240/f26/assignments.phtml" },
+  "deadlines.sync_calendar": { type: "boolean", default: true, description: "Mirror upcoming deadlines into the main Google Calendar (with 1-day and 2-hour reminders)" },
   "memory.recall_max": { type: "number", default: 5, min: 0, max: 20, description: "Max remembered facts injected per turn (0 disables recall)" },
 };
 

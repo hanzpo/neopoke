@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { SettingsStore } from "../settings/store.ts";
+import { parseCourseTables, slug } from "./course-site.ts";
 
 const HOME = process.env.HOME ?? homedir();
 const NEO = process.env.NEOPOKE_HOME ?? join(HOME, ".neopoke");
@@ -28,6 +29,8 @@ const TZ = "America/Toronto";
 
 interface Config {
   courses: string[]; // name prefixes, e.g. "ECON 371", "STAT 231"
+  sites: { course: string; url: string }[]; // public course pages with deadline tables
+  syncCalendar: boolean;
   room: string;
   remindHours: number;
   digestDays: number;
@@ -56,8 +59,13 @@ function loadConfig(db: DatabaseSync): Config {
       if (!courses.length && legacy.courses?.length) courses = settings.set("d2l.courses", legacy.courses) as string[];
       if (!room && legacy.room) room = settings.set("notify.room", legacy.room) as string;
     }
-    if (!courses.length || !room) throw new Error("set d2l.courses and notify.room (neo: settings set ...)");
-    return { courses, room, remindHours: settings.get<number>("d2l.remind_hours"), digestDays: settings.get<number>("d2l.digest_days") };
+    const sites = settings
+      .get<string[]>("courses.sites")
+      .map((e) => e.split("|"))
+      .filter((p) => p.length === 2 && /^https?:\/\//.test(p[1].trim()))
+      .map(([course, url]) => ({ course: course.trim(), url: url.trim() }));
+    if ((!courses.length && !sites.length) || !room) throw new Error("set d2l.courses or courses.sites, and notify.room (neo: settings set ...)");
+    return { courses, sites, syncCalendar: settings.get<boolean>("deadlines.sync_calendar"), room, remindHours: settings.get<number>("d2l.remind_hours"), digestDays: settings.get<number>("d2l.digest_days") };
   } finally {
     settings.close();
   }
@@ -94,6 +102,42 @@ async function postMatrix(room: string, text: string) {
     body: JSON.stringify({ msgtype: "m.notice", body: text, format: "org.matrix.custom.html", formatted_body: html }),
   });
   if (!res.ok) throw new Error(`matrix send ${res.status}`);
+}
+
+/** Mirror upcoming deadlines into Google Calendar through the daemon (idempotent by neoKey). */
+async function syncCalendar(items: { course: string; kind: string; key: string; title: string; due: string; url: string | null }[]): Promise<string> {
+  const tokenFile = join(NEO, ".api-token");
+  if (!existsSync(tokenFile)) return "calendar: no api token";
+  const token = readFileSync(tokenFile, "utf8").trim();
+  const api = process.env.NEOPOKE_DAEMON_URL ?? "http://127.0.0.1:7331";
+  const counts = { created: 0, updated: 0, unchanged: 0, failed: 0 };
+  for (const it of items) {
+    if (DRY) {
+      console.log(`[dry-run] would sync to calendar: ${it.course} — ${it.title} @ ${it.due}`);
+      continue;
+    }
+    try {
+      const res = await fetch(`${api}/calendar/events`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          summary: `${it.course}: ${it.title} due`,
+          start: it.due,
+          end: new Date(new Date(it.due).getTime() + 15 * 60_000).toISOString(),
+          description: `${it.url ?? ""}\n\n(added by neo from ${it.kind === "site" ? "the course website" : "D2L"})`,
+          reminderMinutes: [1440, 120],
+          neoKey: `deadline:${it.course}:${it.kind}:${it.key}`,
+        }),
+      });
+      const data: any = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? String(res.status));
+      counts[(data.action as keyof typeof counts) ?? "unchanged"]++;
+    } catch (err) {
+      counts.failed++;
+      console.error(`calendar sync failed for ${it.course} ${it.title}: ${(err as Error).message}`);
+    }
+  }
+  return `calendar: ${counts.created} created, ${counts.updated} updated, ${counts.unchanged} unchanged${counts.failed ? `, ${counts.failed} failed` : ""}`;
 }
 
 // ---- D2L sources --------------------------------------------------------------
@@ -214,6 +258,10 @@ class Store {
   markReminded(it: Item) {
     this.db.prepare("update deadlines set reminded_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') where course=? and kind=? and key=?").run(it.course, it.kind, it.key);
   }
+  future(days = 120): (Item & { url: string | null })[] {
+    const until = new Date(Date.now() + days * 86_400_000).toISOString();
+    return this.db.prepare("select * from deadlines where due > strftime('%Y-%m-%dT%H:%M:%fZ','now') and due <= ? order by due").all(until) as unknown as (Item & { url: string | null })[];
+  }
   upcoming(days: number): Item[] {
     const until = new Date(Date.now() + days * 86_400_000).toISOString();
     return this.db.prepare("select * from deadlines where due > strftime('%Y-%m-%dT%H:%M:%fZ','now') and due <= ? order by due").all(until) as unknown as Item[];
@@ -228,14 +276,36 @@ const line = (it: Item) => `• **${it.course}** — ${it.title} — ${fmt(it.du
 async function main() {
   const store = new Store();
   const cfg = loadConfig(store.db);
-  const enr = (await json(`/d2l/api/lp/${LP}/enrollments/myenrollments/?orgUnitTypeId=3&isActive=true`)) as { Items: { OrgUnit: { Id: number; Name: string } }[] };
-  const targets = enr.Items.map((i) => i.OrgUnit).filter((o) => cfg.courses.some((c) => o.Name.startsWith(c)));
-  if (targets.length === 0) throw new Error(`none of ${cfg.courses.join(", ")} found among active enrollments`);
   const short = (n: string) => n.replace(/\s+-\s+.*$/, "");
-
   if (DRY) store.db.exec("begin");
   const collected: Item[] = [];
   const problems: string[] = [];
+
+  // Source A: public course websites (no login; survives a dead D2L session).
+  for (const site of cfg.sites) {
+    try {
+      const res = await fetch(site.url, { headers: { "user-agent": "neopoke/1 (+deadline monitor)" }, signal: AbortSignal.timeout(20_000) });
+      if (!res.ok) throw new Error(`http ${res.status}`);
+      const items = parseCourseTables(await res.text());
+      collected.push(...items.map((it) => ({ course: site.course, ou: 0, kind: "site", key: slug(it.title), title: it.title, due: it.due, url: site.url })));
+      if (!items.length) problems.push(`${site.course}/site: no deadline table found`);
+    } catch (err) {
+      problems.push(`${site.course}/site: ${(err as Error).message.slice(0, 80)}`);
+    }
+  }
+
+  // Source B: D2L (needs the logged-in browser session).
+  let targets: { Id: number; Name: string }[] = [];
+  if (cfg.courses.length) {
+    try {
+      const enr = (await json(`/d2l/api/lp/${LP}/enrollments/myenrollments/?orgUnitTypeId=3&isActive=true`)) as { Items: { OrgUnit: { Id: number; Name: string } }[] };
+      targets = enr.Items.map((i) => i.OrgUnit).filter((o) => cfg.courses.some((c) => o.Name.startsWith(c)));
+      if (targets.length === 0) problems.push(`d2l: none of ${cfg.courses.join(", ")} found among active enrollments`);
+    } catch (err) {
+      if (!cfg.sites.length) throw err;
+      problems.push(`d2l: ${(err as Error).message.slice(0, 80)}`);
+    }
+  }
   for (const o of targets) {
     for (const s of sources) {
       try {
@@ -262,8 +332,9 @@ async function main() {
   if (DIGEST) {
     for (const it of found) store.upsert(it);
     const up = store.upcoming(cfg.digestDays);
-    await postMatrix(cfg.room, up.length ? `📅 Due in the next ${cfg.digestDays} days:\n${up.map(line).join("\n")}` : `📅 Nothing due in the next ${cfg.digestDays} days for ` + targets.map((t) => short(t.Name)).join(", ") + ".");
+    await postMatrix(cfg.room, up.length ? `📅 Due in the next ${cfg.digestDays} days:\n${up.map(line).join("\n")}` : `📅 Nothing due in the next ${cfg.digestDays} days.`);
     console.log(`digest: ${up.length} item(s)`);
+    if (cfg.syncCalendar) console.log(await syncCalendar(store.future()));
     if (DRY) store.db.exec("rollback");
     return;
   }
@@ -284,7 +355,8 @@ async function main() {
     await postMatrix(cfg.room, parts.join("\n\n"));
     for (const it of soon) store.markReminded(it);
   }
-  console.log(`scanned ${targets.length} course(s): ${found.length} dated item(s), ${fresh.length} new, ${changed.length} changed, ${soon.length} due soon${problems.length ? `; skipped: ${problems.join("; ")}` : ""}`);
+  console.log(`scanned ${targets.length} D2L course(s) + ${cfg.sites.length} site(s): ${found.length} dated item(s), ${fresh.length} new, ${changed.length} changed, ${soon.length} due soon${problems.length ? `; skipped: ${problems.join("; ")}` : ""}`);
+  if (cfg.syncCalendar) console.log(await syncCalendar(store.future()));
   if (DRY) store.db.exec("rollback");
 }
 

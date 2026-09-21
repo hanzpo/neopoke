@@ -79,6 +79,14 @@ export function startOfDayTz(dayOrInstant: string | Date, tz = TZ): Date {
   return new Date(guess - offset);
 }
 
+/** Wall-clock time in a zone -> UTC instant (DST-aware, good enough away from the transition hour). */
+export function zonedTimeToIso(y: number, m: number, d: number, h = 0, mi = 0, tz = TZ): string {
+  const guess = Date.UTC(y, m - 1, d, h, mi);
+  const p = tzParts(new Date(guess), tz);
+  const offset = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - guess;
+  return new Date(guess - offset).toISOString();
+}
+
 export function toOut(e: any): EventOut {
   return {
     id: e.id,

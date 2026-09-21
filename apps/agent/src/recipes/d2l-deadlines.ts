@@ -121,7 +121,7 @@ async function syncCalendar(items: { course: string; kind: string; key: string; 
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({
-          summary: `${it.course}: ${it.title} due`,
+          summary: /\b(exam|midterm|final|test|lecture|tutorial)\b/i.test(it.title) ? `${it.course}: ${it.title}` : `${it.course}: ${it.title} due`,
           start: it.due,
           end: new Date(new Date(it.due).getTime() + 15 * 60_000).toISOString(),
           description: `${it.url ?? ""}\n\n(added by neo from ${it.kind === "site" ? "the course website" : "D2L"})`,

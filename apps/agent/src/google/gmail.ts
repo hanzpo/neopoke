@@ -29,6 +29,10 @@ export function formatDate(internalDate: string | number | undefined): string {
   return new Date(Number(internalDate)).toLocaleString("en-CA", { timeZone: TZ, dateStyle: "medium", timeStyle: "short" });
 }
 
+export function decodeEntities(s: string): string {
+  return s.replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
+}
+
 export function htmlToText(html: string): string {
   return html
     .replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi, "")
@@ -65,7 +69,7 @@ export function summarize(m: any): MessageSummary {
     from: header(h, "From"),
     to: header(h, "To"),
     subject: header(h, "Subject"),
-    snippet: m.snippet ?? "",
+    snippet: decodeEntities(m.snippet ?? ""),
     unread: (m.labelIds ?? []).includes("UNREAD"),
   };
 }

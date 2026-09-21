@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractBody, buildRaw, htmlToText, summarize } from "../src/google/gmail.ts";
+import { extractBody, buildRaw, htmlToText, summarize, decodeEntities } from "../src/google/gmail.ts";
+
+test("decodeEntities handles named and numeric entities", () => {
+  assert.equal(decodeEntities("don&#39;t &amp; won&#x27;t &#8217;"), "don't & won't ’");
+});
 
 const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64url");
 

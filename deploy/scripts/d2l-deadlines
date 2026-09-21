@@ -1,0 +1,3 @@
+#!/bin/sh
+# Scheduler-approved wrapper (copied to ~/.neopoke/scripts by deploy.sh).
+exec /usr/local/bin/node --experimental-strip-types "$HOME/neopoke/apps/agent/src/recipes/d2l-deadlines.ts" "$@"

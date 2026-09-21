@@ -16,6 +16,7 @@
     "../../packages/router/src/env.ts",
     "src/worker",
     "src/browser",
-    "src/manager"
+    "src/manager",
+    "src/recipes"
   ]
 }

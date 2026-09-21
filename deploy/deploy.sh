@@ -31,6 +31,9 @@ if command -v "$HOME/.local/bin/uv" >/dev/null 2>&1; then
   echo "browser sidecar deps synced"
 fi
 
+# Scheduler scripts are versioned in the repo; the scheduler only runs executables under ~/.neopoke/scripts.
+mkdir -p "$HOME/.neopoke/scripts" && cp "$REPO_DIR"/deploy/scripts/* "$HOME/.neopoke/scripts/" && chmod +x "$HOME/.neopoke/scripts"/* && echo "scheduler scripts installed"
+
 # systemd units are versioned in the repo; install them so the box never drifts.
 # Chrome holds logged-in sessions (session cookies die with the process), so it is
 # only restarted when its unit file actually changed.

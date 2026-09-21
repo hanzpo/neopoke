@@ -50,6 +50,16 @@ for u in neopoke-textshim neopoke-browser; do
   sudo systemctl restart "$u" && echo "restarted $u"
 done
 
+# Drain: a restart kills running workers (they'd be marked failed), so wait for
+# active tasks to finish first, up to 15 minutes. A worker that pushed this very
+# commit gets to file its report before the daemon it lives in is restarted.
+for i in $(seq 1 90); do
+  ACTIVE=$(curl -fsS -m 3 "http://127.0.0.1:7331/tasks?active=1" 2>/dev/null | python3 -c "import json,sys; print(len(json.load(sys.stdin)))" 2>/dev/null || echo 0)
+  [ "$ACTIVE" = "0" ] && break
+  [ "$i" -eq 1 ] && echo "waiting for $ACTIVE active task(s) before restarting the daemon..."
+  sleep 10
+done
+
 # Graceful restart of the daemon (SIGTERM -> shutdown handler), then gate on it.
 sudo systemctl enable neopoke >/dev/null 2>&1 || true
 sudo systemctl restart neopoke && echo "restarted neopoke daemon"

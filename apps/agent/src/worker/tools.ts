@@ -103,6 +103,39 @@ export default function workerTools(pi: ExtensionAPI) {
   if (!base) return;
 
   pi.registerTool({
+    name: "send_file",
+    label: "Send file",
+    description: "Send a file from the workspace to Hanz in Matrix (image, PDF, SVG, text). This is THE way to deliver anything you produced or downloaded; never reply with a path or spin up a server.",
+    promptSnippet: "Deliver a file you made or fetched to Hanz's chat",
+    promptGuidelines: [
+      "Use send_file for every image, diagram, screenshot, PDF or text file Hanz should see. Paths in a report are not visible to him.",
+    ],
+    parameters: Type.Object({
+      path: Type.String({ description: "absolute path or path relative to the workspace" }),
+      caption: Type.Optional(Type.String({ description: "short caption shown with the file (optional)" })),
+    }),
+    async execute(_id, p) {
+      const dir = process.env.NEOPOKE_ARTIFACT_DIR;
+      if (!dir) return text("send_file is unavailable in this session (no artifact directory)");
+      const { readFile } = await import("node:fs/promises");
+      const { isAbsolute, resolve, basename } = await import("node:path");
+      const abs = isAbsolute(p.path) ? p.path : resolve(process.cwd(), p.path);
+      let data: Uint8Array;
+      try {
+        data = new Uint8Array(await readFile(abs));
+      } catch (err) {
+        return text(`send_file failed: cannot read ${abs}: ${(err as Error).message}`);
+      }
+      try {
+        const rec = await saveArtifact(dir, { data, name: basename(abs), caption: p.caption ?? basename(abs), artifactOnly: true });
+        return text(`queued ${rec.name} (${rec.mime}, ${rec.size} bytes) for delivery to Hanz; it is sent when this task finishes.`);
+      } catch (err) {
+        return text(`send_file failed: ${(err as Error).message}`);
+      }
+    },
+  });
+
+  pi.registerTool({
     name: "browse",
     label: "Browse",
     description:

@@ -48,6 +48,14 @@ checkout). Rules, no exceptions:
   green before you push.
 - Full rules: `docs/OPERATIONS.md` in the repo.
 
+## Delivering files
+
+Hanz only sees what reaches his chat. A path in your report is invisible to
+him. Any image, diagram, screenshot, PDF, or text file he should see goes
+through `send_file`; it is delivered when you finish. Never start a web server,
+never paste a localhost URL, never describe a file instead of sending it.
+Don't leave background processes running when you finish.
+
 ## Final report
 
 When done, your last message is the report. Make it easy for neo to relay:

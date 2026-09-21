@@ -174,7 +174,8 @@ class Daemon {
       const picks = await this.memory.recall(body, room.recent);
       const block = this.memory.renderBlock(picks);
       const reply = await room.pi.prompt(block ? `${block}\n\n${body}` : body);
-      await this.mx.sendText(roomId, reply);
+      if (isRealReply(reply)) await this.mx.sendText(roomId, reply);
+      else console.log(`[neopoke:${roomId}] manager produced no text; nothing posted`);
       const priorRecent = room.recent;
       room.recent = pushTurn(pushTurn(room.recent, { role: "user", text: body }), { role: "assistant", text: reply });
       room.lastActivity = Date.now();
@@ -217,7 +218,8 @@ class Daemon {
     await this.mx.setTyping(roomId, true).catch(() => {});
     try {
       const reply = await room.pi.prompt(notice);
-      await this.mx.sendText(roomId, reply);
+      if (isRealReply(reply)) await this.mx.sendText(roomId, reply);
+      else console.log(`[neopoke:${roomId}] manager relayed nothing for a system notice; nothing posted`);
       room.recent = pushTurn(pushTurn(room.recent, { role: "user", text: notice }), { role: "assistant", text: reply });
       this.history.store.add(roomId, room.thread, "system", notice);
       this.history.store.add(roomId, room.thread, "assistant", reply);
@@ -290,6 +292,12 @@ class Daemon {
       return { fresh: false, reason: "jev-unavailable" };
     }
   }
+}
+
+/** pi returns "(no response)" / "(stopped)" placeholders when a turn yields no text; never show those. */
+function isRealReply(s: string): boolean {
+  const v = s.trim();
+  return v.length > 0 && v !== "(no response)" && v !== "(stopped)";
 }
 
 const HERE = dirname(fileURLToPath(import.meta.url));

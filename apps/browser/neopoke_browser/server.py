@@ -96,43 +96,56 @@ def cookie_saver():
             print(f"[browser] cookie save failed: {e}", flush=True)
 
 
-def fetch_as_me(url, method="GET", body=None, headers=None):
-    """Same-origin fetch from a background tab on the URL's origin, with the profile's cookies."""
+ORIGIN_TABS = {}  # origin -> (targetId, sessionId): one warm tab per site so fetches skip navigation
+
+
+def _origin_tab(origin, warm_url):
+    """Reuse a background tab already sitting on `origin`; otherwise open one at warm_url."""
     ensure_daemon()
+    hit = ORIGIN_TABS.get(origin)
+    if hit:
+        try:
+            v = cdp("Runtime.evaluate", session_id=hit[1], returnByValue=True, expression="location.origin").get("result", {}).get("value")
+            if v == origin:
+                return hit[1]
+        except Exception:  # noqa: BLE001
+            pass
+        ORIGIN_TABS.pop(origin, None)
+    target = cdp("Target.createTarget", url="about:blank", background=True)["targetId"]
+    session = cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+    cdp("Page.navigate", url=warm_url, session_id=session)
+    deadline = time.time() + 20
+    val = ""
+    while time.time() < deadline:
+        r = cdp("Runtime.evaluate", session_id=session, returnByValue=True, expression="location.origin + ' ' + document.readyState")
+        val = str(r.get("result", {}).get("value", ""))
+        if val.startswith(origin) and val.endswith("complete"):
+            ORIGIN_TABS[origin] = (target, session)
+            return session
+        if val.endswith("complete") and not val.startswith(origin) and not val.startswith("null") and not val.startswith("about"):
+            cdp("Target.closeTarget", targetId=target)
+            raise RuntimeError(f"redirected off-origin to {val.split()[0]} (not logged in, or session expired)")
+        time.sleep(0.1)
+    cdp("Target.closeTarget", targetId=target)
+    raise RuntimeError(f"tab never settled on {origin} (last: {val!r})")
+
+
+def fetch_as_me(url, method="GET", body=None, headers=None):
+    """fetch() from a warm same-origin tab, with the profile's cookies. ~100ms after the first call per site."""
     from urllib.parse import urlsplit
 
     origin = "{0.scheme}://{0.netloc}".format(urlsplit(url))
-    target = cdp("Target.createTarget", url="about:blank", background=True)["targetId"]
-    session = cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
-    try:
-        # Navigate to the requested URL itself (an origin's root may bounce to SSO even
-        # when logged in); the document then lives on the right origin for a same-origin fetch.
-        cdp("Page.navigate", url=url, session_id=session)
-        deadline = time.time() + 20
-        val = ""
-        while time.time() < deadline:
-            r = cdp("Runtime.evaluate", session_id=session, returnByValue=True, expression="location.origin + ' ' + document.readyState")
-            val = str(r.get("result", {}).get("value", ""))
-            if val.startswith(origin) and val.endswith("complete"):
-                break
-            if val.endswith("complete") and not val.startswith(origin) and not val.startswith("null"):
-                raise RuntimeError(f"redirected off-origin to {val.split()[0]} (not logged in, or session expired)")
-            time.sleep(0.1)
-        else:
-            raise RuntimeError(f"tab never settled on {origin} (last: {val!r})")
-        expr = (
-            "(async()=>{const r=await fetch(%s,{method:%s,credentials:'include',headers:%s,body:%s});"
-            "const h={};r.headers.forEach((v,k)=>h[k]=v);return {status:r.status,headers:h,text:(await r.text()).slice(0,%d)};})()"
-        ) % (json.dumps(url), json.dumps(method), json.dumps(headers or {}), json.dumps(body) if body is not None else "undefined", MAX_FETCH_CHARS)
-        r = cdp("Runtime.evaluate", session_id=session, awaitPromise=True, returnByValue=True, expression=expr, _response_timeout=60)
-        if r.get("exceptionDetails"):
-            raise RuntimeError(r["exceptionDetails"].get("text") or "fetch failed in page")
-        return r["result"]["value"]
-    finally:
-        try:
-            cdp("Target.closeTarget", targetId=target)
-        except Exception:  # noqa: BLE001
-            pass
+    session = _origin_tab(origin, url)
+    expr = (
+        "(async()=>{const r=await fetch(%s,{method:%s,credentials:'include',headers:%s,body:%s});"
+        "const h={};r.headers.forEach((v,k)=>h[k]=v);return {status:r.status,headers:h,text:(await r.text()).slice(0,%d)};})()"
+    ) % (json.dumps(url), json.dumps(method), json.dumps(headers or {}), json.dumps(body) if body is not None else "undefined", MAX_FETCH_CHARS)
+    r = cdp("Runtime.evaluate", session_id=session, awaitPromise=True, returnByValue=True, expression=expr, _response_timeout=60)
+    if r.get("exceptionDetails"):
+        ORIGIN_TABS.pop(origin, None)
+        raise RuntimeError(r["exceptionDetails"].get("text") or "fetch failed in page")
+    return r["result"]["value"]
+
 
 LOCK = threading.Lock()
 MAX_STEPS_DEFAULT = int(os.environ.get("NEOPOKE_BROWSE_MAX_STEPS", "40"))

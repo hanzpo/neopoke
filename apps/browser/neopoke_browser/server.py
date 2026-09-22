@@ -1,55 +1,153 @@
-"""Loopback HTTP API over jev-ultrafast.
+"""Loopback HTTP API over one headless Chrome, for neo's workers and recipes.
 
-POST /browse  {"url": str, "goal": str, "max_steps": int?, "screenshot": bool?}
-  -> {"status": "done"|"blocked"|"error", "url", "title", "text", "steps": [...],
-      "elapsed_ms", "screenshot_path"?}
-POST /fetch   {"url": str, "method": str?, "body": str?, "headers": {}?}
-  -> {"status": int, "headers": {}, "text": str}
-POST /login   {"url", "username", "password", "done_origin"} -> scripted login (Duo push) + cookie save
-POST /screenshot {"url": str, "full_page": bool?, "selector": str?}
-  -> PNG data as base64; selector takes precedence over full_page.
-  Runs fetch() inside the logged-in Chrome profile (cookies included), so any
-  site Hanz has logged into once is reachable as him, no scraping of shadow DOM.
+    GET  /health      -> {"ok", "busy", "cookie_file"}
+    POST /fetch       {"url", "method"?, "body"?, "headers"?, "no_relogin"?}
+                      -> {"status", "url", "redirected", "headers", "text"}
+                      Runs fetch() inside the logged-in profile, so anything neo has a
+                      session for is readable as Hanz. Self-heals an expired session.
+    POST /login       {"url", "username", "password", "done_origin", "timeout_s"?}
+                      -> scripted username/password/Duo login, then saves cookies.
+    POST /browse      {"url", "goal", "max_steps"?, "screenshot"?}
+                      -> jev-ultrafast drives the page toward a goal.
+    POST /screenshot  {"url", "full_page"?, "selector"?}  -> PNG as base64.
+    POST /cookies/save | /cookies/restore
 
-One browse at a time (a single headless Chrome; Jev drives one tab). Requests
-queue behind a lock so a worker never gets a half-shared browser.
+One Chrome, one lock: requests queue so a worker never gets a half-shared browser.
+Pure page logic (is this really a login page, which username does this IdP want) lives
+in pagelogic.py so it can be tested without a browser.
 """
 
 import base64
 import json
 import os
+import subprocess
 import threading
 import time
 import traceback
+import urllib.error
+import urllib.request
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
 
-from jev_ultrafast import Agent
 from browser_harness.admin import ensure_daemon
 from browser_harness.helpers import cdp
 
-MAX_FETCH_CHARS = int(os.environ.get("NEOPOKE_FETCH_MAX_CHARS", "200000"))
+from .pagelogic import (
+    LOGIN_ERROR_RE,
+    TRUST_PROMPT_RE,
+    is_idempotent,
+    is_safe_http_url,
+    needs_login,
+    origin_of,
+    username_for_page,
+    wants_push,
+)
+
+# ---- configuration ----------------------------------------------------------------
+
 STATE_DIR = Path(os.environ.get("NEOPOKE_HOME", str(Path.home() / ".neopoke")))
 COOKIE_FILE = Path(os.environ.get("NEOPOKE_COOKIE_FILE", str(STATE_DIR / "cookies.json")))
+SHOTS = Path(os.environ.get("NEOPOKE_BROWSE_SHOTS", str(STATE_DIR / "shots")))
+ALERT_SCRIPT = Path(os.environ.get("NEOPOKE_REPO", "/opt/neopoke")) / "deploy" / "alert.sh"
+DAEMON_URL = os.environ.get("NEOPOKE_DAEMON_URL", "http://127.0.0.1:7331")
+
+MAX_FETCH_CHARS = int(os.environ.get("NEOPOKE_FETCH_MAX_CHARS", "200000"))
 COOKIE_SAVE_EVERY_S = int(os.environ.get("NEOPOKE_COOKIE_SAVE_SECONDS", "300"))
+KEEPALIVE_URLS = [u.strip() for u in os.environ.get("NEOPOKE_KEEPALIVE_URLS", "").split(",") if u.strip()]
+# D2L drops an idle session in ~5 minutes: measured, a 60s poll held one alive for 11+
+# minutes with unchanged cookies, a 240s gap survived, and 600s found it dead every
+# cycle and forced a full SSO login. Stay well inside that window.
+KEEPALIVE_EVERY_S = int(os.environ.get("NEOPOKE_KEEPALIVE_SECONDS", "180"))
+MAX_STEPS_DEFAULT = int(os.environ.get("NEOPOKE_BROWSE_MAX_STEPS", "40"))
+MAX_WALL_S = int(os.environ.get("NEOPOKE_BROWSE_MAX_SECONDS", "300"))
+VERBOSE = os.environ.get("NEOPOKE_BROWSER_VERBOSE", "") not in ("", "0", "false")
+
+LOCK = threading.Lock()
 
 
-def _browser_session():
-    """A browser-level CDP session (cookie jar is per profile, not per tab)."""
-    t = cdp("Target.createTarget", url="about:blank", background=True)["targetId"]
-    s = cdp("Target.attachToTarget", targetId=t, flatten=True)["sessionId"]
-    return t, s
+class SessionExpired(RuntimeError):
+    """The profile is not logged in to this origin any more."""
+
+
+# ---- logging ----------------------------------------------------------------------
+# Routine success is silent: this log is read when something is wrong, and a line every
+# few minutes ("saved 30 cookies") buries the lines that matter.
+
+
+def log(msg):
+    print(f"[browser] {time.strftime('%H:%M:%S')} {msg}", flush=True)
+
+
+def debug(msg):
+    if VERBOSE:
+        log(msg)
+
+
+# ---- chrome plumbing --------------------------------------------------------------
+
+ORIGIN_TABS = {}  # origin -> (targetId, sessionId): one warm tab per site, so fetches skip navigation
+OUR_TABS = set()  # every targetId this process opened, so the sweeper never touches a tab we do not own
+
+
+@contextmanager
+def tab(url="about:blank", background=True):
+    """A throwaway CDP tab, always closed. Yields the session id."""
+    ensure_daemon()
+    target = cdp("Target.createTarget", url=url, background=background)["targetId"]
+    OUR_TABS.add(target)
+    try:
+        yield cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+    finally:
+        close_tab(target)
+
+
+def close_tab(target):
+    OUR_TABS.discard(target)
+    try:
+        cdp("Target.closeTarget", targetId=target)
+    except Exception:  # noqa: BLE001  (already gone)
+        pass
+
+
+def js(session, expr, **kw):
+    """Evaluate an expression in a tab and return its value, raising on a JS exception."""
+    r = cdp("Runtime.evaluate", session_id=session, returnByValue=True, expression=expr, **kw)
+    if r.get("exceptionDetails"):
+        raise RuntimeError(r["exceptionDetails"].get("text") or "js error")
+    return r.get("result", {}).get("value")
+
+
+def sweep_our_tabs(startup=False):
+    """Close tabs this process opened and no longer uses. At startup, also close blank
+    tabs left behind by a previous process, keeping one so Chrome always has a page."""
+    warm = {t for t, _ in ORIGIN_TABS.values()}
+    closed = 0
+    blanks = []
+    for t in cdp("Target.getTargets").get("targetInfos", []):
+        if t.get("type") != "page":
+            continue
+        tid = t["targetId"]
+        if tid in warm:
+            continue
+        if tid in OUR_TABS:
+            close_tab(tid)
+            closed += 1
+        elif startup and t.get("url") == "about:blank":
+            blanks.append(tid)
+    for tid in blanks[1:]:  # leave one blank tab alive
+        close_tab(tid)
+        closed += 1
+    return closed
+
+
+# ---- cookies ----------------------------------------------------------------------
 
 
 def save_cookies():
-    """Persist the whole cookie jar (including session cookies, which Chrome drops on restart)."""
-    ensure_daemon()
-    t, s = _browser_session()
-    try:
-        cookies = cdp("Network.getAllCookies", session_id=s).get("cookies", [])
-    finally:
-        cdp("Target.closeTarget", targetId=t)
+    """Persist the whole jar, including session cookies, which Chrome drops on restart."""
+    with tab() as session:
+        cookies = cdp("Network.getAllCookies", session_id=session).get("cookies", [])
     COOKIE_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = COOKIE_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps({"saved_at": time.time(), "cookies": cookies}))
@@ -59,235 +157,223 @@ def save_cookies():
 
 
 def restore_cookies():
-    """After a Chrome restart the jar has only persistent cookies; put the saved session cookies back."""
+    """After a Chrome restart the jar holds only persistent cookies; put the rest back."""
     if not COOKIE_FILE.exists():
         return 0
-    data = json.loads(COOKIE_FILE.read_text())
-    saved = data.get("cookies", [])
-    ensure_daemon()
-    t, s = _browser_session()
-    try:
-        have = {(c["name"], c["domain"], c["path"]) for c in cdp("Network.getAllCookies", session_id=s).get("cookies", [])}
+    saved = json.loads(COOKIE_FILE.read_text()).get("cookies", [])
+    with tab() as session:
+        have = {(c["name"], c["domain"], c["path"]) for c in cdp("Network.getAllCookies", session_id=session).get("cookies", [])}
         missing = []
         for c in saved:
             if (c["name"], c["domain"], c["path"]) in have:
                 continue
             item = {k: c[k] for k in ("name", "value", "domain", "path", "secure", "httpOnly") if k in c}
-            if c.get("expires", -1) not in (-1, 0):
-                if c["expires"] < time.time():
+            expires = c.get("expires", -1)
+            if expires not in (-1, 0):
+                if expires < time.time():
                     continue
-                item["expires"] = c["expires"]
+                item["expires"] = expires
             if c.get("sameSite"):
                 item["sameSite"] = c["sameSite"]
             missing.append(item)
         if missing:
-            cdp("Network.setCookies", session_id=s, cookies=missing)
-    finally:
-        cdp("Target.closeTarget", targetId=t)
+            cdp("Network.setCookies", session_id=session, cookies=missing)
     return len(missing)
 
 
-KEEPALIVE_URLS = [u.strip() for u in os.environ.get("NEOPOKE_KEEPALIVE_URLS", "").split(",") if u.strip()]
-# D2L drops an idle session in well under 10 minutes: measured, a 60s poll held it for 11+
-# minutes with unchanged cookies, while a 600s poll found it dead every single cycle and
-# forced a full SSO login each time. Stay comfortably inside that window.
-KEEPALIVE_EVERY_S = int(os.environ.get("NEOPOKE_KEEPALIVE_SECONDS", "180"))
-ALERT_SCRIPT = Path(os.environ.get("NEOPOKE_REPO", "/opt/neopoke")) / "deploy" / "alert.sh"
-_keepalive_bad = set()
-_keepalive_skip = {}  # url -> cycles still to skip (backoff once a site is known broken)
+def cookie_saver():
+    while True:
+        time.sleep(COOKIE_SAVE_EVERY_S)
+        for what, fn in (("tab sweep", sweep_our_tabs), ("cookie save", save_cookies)):
+            try:
+                with LOCK:
+                    n = fn()
+                debug(f"{what}: {n}")
+            except Exception as e:  # noqa: BLE001
+                log(f"{what} failed: {e}")
 
 
-def _ask_daemon_relogin(host, wait=False):
-    """The daemon owns site credentials; ask it to log this host back in (it drives /login here).
-    wait=True blocks until the attempt finished (the daemon calls back into this server, so the
-    caller must NOT hold LOCK). Returns True if the daemon accepted (async) or succeeded (wait)."""
+# ---- fetching as Hanz -------------------------------------------------------------
+
+_FETCH_JS = (
+    "(async()=>{const r=await fetch(%s,{method:%s,credentials:'include',headers:%s,body:%s});"
+    "const h={};r.headers.forEach((v,k)=>h[k]=v);"
+    "return {status:r.status,url:r.url,redirected:r.redirected,headers:h,text:(await r.text()).slice(0,%d)};})()"
+)
+
+
+def origin_tab(origin, warm_url):
+    """Reuse the warm tab for this origin, else open one. Raises SessionExpired if the
+    site bounces us to an identity provider, which means the profile is logged out."""
+    hit = ORIGIN_TABS.get(origin)
+    if hit:
+        try:
+            if js(hit[1], "location.origin") == origin:
+                return hit[1]
+        except Exception:  # noqa: BLE001  (tab died)
+            pass
+        ORIGIN_TABS.pop(origin, None)
+
+    ensure_daemon()
+    target = cdp("Target.createTarget", url="about:blank", background=True)["targetId"]
+    OUR_TABS.add(target)
+    session = cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+    cdp("Page.navigate", url=warm_url, session_id=session)
+    deadline, seen = time.time() + 20, ""
+    while time.time() < deadline:
+        seen = str(js(session, "location.origin + ' ' + document.readyState") or "")
+        if seen.startswith(origin) and seen.endswith("complete"):
+            ORIGIN_TABS[origin] = (target, session)
+            return session
+        settled_elsewhere = seen.endswith("complete") and not seen.startswith((origin, "null", "about"))
+        if settled_elsewhere:
+            close_tab(target)
+            raise SessionExpired(f"{origin} redirected to {seen.split()[0]}")
+        time.sleep(0.1)
+    close_tab(target)
+    raise RuntimeError(f"tab never settled on {origin} (last: {seen!r})")
+
+
+def fetch_as_me(url, method="GET", body=None, headers=None):
+    """fetch() from a warm same-origin tab, with the profile's cookies (~100ms once warm)."""
+    origin = origin_of(url)
+    session = origin_tab(origin, url)
+    expr = _FETCH_JS % (
+        json.dumps(url),
+        json.dumps(method),
+        json.dumps(headers or {}),
+        json.dumps(body) if body is not None else "undefined",
+        MAX_FETCH_CHARS,
+    )
+    try:
+        return js(session, expr, awaitPromise=True, _response_timeout=60)
+    except Exception:
+        ORIGIN_TABS.pop(origin, None)  # poisoned tab; next call opens a fresh one
+        raise
+
+
+def ask_daemon_relogin(host, wait=False):
+    """The daemon owns the credentials, so it drives the login (calling /login back here).
+    wait=True blocks until the attempt finished, so the caller must NOT hold LOCK."""
     try:
         token = (STATE_DIR / ".api-token").read_text().strip()
     except OSError:
         return False
+    path = "/sites/login" if wait else "/sites/relogin"
+    req = urllib.request.Request(
+        DAEMON_URL + path,
+        data=json.dumps({"host": host}).encode(),
+        method="POST",
+        headers={"authorization": f"Bearer {token}", "content-type": "application/json"},
+    )
     try:
-        import urllib.request
-
-        path = "/sites/login" if wait else "/sites/relogin"
-        req = urllib.request.Request(os.environ.get("NEOPOKE_DAEMON_URL", "http://127.0.0.1:7331") + path, data=json.dumps({"host": host}).encode(), method="POST", headers={"authorization": f"Bearer {token}", "content-type": "application/json"})
         with urllib.request.urlopen(req, timeout=180 if wait else 10) as r:
             return r.status < 300
+    except urllib.error.HTTPError as e:
+        # 404 just means neo has no credentials for this host, which is the normal case
+        # for any third-party redirect; only a real failure is worth a line.
+        (debug if e.code == 404 else log)(f"re-login for {host}: {e}")
+        return False
     except Exception as e:  # noqa: BLE001
-        print(f"[browser] relogin request failed: {e}", flush=True)
+        log(f"re-login request for {host} failed: {e}")
         return False
 
 
-def keepalive():
-    """Touch logged-in sites periodically so idle-timeout sessions stay alive.
-    On 401/403 ask the daemon to log back in and verify it worked; alert Hanz only when it
-    did not, once, then back off so a broken site cannot spam him every cycle."""
-    import subprocess
+def fetch_healing(url, method="GET", body=None, headers=None, allow_relogin=True):
+    """Fetch, and if the session turns out to be gone, log back in and try once more.
+    Only idempotent requests are replayed: re-sending a POST could act twice."""
+    try:
+        with LOCK:
+            result = fetch_as_me(url, method, body, headers)
+        expired = needs_login(result, url)
+    except SessionExpired:
+        result, expired = None, True
 
+    if not expired or not allow_relogin or not is_idempotent(method):
+        if result is None:
+            raise SessionExpired(f"not logged in to {origin_of(url)}")
+        return result
+
+    host = origin_of(url).split("//")[-1]
+    log(f"{host}: session expired, re-logging in")
+    if not ask_daemon_relogin(host, wait=True):
+        if result is None:
+            raise SessionExpired(f"not logged in to {host} and re-login failed")
+        return result
+    with LOCK:
+        ORIGIN_TABS.clear()  # warm tabs predate the new session
+        return fetch_as_me(url, method, body, headers)
+
+
+# ---- keepalive --------------------------------------------------------------------
+
+_keepalive_broken = set()
+_keepalive_skip = {}  # url -> cycles left to skip, so a site that cannot recover stays quiet
+
+
+def alert(text):
+    try:
+        subprocess.run([str(ALERT_SCRIPT), text, "--force"], timeout=30, check=False)
+    except Exception as e:  # noqa: BLE001
+        log(f"alert failed: {e}")
+
+
+def keepalive():
+    """Touch logged-in sites often enough that their sessions never go idle. A failure
+    triggers one re-login; if that does not fix it, Hanz hears once and the site is
+    left alone for an hour rather than retried (and announced) every cycle."""
     while True:
         time.sleep(KEEPALIVE_EVERY_S)
         for url in KEEPALIVE_URLS:
             if _keepalive_skip.get(url, 0) > 0:
                 _keepalive_skip[url] -= 1
                 continue
-            host = url.split("/")[2]
             try:
-                with LOCK:
-                    r = fetch_as_me(url)
-                status = r.get("status")
+                result = fetch_healing(url)
+                healthy = not needs_login(result, url)
             except Exception as e:  # noqa: BLE001
-                status, r = None, {}
-                print(f"[browser] {time.strftime('%H:%M:%S')} keepalive {url}: {e}", flush=True)
-            if status is not None and status not in (401, 403):
-                if url in _keepalive_bad:
-                    _keepalive_bad.discard(url)
-                    print(f"[browser] keepalive {url}: session back", flush=True)
+                healthy = False
+                log(f"keepalive {url}: {e}")
+            if healthy:
+                if url in _keepalive_broken:
+                    _keepalive_broken.discard(url)
+                    log(f"keepalive {url}: session back")
                 continue
-            if status is not None:
-                print(f"[browser] {time.strftime('%H:%M:%S')} keepalive {url}: HTTP {status}, re-logging in", flush=True)
-
-            # Re-login (blocking: the daemon drives /login here, so LOCK must be free), then verify.
-            restored = False
-            if _ask_daemon_relogin(host, wait=True):
-                try:
-                    with LOCK:
-                        ORIGIN_TABS.clear()
-                        r2 = fetch_as_me(url)
-                    restored = r2.get("status") not in (401, 403)
-                    print(f"[browser] keepalive {url}: after re-login HTTP {r2.get('status')}", flush=True)
-                except Exception as e:  # noqa: BLE001
-                    print(f"[browser] keepalive {url}: verify failed: {e}", flush=True)
-            if restored:
-                _keepalive_bad.discard(url)
-                _keepalive_skip[url] = 0
-                continue
-
-            # Still broken. Tell Hanz once, then stop trying for about an hour.
             _keepalive_skip[url] = max(1, 3600 // max(1, KEEPALIVE_EVERY_S))
-            if url not in _keepalive_bad:
-                _keepalive_bad.add(url)
-                try:
-                    subprocess.run([str(ALERT_SCRIPT), f"🔐 neo cannot keep its session to {host} alive: logging in works, but the session stops being accepted. Not retrying for an hour.", "--force"], timeout=30, check=False)
-                except Exception as e2:  # noqa: BLE001
-                    print(f"[browser] alert failed: {e2}", flush=True)
+            if url not in _keepalive_broken:
+                _keepalive_broken.add(url)
+                host = origin_of(url).split("//")[-1]
+                alert(f"🔐 neo cannot hold its session to {host}: logging in works, but the session is refused straight after. Leaving it alone for an hour.")
 
 
-def _is_ours(url):
-    """Tabs the sidecar opens: blank ones and API endpoints used as warm origin tabs."""
-    return url == "about:blank" or "/api/" in url
+# ---- screenshots ------------------------------------------------------------------
 
 
-def sweep_blank_tabs():
-    """Close tabs we opened that aren't the current warm origin tabs (leaks from aborted
-    calls and from previous sidecar processes, which forgot their warm tabs on restart)."""
-    keep = {t for t, _ in ORIGIN_TABS.values()}
-    closed = 0
-    for t in cdp("Target.getTargets").get("targetInfos", []):
-        if t.get("type") == "page" and _is_ours(t.get("url", "")) and t["targetId"] not in keep:
-            try:
-                cdp("Target.closeTarget", targetId=t["targetId"])
-                closed += 1
-            except Exception:  # noqa: BLE001
-                pass
-    return closed
-
-
-def cookie_saver():
-    while True:
-        time.sleep(COOKIE_SAVE_EVERY_S)
-        try:
-            with LOCK:
-                n = sweep_blank_tabs()
-            if n:
-                print(f"[browser] closed {n} leaked blank tab(s)", flush=True)
-        except Exception as e:  # noqa: BLE001
-            print(f"[browser] tab sweep failed: {e}", flush=True)
-        try:
-            with LOCK:
-                n = save_cookies()
-            print(f"[browser] saved {n} cookies", flush=True)
-        except Exception as e:  # noqa: BLE001
-            print(f"[browser] cookie save failed: {e}", flush=True)
-
-
-ORIGIN_TABS = {}  # origin -> (targetId, sessionId): one warm tab per site so fetches skip navigation
-
-
-def _origin_tab(origin, warm_url):
-    """Reuse a background tab already sitting on `origin`; otherwise open one at warm_url."""
-    ensure_daemon()
-    hit = ORIGIN_TABS.get(origin)
-    if hit:
-        try:
-            v = cdp("Runtime.evaluate", session_id=hit[1], returnByValue=True, expression="location.origin").get("result", {}).get("value")
-            if v == origin:
-                return hit[1]
-        except Exception:  # noqa: BLE001
-            pass
-        ORIGIN_TABS.pop(origin, None)
-    target = cdp("Target.createTarget", url="about:blank", background=True)["targetId"]
-    session = cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
-    cdp("Page.navigate", url=warm_url, session_id=session)
-    deadline = time.time() + 20
-    val = ""
+def wait_for_load(session, timeout_s=30):
+    deadline = time.time() + timeout_s
     while time.time() < deadline:
-        r = cdp("Runtime.evaluate", session_id=session, returnByValue=True, expression="location.origin + ' ' + document.readyState")
-        val = str(r.get("result", {}).get("value", ""))
-        if val.startswith(origin) and val.endswith("complete"):
-            ORIGIN_TABS[origin] = (target, session)
-            return session
-        if val.endswith("complete") and not val.startswith(origin) and not val.startswith("null") and not val.startswith("about"):
-            cdp("Target.closeTarget", targetId=target)
-            raise RuntimeError(f"redirected off-origin to {val.split()[0]} (not logged in, or session expired)")
+        if js(session, "document.readyState") == "complete":
+            return True
         time.sleep(0.1)
-    cdp("Target.closeTarget", targetId=target)
-    raise RuntimeError(f"tab never settled on {origin} (last: {val!r})")
-
-
-def fetch_as_me(url, method="GET", body=None, headers=None):
-    """fetch() from a warm same-origin tab, with the profile's cookies. ~100ms after the first call per site."""
-    from urllib.parse import urlsplit
-
-    origin = "{0.scheme}://{0.netloc}".format(urlsplit(url))
-    session = _origin_tab(origin, url)
-    expr = (
-        "(async()=>{const r=await fetch(%s,{method:%s,credentials:'include',headers:%s,body:%s});"
-        "const h={};r.headers.forEach((v,k)=>h[k]=v);return {status:r.status,headers:h,text:(await r.text()).slice(0,%d)};})()"
-    ) % (json.dumps(url), json.dumps(method), json.dumps(headers or {}), json.dumps(body) if body is not None else "undefined", MAX_FETCH_CHARS)
-    r = cdp("Runtime.evaluate", session_id=session, awaitPromise=True, returnByValue=True, expression=expr, _response_timeout=60)
-    if r.get("exceptionDetails"):
-        ORIGIN_TABS.pop(origin, None)
-        raise RuntimeError(r["exceptionDetails"].get("text") or "fetch failed in page")
-    return r["result"]["value"]
-
-
-LOCK = threading.Lock()
-MAX_STEPS_DEFAULT = int(os.environ.get("NEOPOKE_BROWSE_MAX_STEPS", "40"))
-MAX_WALL_S = int(os.environ.get("NEOPOKE_BROWSE_MAX_SECONDS", "300"))
-SHOTS = Path(os.environ.get("NEOPOKE_BROWSE_SHOTS", str(STATE_DIR / "shots")))
+    return False
 
 
 def capture_screenshot(url, full_page=False, selector=None):
-    """Deterministic CDP screenshot; supports viewport, full document, or one element."""
-    parsed = urlsplit(url)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.username or parsed.password:
+    """Deterministic CDP screenshot: viewport, whole document, or a single element."""
+    if not is_safe_http_url(url):
         raise ValueError("screenshot URL must be HTTP(S) without embedded credentials")
-    ensure_daemon()
-    target = cdp("Target.createTarget", url="about:blank", background=True)["targetId"]
-    session = cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
-    try:
+    with tab(background=True) as session:
         cdp("Page.enable", session_id=session)
         cdp("Page.navigate", url=url, session_id=session)
-        deadline = time.time() + 30
-        while time.time() < deadline:
-            ready = cdp("Runtime.evaluate", session_id=session, returnByValue=True, expression="document.readyState")
-            if ready.get("result", {}).get("value") == "complete":
-                break
-            time.sleep(.1)
-        time.sleep(.5)
+        wait_for_load(session)
+        time.sleep(0.5)  # let late paint settle
         clip = None
         if selector:
-            expr = "(()=>{const e=document.querySelector(%s);if(!e)return null;const r=e.getBoundingClientRect();return {x:r.left+scrollX,y:r.top+scrollY,width:r.width,height:r.height,scale:1}})()" % json.dumps(selector)
-            clip = cdp("Runtime.evaluate", session_id=session, returnByValue=True, expression=expr).get("result", {}).get("value")
+            expr = (
+                "(()=>{const e=document.querySelector(%s);if(!e)return null;const r=e.getBoundingClientRect();"
+                "return {x:r.left+scrollX,y:r.top+scrollY,width:r.width,height:r.height,scale:1}})()"
+            ) % json.dumps(selector)
+            clip = js(session, expr)
             if not clip or clip["width"] <= 0 or clip["height"] <= 0:
                 raise ValueError(f"selector not found or not visible: {selector}")
         elif full_page:
@@ -297,216 +383,252 @@ def capture_screenshot(url, full_page=False, selector=None):
         if clip:
             args["clip"] = clip
         shot = cdp("Page.captureScreenshot", session_id=session, **args)
-        final_url = cdp("Runtime.evaluate", session_id=session, returnByValue=True, expression="location.href").get("result", {}).get("value", url)
-        return {"data": shot["data"], "url": final_url, "full_page": bool(full_page), "selector": selector}
-    finally:
-        try:
-            cdp("Target.closeTarget", targetId=target)
-        except Exception:  # noqa: BLE001
-            pass
+        return {
+            "data": shot["data"],
+            "url": js(session, "location.href") or url,
+            "full_page": bool(full_page),
+            "selector": selector,
+        }
 
 
-# ---- scripted login (deterministic, no model) -------------------------------------
-# Drives a username -> password -> Duo push flow with DOM heuristics until the tab
-# lands on `done_origin`. Credentials arrive per request from the daemon (which owns
-# the secrets dir); nothing is stored here. Each distinct page is screenshotted to
-# STATE_DIR/shots/login-N.png for debugging.
+# ---- scripted login ---------------------------------------------------------------
+# Deterministic: no model. Fills whatever the current page asks for and submits, until
+# the tab lands on done_origin. Credentials arrive per request from the daemon and are
+# never stored here. Screenshots of each page are kept in memory and only written to
+# disk if the login fails, so a working login leaves nothing behind.
+
+_BTN_SEL = "button, input[type=submit], input[type=button], a[role=button], [role=button], span.submit, #submitButton, .submit"
 
 _INSPECT_JS = r"""
 (() => {
   const vis = (e) => { const r = e.getBoundingClientRect(); const st = getComputedStyle(e); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
-  const inputs = [...document.querySelectorAll('input')].filter(e => vis(e) && !e.disabled && !['hidden','submit','button','checkbox','radio'].includes(e.type)).map((e, i) => ({ i, type: e.type, name: e.name, id: e.id, placeholder: e.placeholder, value_len: e.value.length }));
-  const btnSel = 'button, input[type=submit], input[type=button], a[role=button], [role=button], span.submit, #submitButton, .submit';
-  const buttons = [...document.querySelectorAll(btnSel)].filter(vis).map((e, i) => ({ i, text: (e.innerText || e.value || '').trim().slice(0, 60), id: e.id }));
+  const skip = ['hidden', 'submit', 'button', 'checkbox', 'radio'];
+  const inputs = [...document.querySelectorAll('input')].filter(e => vis(e) && !e.disabled && !skip.includes(e.type))
+    .map(e => ({ type: e.type, name: e.name, id: e.id, placeholder: e.placeholder }));
+  const buttons = [...document.querySelectorAll(%s)].filter(vis).map(e => ({ text: (e.innerText || e.value || '').trim().slice(0, 60), id: e.id }));
   const iframes = [...document.querySelectorAll('iframe')].filter(vis).map(f => f.src || '');
-  return { href: location.href, origin: location.origin, title: document.title, text: (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').slice(0, 800), inputs, buttons, iframes };
+  return { href: location.href, origin: location.origin, title: document.title,
+           text: (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').slice(0, 800),
+           inputs, buttons, iframes };
 })()
-"""
+""" % json.dumps(_BTN_SEL)
 
-_BTN_SEL = "button, input[type=submit], input[type=button], a[role=button], [role=button], span.submit, #submitButton, .submit"
-
-
-def _js(session, expr, **kw):
-    r = cdp("Runtime.evaluate", session_id=session, returnByValue=True, expression=expr, **kw)
-    if r.get("exceptionDetails"):
-        raise RuntimeError(r["exceptionDetails"].get("text") or "js error")
-    return r.get("result", {}).get("value")
+_VISIBLE_TEXT_INPUT = "[...document.querySelectorAll('input')].find(e => ['text','email','tel',''].includes(e.type) && e.getBoundingClientRect().width > 0 && !e.disabled)"
+_VISIBLE_PASSWORD = "[...document.querySelectorAll('input[type=password]')].find(e => e.getBoundingClientRect().width > 0)"
+_SUBMIT_WORDS = r"log ?in|sign ?in|submit|continue|next|^ok$"
 
 
-def _type_into(session, selector_js, text):
-    """Focus the element chosen by selector_js and type via CDP so frameworks see real input events."""
-    ok = _js(session, "(() => { const e = %s; if (!e) return false; e.focus(); e.value = ''; return true; })()" % selector_js)
-    if not ok:
+def type_into(session, element_js, value):
+    """Focus a field and type through CDP, so frameworks see real key events."""
+    if not js(session, "(() => { const e = %s; if (!e) return false; e.focus(); e.value = ''; return true; })()" % element_js):
         raise RuntimeError("field not found")
-    cdp("Input.insertText", session_id=session, text=text)
+    cdp("Input.insertText", session_id=session, text=value)
 
 
-def _click_button(session, pattern):
-    return _js(session, r"""(() => {
+def click_matching(session, pattern):
+    """Click the first visible control whose text, id or class matches."""
+    return js(session, r"""(() => {
       const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
       const re = new RegExp(%s, 'i');
       const b = [...document.querySelectorAll(%s)].filter(vis).find(e => re.test((e.innerText || e.value || '') + ' ' + e.id + ' ' + e.className));
       if (!b) return false; b.click(); return true; })()""" % (json.dumps(pattern), json.dumps(_BTN_SEL)))
 
 
-def _submit(session):
-    """Submit the current form: a submit-ish control first, then Enter, then form.requestSubmit()."""
-    if _click_button(session, r"log ?in|sign ?in|submit|continue|next|^ok$"):
-        return "clicked submit"
-    cdp("Input.dispatchKeyEvent", session_id=session, type="keyDown", key="Enter", code="Enter", windowsVirtualKeyCode=13, text="\r")
-    cdp("Input.dispatchKeyEvent", session_id=session, type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13)
+def press_enter(session):
+    for kind in ("keyDown", "keyUp"):
+        cdp("Input.dispatchKeyEvent", session_id=session, type=kind, key="Enter", code="Enter", windowsVirtualKeyCode=13, **({"text": "\r"} if kind == "keyDown" else {}))
+
+
+def submit_form(session):
+    """Submit however this page wants it: a control, Enter, or the form itself."""
+    if click_matching(session, _SUBMIT_WORDS):
+        return "clicked"
+    press_enter(session)
     time.sleep(1.5)
-    if _js(session, "(() => { const f = document.querySelector('form'); if (!f) return false; try { f.requestSubmit ? f.requestSubmit() : f.submit(); return true; } catch (e) { return false; } })()"):
+    if js(session, "(() => { const f = document.querySelector('form'); if (!f) return false; try { (f.requestSubmit || f.submit).call(f); return true; } catch (e) { return false; } })()"):
         return "enter + form.submit()"
     return "enter"
 
 
-def _act(session, st, text, txt, pw, username, password, filled, log):
-    """Fill whatever the current page asks for (username and/or password) and submit. Raises if the DOM moved."""
-    if txt and filled["username"] < 3 and not (pw and filled["username"]):
-        # Some IdPs (ADFS) insist on user@domain; take the domain from the page's own hint.
-        uname = username
-        import re as _re
-        m = _re.search(r"(?:username|user ?id|user)@([a-z0-9.-]+\.[a-z]{2,})", text)
-        if m and "@" not in username:
-            uname = f"{username}@{m.group(1)}"
-        _type_into(session, "[...document.querySelectorAll('input')].find(e => ['text','email','tel',''].includes(e.type) && e.getBoundingClientRect().width > 0 && !e.disabled)", uname)
-        filled["username"] += 1
-        log.append(f"username typed ({uname})")
-    if pw and filled["password"] < 3:
-        _type_into(session, "[...document.querySelectorAll('input[type=password]')].find(e => e.getBoundingClientRect().width > 0)", password)
-        filled["password"] += 1
-        log.append("password typed")
-    if (txt or pw) and (filled["username"] or filled["password"]) and (pw or not txt or filled["password"] == 0):
-        how = _submit(session)
-        filled["_submitted"] = 1
-        log.append(f"submitted ({how})")
+def duo_session(page):
+    """Duo runs either in this tab (universal prompt) or in a cross-origin iframe, which
+    CDP exposes as its own target."""
+    if "duosecurity" in page["href"]:
+        return None  # same tab; caller already has the session
+    if not any("duosecurity" in f for f in page["iframes"]):
+        return False  # no Duo on this page at all
+    for t in cdp("Target.getTargets").get("targetInfos", []):
+        if t.get("type") == "iframe" and "duosecurity" in t.get("url", ""):
+            return cdp("Target.attachToTarget", targetId=t["targetId"], flatten=True)["sessionId"]
+    return False
 
 
-def _shot(session, n):
+def fill_credentials(session, page, username, password, done, trail):
+    """Type whatever this page is asking for and submit. Returns True if we submitted."""
+    text_inputs = [i for i in page["inputs"] if i["type"] in ("text", "email", "tel", "")]
+    passwords = [i for i in page["inputs"] if i["type"] == "password"]
+
+    if text_inputs and done["username"] < 3 and not (passwords and done["username"]):
+        name = username_for_page(username, page["text"])
+        type_into(session, _VISIBLE_TEXT_INPUT, name)
+        done["username"] += 1
+        trail.append(f"username typed ({name})")
+    if passwords and done["password"] < 3:
+        type_into(session, _VISIBLE_PASSWORD, password)
+        done["password"] += 1
+        trail.append("password typed")
+
+    ready = (text_inputs or passwords) and (done["username"] or done["password"])
+    if ready and (passwords or not text_inputs or not done["password"]):
+        trail.append(f"submitted ({submit_form(session)})")
+        return True
+    return False
+
+
+def handle_duo(session, page, done, trail):
+    """Approve the trusted-device prompt and ask for a push when Duo offers one."""
+    duo = duo_session(page)
+    if duo is False:
+        return False
+    target = session if duo is None else duo
+    try:
+        state = js(target, _INSPECT_JS) or {}
+    except Exception as e:  # noqa: BLE001
+        trail.append(f"duo frame unreadable: {e}")
+        return False
+    text = state.get("text") or ""
+    if TRUST_PROMPT_RE.search(text) and done["trust"] < 2 and click_matching(target, r"yes,? this is my device|trust"):
+        done["trust"] += 1
+        trail.append("trusted this device")
+        return True
+    if wants_push(text) and done["push"] < 2 and click_matching(target, r"send me a push|duo push|push"):
+        done["push"] += 1
+        trail.append("push requested")
+        return True
+    if "duo" in text.lower():
+        trail.append(f"duo: {text[:120]}")
+    return False
+
+
+def _page_signature(page):
+    return (
+        page["href"].split("?")[0],
+        tuple((i["type"], i["name"], i["id"]) for i in page["inputs"]),
+        tuple(b["text"] for b in page["buttons"]),
+        page["text"][:200],
+    )
+
+
+def _dump_shots(shots):
+    """Only called when a login fails: the pictures are the fastest way to see why."""
     try:
         SHOTS.mkdir(parents=True, exist_ok=True)
-        d = cdp("Page.captureScreenshot", session_id=session, format="png", _response_timeout=10)["data"]
-        (SHOTS / f"login-{n}.png").write_bytes(base64.b64decode(d))
+        for old in SHOTS.glob("login-*.png"):
+            old.unlink()
+        for i, data in enumerate(shots, 1):
+            (SHOTS / f"login-{i}.png").write_bytes(base64.b64decode(data))
+        return str(SHOTS)
     except Exception as e:  # noqa: BLE001
-        print(f"[browser] login screenshot {n} failed: {e}", flush=True)
-
-
-def _duo_iframe_session(target_url_part="duosecurity"):
-    """Attach to a cross-origin Duo iframe (an out-of-process frame shows up as its own target)."""
-    for t in cdp("Target.getTargets").get("targetInfos", []):
-        if t.get("type") == "iframe" and target_url_part in t.get("url", ""):
-            return cdp("Target.attachToTarget", targetId=t["targetId"], flatten=True)["sessionId"]
-    return None
+        log(f"could not write login screenshots: {e}")
+        return None
 
 
 def login_site(start_url, username, password, done_origin, timeout_s=150):
-    ensure_daemon()
-    target = cdp("Target.createTarget", url="about:blank")["targetId"]
-    session = cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
-    log, filled = [], {"username": 0, "password": 0, "push": 0, "trust": 0, "resubmit": 0}
     started = time.time()
     deadline = started + timeout_s
-    shots = 0
-    try:
+    trail, done, shots = [], {"username": 0, "password": 0, "push": 0, "trust": 0, "resubmit": 0}, []
+
+    def failure(error, page=None):
+        where = _dump_shots(shots[:8])
+        log(f"login to {origin_of(start_url)} failed: {error}")
+        for line in trail:
+            debug(f"  {line}")
+        out = {"ok": False, "error": error, "log": trail}
+        if page:
+            out["url"] = page["href"]
+        if where:
+            out["screenshots"] = where
+        return out
+
+    with tab(url="about:blank", background=False) as session:
         cdp("Page.enable", session_id=session)
         cdp("Page.navigate", url=start_url, session_id=session)
-        last_sig, last_action_at = None, time.time()
+        last_signature, last_action_at = None, time.time()
+
         while time.time() < deadline:
             time.sleep(0.7)
             try:
-                st = _js(session, _INSPECT_JS)
-            except Exception as e:  # noqa: BLE001  (mid-navigation)
-                log.append(f"inspect: {e}")
+                page = js(session, _INSPECT_JS)
+            except Exception as e:  # noqa: BLE001  (navigating; try again next tick)
+                trail.append(f"inspect: {e}")
                 continue
-            if not st:
+            if not page:
                 continue
-            if st["origin"] == done_origin:
-                log.append(f"landed on {st['href']}")
-                ORIGIN_TABS.clear()  # warm tabs predate this session; let fetch_as_me open fresh ones
+
+            if page["origin"] == done_origin:
+                trail.append(f"landed on {page['href']}")
+                ORIGIN_TABS.clear()  # warm tabs belong to the previous session
                 save_cookies()
-                return {"ok": True, "url": st["href"], "log": log, "elapsed_s": round(time.time() - started, 1)}
-            sig = (st["href"].split("?")[0], tuple((i["type"], i["name"], i["id"]) for i in st["inputs"]), tuple(b["text"] for b in st["buttons"]), st["text"][:200])
-            text = st["text"].lower()
-            if sig == last_sig:
-                # Page did not change after our last action. Retry submission a couple of times, then keep waiting (Duo push).
-                if time.time() - last_action_at > 5 and filled["resubmit"] < 2 and (filled["username"] or filled["password"]) and st["inputs"]:
-                    how = _submit(session)
-                    filled["resubmit"] += 1
+                return {"ok": True, "url": page["href"], "log": trail, "elapsed_s": round(time.time() - started, 1)}
+
+            signature = _page_signature(page)
+            if signature == last_signature:
+                # Nothing changed since our last action. Nudge the form a couple of times,
+                # then just wait: this is what a pending Duo push looks like.
+                stalled = time.time() - last_action_at > 5
+                if stalled and done["resubmit"] < 2 and (done["username"] or done["password"]) and page["inputs"]:
+                    done["resubmit"] += 1
                     last_action_at = time.time()
-                    log.append(f"resubmitted ({how})")
+                    trail.append(f"resubmitted ({submit_form(session)})")
                 continue
-            last_sig = sig
-            shots += 1
-            _shot(session, shots)
-            log.append(f"{st['href'][:100]} inputs={[(i['type'], i['name'] or i['id']) for i in st['inputs']]} buttons={[b['text'] or b['id'] for b in st['buttons']][:6]} iframes={len(st['iframes'])}")
-            pw = [i for i in st["inputs"] if i["type"] == "password"]
-            txt = [i for i in st["inputs"] if i["type"] in ("text", "email", "tel", "")]
-            try:
-                _act(session, st, text, txt, pw, username, password, filled, log)
-            except Exception as e:  # noqa: BLE001  (page navigated under us: an SSO auto-redirect, typically)
-                log.append(f"action skipped: {e}")
-                last_action_at = time.time()
-                continue
-            if filled.get('_submitted'):
-                filled['_submitted'] = 0
-                last_action_at = time.time()
-                continue
-            # Duo: universal prompt (same tab) or classic prompt inside an iframe
-            duo_session = session if "duosecurity" in st["href"] else (_duo_iframe_session() if any("duosecurity" in f for f in st["iframes"]) else None)
-            if duo_session:
+
+            last_signature = signature
+            if len(shots) < 8:
                 try:
-                    dst = _js(duo_session, _INSPECT_JS) or {}
-                    dtext = (dst.get("text") or "").lower()
-                    if re_search(r"yes,? this is my device|trust (this )?browser", dtext) and filled["trust"] < 2:
-                        if _click_button(duo_session, r"yes,? this is my device|trust"):
-                            filled["trust"] += 1
-                            last_action_at = time.time()
-                            log.append("trusted device")
-                            continue
-                    if re_search(r"send me a push|duo push|other options|choose an authentication", dtext) and not re_search(r"pushed a login request|check your (phone|device)|sent .*push|waiting for", dtext) and filled["push"] < 2:
-                        if _click_button(duo_session, r"send me a push|duo push|push"):
-                            filled["push"] += 1
-                            last_action_at = time.time()
-                            log.append("push requested")
-                            continue
-                    if dtext and "duo" in dtext:
-                        log.append(f"duo: {dst.get('text', '')[:160]}")
-                except Exception as e:  # noqa: BLE001
-                    log.append(f"duo frame: {e}")
-            if re_search(r"incorrect user id or password|incorrect|invalid credentials|denied|not recognized", text) and filled["password"]:
-                log.append("site reported an error: " + st["text"][:200])
-                return {"ok": False, "error": "login rejected", "url": st["href"], "log": log}
-        return {"ok": False, "error": "timed out (Duo push not approved, or an unexpected page)", "log": log}
-    finally:
-        try:
-            cdp("Target.closeTarget", targetId=target)
-        except Exception:  # noqa: BLE001
-            pass
+                    shots.append(cdp("Page.captureScreenshot", session_id=session, format="png", _response_timeout=10)["data"])
+                except Exception:  # noqa: BLE001
+                    pass
+            trail.append(f"{page['href'][:100]} inputs={[(i['type'], i['name'] or i['id']) for i in page['inputs']]} buttons={[b['text'] or b['id'] for b in page['buttons']][:6]}")
+
+            try:
+                acted = fill_credentials(session, page, username, password, done, trail)
+            except Exception as e:  # noqa: BLE001  (an SSO auto-redirect moved the DOM under us)
+                trail.append(f"skipped: {e}")
+                last_action_at = time.time()
+                continue
+            if not acted:
+                acted = handle_duo(session, page, done, trail)
+            if acted:
+                last_action_at = time.time()
+                continue
+
+            if LOGIN_ERROR_RE.search(page["text"]) and done["password"]:
+                trail.append(page["text"][:200])
+                return failure("the site rejected the credentials", page)
+
+        return failure("timed out waiting for the login to complete (an unapproved Duo push, or an unexpected page)")
 
 
-def re_search(pattern, text):
-    import re
-    return re.search(pattern, text) is not None
+# ---- jev-ultrafast browsing -------------------------------------------------------
+
 
 def browse(url, goal, max_steps=None, screenshot=False):
+    from jev_ultrafast import Agent  # imported lazily: only this route needs it
+
     max_steps = max_steps or MAX_STEPS_DEFAULT
     started = time.time()
-    steps = []
-    last = None
+    steps, last = [], None
     with Agent(url, goal, screenshots=screenshot) as agent:
         for state in agent.run():
             last = state
-            h = state["history"][-1] if state["history"] else {}
-            steps.append(
-                {
-                    "action": h.get("action"),
-                    "target": h.get("target"),
-                    "text": h.get("text"),
-                    "url": state["page"]["url"],
-                    "elapsed_ms": state["elapsed_ms"],
-                }
-            )
+            recent = state["history"][-1] if state["history"] else {}
+            steps.append({
+                "action": recent.get("action"),
+                "target": recent.get("target"),
+                "text": recent.get("text"),
+                "url": state["page"]["url"],
+                "elapsed_ms": state["elapsed_ms"],
+            })
             if len(steps) >= max_steps or time.time() - started > MAX_WALL_S:
                 break
         if last is None:
@@ -522,23 +644,69 @@ def browse(url, goal, max_steps=None, screenshot=False):
         }
         if screenshot and page.get("screenshot"):
             SHOTS.mkdir(parents=True, exist_ok=True)
-            p = SHOTS / f"{int(started)}.jpg"
-            p.write_bytes(base64.b64decode(page["screenshot"]))
-            out["screenshot_path"] = str(p)
+            path = SHOTS / f"{int(started)}.jpg"
+            path.write_bytes(base64.b64decode(page["screenshot"]))
+            out["screenshot_path"] = str(path)
         return out
 
 
+# ---- routes -----------------------------------------------------------------------
+# Each handler takes the parsed body and returns (status, payload). Required keys are
+# declared once, so no route repeats the same validation and error plumbing.
+
+
+def route_fetch(body):
+    result = fetch_healing(body["url"], body.get("method", "GET"), body.get("body"), body.get("headers"), allow_relogin=not body.get("no_relogin"))
+    return 200, result
+
+
+def route_login(body):
+    with LOCK:
+        result = login_site(body["url"], body["username"], body["password"], body["done_origin"], int(body.get("timeout_s") or 150))
+    return (200 if result.get("ok") else 502), result
+
+
+def route_browse(body):
+    with LOCK:
+        return 200, browse(body["url"], body["goal"], body.get("max_steps"), bool(body.get("screenshot")))
+
+
+def route_screenshot(body):
+    with LOCK:
+        return 200, capture_screenshot(body["url"], bool(body.get("full_page")), body.get("selector"))
+
+
+def route_cookies_save(_body):
+    with LOCK:
+        return 200, {"saved": save_cookies()}
+
+
+def route_cookies_restore(_body):
+    with LOCK:
+        return 200, {"restored": restore_cookies()}
+
+
+ROUTES = {
+    "/fetch": (route_fetch, ("url",)),
+    "/login": (route_login, ("url", "username", "password", "done_origin")),
+    "/browse": (route_browse, ("url", "goal")),
+    "/screenshot": (route_screenshot, ("url",)),
+    "/cookies/save": (route_cookies_save, ()),
+    "/cookies/restore": (route_cookies_restore, ()),
+}
+
+
 class Handler(BaseHTTPRequestHandler):
-    def _json(self, code, body):
-        data = json.dumps(body).encode()
+    def log_message(self, fmt, *args):
+        debug(f"{self.command} {self.path} -> {args[1] if len(args) > 1 else ''}")
+
+    def _json(self, code, payload):
+        data = json.dumps(payload).encode()
         self.send_response(code)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
-
-    def log_message(self, fmt, *args):  # quieter default logging
-        print("[browser]", fmt % args, flush=True)
 
     def do_GET(self):
         if self.path == "/health":
@@ -546,101 +714,42 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path == "/cookies/save":
-            try:
-                with LOCK:
-                    n = save_cookies()
-                return self._json(200, {"saved": n})
-            except Exception as e:  # noqa: BLE001
-                return self._json(500, {"error": str(e)[:300]})
-        if self.path == "/cookies/restore":
-            try:
-                with LOCK:
-                    n = restore_cookies()
-                return self._json(200, {"restored": n})
-            except Exception as e:  # noqa: BLE001
-                return self._json(500, {"error": str(e)[:300]})
-        if self.path == "/screenshot":
-            try:
-                n = int(self.headers.get("content-length") or 0)
-                body = json.loads(self.rfile.read(n) or b"{}")
-                if not body.get("url"):
-                    return self._json(400, {"error": "url required"})
-                with LOCK:
-                    result = capture_screenshot(body["url"], bool(body.get("full_page")), body.get("selector"))
-                return self._json(200, result)
-            except Exception as e:  # noqa: BLE001
-                traceback.print_exc()
-                return self._json(500, {"error": f"{type(e).__name__}: {e}"[:500]})
-        if self.path == "/login":
-            try:
-                n = int(self.headers.get("content-length") or 0)
-                body = json.loads(self.rfile.read(n) or b"{}")
-                for k in ("url", "username", "password", "done_origin"):
-                    if not body.get(k):
-                        return self._json(400, {"error": f"{k} required"})
-                with LOCK:
-                    result = login_site(body["url"], body["username"], body["password"], body["done_origin"], int(body.get("timeout_s") or 150))
-                return self._json(200 if result.get("ok") else 502, result)
-            except Exception as e:  # noqa: BLE001
-                traceback.print_exc()
-                return self._json(500, {"error": f"{type(e).__name__}: {e}"[:500]})
-        if self.path == "/fetch":
-            try:
-                n = int(self.headers.get("content-length") or 0)
-                body = json.loads(self.rfile.read(n) or b"{}")
-                if not body.get("url"):
-                    return self._json(400, {"error": "url required"})
-                with LOCK:
-                    result = fetch_as_me(body["url"], body.get("method", "GET"), body.get("body"), body.get("headers"))
-                if result.get("status") in (401, 403) and not body.get("no_relogin"):
-                    host = urlsplit(body["url"]).netloc
-                    print(f"[browser] fetch {host}: HTTP {result['status']}, asking the daemon to re-login", flush=True)
-                    if _ask_daemon_relogin(host, wait=True):
-                        with LOCK:
-                            ORIGIN_TABS.clear()
-                            result = fetch_as_me(body["url"], body.get("method", "GET"), body.get("body"), body.get("headers"))
-                return self._json(200, result)
-            except Exception as e:  # noqa: BLE001
-                traceback.print_exc()
-                return self._json(500, {"error": f"{type(e).__name__}: {e}"[:500]})
-        if self.path != "/browse":
+        route = ROUTES.get(self.path)
+        if not route:
             return self._json(404, {"error": "not found"})
+        handler, required = route
         try:
-            n = int(self.headers.get("content-length") or 0)
-            body = json.loads(self.rfile.read(n) or b"{}")
-            url, goal = body.get("url"), body.get("goal")
-            if not url or not goal:
-                return self._json(400, {"error": "url and goal required"})
-            with LOCK:
-                result = browse(url, goal, body.get("max_steps"), bool(body.get("screenshot")))
-            self._json(200, result)
+            length = int(self.headers.get("content-length") or 0)
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except ValueError:
+            return self._json(400, {"error": "body must be JSON"})
+        missing = [k for k in required if not body.get(k)]
+        if missing:
+            return self._json(400, {"error": f"{', '.join(missing)} required"})
+        try:
+            code, payload = handler(body)
+            return self._json(code, payload)
+        except SessionExpired as e:
+            return self._json(502, {"error": f"not logged in: {e}"})
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
-            self._json(500, {"status": "error", "error": f"{type(e).__name__}: {e}"[:500]})
+            return self._json(500, {"error": f"{type(e).__name__}: {e}"[:500]})
 
 
 def main():
     port = int(os.environ.get("NEOPOKE_BROWSER_PORT", "7332"))
-    # Chrome may have just (re)started with an empty session-cookie jar; refill it.
-    try:
-        n = restore_cookies()
-        print(f"[browser] restored {n} saved cookie(s)", flush=True)
-    except Exception as e:  # noqa: BLE001
-        print(f"[browser] cookie restore skipped: {e}", flush=True)
-    try:
-        n = sweep_blank_tabs()
-        if n:
-            print(f"[browser] closed {n} tab(s) left by a previous sidecar", flush=True)
-    except Exception as e:  # noqa: BLE001
-        print(f"[browser] startup tab sweep skipped: {e}", flush=True)
+    for what, fn in (("cookie restore", restore_cookies), ("tab sweep", lambda: sweep_our_tabs(startup=True))):
+        try:
+            n = fn()
+            if n:
+                log(f"{what}: {n}")
+        except Exception as e:  # noqa: BLE001
+            log(f"{what} skipped: {e}")
     threading.Thread(target=cookie_saver, daemon=True).start()
     if KEEPALIVE_URLS:
         threading.Thread(target=keepalive, daemon=True).start()
-        print(f"[browser] keepalive every {KEEPALIVE_EVERY_S}s for {len(KEEPALIVE_URLS)} url(s)", flush=True)
-    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    print(f"[browser] jev-ultrafast sidecar on http://127.0.0.1:{port}", flush=True)
-    srv.serve_forever()
+    log(f"sidecar on http://127.0.0.1:{port}; keepalive {KEEPALIVE_EVERY_S}s x{len(KEEPALIVE_URLS)}; verbose={VERBOSE}")
+    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 
 if __name__ == "__main__":

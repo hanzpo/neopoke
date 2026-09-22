@@ -177,7 +177,8 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
           return json(res, 202, { started: true });
         }
         const r = await deps.sites.login(key);
-        return json(res, r.ok ? 200 : 502, r);
+        const unconfigured = !r.ok && r.message.startsWith("no login configured");
+        return json(res, r.ok ? 200 : unconfigured ? 404 : 502, r);
       }
     }
     if (parts[0] === "settings") {

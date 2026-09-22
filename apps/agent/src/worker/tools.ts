@@ -193,7 +193,8 @@ export default function workerTools(pi: ExtensionAPI) {
       const res = await fetch(`${base}/fetch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(p), signal });
       const r: any = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
       if (r.error) return text(`fetch failed: ${r.error}`);
-      return text(`HTTP ${r.status}\ncontent-type: ${r.headers?.["content-type"] ?? "?"}\n\n${String(r.text ?? "").slice(0, 60_000)}`);
+      const moved = r.redirected && r.url && r.url !== p.url ? `\nfinal url: ${r.url}` : "";
+      return text(`HTTP ${r.status}${moved}\ncontent-type: ${r.headers?.["content-type"] ?? "?"}\n\n${String(r.text ?? "").slice(0, 60_000)}`);
     },
   });
 }

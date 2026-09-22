@@ -36,6 +36,17 @@ export interface EventOut {
 
 const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 
+/** Two titles that mean the same event: "CS 240: Assignment 1 due" and "cs240 assignment 1". */
+export function normalizeSummary(summary: string): string {
+  return summary
+    .toLowerCase()
+    .replace(/\bdue\b|\bdeadline\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\b([a-z]{2,4}) (\d{3})\b/g, "$1$2") // "cs 240" and "cs240" name the same course
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
 export function toEventTime(s: string): { date?: string; dateTime?: string; timeZone?: string } {
   if (isDate(s)) return { date: s };
   const d = new Date(s);
@@ -184,6 +195,7 @@ export class Calendar {
     else if (patch.start !== undefined) body.end = toEventTime(defaultEnd(patch.start));
     if (patch.reminderMinutes)
       body.reminders = { useDefault: false, overrides: patch.reminderMinutes.map((m) => ({ method: "popup", minutes: m })) };
+    if (patch.neoKey) body.extendedProperties = { private: { neoKey: patch.neoKey } };
     return toOut(
       await this.auth.api(`${BASE}/events/${encodeURIComponent(id)}`, {
         method: "PATCH",
@@ -216,9 +228,39 @@ export class Calendar {
   }
 
   /** Create or update by key. Returns the event and whether it changed. */
-  async upsert(input: EventInput & { neoKey: string }): Promise<{ event: EventOut; action: "created" | "updated" | "unchanged" }> {
+  /** Find an entry Hanz made himself that means the same thing as one neo is about to add.
+   *  Without this, neo's copy lands next to his and he gets two reminders at two different
+   *  times for one deadline, which is what happened with CS 240 Assignment 1. */
+  async findAdoptable(summary: string, start: string, windowDays = 5): Promise<EventOut | null> {
+    const at = new Date(start).getTime();
+    const from = new Date(at - windowDays * 86400_000).toISOString();
+    const to = new Date(at + windowDays * 86400_000).toISOString();
+    const wanted = normalizeSummary(summary);
+    const candidates = await this.list(from, to, undefined, 100);
+    return candidates.find((e) => !e.neoKey && normalizeSummary(e.summary) === wanted) ?? null;
+  }
+
+  async upsert(input: EventInput & { neoKey: string }): Promise<{
+    event: EventOut;
+    action: "created" | "updated" | "unchanged" | "adopted" | "duplicate";
+    previous?: string;
+    duplicateId?: string;
+  }> {
     const existing = await this.findByKey(input.neoKey);
-    if (!existing) return { event: await this.create(input), action: "created" };
+    if (existing) {
+      // Hanz may have added his own copy next to neo's; say so rather than deleting his.
+      const rival = await this.findAdoptable(input.summary, input.start);
+      if (rival) return { event: existing, action: "duplicate", previous: rival.start, duplicateId: rival.id };
+    }
+    if (!existing) {
+      const his = await this.findAdoptable(input.summary, input.start);
+      if (his) {
+        // Take over his entry instead of adding a second one beside it.
+        const previous = his.start;
+        return { event: await this.update(his.id, input), action: "adopted", previous };
+      }
+      return { event: await this.create(input), action: "created" };
+    }
     const want = toBody(input);
     const cur = await this.auth.api(`${BASE}/events/${encodeURIComponent(existing.id)}`);
     const same = (a: any, b: any) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { HistoryStore, toFtsQuery } from "../src/history/store.ts";
+import { HistoryStore } from "../src/history/store.ts";
+import { toFtsQuery } from "../src/lib/fts.ts";
 
 test("turns: add, search with neighbours, thread isolation", () => {
   const h = new HistoryStore(":memory:");

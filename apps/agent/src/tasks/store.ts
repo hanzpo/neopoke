@@ -1,5 +1,6 @@
 // Task table on node:sqlite. One row per background job a worker runs.
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
+import { openDb } from "../lib/db.ts";
 
 export type TaskStatus = "queued" | "running" | "blocked" | "done" | "failed" | "stopped";
 
@@ -32,10 +33,8 @@ export class TaskStore {
   private db: DatabaseSync;
 
   constructor(path: string) {
-    this.db = new DatabaseSync(path);
+    this.db = openDb(path);
     this.db.exec(`
-      pragma busy_timeout = 5000;
-      pragma journal_mode = wal;
       create table if not exists tasks (
         id integer primary key autoincrement,
         room_id text not null,

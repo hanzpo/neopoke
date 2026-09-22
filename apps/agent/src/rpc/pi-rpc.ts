@@ -85,13 +85,6 @@ export class PiRpc {
     });
   }
 
-  get busy(): boolean {
-    return this.current !== null;
-  }
-  get isClosed(): boolean {
-    return this.closed;
-  }
-
   private onData(chunk: string) {
     this.buf += chunk;
     // Strict JSONL: split on LF only (see rpc.md).

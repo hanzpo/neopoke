@@ -1,6 +1,7 @@
 // Facts about Hanz, in SQLite with FTS5. Superseding keeps history: an old
 // fact is never deleted, it points at the fact that replaced it.
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
+import { openDb } from "../lib/db.ts";
 import { toFtsQuery } from "../lib/fts.ts";
 
 export type FactKind = "preference" | "fact" | "goal" | "ephemeral";
@@ -20,10 +21,8 @@ export class MemoryStore {
   private db: DatabaseSync;
 
   constructor(path: string) {
-    this.db = new DatabaseSync(path);
+    this.db = openDb(path);
     this.db.exec(`
-      pragma busy_timeout = 5000;
-      pragma journal_mode = wal;
       create table if not exists facts (
         id integer primary key autoincrement,
         text text not null,
@@ -106,5 +105,3 @@ export class MemoryStore {
     this.db.close();
   }
 }
-
-export { toFtsQuery } from "../lib/fts.ts";

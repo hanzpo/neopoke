@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MemoryStore, toFtsQuery } from "../src/memory/store.ts";
+import { MemoryStore } from "../src/memory/store.ts";
+import { toFtsQuery } from "../src/lib/fts.ts";
 import {
   gateDecision,
   explicitRemember,

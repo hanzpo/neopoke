@@ -33,9 +33,12 @@ test("store persists jobs, prevents duplicate scheduled runs, and controls overl
   s.close();
 });
 
-test("store waits for a concurrent SQLite writer", async () => {
+test("a write waits for a concurrent writer instead of failing", async () => {
+  // Every process on the box writes the same file, so the losing writer has to wait for
+  // the lock rather than throw SQLITE_BUSY. (Opening is not enough to show this: under
+  // WAL a reader never blocks, so the contention has to be a real write.)
   const path = join(mkdtempSync(join(tmpdir(), "neo-schedule-lock-")), "db.sqlite");
-  new ScheduleStore(path).close();
+  const store = new ScheduleStore(path);
   const holder = spawn(
     process.execPath,
     [
@@ -43,7 +46,8 @@ test("store waits for a concurrent SQLite writer", async () => {
       "-e",
       `import { DatabaseSync } from "node:sqlite";
      const db = new DatabaseSync(process.argv[1]);
-     db.exec("begin exclusive");
+     db.exec("begin immediate");
+     db.exec("create table if not exists lock_probe (id integer primary key)");
      console.log("locked");
      setTimeout(() => { db.exec("commit"); db.close(); }, 250);`,
       path,
@@ -58,9 +62,19 @@ test("store waits for a concurrent SQLite writer", async () => {
     holder.once("error", reject);
     holder.stdout!.once("data", () => resolve());
   });
+
   const started = Date.now();
-  const store = new ScheduleStore(path);
-  assert.ok(Date.now() - started >= 150);
+  const job = store.add({
+    name: "waits",
+    expression: "*/5 * * * *",
+    timezone: "UTC",
+    kind: "script",
+    payload: JSON.stringify({ path: "x" }),
+    roomId: "!r:t",
+  });
+  const waited = Date.now() - started;
+  assert.ok(job.id > 0, "the write must succeed, not throw SQLITE_BUSY");
+  assert.ok(waited >= 150, `expected the write to wait for the other writer, waited ${waited}ms`);
   store.close();
   await exited;
 });

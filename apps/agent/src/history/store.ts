@@ -1,6 +1,7 @@
 // Episodic memory: every conversation turn, durable and searchable.
 // Complements facts (lossy, semantic) with the raw record (exact, dated).
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
+import { openDb } from "../lib/db.ts";
 import { toFtsQuery } from "../lib/fts.ts";
 
 export type TurnRole = "user" | "assistant" | "system" | "worker";
@@ -25,10 +26,8 @@ export class HistoryStore {
   private db: DatabaseSync;
 
   constructor(path: string) {
-    this.db = new DatabaseSync(path);
+    this.db = openDb(path);
     this.db.exec(`
-      pragma busy_timeout = 5000;
-      pragma journal_mode = wal;
       create table if not exists turns (
         id integer primary key autoincrement,
         room_id text not null,
@@ -76,5 +75,3 @@ export class HistoryStore {
     this.db.close();
   }
 }
-
-export { toFtsQuery } from "../lib/fts.ts";

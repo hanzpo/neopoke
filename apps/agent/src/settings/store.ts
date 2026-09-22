@@ -2,7 +2,8 @@
 // Recipes and the daemon read from here, so "remind me 48h before" or "add
 // CS 240" is a settings write, not a code push. Known keys carry a type, a
 // default and a description; unknown keys are allowed but flagged.
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
+import { openDb } from "../lib/db.ts";
 
 export type SettingType = "number" | "string" | "boolean" | "string[]";
 
@@ -79,10 +80,8 @@ export class SettingsStore {
   private db: DatabaseSync;
 
   constructor(path: string) {
-    this.db = new DatabaseSync(path);
+    this.db = openDb(path);
     this.db.exec(`
-      pragma busy_timeout = 5000;
-      pragma journal_mode = wal;
       create table if not exists settings (
         key text primary key,
         value text not null,

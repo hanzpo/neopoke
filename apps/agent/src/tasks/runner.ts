@@ -56,7 +56,6 @@ export class TaskRunner {
       env: { ...this.opts.workerEnv, NEOPOKE_ARTIFACT_DIR: join(this.opts.workspace, ".artifacts", `task-${task.id}`) },
       runAs: this.opts.workerUser,
       contextText: `## Task #${task.id}\n\nGoal: ${task.goal}${task.context ? `\n\nContext from the manager:\n${task.context}` : ""}`,
-      onDelta: () => {},
       onTool: (name) => {
         this.store.progress(task.id, `using ${name}`);
         this.opts.audit?.({ actor: "worker", task: task.id, tool: name });

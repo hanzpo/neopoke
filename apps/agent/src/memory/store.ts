@@ -22,6 +22,7 @@ export class MemoryStore {
   constructor(path: string) {
     this.db = new DatabaseSync(path);
     this.db.exec(`
+      pragma busy_timeout = 5000;
       pragma journal_mode = wal;
       create table if not exists facts (
         id integer primary key autoincrement,

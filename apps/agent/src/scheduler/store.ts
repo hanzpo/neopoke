@@ -45,6 +45,7 @@ export class ScheduleStore {
   constructor(path: string) {
     const db = (this.db = new DatabaseSync(path));
     db.exec(`
+    pragma busy_timeout = 5000;
     create table if not exists schedule_jobs (id integer primary key autoincrement, name text not null unique, expression text not null, timezone text not null, kind text not null check(kind in ('script','agent')), payload text not null, room_id text not null, enabled integer not null default 1, allow_overlap integer not null default 0, timeout_seconds integer not null default 1800, created_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now')), updated_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
     create table if not exists schedule_runs (id integer primary key autoincrement, job_id integer not null references schedule_jobs(id) on delete cascade, scheduled_for text not null, started_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now')), finished_at text, status text not null, task_id integer, exit_code integer, output text, error text, unique(job_id, scheduled_for));
     create index if not exists schedule_runs_job on schedule_runs(job_id,id desc);

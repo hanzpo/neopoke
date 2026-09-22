@@ -65,6 +65,7 @@ class State {
   constructor() {
     const path = join(NEO, "neopoke.db");
     this.db = new DatabaseSync(path);
+    this.db.exec("pragma busy_timeout = 5000");
     this.settings = new SettingsStore(path);
     this.db.exec(`
       pragma journal_mode = wal;
@@ -91,6 +92,7 @@ class State {
   }
   done() {
     if (DRY) this.db.exec("rollback");
+    this.settings.close();
     this.db.close();
   }
   room(): string {

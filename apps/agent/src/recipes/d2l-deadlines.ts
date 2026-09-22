@@ -237,6 +237,7 @@ class Store {
   constructor() {
     this.db = new DatabaseSync(join(NEO, "neopoke.db"));
     this.db.exec(`
+      pragma busy_timeout = 5000;
       pragma journal_mode = wal;
       create table if not exists deadlines (
         id integer primary key autoincrement,

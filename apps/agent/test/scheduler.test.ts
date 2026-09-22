@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { spawn } from "node:child_process";
 import { cronMatches, parseCron, validateTimezone } from "../src/scheduler/cron.ts";
 import { ScheduleStore } from "../src/scheduler/store.ts";
 
@@ -30,4 +31,32 @@ test("store persists jobs, prevents duplicate scheduled runs, and controls overl
   assert.equal(s.enable(j.id, false), true);
   assert.equal(s.remove(j.id), true);
   s.close();
+});
+
+test("store waits for a concurrent SQLite writer", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "neo-schedule-lock-")), "db.sqlite");
+  new ScheduleStore(path).close();
+  const holder = spawn(process.execPath, [
+    "--input-type=module",
+    "-e",
+    `import { DatabaseSync } from "node:sqlite";
+     const db = new DatabaseSync(process.argv[1]);
+     db.exec("begin exclusive");
+     console.log("locked");
+     setTimeout(() => { db.exec("commit"); db.close(); }, 250);`,
+    path,
+  ], { stdio: ["ignore", "pipe", "inherit"] });
+  const exited = new Promise<void>((resolve, reject) => {
+    holder.once("error", reject);
+    holder.once("exit", (code) => code === 0 ? resolve() : reject(new Error(`lock holder exited ${code}`)));
+  });
+  await new Promise<void>((resolve, reject) => {
+    holder.once("error", reject);
+    holder.stdout!.once("data", () => resolve());
+  });
+  const started = Date.now();
+  const store = new ScheduleStore(path);
+  assert.ok(Date.now() - started >= 150);
+  store.close();
+  await exited;
 });

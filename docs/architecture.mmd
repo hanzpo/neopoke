@@ -1,60 +1,63 @@
 flowchart TB
-    you["👤 You (@hanz:hanzpo.com)<br/>Element / any Matrix client"]
+    hanz(["Hanz<br/>phone · laptop · desktop"])
 
-    subgraph mxbox["🖥️ Matrix box (EC2, ssh matrix) — always on"]
-        caddy["Caddy<br/>TLS 443, matrix.hanzpo.com"]
-        tuwunel["Tuwunel homeserver<br/>server_name hanzpo.com<br/>bot account @neopoke:hanzpo.com"]
-        caddy --> tuwunel
+    subgraph matrix["matrix.hanzpo.com"]
+        room["DM room<br/>@hanz ↔ @neopoke"]
     end
 
-    subgraph ec2["🖥️ neopoke box (EC2, ssh neopoke) — always on, runs the brain"]
-        direction TB
-        systemd["systemd: neopoke.service<br/>Restart=always, Node 24"]
-        daemon["neopoke daemon<br/>/opt/neopoke/apps/agent/src/daemon"]
-        mxclient["MatrixClient<br/>/sync long-poll + send<br/>owner allowlist, no E2EE"]
-        room["per-room session map<br/>/new, /ping"]
-        pirpc["PiRpc<br/>spawns: pi --mode rpc"]
-        pi["pi (coding agent)<br/>your copied auth (~/.pi/agent/auth.json)<br/>tools: Read/Write/Edit/Bash"]
-
-        subgraph router["neopoke router (pi extension)"]
-            direction TB
-            reg["~/.neopoke/providers.yaml<br/>+ TYPESAFE_API_KEY in ~/.neopoke/.env"]
-            decide["route per turn<br/>hysteresis: margin>0.3, conf>0.5"]
-            reg --> decide
+    subgraph box["EC2 box, reachable only over Tailscale"]
+        subgraph neo_user["user: neo — holds the secrets"]
+            daemon["<b>daemon</b><br/>apps/agent/src/daemon<br/>Matrix bridge · loopback API :7331"]
+            manager["<b>manager</b> pi session, one per room<br/>no file or shell tools<br/>delegate · tasks · memory · settings<br/>email · calendar · site_login"]
+            sched["<b>scheduler</b><br/>cron in SQLite, 15s tick"]
+            recipes["<b>recipes</b> (deterministic, no model)<br/>d2l-deadlines · proactive brief/triage/remind"]
+            sidecar["<b>browser sidecar</b> :7332<br/>fetch as Hanz · scripted login · browse · screenshot"]
+            chrome["headless Chrome<br/>holds his logged-in sessions"]
+            db[("neopoke.db<br/>tasks · schedules · deadlines<br/>memory · history · settings")]
+            secrets[("secrets/ — mode 700<br/>Google token · site credentials")]
         end
 
-        systemd --> daemon
-        daemon --> mxclient
-        daemon --> room
-        room --> pirpc
-        pirpc --> pi
-        pi -->|loads| router
+        subgraph worker_user["user: neo-worker — no secrets, no sudo"]
+            workers["<b>workers</b>, one pi session per task<br/>file · shell · browse · fetch_as_hanz · send_file"]
+            ws[("workspace/")]
+        end
     end
 
-    subgraph ext["☁️ External services"]
-        jev["Jev / TypeSafe API<br/>choice + score + noul, ~200ms"]
-        codexsub["Codex (ChatGPT sub)<br/>via pi openai-codex<br/>✅ LIVE — answers today"]
-        claudesub["Claude / Opus (Claude sub)<br/>via pi anthropic<br/>auth OK from EC2 but<br/>OUT OF USAGE — disabled until reset"]
-    end
+    jev{{"<b>Jev</b> · api.typesafe.ai<br/>which model · new thread? · worth remembering?<br/>which past turns · does this email need action?"}}
+    google["Google<br/>Gmail read + draft · Calendar"]
+    sites["learn.uwaterloo.ca · course pages"]
 
-    %% message path
-    you -->|"1 - message"| caddy
-    tuwunel -->|"2 - /sync delivers it"| mxclient
-    mxclient -->|"3 - owner? not encrypted?"| room
-    decide -->|"4 - classify this turn"| jev
-    jev -->|"5 - pick provider"| decide
-    decide -->|"everything, for now"| codexsub
-    decide -.->|"reasoning / coding<br/>(re-enable when usage resets)"| claudesub
-    decide -.->|"claude-code subprocess<br/>no claude CLI on box"| ccx["claude -p harness"]
-    pi -->|"6 - reply text"| mxclient
-    mxclient -->|"7 - send to room"| tuwunel
-    tuwunel -->|"8 - you see the reply"| you
+    hanz <--> room
+    room <--> daemon
+    daemon <--> manager
+    manager -->|"delegate"| daemon
+    daemon -->|"sudo -u neo-worker pi"| workers
+    workers --> ws
+    workers -->|"artifacts"| daemon
+    daemon -->|"files + replies"| room
 
-    subgraph laptop["💻 Your laptop — NOT needed anymore"]
-        lap["launchd daemon: unloaded<br/>interactive pi still has the router<br/>(Claude also disabled there until reset)"]
-    end
+    sched --> recipes
+    recipes -->|"API + notices"| daemon
+    recipes --> sites
+    daemon <--> google
+    recipes -.->|"deadlines"| google
 
-    classDef disabled stroke-dasharray:5 5,stroke:#b00,color:#b00;
-    class ccx,claudesub,laptop,lap disabled;
-    classDef live fill:#e8f5e9,stroke:#2e7d32;
-    class ec2,daemon,router,decide,jev,codexsub live;
+    workers -->|":7332"| sidecar
+    recipes -->|":7332"| sidecar
+    sidecar <--> chrome
+    chrome <--> sites
+    daemon -->|"re-login on 401/403"| sidecar
+    sidecar -.->|"credentials stay here"| secrets
+
+    daemon <--> jev
+    recipes <--> jev
+    daemon <--> db
+    recipes <--> db
+    daemon --> secrets
+
+    classDef trusted fill:#e8f4ff,stroke:#3b82f6
+    classDef untrusted fill:#fff4e6,stroke:#f59e0b
+    classDef external fill:#f3f4f6,stroke:#9ca3af
+    class daemon,manager,sched,recipes,sidecar,chrome trusted
+    class workers,ws untrusted
+    class jev,google,sites,room external

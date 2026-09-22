@@ -6,18 +6,22 @@ configured owners; encrypted rooms are skipped (this client has no E2EE).
 
 ## Where it runs
 
-On the neopoke EC2 box under `systemd neopoke.service` (Restart=always,
-Node 24 via `n`). pi's subscription auth (`~/.pi/agent/auth.json`) was copied
-to the box; the daemon dials out to the Matrix homeserver, so nothing inbound
-is needed. `deploy/deploy.sh` restarts the service on every push to main. Logs:
-`~/.neopoke/daemon.log`. The laptop launchd agent is retired.
+On the neopoke EC2 box under `systemd neopoke.service` (Restart=always, Node 24
+via `n`), as the `neo` user from `/opt/neopoke`. pi's subscription auth lives in
+the shared `/home/neo/.pi/agent`; the daemon dials out to the Matrix homeserver,
+so nothing inbound is needed. `deploy/deploy.sh` restarts it on every push to
+main. Logs: `/home/neo/.neopoke/daemon.log`.
 
 ## Manager / workers
 
 neo (the per-room pi session) is the **manager**: it talks to Hanz and has no
-file/shell tools (`--no-builtin-tools`). It gets four tools from
-`src/manager/tools.ts` (a pi extension loaded with `-e`): `delegate`, `tasks`,
-`stop_task`, `message_task`. Those call the daemon's loopback HTTP API
+file/shell tools (`--no-builtin-tools`). Its tools come from
+`src/manager/tools.ts` (a pi extension loaded with `-e`) and are pinned at
+session start: task control (`delegate`, `tasks`, `stop_task`, `message_task`),
+`schedules`, memory (`remember`, `recall`, `forget`, `search_history`),
+`settings`, email (`email_search`, `email_read`, `email_draft`), calendar
+(`calendar_events`, `calendar_add`, `calendar_update`, `calendar_delete`) and
+`site_login`. All of them call the daemon's loopback HTTP API
 (`src/daemon/api.ts`, port 7331). Real work runs as **workers**: one
 `pi --mode rpc` per task with full tools in the shared workspace
 (`src/tasks/runner.ts`), tracked in SQLite (`~/.neopoke/neopoke.db`,
@@ -101,7 +105,7 @@ number, a list, or a switch is a setting; wording is a prompt; logic is code.
 `src/recipes/*.ts` are deterministic jobs (no model) run by the scheduler as
 script jobs via wrappers in `deploy/scripts/` (installed to
 `~/.neopoke/scripts/` on deploy). `d2l-deadlines` polls D2L for due dates and
-posts new/changed/due-soon items; `--digest` posts the week ahead. Schedules
+posts new/changed/due-soon items; the morning brief posts the week ahead. Schedules
 live in the DB (`schedule_jobs`), managed through neo's `schedules` tool.
 
 ## Pieces
@@ -122,21 +126,25 @@ live in the DB (`schedule_jobs`), managed through neo's `schedules` tool.
 { "homeserver": "https://matrix.hanzpo.com", "userId": "@neopoke:hanzpo.com", "accessToken": "…", "deviceId": "…" }
 ```
 
-Env: `NEOPOKE_OWNERS` (comma-separated MXIDs, default `@hanz:hanzpo.com`),
-`NEOPOKE_WORKSPACE` (pi cwd, default `~/.neopoke/workspace`).
+Env: `NEOPOKE_HOME` (state dir), `NEOPOKE_OWNERS` (comma-separated MXIDs),
+`NEOPOKE_WORKSPACE` (pi cwd), `NEOPOKE_WORKER_USER` (the user worker sessions run as).
+The unit in `deploy/systemd/neopoke.service` sets them all.
 
 ## Run
 
 Local: `pnpm --filter @neopoke/agent daemon`
 
-Persistent (macOS launchd, keeps alive + restarts):
-`~/Library/LaunchAgents/com.neopoke.daemon.plist` runs `~/.neopoke/run-daemon.sh`.
-Logs at `~/.neopoke/daemon.log`. Control:
+On the box it is a systemd service. Never kill it; restart it properly, which lets
+running workers and the databases shut down:
 
 ```
-launchctl load   ~/Library/LaunchAgents/com.neopoke.daemon.plist   # start
-launchctl unload ~/Library/LaunchAgents/com.neopoke.daemon.plist   # stop
+ssh neopoke sudo systemctl restart neopoke
+ssh neopoke systemctl status neopoke
+ssh neopoke sudo tail -f /home/neo/.neopoke/daemon.log
 ```
+
+A push to `main` restarts it as part of the deploy, which is the normal way for a
+change to reach the box.
 
 ## Bot account
 

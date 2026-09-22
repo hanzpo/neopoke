@@ -1,15 +1,23 @@
 # neopoke
 
-Personal proactive assistant. Runs as a daemon on EC2, talks over Discord,
-routes model calls through a Jev-based router, and runs deterministic recipes
-on cron.
+Hanz's personal assistant, "neo". A daemon on his own EC2 box bridges a Matrix
+room to a `pi` agent, hands real work to background workers, routes each turn to a
+model through a Jev classifier, and runs deterministic recipes on a schedule
+(course deadlines, a morning brief, inbox triage, event reminders).
+
+`docs/ARCHITECTURE.md` describes how it fits together, `docs/OPERATIONS.md` the
+rules for changing it safely.
 
 ## Layout
 
 ```
-apps/agent/     the daemon (placeholder health server for now)
-deploy/         docker-compose + the on-box deploy script
-.github/        ci on PRs, deploy on push to main
+apps/agent/     the daemon: Matrix bridge, manager/worker sessions, tasks,
+                scheduler, recipes, memory, history, Google, site logins
+apps/browser/   Python sidecar in front of a headless Chrome holding the logins
+packages/jev/   typed client for TypeSafe System One (the classifier)
+packages/router/pi extension that picks a model per turn
+deploy/         provisioning, systemd units, the on-box deploy script
+docs/           architecture, operations, scheduling, Google setup, backlog
 ```
 
 ## Local
@@ -52,6 +60,8 @@ Tailscale setup:
 
 ### On the box
 
-The repo is checked out at `/opt/neopoke` (owned by the `neo` service user; see `deploy/provision.sh`). Runtime
-config lives in `/home/neo/.neopoke/.env` (never committed). Persistent data is
-the `neopoke_data` docker volume, mounted at `/data`.
+The repo is checked out at `/opt/neopoke`, owned by the `neo` service user (see
+`deploy/provision.sh`). All runtime state lives in `/home/neo/.neopoke`: the SQLite
+database, the secrets directory, the Chrome profile, the workers' scratch space and
+the logs. Nothing persistent is kept in a container. Services run as `neo`; worker
+sessions run as `neo-worker`, which cannot read the secrets.

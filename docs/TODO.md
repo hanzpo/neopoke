@@ -56,7 +56,7 @@ calendar token reaches the box. Items marked ✅ are done; ⏳ in progress.
       unclosed-tag tolerant), URLs in `courses.sites`.
 - [x] Sync deadlines into the main Google Calendar (idempotent by neoKey, updated on
       change, 1-day + 2-hour reminders; `deadlines.sync_calendar`).
-- [ ] Digest + due-soon posts already live for D2L courses. ✅
+- [x] Digest + due-soon posts live for D2L courses and public course pages.
 
 ## 6. Headless tools
 

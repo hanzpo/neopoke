@@ -1,225 +1,171 @@
 # neopoke architecture
 
-Status: agreed 2026-09-17. Change this file before changing the shape of the code.
+What the system actually is, as built. If something here disagrees with the code, the
+code is right and this file is a bug: fix it in the same change.
 
 ## One paragraph
 
-A single daemon on EC2, built on pi's SDK, receives **events** from channels
-(Discord now, Matrix later, terminal on the laptop) and from **cron**. Every
-event becomes a turn in a pi session or a row in the **task table**. Model
-calls go through a **router** that uses Jev to pick a provider per turn.
-Deterministic work is done by **recipes**, never by an agent. Jev is the
-decision layer everywhere a yes/no, a pick, or a score is needed; LLMs are
-only used where text has to be produced or extracted.
+neo is Hanz's assistant. He talks to it in a Matrix room from whatever device is at
+hand. A daemon on his own EC2 box bridges that room to a `pi` agent process, the
+**manager**, which is the only thing that talks back to him. The manager owns no file
+or shell tools; real work goes to background **workers**, separate `pi` processes
+running as a different, less privileged user. Alongside the conversation, a **scheduler**
+runs **recipes**: deterministic scripts that watch his courses for deadlines, brief him
+each morning, triage his inbox and remind him before events. **Jev** (TypeSafe System
+One) makes the small classification calls throughout, because they need to be fast,
+cheap and calibrated, not creative.
+
+## The shape
 
 ```
- Discord   Matrix   terminal(pi)   cron   webhooks
-    \        |          |           |        /
-     +-------+----------+-----------+-------+
-                        |  Event {source, thread, payload}
-                 +------v-------+
-                 |   daemon     |  pi AgentSessionRuntime
-                 |  (EC2)       |  one session per thread
-                 +--+---+---+---+
-                    |   |   |
-        +-----------+   |   +-----------+
-        v               v               v
-   router ext      tasks/worker      memory ext
-   (Jev: route)    (SQLite queue)    (Jev: gate/rank)
-        |               |
-        v               v
-   providers       recipes  --escalate-->  agent task
-   gateway|        (typed, cron,           (browser sidecar,
-   subprocess      fixtures)                PR with fix)
+Matrix room ──► daemon (apps/agent/src/daemon) ──► manager pi session (one per room)
+                   │                                    │ delegate / tasks / stop / message
+                   │                                    ▼
+                   │                              worker pi sessions (user: neo-worker)
+                   │                                    │ browse / fetch_as_hanz / send_file
+                   │                                    ▼
+                   ├──► loopback API :7331 ◄──────  browser sidecar :7332 ──► headless Chrome
+                   │        ▲                                                  (Hanz's logins)
+                   └──► scheduler ──► recipes ──────┘
+                            (deadlines, brief, triage, reminders)
 ```
 
-## Jev: where it is used
+Everything runs on one box. Nothing is exposed publicly: the API and the sidecar listen
+on loopback, and the box itself is reachable only over Tailscale.
 
-Jev (TypeSafe) answers typed questions over shared state: `choice`, `score`,
-`boolean`. Calibrated probabilities, ~100-600 ms, $0.042 / M input tokens,
-output free. We call it through Vercel AI Gateway (`typesafe-ai/jev`) with
-`experimental_evaluate` from AI SDK 7. Several questions run in parallel in
-one call against the same state, so every decision point below is **one
-request**.
+## Where Jev is used
 
-Rule: Jev decides, LLMs generate. Jev cannot emit strings, so extraction and
-drafting stay on chat models.
+Jev answers bounded questions with calibrated probabilities. It never generates text.
 
-| Decision point | Questions (one call) | Acts on |
+| Decision | Where | Questions |
 |---|---|---|
-| **Route a turn** | `route` choice over enabled providers; `new_task` bool; `background` bool ("will this take >1 min / many tool calls"); `complexity` score 3 levels | pick provider, reset context on new task, spawn task instead of answering inline, set effort/thinking level |
-| **Filter a job posting** | `verdict` choice {apply, maybe, skip}; `fit` score 5 levels; `location_ok` bool; `level_ok` bool; `visa_ok` bool | post to Discord with fit score, or drop. Booleans are the explanation when it says skip |
-| **Notify or hold** | `interrupt` bool ("worth pinging Hanz now"); `urgency` score {digest, today, now} | immediate DM vs. batched digest vs. silent log |
-| **Memory write** | `has_fact` bool; `kind` choice {preference, fact, goal, ephemeral}; `supersedes` choice over top-k similar existing facts + `none` | store, replace, or ignore. Fact text itself comes from the LLM turn |
-| **Memory recall** | per candidate fact: `relevant` score | rerank FTS5 hits before injecting into context |
-| **Recipe failure triage** | `cause` choice {auth_expired, selector_changed, transient, site_down, unknown} | retry, re-login flow, spawn agent task with the recipe source, or alert |
-| **Agent task verification** | `done` bool; `quality` score; `needs_input` bool | mark done, retry with feedback, or set blocked and ask in thread |
-| **Stuck detection** | `progressing` bool over last N tool calls | escalate to a stronger provider or abort with budget note |
-| **Action guard** | `in_scope` bool ("is this action what the user asked for") before send/submit/spend tools | allow, or pause and confirm in thread |
-| **Reply gate (chat)** | `expects_reply` bool ("is Hanz asking, or thinking out loud") | respond vs. stay quiet |
-| **Browser navigation** | handled inside jev-ultrafast (operation + target per step) | Python sidecar |
+| Which model answers this turn | `packages/router/src/decide.ts` | `route` (choice), `complexity` (score) |
+| Is this a new conversation | `apps/agent/src/daemon/session-policy.ts` | `new_task`, `needs_context` (both noul) |
+| Is this worth remembering | `apps/agent/src/memory/policy.ts` | `has_fact`, `kind` |
+| Which past turns answer this | `apps/agent/src/history/service.ts` | relevance per candidate |
+| Does this email need action | `apps/agent/src/recipes/proactive.ts` | `needs_action`, `urgency`, `kind`, `injection` |
 
-Every Jev call is logged to `decisions` with state hash, answers, and what
-happened next. That table is the eval set. When Hanz clicks apply on a job
-Jev scored `skip`, or ignores one scored `apply`, that is a label.
+It is called directly over HTTPS (`packages/jev/src/client.ts`), with retries on 429 and
+529 and a JSONL decision log at `~/.neopoke/decisions.jsonl` for later evaluation.
 
 ## Components
 
-### Daemon (`apps/agent`)
+### Daemon (`apps/agent/src/daemon`)
 
-- One Node process on EC2. pi `AgentSessionRuntime`, extensions loaded once.
-- **Sessions** keyed by `(channel, thread)`. Idle TTL 45 min or `/new`.
-  State: `{provider, sticky, harnessHandle, taskId?}`.
-- **Event bus**: channels, cron, and the HTTP server all emit
-  `Event {source, threadKey, payload, receivedAt}`. One handler.
-- **Worker loop** in the same process for now, polling `tasks`. Split into a
-  second process when a task ever starves chat.
-- **HTTP** on loopback, exposed via `tailscale serve`: `/health`,
-  `/apply/:jobId` (redirect + JSON for neosimplify), `/webhook/*`.
+Owns the Matrix connection, the manager sessions, the task queue, the scheduler, memory,
+history, settings, the Google clients and the site-login service. One `pi --mode rpc`
+subprocess per room, wrapped by `apps/agent/src/rpc/pi-rpc.ts`.
 
-### Router (`packages/router`, pi extension)
+Each incoming message gets: a freshness decision (reset the thread or continue), a memory
+recall block, and any notices posted since the manager last spoke. The reply goes back to
+Matrix and both sides are recorded in history.
 
-- Registers provider `auto` via `pi.registerProvider()`. Works identically in
-  interactive pi on the laptop and in the daemon.
-- `providers.yaml` is the registry. Fields: `kind: gateway|subprocess|http`,
-  `model` or `command`, `criteria` (Jev option description), `hosts`,
-  `enabled`, `costTier`. Jev's `route` question is generated from enabled
-  providers on this host.
-- **Per-turn routing** for `gateway` targets (we own the messages array;
-  switching is a resend). **Sticky** for `subprocess` targets (Claude Code,
-  Codex own their context) until the subprocess returns or `/new`.
-- Hysteresis: switch only if `p(new) - p(current) > 0.3`. Jev fires
-  concurrently with the current provider; cancel and reissue on switch.
-- `new_task = true` -> send summary + last 3 turns, not full history.
-- Escalation: `progressing = false` or provider error -> reroute with the
-  failing provider excluded.
-- Commands: `/router list|add|disable|pin`. Pin bypasses Jev for the session.
-- Claude access is API-key via gateway, or `claude -p` subprocess on hosts
-  where Claude Code is logged in. Never subscription auth from our code.
+### Manager and workers
 
-### Tasks (`packages/db` + worker)
+The manager (`apps/agent/src/manager/tools.ts`) has exactly one kind of power: it calls the
+daemon's loopback API. Delegation, task control, schedules, memory, settings, email,
+calendar and site logins are all API calls. It cannot touch the filesystem.
 
-```
-tasks(id, kind: script|agent, status: queued|running|blocked|done|failed,
-      origin_thread, goal | recipe_id + input, provider, budget_usd,
-      budget_seconds, needs: [browser, secret:d2l], result, error,
-      created_at, started_at, finished_at)
-task_events(task_id, ts, level, message)      -- streamed to the Discord thread
-```
+Workers (`apps/agent/src/worker/tools.ts`) are the opposite: file, shell and browser tools,
+no secrets. They run as `neo-worker` through one sudoers rule, with a curated environment.
+A worker that needs a credential is expected to stop and say so.
 
-- Cron inserts rows. `spawn_task` tool inserts rows. Recipes chain by
-  inserting rows.
-- Each agent task gets a Discord thread. Messages in that thread go straight
-  to the task's session (sticky, no router).
-- `blocked` tasks post their question in the thread; next reply unblocks.
-  Blocked > 24 h -> failed.
-- Browser is a lease: one task holds it at a time.
-- Workers can queue validated screenshots, rendered diagrams, and source-verified web images in per-task allowlisted artifact directories; the daemon uploads them to Matrix and cleans them after delivery (see `ARTIFACTS.md`).
-- Workers read memory, never write it. The task's final summary is ingested
-  by the main loop through the memory gate.
+### Router (`packages/router`, a pi extension)
 
-### Recipes (`packages/recipes`)
+Loaded into every pi session. On each turn it asks Jev which provider should answer and
+switches if the margin is convincing (margin > 0.3, confidence > 0.5, to avoid flapping
+mid-conversation). Providers come from `providers.yaml`, overridable per host at
+`~/.neopoke/providers.yaml`. Two kinds: `pi` (a model pi itself can call) and `subprocess`
+(another agent CLI driven over stdio). Commands: `/router auto|pin|unpin|list|disable|enable|why|reload`.
 
-```ts
-interface Recipe<I, O> {
-  id: string;
-  schedule?: string;              // cron; registered at startup
-  needs: Need[];                  // browser, secret:*, network
-  input: z.ZodType<I>; output: z.ZodType<O>;
-  run(input: I, ctx: RecipeCtx): Promise<O>;   // throws typed RecipeError
-  fixtures: string;               // offline test data
-}
-```
+Workers do not route: they have no Jev key, and `NEOPOKE_ROLE=worker` turns routing off.
 
-Initial set:
+### Tasks (`apps/agent/src/tasks`)
 
-| id | kind | schedule | notes |
-|---|---|---|---|
-| `jobs.ashby` / `jobs.greenhouse` / `jobs.lever` | http | every 3 h | public JSON per company slug |
-| `jobs.filter` | jev | chained | one Jev call per new job, writes `jobs.verdict` |
-| `jobs.post` | discord | chained | posts `apply`/`maybe` with fit score and `/apply/:id` link |
-| `jobs.tailor` | llm | on demand | rewrites stored answers for a job (the "Vercel spiel" feature); output cached per job |
-| `d2l.deadlines` | http (ICS) or browser | every 6 h | diff -> `deadlines` table -> notify gate |
-| `digest.daily` | jev + llm | 08:00 | collects held notifications, Jev picks what makes the cut, LLM writes the digest |
+A SQLite queue. The manager creates a task; the runner starts a worker for it, streams
+tool names back as progress, and interprets the final message: a line starting with
+`BLOCKED:` becomes a question for Hanz, anything else is the result. Tasks can be stopped
+(abort) or redirected mid-run (steer). Concurrency is a setting.
 
-Failure path: typed error -> Jev `cause` -> retry / re-auth agent task /
-`selector_changed` agent task that opens a PR with the fix and a new
-fixture. Agent never edits production; CI runs recipe tests on the PR.
+### Scheduler and recipes (`apps/agent/src/scheduler`, `apps/agent/src/recipes`)
+
+Cron jobs in SQLite, ticking every 15s. Two kinds of job: run an approved script from
+`~/.neopoke/scripts`, or start a worker with a goal. Recipes are the scripts, and they are
+deliberately deterministic: no model, so their behaviour is reviewable and their failures
+are debuggable.
+
+- `d2l-deadlines` polls D2L and public course pages, diffs against last run, posts
+  changes, and mirrors deadlines into Google Calendar.
+- `proactive brief|triage|remind` posts the morning brief, scores new mail with Jev, and
+  reminds before timed events.
+
+Recipes are separate processes, so they reach the daemon through its API
+(`apps/agent/src/recipes/shared.ts`) rather than sharing objects with it.
 
 ### Browser sidecar (`apps/browser`, Python)
 
-- FastAPI over HTTP on loopback. `POST /goal` runs jev-ultrafast on a URL
-  with a goal; `POST /script` runs a named Playwright script with stored
-  `storageState`.
-- Only used by: Workday scrapes, D2L if ICS is unavailable, re-login flows,
-  and agent tasks that need a browser. Not on the hot path.
-- Text generation for `TYPE_TEXT` steps goes through the gateway, not
-  OpenRouter.
+A stdlib HTTP server on :7332 in front of one headless Chrome that holds Hanz's logins.
+`/fetch` runs `fetch()` inside a warm same-origin tab, so anything he is signed into is
+readable as him; `/login` drives a username/password/Duo flow deterministically; `/browse`
+hands the page to jev-ultrafast to drive toward a goal; `/screenshot` captures a page.
+Pure page logic lives in `pagelogic.py` and is unit-tested without a browser.
 
-### Memory (`packages/memory`, pi extension)
+Sessions expire fast (D2L drops an idle one in about five minutes), so a keepalive touches
+them every 180s and any 401/403 triggers a re-login and one retry.
 
-- SQLite `facts(id, text, kind, source_thread, created_at, superseded_by,
-  last_verified_at)` + FTS5. Add sqlite-vec only if FTS recall proves
-  insufficient.
-- After each assistant turn: LLM extracts candidate fact strings (cheap
-  model, structured output); Jev gates each one (`has_fact`, `kind`,
-  `supersedes`). Ephemeral facts get a TTL.
-- Recall: FTS top-20 -> Jev `relevant` score -> inject top-5 as a system
-  message. Cheap enough to run on every turn.
+### Memory and history (`apps/agent/src/memory`, `apps/agent/src/history`)
 
-### Channels (`packages/channels`)
+Two different things. Memory is lossy and semantic: durable facts about Hanz, gated by Jev
+on the way in and reranked by Jev on the way out. History is exact and dated: every turn,
+searchable with FTS5, for when he refers to something specific from weeks ago.
 
-- Discord first. Fork the Discord plumbing from `pi-chat`, drop its per-channel
-  micro-VMs. Threads map to sessions and tasks. A private `#ops` channel
-  receives errors, budget overruns, blocked tasks, and deploy notices.
-- Matrix later, same adapter interface. No iMessage (no Mac).
-- Terminal is just interactive pi on the laptop with the same extensions.
+### Google (`apps/agent/src/google`)
+
+One OAuth client, refresh token in the secrets directory, used only by the daemon. Gmail
+is read plus drafts, never send. Calendar is full read/write on his main calendar, with an
+idempotent upsert keyed by a private property so recipes can sync without duplicating.
 
 ### Data
 
-SQLite via Drizzle, one file at `/data/neopoke.db`, streamed to S3 with
-Litestream. Tables: `sessions`, `tasks`, `task_events`, `jobs`,
-`deadlines`, `facts`, `decisions`, `notifications`, `secrets_meta`. Secrets
-themselves in SOPS-encrypted `deploy/secrets.yaml` decrypted at start.
+Everything lives under `~neo/.neopoke`:
+
+| What | Where |
+|---|---|
+| All tables (tasks, schedules, deadlines, memory, history, settings, triage) | `neopoke.db` (SQLite, WAL) |
+| Secrets (Google, site credentials) | `secrets/`, mode 700, daemon only |
+| Bot login, env, provider overrides | `matrix.json`, `.env`, `providers.yaml` |
+| Chrome profile and cookies | `chrome-profile/`, `cookies.json` |
+| Worker scratch space | `workspace/`, owned by `neo-worker` |
+| Records | `decisions.jsonl`, `audit.jsonl`, `*.log` |
+
+There is no separate database server and no ORM: `node:sqlite` directly.
+
+## Security model
+
+Three principals on the box: `neo` runs the services and holds the secrets, `neo-worker`
+runs worker sessions and holds nothing, `ubuntu` is the CI login. The only sudoers rule is
+`neo` running `pi` as `neo-worker`. The loopback API needs a bearer token generated per
+boot, which workers never see. Every mutating call and every worker tool call is appended
+to `audit.jsonl`. Content arriving from outside (web pages, email) is data, never
+instruction, which both personas state explicitly and Jev scores for injection attempts.
+
+See `docs/OPERATIONS.md` for the operational rules and `docs/GOOGLE.md` for the token flow.
 
 ## Self-improvement loop
 
-1. Every Jev decision and every user reaction lands in `decisions`.
-2. `packages/jev/evals` holds labeled fixtures per question. CI runs them.
-3. A weekly agent task diffs recent decisions against outcomes, proposes
-   criteria wording changes, and opens a PR. Merging is manual.
-4. Recipe fixes follow the same PR path.
+A worker can change this system. The rules are absolute and live in `prompts/worker.md`:
+change the repo and push, never edit the deployed checkout, never kill the daemon. CI
+typechecks, tests and deploys; the deploy drains running workers, restarts services and
+gates on health. Commits authored by neo may not touch `deploy/` or `.github/`.
 
-Nothing self-modifies at runtime. The model changes code only through PRs.
+## Decisions already made
 
-## Current state (2026-09-21)
-
-Live on the EC2 box: Matrix daemon (manager/worker split), Jev router, memory
-+ history, background tasks with stop/steer, cron scheduler, browser sidecar
-(jev-ultrafast + logged-in fetch + cookie keepalive), file/image delivery,
-D2L deadline monitor for configured courses, runtime settings, watchdog +
-deploy gates. Not yet: calendar/email, jobs pipeline, labels/evals, privilege
-drop, CI path whitelist for bot commits.
-
-## Build order inside neopoke
-
-| Milestone | Delivers | Proves |
-|---|---|---|
-| M0 ✅ | daemon on pi RPC, Matrix (not Discord), auto thread boundaries, `decisions` log | plumbing, deploy loop |
-| M1 ✅ | router with Jev route/new_task/complexity, `providers.yaml` (direct TypeSafe API) | talking to it is useful |
-| M2a ✅ | manager/worker split: neo delegates to background pi workers (SQLite task table, stop/steer/blocked) | conversation never blocks |
-| M2b | cron + jobs pipeline (`ashby/greenhouse/lever -> filter -> post`), `/apply/:id` | replaces the old jobs bot |
-| M3 ✅ | memory: Jev-gated writes, deterministic remember override, Jev-reranked recall over all live facts (no embeddings needed at this scale), supersede history, neo tools | it remembers |
-| M4a ✅ | browser sidecar (jev-ultrafast, headless Chrome, text shim) + worker `browse` tool | workers can drive sites |
-| M4b | d2l recipe, failure triage + escalation | recipes heal |
-| M5 | notify gate + daily digest, self-improvement PRs | proactive without being noisy |
-
-## Decisions already made (do not relitigate without reason)
-
-- pi is the harness; the daemon uses pi's SDK, not the TUI.
-- Jev through Vercel AI Gateway, not the TypeSafe API directly, until there
-  is a reason to.
-- Build images on the box; no registry.
-- Recipes are code. Agents write recipes; agents do not replace them.
-- No subscription-auth hacks for Claude.
-- SQLite until it hurts.
+- **pi is the harness.** It already has auth, sessions, extensions and tool calling. Not
+  worth rebuilding.
+- **Jev for classification, never for prose.** Calibrated probabilities are the point.
+- **The manager does not do work.** It delegates. This is what keeps the chat responsive
+  and the privileged surface small.
+- **Recipes are deterministic.** A model in a cron job is a debugging problem.
+- **SQLite on one box.** The whole system is one user's assistant; a database server would
+  be ceremony.
+- **Matrix, not Discord.** Self-hosted, and the bot is not at the mercy of a platform.

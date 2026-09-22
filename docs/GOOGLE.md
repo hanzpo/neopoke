@@ -1,6 +1,6 @@
 # Google (Gmail + Calendar)
 
-neo reads Hanz's Gmail, leaves drafts, and (phase 2) manages the main calendar.
+neo reads Hanz's Gmail, leaves drafts, and manages his main calendar.
 Scopes: `gmail.readonly`, `gmail.compose`, `calendar.events`. neo never sends mail.
 
 ## One-time setup (laptop)
@@ -24,7 +24,7 @@ Scopes: `gmail.readonly`, `gmail.compose`, `calendar.events`. neo never sends ma
 |---|---|---|
 | client id/secret | `/home/neo/.neopoke/secrets/google-client.json` | `neo` only |
 | refresh token (+ cached access token) | `/home/neo/.neopoke/secrets/google-token.json` | `neo` only |
-| code | `apps/agent/src/google/{auth,gmail,consent}.ts` | |
+| code | `apps/agent/src/google/{auth,gmail,calendar,consent}.ts` | |
 | calendar API | `GET /calendar/events?from=&to=&q=`, `GET/PATCH/DELETE /calendar/events/:id`, `POST /calendar/events` (with `neoKey` → idempotent upsert) | manager, recipes |
 | email API | `GET /email/status`, `GET /email/search?q=`, `GET /email/messages/:id`, `GET /email/threads/:id`, `POST /email/drafts` (bearer token; drafts are audited) | manager only |
 

@@ -7,6 +7,8 @@ export interface MatrixConfig {
   userId: string; // @neopoke:hanzpo.com
   accessToken: string;
   deviceId?: string;
+  /** First retry delay; doubles per attempt. Only tests need to change it. */
+  retryBaseMs?: number;
 }
 
 export interface RoomMessage {
@@ -25,6 +27,7 @@ export class MatrixClient {
   readonly userId: string;
   private token: string;
   private since?: string;
+  private retryBaseMs: number;
   private stopped = false;
   private handlers: MessageHandler[] = [];
   private inviteHandlers: ((roomId: string, inviter: string) => void | Promise<void>)[] = [];
@@ -33,21 +36,46 @@ export class MatrixClient {
     this.hs = cfg.homeserver.replace(/\/$/, "");
     this.userId = cfg.userId;
     this.token = cfg.accessToken;
+    this.retryBaseMs = cfg.retryBaseMs ?? 1000;
   }
 
+  /** Homeserver call with retries. A rate limit, a 5xx or a dropped connection is
+   *  temporary and worth waiting out; anything else is a real error and throws. */
   private async api<T>(method: string, path: string, body?: unknown, query?: Record<string, string>): Promise<T> {
     const url = new URL(this.hs + path);
     for (const [k, v] of Object.entries(query ?? {})) url.searchParams.set(k, v);
-    const res = await fetch(url, {
-      method,
-      headers: { authorization: `Bearer ${this.token}`, ...(body ? { "content-type": "application/json" } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      throw new Error(`matrix ${method} ${path} -> ${res.status}: ${text.slice(0, 300)}`);
+    let lastError = "";
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (attempt) await sleep(Math.min(30_000, this.retryBaseMs * 2 ** (attempt - 1)));
+      let res: Response;
+      try {
+        res = await fetch(url, {
+          method,
+          headers: { authorization: `Bearer ${this.token}`, ...(body ? { "content-type": "application/json" } : {}) },
+          body: body ? JSON.stringify(body) : undefined,
+        });
+      } catch (err) {
+        lastError = (err as Error).message; // unreachable homeserver, DNS, dropped socket
+        continue;
+      }
+      if (res.status === 429) {
+        // Matrix says how long to wait; respect it rather than guessing.
+        const retry = await res.json().catch(() => ({}) as any);
+        await sleep(Math.min(60_000, Number(retry?.retry_after_ms) || 2000));
+        lastError = "rate limited";
+        continue;
+      }
+      if (res.status >= 500) {
+        lastError = `${res.status}`;
+        continue;
+      }
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new Error(`matrix ${method} ${path} -> ${res.status}: ${text.slice(0, 300)}`);
+      }
+      return (await res.json()) as T;
     }
-    return (await res.json()) as T;
+    throw new Error(`matrix ${method} ${path} failed after retries: ${lastError}`);
   }
 
   onMessage(h: MessageHandler) {
@@ -145,18 +173,45 @@ export class MatrixClient {
     this.stopped = true;
   }
 
-  /** Initial sync to grab a since-token without replaying history, then long-poll. */
+  /** Initial sync to grab a since-token without replaying history, then long-poll.
+   *  A homeserver that is down must never take the daemon with it: both the first
+   *  sync and the loop back off and keep trying, and only the first failure and the
+   *  recovery are logged, so an outage does not fill the log either. */
   async start() {
-    const first = await this.api<any>("GET", "/_matrix/client/v3/sync", undefined, { timeout: "0", filter: FILTER });
-    this.since = first.next_batch;
-    await this.handleInvites(first);
+    let backoffMs = 3000;
+    let failing = false;
+    const recovered = () => {
+      if (failing) console.log("[matrix] sync recovered");
+      failing = false;
+      backoffMs = 3000;
+    };
+    const failed = (err: unknown) => {
+      if (!failing) console.error("[matrix] sync failing, will keep retrying:", (err as Error).message);
+      failing = true;
+    };
+
+    while (!this.stopped && this.since === undefined) {
+      try {
+        const first = await this.api<any>("GET", "/_matrix/client/v3/sync", undefined, { timeout: "0", filter: FILTER });
+        this.since = first.next_batch;
+        recovered();
+        await this.handleInvites(first);
+      } catch (err) {
+        failed(err);
+        await sleep(backoffMs);
+        backoffMs = Math.min(60_000, backoffMs * 2);
+      }
+    }
+
     while (!this.stopped) {
       let data: any;
       try {
         data = await this.api<any>("GET", "/_matrix/client/v3/sync", undefined, { since: this.since!, timeout: "30000", filter: FILTER });
+        recovered();
       } catch (err) {
-        console.error("[matrix] sync error, retrying in 3s:", (err as Error).message);
-        await sleep(3000);
+        failed(err);
+        await sleep(backoffMs);
+        backoffMs = Math.min(60_000, backoffMs * 2);
         continue;
       }
       this.since = data.next_batch;

@@ -461,7 +461,7 @@ function sessionContext(roomId: string, cfg: DaemonConfig): string {
   return [
     "## Session context",
     `- Session started: ${et} (America/Toronto). Check the clock with bash if you need the current time later.`,
-    `- Server: ${hostname()}. Workers' workspace: ${cfg.workspace}. System source: ~/neopoke.`,
+    `- Server: ${hostname()}. Workers' workspace: ${cfg.workspace}. System source: ${process.env.NEOPOKE_REPO ?? "/opt/neopoke"}.`,
     `- Matrix room: ${roomId}. Owner: ${cfg.owners.join(", ")}.`,
   ].join("\n");
 }

@@ -127,7 +127,7 @@ def keepalive():
                     _keepalive_bad.discard(url)
                     print(f"[browser] keepalive {url}: session back", flush=True)
             except Exception as e:  # noqa: BLE001
-                print(f"[browser] keepalive {url}: {e}", flush=True)
+                print(f"[browser] {time.strftime('%H:%M:%S')} keepalive {url}: {e}", flush=True)
                 if url not in _keepalive_bad:
                     _keepalive_bad.add(url)
                     host = url.split("/")[2]
@@ -331,6 +331,28 @@ def _submit(session):
     return "enter"
 
 
+def _act(session, st, text, txt, pw, username, password, filled, log):
+    """Fill whatever the current page asks for (username and/or password) and submit. Raises if the DOM moved."""
+    if txt and filled["username"] < 3 and not (pw and filled["username"]):
+        # Some IdPs (ADFS) insist on user@domain; take the domain from the page's own hint.
+        uname = username
+        import re as _re
+        m = _re.search(r"(?:username|user ?id|user)@([a-z0-9.-]+\.[a-z]{2,})", text)
+        if m and "@" not in username:
+            uname = f"{username}@{m.group(1)}"
+        _type_into(session, "[...document.querySelectorAll('input')].find(e => ['text','email','tel',''].includes(e.type) && e.getBoundingClientRect().width > 0 && !e.disabled)", uname)
+        filled["username"] += 1
+        log.append(f"username typed ({uname})")
+    if pw and filled["password"] < 3:
+        _type_into(session, "[...document.querySelectorAll('input[type=password]')].find(e => e.getBoundingClientRect().width > 0)", password)
+        filled["password"] += 1
+        log.append("password typed")
+    if (txt or pw) and (filled["username"] or filled["password"]) and (pw or not txt or filled["password"] == 0):
+        how = _submit(session)
+        filled["_submitted"] = 1
+        log.append(f"submitted ({how})")
+
+
 def _shot(session, n):
     try:
         SHOTS.mkdir(parents=True, exist_ok=True)
@@ -371,6 +393,7 @@ def login_site(start_url, username, password, done_origin, timeout_s=150):
                 continue
             if st["origin"] == done_origin:
                 log.append(f"landed on {st['href']}")
+                ORIGIN_TABS.clear()  # warm tabs predate this session; let fetch_as_me open fresh ones
                 save_cookies()
                 return {"ok": True, "url": st["href"], "log": log, "elapsed_s": round(time.time() - started, 1)}
             sig = (st["href"].split("?")[0], tuple((i["type"], i["name"], i["id"]) for i in st["inputs"]), tuple(b["text"] for b in st["buttons"]), st["text"][:200])
@@ -389,24 +412,15 @@ def login_site(start_url, username, password, done_origin, timeout_s=150):
             log.append(f"{st['href'][:100]} inputs={[(i['type'], i['name'] or i['id']) for i in st['inputs']]} buttons={[b['text'] or b['id'] for b in st['buttons']][:6]} iframes={len(st['iframes'])}")
             pw = [i for i in st["inputs"] if i["type"] == "password"]
             txt = [i for i in st["inputs"] if i["type"] in ("text", "email", "tel", "")]
-            if txt and filled["username"] < 3 and not (pw and filled["username"]):
-                # Some IdPs (ADFS) insist on user@domain; take the domain from the page's own hint.
-                uname = username
-                import re as _re
-                m = _re.search(r"(?:username|user ?id|user)@([a-z0-9.-]+\.[a-z]{2,})", text)
-                if m and "@" not in username:
-                    uname = f"{username}@{m.group(1)}"
-                _type_into(session, "[...document.querySelectorAll('input')].find(e => ['text','email','tel',''].includes(e.type) && e.getBoundingClientRect().width > 0 && !e.disabled)", uname)
-                filled["username"] += 1
-                log.append(f"username typed ({uname.split('@')[0]}{'@' + uname.split('@')[1] if '@' in uname else ''})")
-            if pw and filled["password"] < 3:
-                _type_into(session, "[...document.querySelectorAll('input[type=password]')].find(e => e.getBoundingClientRect().width > 0)", password)
-                filled["password"] += 1
-                log.append("password typed")
-            if (txt or pw) and (filled["username"] or filled["password"]) and (pw or not txt or filled["password"] == 0):
-                how = _submit(session)
+            try:
+                _act(session, st, text, txt, pw, username, password, filled, log)
+            except Exception as e:  # noqa: BLE001  (page navigated under us: an SSO auto-redirect, typically)
+                log.append(f"action skipped: {e}")
                 last_action_at = time.time()
-                log.append(f"submitted ({how})")
+                continue
+            if filled.get('_submitted'):
+                filled['_submitted'] = 0
+                last_action_at = time.time()
                 continue
             # Duo: universal prompt (same tab) or classic prompt inside an iframe
             duo_session = session if "duosecurity" in st["href"] else (_duo_iframe_session() if any("duosecurity" in f for f in st["iframes"]) else None)

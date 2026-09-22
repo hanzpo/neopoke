@@ -149,6 +149,28 @@ async function relogin(host: string): Promise<void> {
   if (!res.ok || !data.ok) throw new Error(`re-login failed: ${data.message ?? data.error ?? res.status}`);
 }
 
+/** Remove calendar events for retired deadlines (by neoKey). */
+async function unsyncCalendar(items: Item[]): Promise<string> {
+  const tokenFile = join(NEO, ".api-token");
+  if (!existsSync(tokenFile)) return "calendar: no api token";
+  const token = readFileSync(tokenFile, "utf8").trim();
+  const api = process.env.NEOPOKE_DAEMON_URL ?? "http://127.0.0.1:7331";
+  let removed = 0;
+  for (const it of items) {
+    if (DRY) {
+      console.log(`[dry-run] would remove from calendar: ${it.course} — ${it.title}`);
+      continue;
+    }
+    try {
+      const res = await fetch(`${api}/calendar/events?neoKey=${encodeURIComponent(`deadline:${it.course}:${it.kind}:${it.key}`)}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } });
+      if (res.ok) removed++;
+    } catch (err) {
+      console.error(`calendar unsync failed for ${it.title}: ${(err as Error).message}`);
+    }
+  }
+  return `calendar: ${removed} removed`;
+}
+
 // ---- D2L sources --------------------------------------------------------------
 // Each source lists (kind, path, extractor). Extractors are defensive: D2L
 // varies by version and by what a course actually uses.
@@ -249,9 +271,23 @@ class Store {
         unique(course, kind, key)
       );
     `);
+    try {
+      this.db.exec("alter table deadlines add column retired_at text");
+    } catch {
+      /* column exists */
+    }
+  }
+  /** Site items no longer on their page (e.g. commented out again) are retired; returns the retired rows. */
+  retireMissing(course: string, kind: string, liveKeys: string[]): (Item & { id: number })[] {
+    const rows = this.db.prepare("select * from deadlines where course = ? and kind = ? and retired_at is null").all(course, kind) as unknown as (Item & { id: number })[];
+    const gone = rows.filter((r) => !liveKeys.includes(r.key));
+    const mark = this.db.prepare("update deadlines set retired_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') where id = ?");
+    for (const r of gone) mark.run(r.id);
+    return gone;
   }
   upsert(it: Item): "new" | "changed" | "same" {
     const prev = this.db.prepare("select id, due, title from deadlines where course=? and kind=? and key=?").get(it.course, it.kind, it.key) as { id: number; due: string; title: string } | undefined;
+    this.db.prepare("update deadlines set retired_at = null where course=? and kind=? and key=? and retired_at is not null").run(it.course, it.kind, it.key);
     if (!prev) {
       this.db.prepare("insert into deadlines (course,ou,kind,key,title,due,url) values (?,?,?,?,?,?,?)").run(it.course, it.ou, it.kind, it.key, it.title, it.due, it.url);
       return "new";
@@ -263,18 +299,18 @@ class Store {
   dueSoon(hours: number): Item[] {
     const until = new Date(Date.now() + hours * 3_600_000).toISOString();
     const now = new Date().toISOString();
-    return this.db.prepare("select * from deadlines where due > ? and due <= ? and reminded_at is null order by due").all(now, until) as unknown as Item[];
+    return this.db.prepare("select * from deadlines where retired_at is null and due > ? and due <= ? and reminded_at is null order by due").all(now, until) as unknown as Item[];
   }
   markReminded(it: Item) {
     this.db.prepare("update deadlines set reminded_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') where course=? and kind=? and key=?").run(it.course, it.kind, it.key);
   }
   future(days = 120): (Item & { url: string | null })[] {
     const until = new Date(Date.now() + days * 86_400_000).toISOString();
-    return this.db.prepare("select * from deadlines where due > strftime('%Y-%m-%dT%H:%M:%fZ','now') and due <= ? order by due").all(until) as unknown as (Item & { url: string | null })[];
+    return this.db.prepare("select * from deadlines where retired_at is null and due > strftime('%Y-%m-%dT%H:%M:%fZ','now') and due <= ? order by due").all(until) as unknown as (Item & { url: string | null })[];
   }
   upcoming(days: number): Item[] {
     const until = new Date(Date.now() + days * 86_400_000).toISOString();
-    return this.db.prepare("select * from deadlines where due > strftime('%Y-%m-%dT%H:%M:%fZ','now') and due <= ? order by due").all(until) as unknown as Item[];
+    return this.db.prepare("select * from deadlines where retired_at is null and due > strftime('%Y-%m-%dT%H:%M:%fZ','now') and due <= ? order by due").all(until) as unknown as Item[];
   }
 }
 
@@ -290,6 +326,7 @@ async function main() {
   if (DRY) store.db.exec("begin");
   const collected: Item[] = [];
   const problems: string[] = [];
+  const siteKeys = new Map<string, string[]>(); // course -> keys currently on its page (pages that failed to load are absent)
 
   // Source A: public course websites (no login; survives a dead D2L session).
   for (const site of cfg.sites) {
@@ -298,6 +335,7 @@ async function main() {
       if (!res.ok) throw new Error(`http ${res.status}`);
       const items = parseCoursePage(await res.text());
       collected.push(...items.map((it) => ({ course: site.course, ou: 0, kind: "site", key: slug(it.title), title: it.title, due: it.due, url: site.url })));
+      siteKeys.set(site.course, items.map((it) => slug(it.title)));
       if (!items.length) problems.push(`${site.course}/site: no deadline table found`);
     } catch (err) {
       problems.push(`${site.course}/site: ${(err as Error).message.slice(0, 80)}`);
@@ -367,17 +405,24 @@ async function main() {
     if (r === "new") fresh.push(it);
     else if (r === "changed") changed.push(it);
   }
+  // Items that disappeared from a page that loaded fine (e.g. commented out as tentative) are retired.
+  const retired: Item[] = [];
+  for (const [course, keys] of siteKeys) retired.push(...store.retireMissing(course, "site", keys));
   const soon = store.dueSoon(cfg.remindHours);
   const parts: string[] = [];
   if (fresh.length) parts.push(`🆕 New deadlines:\n${fresh.map(line).join("\n")}`);
   if (changed.length) parts.push(`✏️ Changed deadlines:\n${changed.map(line).join("\n")}`);
   if (soon.length) parts.push(`⏰ Due within ${cfg.remindHours}h:\n${soon.map(line).join("\n")}`);
+  if (retired.length) parts.push(`🗑️ No longer listed (removed from the calendar):\n${retired.map(line).join("\n")}`);
   if (parts.length) {
     await postMatrix(cfg.room, parts.join("\n\n"));
     for (const it of soon) store.markReminded(it);
   }
   console.log(`scanned ${targets.length} D2L course(s) + ${cfg.sites.length} site(s): ${found.length} dated item(s), ${fresh.length} new, ${changed.length} changed, ${soon.length} due soon${problems.length ? `; skipped: ${problems.join("; ")}` : ""}`);
-  if (cfg.syncCalendar) console.log(await syncCalendar(store.future()));
+  if (cfg.syncCalendar) {
+    console.log(await syncCalendar(store.future()));
+    if (retired.length) console.log(await unsyncCalendar(retired));
+  }
   if (DRY) store.db.exec("rollback");
 }
 

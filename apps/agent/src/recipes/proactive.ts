@@ -85,7 +85,7 @@ class State {
         title text not null, due text not null, url text,
         first_seen text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
         last_seen text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-        reminded_at text, unique(course, kind, key)
+        reminded_at text, retired_at text, unique(course, kind, key)
       );
     `);
     if (DRY) this.db.exec("begin");
@@ -203,7 +203,7 @@ async function brief(st: State) {
   // deadlines (from the D2L recipe's table)
   const days = st.settings.get<number>("d2l.digest_days");
   const until = new Date(now.getTime() + days * 86400_000).toISOString();
-  const dl = st.db.prepare("select course, title, due from deadlines where due > ? and due <= ? order by due").all(now.toISOString(), until) as { course: string; title: string; due: string }[];
+  const dl = st.db.prepare("select course, title, due from deadlines where retired_at is null and due > ? and due <= ? order by due").all(now.toISOString(), until) as { course: string; title: string; due: string }[];
   if (dl.length) parts.push(`**Due in the next ${days} days**\n` + dl.map((d) => `• ${d.course} — ${d.title} — ${fmtDue(d.due)}`).join("\n"));
 
   // mail needing action, not yet surfaced

@@ -154,6 +154,12 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
         return json(res, 201, b.neoKey ? await deps.calendar.upsert(b) : await deps.calendar.create(b));
       }
       if (req.method === "PATCH" && parts[1] === "events" && parts[2]) return json(res, 200, await deps.calendar.update(parts[2], await readJson(req)));
+      if (req.method === "DELETE" && parts[1] === "events" && !parts[2] && url.searchParams.get("neoKey")) {
+        const e = await deps.calendar.findByKey(url.searchParams.get("neoKey")!);
+        if (!e) return json(res, 404, { error: "no event with that key" });
+        await deps.calendar.remove(e.id);
+        return json(res, 200, { removed: e.id });
+      }
       if (req.method === "DELETE" && parts[1] === "events" && parts[2]) {
         await deps.calendar.remove(parts[2]);
         return json(res, 200, { removed: parts[2] });

@@ -103,3 +103,22 @@ daemon can hand a worker a curated environment (`NEOPOKE_ROLE=worker`, browser U
 dir, `PI_CODING_AGENT_DIR`) and nothing else. Workers write artifacts group-readable (umask 0007)
 so the daemon can deliver them. Integration tokens (Google etc.) go under `/home/neo/.neopoke/secrets/`
 and are only ever used by the daemon; workers ask the daemon's loopback API instead.
+
+## 8. Logged-in site sessions
+
+neo keeps its own browser sessions (LEARN/D2L today). Two mechanisms, in this order:
+
+1. **Keepalive** (browser sidecar): fetches `NEOPOKE_KEEPALIVE_URLS` every
+   `NEOPOKE_KEEPALIVE_SECONDS` (default 180). D2L expires an idle session in under ten
+   minutes, so the interval has to stay well inside that; at 600s every cycle found the
+   session dead and triggered a fresh SSO login.
+2. **Login on demand**: on 401/403 the sidecar asks the daemon (`POST /sites/relogin`,
+   or `/sites/login` when it needs to wait) to log in with the credentials in
+   `~neo/.neopoke/secrets/site-<site>.json`, then retries once. The D2L recipe and
+   `fetch_as_hanz` both go through this, so an expired session self-heals in ~6s.
+
+Hanz is only messaged if a login is still running after 15s, which means Duo is actually
+waiting on him. If a re-login cannot restore the session, he is alerted once and the site
+is skipped for an hour rather than retried every cycle.
+
+Sites are configured in the `sites.logins` setting: `site|host1,host2|login URL|done origin`.

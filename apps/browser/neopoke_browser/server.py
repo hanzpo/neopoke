@@ -88,7 +88,10 @@ def restore_cookies():
 
 
 KEEPALIVE_URLS = [u.strip() for u in os.environ.get("NEOPOKE_KEEPALIVE_URLS", "").split(",") if u.strip()]
-KEEPALIVE_EVERY_S = int(os.environ.get("NEOPOKE_KEEPALIVE_SECONDS", "600"))
+# D2L drops an idle session in well under 10 minutes: measured, a 60s poll held it for 11+
+# minutes with unchanged cookies, while a 600s poll found it dead every single cycle and
+# forced a full SSO login each time. Stay comfortably inside that window.
+KEEPALIVE_EVERY_S = int(os.environ.get("NEOPOKE_KEEPALIVE_SECONDS", "180"))
 ALERT_SCRIPT = Path(os.environ.get("NEOPOKE_REPO", "/opt/neopoke")) / "deploy" / "alert.sh"
 _keepalive_bad = set()
 _keepalive_skip = {}  # url -> cycles still to skip (backoff once a site is known broken)

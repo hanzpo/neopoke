@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseDueDate, parseCourseTables, slug } from "../src/recipes/course-site.ts";
+import { parseDueDate, parseCourseTables, parseDueLines, parseCoursePage, slug } from "../src/recipes/course-site.ts";
 
 const now = new Date("2026-09-21T12:00:00Z");
 
@@ -32,4 +32,29 @@ test("parseCourseTables reads the CS 240 assignments table shape (unclosed td/tr
 
 test("slug is stable", () => {
   assert.equal(slug("Programming Question 1 (PQ1)"), "programming-question-1-pq1");
+});
+
+test("struck-out old dates are ignored (CS 251 style) and em-dash separators parse", () => {
+  const html = `<table><tr><th>Assignment</th><th>Due Date</th></tr>
+  <tr><td><a href="a1.pdf">Assignment 1</a></td><td>Wednesday September 30 &mdash; 10:00 pm</td></tr>
+  <tr><td>Assignment 2</td><td><s>Wednesday October 8th</s> Friday October 10th &mdash; 10:00 pm</td></tr>
+  <tr><td>ARM Reading</td><td></td></tr></table>`;
+  assert.deepEqual(parseCourseTables(html, now), [
+    { title: "Assignment 1", due: "2026-10-01T02:00:00.000Z" },
+    { title: "Assignment 2", due: "2026-10-11T02:00:00.000Z" },
+  ]);
+});
+
+test("list items with '(due DATE at TIME)' parse (CS 241 style), comments ignored", () => {
+  const html = `<ul>
+  <!--<li>No assignments are currently available.</li>-->
+  <!--<li><a href="$(x)">Assignment n</a> (due $(date) at $(time))</li>-->
+  <li><a href="/~cs241/a1/">Assignment 1</a> (due September 25th at 5:00pm)</li>
+  <li><!--<a href="/~cs241/a3/">-->Assignment 3<!--</a>--> (due October 9th at 5:00pm)</li>
+  <li>Read the outline.</li></ul>`;
+  assert.deepEqual(parseDueLines(html, now), [
+    { title: "Assignment 1", due: "2026-09-25T21:00:00.000Z" },
+    { title: "Assignment 3", due: "2026-10-09T21:00:00.000Z" },
+  ]);
+  assert.equal(parseCoursePage(html, now).length, 2);
 });

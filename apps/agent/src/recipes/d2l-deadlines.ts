@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { SettingsStore } from "../settings/store.ts";
-import { parseCourseTables, slug } from "./course-site.ts";
+import { parseCoursePage, slug } from "./course-site.ts";
 
 const HOME = process.env.HOME ?? homedir();
 const NEO = process.env.NEOPOKE_HOME ?? join(HOME, ".neopoke");
@@ -296,7 +296,7 @@ async function main() {
     try {
       const res = await fetch(site.url, { headers: { "user-agent": "neopoke/1 (+deadline monitor)" }, signal: AbortSignal.timeout(20_000) });
       if (!res.ok) throw new Error(`http ${res.status}`);
-      const items = parseCourseTables(await res.text());
+      const items = parseCoursePage(await res.text());
       collected.push(...items.map((it) => ({ course: site.course, ou: 0, kind: "site", key: slug(it.title), title: it.title, due: it.due, url: site.url })));
       if (!items.length) problems.push(`${site.course}/site: no deadline table found`);
     } catch (err) {

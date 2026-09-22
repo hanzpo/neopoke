@@ -119,23 +119,25 @@ def js(session, expr, **kw):
 
 
 def sweep_our_tabs(startup=False):
-    """Close tabs this process opened and no longer uses. At startup, also close blank
-    tabs left behind by a previous process, keeping one so Chrome always has a page."""
+    """Close tabs this process opened and no longer uses.
+
+    At startup nothing should be open yet: this Chrome runs headless for the sidecar
+    alone, so any page left over belongs to a previous process (its warm tabs, or a tab
+    an aborted call abandoned). Those are closed too, keeping one blank tab so Chrome
+    always has a page. Only http(s) and blank pages are touched; chrome:// UI targets
+    are left where they are."""
     warm = {t for t, _ in ORIGIN_TABS.values()}
-    closed = 0
-    blanks = []
+    closed, blanks = 0, []
     for t in cdp("Target.getTargets").get("targetInfos", []):
-        if t.get("type") != "page":
+        tid, url = t["targetId"], t.get("url", "")
+        if t.get("type") != "page" or tid in warm:
             continue
-        tid = t["targetId"]
-        if tid in warm:
-            continue
-        if tid in OUR_TABS:
+        if url == "about:blank":
+            blanks.append(tid)
+        elif tid in OUR_TABS or (startup and url.startswith(("http://", "https://"))):
             close_tab(tid)
             closed += 1
-        elif startup and t.get("url") == "about:blank":
-            blanks.append(tid)
-    for tid in blanks[1:]:  # leave one blank tab alive
+    for tid in blanks[1:]:  # one blank tab stays, so Chrome is never left with none
         close_tab(tid)
         closed += 1
     return closed
@@ -362,8 +364,11 @@ def capture_screenshot(url, full_page=False, selector=None):
     """Deterministic CDP screenshot: viewport, whole document, or a single element."""
     if not is_safe_http_url(url):
         raise ValueError("screenshot URL must be HTTP(S) without embedded credentials")
-    with tab(background=True) as session:
+    # Foreground: a background tab has no compositor surface, so captureScreenshot
+    # sits there until the CDP call times out.
+    with tab(background=False) as session:
         cdp("Page.enable", session_id=session)
+        cdp("Page.bringToFront", session_id=session)
         cdp("Page.navigate", url=url, session_id=session)
         wait_for_load(session)
         time.sleep(0.5)  # let late paint settle
@@ -382,7 +387,7 @@ def capture_screenshot(url, full_page=False, selector=None):
         args = {"format": "png", "captureBeyondViewport": bool(clip), "fromSurface": True}
         if clip:
             args["clip"] = clip
-        shot = cdp("Page.captureScreenshot", session_id=session, **args)
+        shot = cdp("Page.captureScreenshot", session_id=session, _response_timeout=45, **args)
         return {
             "data": shot["data"],
             "url": js(session, "location.href") or url,

@@ -10,7 +10,15 @@ import { fileURLToPath } from "node:url";
 import { loadConfig, type DaemonConfig } from "./config.ts";
 import { MatrixClient, type RoomMessage } from "../matrix/client.ts";
 import { PiRpc } from "../rpc/pi-rpc.ts";
-import { DEFAULT_POLICY, SESSION_QUESTIONS, idleDecision, topicDecision, pushTurn, type Turn, type FreshDecision } from "./session-policy.ts";
+import {
+  DEFAULT_POLICY,
+  SESSION_QUESTIONS,
+  idleDecision,
+  topicDecision,
+  pushTurn,
+  type Turn,
+  type FreshDecision,
+} from "./session-policy.ts";
 import { JevClient, DecisionLog } from "../../../../packages/jev/src/index.ts";
 import { loadNeopokeEnv } from "../../../../packages/router/src/env.ts";
 import { TaskStore, type Task } from "../tasks/store.ts";
@@ -70,12 +78,16 @@ class Daemon {
   /** Append-only action log at $NEOPOKE_HOME/audit.jsonl: manager API mutations and worker tool calls. */
   audit(entry: Record<string, unknown>) {
     try {
-      appendFileSync(join(this.cfg.home, "audit.jsonl"), JSON.stringify({ ts: new Date().toISOString(), ...entry }) + "\n", { mode: 0o600 });
+      appendFileSync(join(this.cfg.home, "audit.jsonl"), JSON.stringify({ ts: new Date().toISOString(), ...entry }) + "\n", {
+        mode: 0o600,
+      });
     } catch (e) {
       console.error("[neopoke] audit write failed", e);
     }
   }
-  private decisions = new DecisionLog(process.env.NEOPOKE_DECISIONS ?? join(process.env.NEOPOKE_HOME ?? join(process.env.HOME ?? "", ".neopoke"), "decisions.jsonl"));
+  private decisions = new DecisionLog(
+    process.env.NEOPOKE_DECISIONS ?? join(process.env.NEOPOKE_HOME ?? join(process.env.HOME ?? "", ".neopoke"), "decisions.jsonl"),
+  );
 
   constructor(cfg: DaemonConfig) {
     this.cfg = cfg;
@@ -100,7 +112,10 @@ class Daemon {
     const orphanRows = this.store.list(undefined, true).filter((t) => t.status === "running" || t.status === "blocked");
     const orphaned = this.store.failOrphans("daemon restarted");
     if (orphaned) console.log(`[neopoke] marked ${orphaned} orphaned task(s) failed`);
-    this.orphanNotices = orphanRows.map((t) => ({ room: t.room_id, text: `Task #${t.id} ("${t.goal.slice(0, 80)}") was interrupted by a restart${t.status === "blocked" ? " while waiting on you" : ""}; ask again if you still want it.` }));
+    this.orphanNotices = orphanRows.map((t) => ({
+      room: t.room_id,
+      text: `Task #${t.id} ("${t.goal.slice(0, 80)}") was interrupted by a restart${t.status === "blocked" ? " while waiting on you" : ""}; ask again if you still want it.`,
+    }));
     this.runner = new TaskRunner(this.store, {
       workspace: cfg.workspace,
       workerPromptFile: WORKER_FILE,
@@ -121,7 +136,13 @@ class Daemon {
       onFinished: (t) => this.onTaskFinished(t),
       onBlocked: (t, q) => this.onTaskBlocked(t, q),
     });
-    this.scheduler = new Scheduler(new ScheduleStore(dbPath), this.store, this.runner, process.env.NEOPOKE_SCRIPTS_DIR ?? join(dirname(cfg.workspace), "scripts"), (j,e)=>this.relayToManager(j.room_id, `[system] Scheduled job "${j.name}" failed: ${e}`));
+    this.scheduler = new Scheduler(
+      new ScheduleStore(dbPath),
+      this.store,
+      this.runner,
+      process.env.NEOPOKE_SCRIPTS_DIR ?? join(dirname(cfg.workspace), "scripts"),
+      (j, e) => this.relayToManager(j.room_id, `[system] Scheduled job "${j.name}" failed: ${e}`),
+    );
   }
 
   private room(roomId: string): Room {
@@ -142,7 +163,24 @@ class Daemon {
     // Written 0600 so deploy.sh (as neo) can drain; workers run as another user and never see it.
     this.apiToken = randomBytes(24).toString("hex");
     writeFileSync(join(this.cfg.home, ".api-token"), this.apiToken, { mode: 0o600 });
-    const port = await startApi({ token: this.apiToken, audit: (e) => this.audit(e), store: this.store, runner: this.runner, memory: this.memory, history: this.history, scheduler: this.scheduler, settings: this.settings, google: this.google, gmail: this.gmail, calendar: this.calendar, sites: this.sites, alert: (t) => void this.notifyRoom(t) }, Number(process.env.NEOPOKE_API_PORT ?? 7331));
+    const port = await startApi(
+      {
+        token: this.apiToken,
+        audit: (e) => this.audit(e),
+        store: this.store,
+        runner: this.runner,
+        memory: this.memory,
+        history: this.history,
+        scheduler: this.scheduler,
+        settings: this.settings,
+        google: this.google,
+        gmail: this.gmail,
+        calendar: this.calendar,
+        sites: this.sites,
+        alert: (t) => void this.notifyRoom(t),
+      },
+      Number(process.env.NEOPOKE_API_PORT ?? 7331),
+    );
     this.apiUrl = `http://127.0.0.1:${port}`;
     console.log(`[neopoke] task api on ${this.apiUrl}`);
     this.runner.pump();
@@ -178,7 +216,12 @@ class Daemon {
     if (m.encrypted) {
       if (!room.warnedEncrypted) {
         room.warnedEncrypted = true;
-        await this.mx.sendText(m.roomId, "This room is encrypted and I can't read it yet. Start an unencrypted room with me (in Element: New room, turn Encryption off) and invite me there.").catch(() => {});
+        await this.mx
+          .sendText(
+            m.roomId,
+            "This room is encrypted and I can't read it yet. Start an unencrypted room with me (in Element: New room, turn Encryption off) and invite me there.",
+          )
+          .catch(() => {});
       }
       return;
     }
@@ -292,30 +335,70 @@ class Daemon {
 
   private async onTaskFinished(t: Task) {
     const room = this.room(t.room_id);
-    this.history.store.add(t.room_id, room.thread, "worker", `Task #${t.id} (${t.status}): ${t.goal}\n\n${t.result ?? t.error ?? ""}`.trim(), t.id);
+    this.history.store.add(
+      t.room_id,
+      room.thread,
+      "worker",
+      `Task #${t.id} (${t.status}): ${t.goal}\n\n${t.result ?? t.error ?? ""}`.trim(),
+      t.id,
+    );
     const artifactRoot = join(this.cfg.workspace, ".artifacts", `task-${t.id}`);
-    let delivered = 0; const artifactErrors: string[] = [];
+    let delivered = 0;
+    const artifactErrors: string[] = [];
     const artifacts = await loadArtifacts(artifactRoot);
     try {
       for (const artifact of artifacts) {
         try {
-          const provenance = artifact.artifactOnly ? undefined : [artifact.caption, artifact.sourceUrl ? `Source: ${artifact.sourceUrl}` : "", artifact.attribution ? `Attribution: ${artifact.attribution}` : "", artifact.verification ? `Verified: ${artifact.verification}` : ""].filter(Boolean).join("\n");
+          const provenance = artifact.artifactOnly
+            ? undefined
+            : [
+                artifact.caption,
+                artifact.sourceUrl ? `Source: ${artifact.sourceUrl}` : "",
+                artifact.attribution ? `Attribution: ${artifact.attribution}` : "",
+                artifact.verification ? `Verified: ${artifact.verification}` : "",
+              ]
+                .filter(Boolean)
+                .join("\n");
           await this.mx.sendMedia(t.room_id, artifact.data, { name: artifact.name, mime: artifact.mime, caption: provenance });
           delivered++;
-        } catch (err) { artifactErrors.push((err as Error).message); }
+        } catch (err) {
+          artifactErrors.push((err as Error).message);
+        }
       }
-    } finally { await cleanupArtifacts(artifactRoot).catch(() => {}); }
+    } finally {
+      await cleanupArtifacts(artifactRoot).catch(() => {});
+    }
     // A successful image-retrieval task is complete when its requested images
     // arrive. Keep its worker report and provenance in history/manifests rather
     // than following the images with unsolicited explanatory chat.
-    if (t.status === "done" && artifacts.length > 0 && delivered === artifacts.length && artifacts.every((artifact) => artifact.artifactOnly)) return;
-    const artifactNote = delivered || artifactErrors.length ? `\n\nArtifacts: ${delivered} delivered${artifactErrors.length ? `; ${artifactErrors.length} failed (${artifactErrors.join("; ").slice(0, 400)})` : ""}.` : "";
-    const outcome = t.status === "done" ? `finished.\n\nWorker report:\n${t.result ?? "(empty)"}` : t.status === "stopped" ? "was stopped." : `failed: ${t.error ?? "unknown error"}`;
-    await this.relayToManager(t.room_id, `[system] Task #${t.id} ("${t.goal.slice(0, 120)}") ${outcome}${artifactNote}\n\nRelay this to Hanz in your own words.`);
+    if (
+      t.status === "done" &&
+      artifacts.length > 0 &&
+      delivered === artifacts.length &&
+      artifacts.every((artifact) => artifact.artifactOnly)
+    )
+      return;
+    const artifactNote =
+      delivered || artifactErrors.length
+        ? `\n\nArtifacts: ${delivered} delivered${artifactErrors.length ? `; ${artifactErrors.length} failed (${artifactErrors.join("; ").slice(0, 400)})` : ""}.`
+        : "";
+    const outcome =
+      t.status === "done"
+        ? `finished.\n\nWorker report:\n${t.result ?? "(empty)"}`
+        : t.status === "stopped"
+          ? "was stopped."
+          : `failed: ${t.error ?? "unknown error"}`;
+    await this.relayToManager(
+      t.room_id,
+      `[system] Task #${t.id} ("${t.goal.slice(0, 120)}") ${outcome}${artifactNote}\n\nRelay this to Hanz in your own words.`,
+    );
   }
 
   private async onTaskBlocked(t: Task, question: string) {
-    await this.relayToManager(t.room_id, `[system] Task #${t.id} ("${t.goal.slice(0, 120)}") is blocked and asks: ${question}\n\nPut the question to Hanz. When he answers, pass it back with message_task(${t.id}, ...).`);
+    await this.relayToManager(
+      t.room_id,
+      `[system] Task #${t.id} ("${t.goal.slice(0, 120)}") is blocked and asks: ${question}\n\nPut the question to Hanz. When he answers, pass it back with message_task(${t.id}, ...).`,
+    );
   }
 
   shutdown() {

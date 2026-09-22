@@ -46,7 +46,9 @@ export class MemoryStore {
 
   insert(text: string, kind: FactKind, source = "auto", ttlDays?: number): Fact {
     const expires = ttlDays ? new Date(Date.now() + ttlDays * 86_400_000).toISOString() : null;
-    return this.db.prepare("insert into facts (text, kind, source, expires_at) values (?, ?, ?, ?) returning *").get(text.trim(), kind, source, expires) as unknown as Fact;
+    return this.db
+      .prepare("insert into facts (text, kind, source, expires_at) values (?, ?, ?, ?) returning *")
+      .get(text.trim(), kind, source, expires) as unknown as Fact;
   }
 
   get(id: number): Fact | undefined {
@@ -59,19 +61,31 @@ export class MemoryStore {
 
   /** Forget = retire without a replacement. History is kept. */
   forget(id: number): boolean {
-    const r = this.db.prepare("update facts set retired_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') where id = ? and superseded_by is null and retired_at is null").run(id);
+    const r = this.db
+      .prepare(
+        "update facts set retired_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') where id = ? and superseded_by is null and retired_at is null",
+      )
+      .run(id);
     return Number(r.changes) > 0;
   }
 
   /** Live facts only: not superseded, not expired. */
   live(limit = 200): Fact[] {
     return this.db
-      .prepare("select * from facts where superseded_by is null and retired_at is null and (expires_at is null or expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')) order by id desc limit ?")
+      .prepare(
+        "select * from facts where superseded_by is null and retired_at is null and (expires_at is null or expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')) order by id desc limit ?",
+      )
       .all(limit) as unknown as Fact[];
   }
 
   count(): number {
-    return (this.db.prepare("select count(*) as c from facts where superseded_by is null and retired_at is null and (expires_at is null or expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))").get() as { c: number }).c;
+    return (
+      this.db
+        .prepare(
+          "select count(*) as c from facts where superseded_by is null and retired_at is null and (expires_at is null or expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+        )
+        .get() as { c: number }
+    ).c;
   }
 
   /** Full-text candidates for a free-text query. Tolerant: builds an OR query from the query's words. */

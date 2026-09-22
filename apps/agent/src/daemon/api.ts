@@ -3,7 +3,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { timingSafeEqual } from "node:crypto";
 
 function safeEqual(a: string, b: string): boolean {
-  const x = Buffer.from(a), y = Buffer.from(b);
+  const x = Buffer.from(a),
+    y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 }
 import { TaskStore } from "../tasks/store.ts";
@@ -62,7 +63,8 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
     if (req.method === "GET" && url.pathname === "/health") return json(res, 200, { ok: true });
     const auth = req.headers.authorization ?? "";
     if (!auth.startsWith("Bearer ") || !safeEqual(auth.slice(7), deps.token)) return json(res, 401, { error: "unauthorized" });
-    if (req.method !== "GET") deps.audit({ actor: "manager", method: req.method, path: url.pathname, room: req.headers["x-neopoke-room"] ?? null });
+    if (req.method !== "GET")
+      deps.audit({ actor: "manager", method: req.method, path: url.pathname, room: req.headers["x-neopoke-room"] ?? null });
 
     if (parts[0] === "tasks") {
       if (req.method === "POST" && parts.length === 1) {
@@ -110,13 +112,29 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
       if (req.method === "GET" && parts.length === 1) return json(res, 200, deps.scheduler.store.list());
       if (req.method === "POST" && parts.length === 1) {
         const b = await readJson(req);
-        return json(res, 201, deps.scheduler.store.add({ name:String(b.name??""), expression:String(b.expression??""), timezone:String(b.timezone??"UTC"), kind:b.kind, payload:JSON.stringify(b.payload??{}), roomId:String(b.roomId??""), enabled:b.enabled, allowOverlap:b.allowOverlap, timeoutSeconds:b.timeoutSeconds }));
+        return json(
+          res,
+          201,
+          deps.scheduler.store.add({
+            name: String(b.name ?? ""),
+            expression: String(b.expression ?? ""),
+            timezone: String(b.timezone ?? "UTC"),
+            kind: b.kind,
+            payload: JSON.stringify(b.payload ?? {}),
+            roomId: String(b.roomId ?? ""),
+            enabled: b.enabled,
+            allowOverlap: b.allowOverlap,
+            timeoutSeconds: b.timeoutSeconds,
+          }),
+        );
       }
-      const id=Number(parts[1]); if(!Number.isInteger(id)) return json(res,404,{error:"not found"});
-      if(req.method==="GET"&&parts[2]==="runs") return json(res,200,deps.scheduler.store.history(id));
-      if(req.method==="POST"&&parts[2]==="run") return json(res,202,await deps.scheduler.runNow(id));
-      if(req.method==="POST"&&(parts[2]==="enable"||parts[2]==="disable")) return json(res,200,{updated:deps.scheduler.store.enable(id,parts[2]==="enable")});
-      if(req.method==="DELETE"&&parts.length===2) return json(res,200,{removed:deps.scheduler.store.remove(id)});
+      const id = Number(parts[1]);
+      if (!Number.isInteger(id)) return json(res, 404, { error: "not found" });
+      if (req.method === "GET" && parts[2] === "runs") return json(res, 200, deps.scheduler.store.history(id));
+      if (req.method === "POST" && parts[2] === "run") return json(res, 202, await deps.scheduler.runNow(id));
+      if (req.method === "POST" && (parts[2] === "enable" || parts[2] === "disable"))
+        return json(res, 200, { updated: deps.scheduler.store.enable(id, parts[2] === "enable") });
+      if (req.method === "DELETE" && parts.length === 2) return json(res, 200, { removed: deps.scheduler.store.remove(id) });
     }
     if (parts[0] === "history" && req.method === "GET") {
       const q = url.searchParams.get("q") ?? "";
@@ -125,8 +143,10 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
       return json(res, 200, { count: results.length, text: deps.history.render(results) });
     }
     if (parts[0] === "email") {
-      if (req.method === "GET" && parts[1] === "status") return json(res, 200, { connected: deps.google.configured, scopes: deps.google.scopes() });
-      if (!deps.google.configured) return json(res, 503, { error: "email not connected: Hanz has to run the Google consent script on his laptop first" });
+      if (req.method === "GET" && parts[1] === "status")
+        return json(res, 200, { connected: deps.google.configured, scopes: deps.google.scopes() });
+      if (!deps.google.configured)
+        return json(res, 503, { error: "email not connected: Hanz has to run the Google consent script on his laptop first" });
       if (req.method === "GET" && parts[1] === "search") {
         const q = url.searchParams.get("q") ?? "";
         return json(res, 200, await deps.gmail.search(q, Number(url.searchParams.get("max") ?? 10)));
@@ -136,16 +156,31 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
       if (req.method === "POST" && parts[1] === "drafts") {
         const b = await readJson(req);
         if (!b.to || !b.body) return json(res, 400, { error: "to and body required" });
-        return json(res, 201, await deps.gmail.draft({ to: String(b.to), cc: b.cc ? String(b.cc) : undefined, subject: String(b.subject ?? ""), body: String(b.body), replyToMessageId: b.replyToMessageId ? String(b.replyToMessageId) : undefined }));
+        return json(
+          res,
+          201,
+          await deps.gmail.draft({
+            to: String(b.to),
+            cc: b.cc ? String(b.cc) : undefined,
+            subject: String(b.subject ?? ""),
+            body: String(b.body),
+            replyToMessageId: b.replyToMessageId ? String(b.replyToMessageId) : undefined,
+          }),
+        );
       }
     }
     if (parts[0] === "calendar") {
-      if (!deps.google.configured) return json(res, 503, { error: "calendar not connected: Hanz has to run the Google consent script on his laptop first" });
+      if (!deps.google.configured)
+        return json(res, 503, { error: "calendar not connected: Hanz has to run the Google consent script on his laptop first" });
       if (req.method === "GET" && parts[1] === "events" && !parts[2]) {
         const now = new Date();
         const timeMin = url.searchParams.get("from") ?? now.toISOString();
         const timeMax = url.searchParams.get("to") ?? new Date(now.getTime() + 7 * 86400_000).toISOString();
-        return json(res, 200, await deps.calendar.list(timeMin, timeMax, url.searchParams.get("q") ?? undefined, Number(url.searchParams.get("max") ?? 50)));
+        return json(
+          res,
+          200,
+          await deps.calendar.list(timeMin, timeMax, url.searchParams.get("q") ?? undefined, Number(url.searchParams.get("max") ?? 50)),
+        );
       }
       if (req.method === "GET" && parts[1] === "events" && parts[2]) return json(res, 200, await deps.calendar.get(parts[2]));
       if (req.method === "POST" && parts[1] === "events" && !parts[2]) {
@@ -153,7 +188,8 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
         if (!b.summary || !b.start) return json(res, 400, { error: "summary and start required" });
         return json(res, 201, b.neoKey ? await deps.calendar.upsert(b) : await deps.calendar.create(b));
       }
-      if (req.method === "PATCH" && parts[1] === "events" && parts[2]) return json(res, 200, await deps.calendar.update(parts[2], await readJson(req)));
+      if (req.method === "PATCH" && parts[1] === "events" && parts[2])
+        return json(res, 200, await deps.calendar.update(parts[2], await readJson(req)));
       if (req.method === "DELETE" && parts[1] === "events" && !parts[2] && url.searchParams.get("neoKey")) {
         const e = await deps.calendar.findByKey(url.searchParams.get("neoKey")!);
         if (!e) return json(res, 404, { error: "no event with that key" });
@@ -166,14 +202,21 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
       }
     }
     if (parts[0] === "sites") {
-      if (req.method === "GET" && parts.length === 1) return json(res, 200, deps.sites.sites().map((s) => ({ ...s, credentials: deps.sites.hasCredentials(s.site) })));
+      if (req.method === "GET" && parts.length === 1)
+        return json(
+          res,
+          200,
+          deps.sites.sites().map((s) => ({ ...s, credentials: deps.sites.hasCredentials(s.site) })),
+        );
       if (req.method === "POST" && (parts[1] === "login" || parts[1] === "relogin")) {
         const b = await readJson(req);
         const key = String(b.site ?? b.host ?? "");
         if (!key) return json(res, 400, { error: "site or host required" });
         if (parts[1] === "relogin") {
           // fire-and-forget for the sidecar's keepalive; failures are alerted
-          void deps.sites.login(key).then((r) => { if (!r.ok) deps.alert(`🔐 auto re-login failed: ${r.message}`); });
+          void deps.sites.login(key).then((r) => {
+            if (!r.ok) deps.alert(`🔐 auto re-login failed: ${r.message}`);
+          });
           return json(res, 202, { started: true });
         }
         const r = await deps.sites.login(key);

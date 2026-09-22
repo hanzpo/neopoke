@@ -63,7 +63,8 @@ export class GoogleAuth {
 
   /** A valid access token, refreshed when within 60s of expiry. Serialized so concurrent callers share one refresh. */
   token(): Promise<string> {
-    if (!this.configured) return Promise.reject(new GoogleAuthError("google not connected: run the consent script and install the token file"));
+    if (!this.configured)
+      return Promise.reject(new GoogleAuthError("google not connected: run the consent script and install the token file"));
     const t = JSON.parse(readFileSync(this.tokenPath, "utf8")) as TokenFile;
     if (t.access_token && t.expiry && t.expiry - Date.now() > 60_000) return Promise.resolve(t.access_token);
     if (!this.inflight) this.inflight = this.refresh(t).finally(() => (this.inflight = null));
@@ -75,11 +76,19 @@ export class GoogleAuth {
     const res = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ client_id: client.client_id, client_secret: client.client_secret, refresh_token: t.refresh_token, grant_type: "refresh_token" }),
+      body: new URLSearchParams({
+        client_id: client.client_id,
+        client_secret: client.client_secret,
+        refresh_token: t.refresh_token,
+        grant_type: "refresh_token",
+      }),
     });
     const data: any = await res.json().catch(() => ({}));
     if (!res.ok || !data.access_token) {
-      throw new GoogleAuthError(`google token refresh failed (${res.status}): ${data.error_description ?? data.error ?? "unknown"}. Re-run the consent script if the grant was revoked.`, 502);
+      throw new GoogleAuthError(
+        `google token refresh failed (${res.status}): ${data.error_description ?? data.error ?? "unknown"}. Re-run the consent script if the grant was revoked.`,
+        502,
+      );
     }
     const next: TokenFile = { ...t, access_token: data.access_token, expiry: Date.now() + Number(data.expires_in ?? 3600) * 1000 };
     writeFileSync(this.tokenPath, JSON.stringify(next, null, 2), { mode: 0o600 });
@@ -89,9 +98,16 @@ export class GoogleAuth {
   /** Authenticated JSON request against a Google API. */
   async api<T = any>(url: string, init: RequestInit = {}): Promise<T> {
     const token = await this.token();
-    const res = await fetch(url, { ...init, headers: { ...(init.headers as Record<string, string> | undefined), authorization: `Bearer ${token}` } });
+    const res = await fetch(url, {
+      ...init,
+      headers: { ...(init.headers as Record<string, string> | undefined), authorization: `Bearer ${token}` },
+    });
     const body: any = await res.json().catch(() => ({}));
-    if (!res.ok) throw new GoogleAuthError(`google api ${res.status}: ${body.error?.message ?? res.statusText}`, res.status === 401 || res.status === 403 ? 502 : 502);
+    if (!res.ok)
+      throw new GoogleAuthError(
+        `google api ${res.status}: ${body.error?.message ?? res.statusText}`,
+        res.status === 401 || res.status === 403 ? 502 : 502,
+      );
     return body as T;
   }
 }

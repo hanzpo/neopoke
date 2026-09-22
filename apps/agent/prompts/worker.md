@@ -49,6 +49,13 @@ checkout). Rules, no exceptions:
 - The daemon runs TypeScript under Node's type stripper: no parameter
   properties, enums, or namespaces. `pnpm typecheck` enforces this; it must be
   green before you push.
+- Run `pnpm format` before committing. The repo is Prettier-formatted, so write
+  code however you like and let the formatter settle the layout; do not hand-pack
+  statements onto one line.
+- Python lives in `apps/browser` (the browser sidecar). Its pure logic is in
+  `pagelogic.py` with tests in `apps/browser/tests`, run by
+  `python3 -m unittest discover -s apps/browser/tests`. CI runs them too, so put
+  anything decidable without a browser there and test it.
 - Full rules: `docs/OPERATIONS.md` in the repo.
 
 ## Delivering files

@@ -15,7 +15,15 @@ export function parseSites(entries: string[]): SiteSpec[] {
   return entries
     .map((e) => e.split("|").map((x) => x.trim()))
     .filter((p) => p.length === 4 && p[0] && p[2].startsWith("http"))
-    .map(([site, hosts, loginUrl, doneOrigin]) => ({ site, hosts: hosts.split(",").map((h) => h.trim()).filter(Boolean), loginUrl, doneOrigin }));
+    .map(([site, hosts, loginUrl, doneOrigin]) => ({
+      site,
+      hosts: hosts
+        .split(",")
+        .map((h) => h.trim())
+        .filter(Boolean),
+      loginUrl,
+      doneOrigin,
+    }));
 }
 
 export class SiteLogin {
@@ -57,19 +65,28 @@ export class SiteLogin {
 
   private async run(spec: SiteSpec): Promise<{ ok: boolean; message: string }> {
     const file = join(this.secretsDir, `site-${spec.site}.json`);
-    if (!existsSync(file)) return { ok: false, message: `no credentials for ${spec.site}: Hanz has to create secrets/site-${spec.site}.json` };
+    if (!existsSync(file))
+      return { ok: false, message: `no credentials for ${spec.site}: Hanz has to create secrets/site-${spec.site}.json` };
     const creds = JSON.parse(readFileSync(file, "utf8")) as { username: string; password: string };
     // Most logins finish in ~5s with no push at all (Duo remembers the device), so stay quiet
     // unless the flow is still going after a while, which means it is waiting on Hanz.
     const pushHint = setTimeout(() => {
-      void this.notify(`🔐 logging into ${spec.hosts[0]} as ${creds.username}. If Duo asks, approve the push on your phone.`).catch(() => {});
+      void this.notify(`🔐 logging into ${spec.hosts[0]} as ${creds.username}. If Duo asks, approve the push on your phone.`).catch(
+        () => {},
+      );
     }, 15_000);
     let res: Response;
     try {
       res = await fetch(`${this.sidecar}/login`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ url: spec.loginUrl, username: creds.username, password: creds.password, done_origin: spec.doneOrigin, timeout_s: 150 }),
+        body: JSON.stringify({
+          url: spec.loginUrl,
+          username: creds.username,
+          password: creds.password,
+          done_origin: spec.doneOrigin,
+          timeout_s: 150,
+        }),
         signal: AbortSignal.timeout(170_000),
       });
     } catch (e) {

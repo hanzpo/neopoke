@@ -5,7 +5,9 @@ import { contextToPrompt, recentTurns } from "../src/transcript.ts";
 
 test("claude stream-json: text, session id, result", () => {
   assert.deepEqual(parseClaudeLine('{"type":"system","subtype":"init","session_id":"s1"}'), { sessionId: "s1" });
-  const a = parseClaudeLine('{"type":"assistant","message":{"content":[{"type":"text","text":"hi"},{"type":"tool_use","name":"x"}]},"session_id":"s1"}');
+  const a = parseClaudeLine(
+    '{"type":"assistant","message":{"content":[{"type":"text","text":"hi"},{"type":"tool_use","name":"x"}]},"session_id":"s1"}',
+  );
   assert.equal(a?.text, "hi");
   const d = parseClaudeLine('{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"yo"}}}');
   assert.equal(d?.text, "yo");
@@ -26,13 +28,28 @@ test("codex --json: thread id, agent message, completion", () => {
 const ctx = {
   messages: [
     { role: "user" as const, content: "first question", timestamp: 1 },
-    { role: "assistant" as const, content: [{ type: "text" as const, text: "first answer" }], api: "x", provider: "p", model: "m", usage: {} as any, stopReason: "stop" as const, timestamp: 2 },
+    {
+      role: "assistant" as const,
+      content: [{ type: "text" as const, text: "first answer" }],
+      api: "x",
+      provider: "p",
+      model: "m",
+      usage: {} as any,
+      stopReason: "stop" as const,
+      timestamp: 2,
+    },
     { role: "user" as const, content: [{ type: "text" as const, text: "second question" }], timestamp: 3 },
   ],
 };
 
 test("invocation: fresh session sends transcript, resumed sends last user text", () => {
-  const p = { id: "cc", kind: "subprocess" as const, command: ["claude", "-p", "--output-format", "stream-json"], resume: ["--resume"], criteria: "" };
+  const p = {
+    id: "cc",
+    kind: "subprocess" as const,
+    command: ["claude", "-p", "--output-format", "stream-json"],
+    resume: ["--resume"],
+    criteria: "",
+  };
   const fresh = buildInvocation(p, ctx as any, undefined);
   assert.deepEqual(fresh.args, ["-p", "--output-format", "stream-json"]);
   assert.match(fresh.prompt, /first question/);
@@ -45,5 +62,8 @@ test("invocation: fresh session sends transcript, resumed sends last user text",
 test("transcript helpers", () => {
   assert.equal(contextToPrompt({ messages: ctx.messages.slice(0, 1) } as any), "first question");
   const turns = recentTurns(ctx.messages as any);
-  assert.deepEqual(turns.map((t) => t.role), ["user", "assistant", "user"]);
+  assert.deepEqual(
+    turns.map((t) => t.role),
+    ["user", "assistant", "user"],
+  );
 });

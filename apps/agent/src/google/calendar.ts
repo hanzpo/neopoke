@@ -51,7 +51,14 @@ export function defaultEnd(start: string): string {
 export function fmtTime(t: { date?: string; dateTime?: string } | undefined): string {
   if (!t) return "";
   if (t.date) return t.date;
-  return new Date(t.dateTime!).toLocaleString("en-CA", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return new Date(t.dateTime!).toLocaleString("en-CA", {
+    timeZone: TZ,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 function toIso(t: { date?: string; dateTime?: string } | undefined): string {
@@ -61,14 +68,29 @@ function toIso(t: { date?: string; dateTime?: string } | undefined): string {
 }
 
 function tzParts(d: Date, tz = TZ) {
-  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(d).filter((x) => x.type !== "literal").map((x) => [x.type, Number(x.value)]));
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    })
+      .formatToParts(d)
+      .filter((x) => x.type !== "literal")
+      .map((x) => [x.type, Number(x.value)]),
+  );
   return p as { year: number; month: number; day: number; hour: number; minute: number; second: number };
 }
 
 /** Local midnight in Toronto for a YYYY-MM-DD (or the day containing an instant), as a UTC instant. */
 export function startOfDayTz(dayOrInstant: string | Date, tz = TZ): Date {
   let y: number, m: number, d: number;
-  if (typeof dayOrInstant === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dayOrInstant)) [y, m, d] = dayOrInstant.split("-").map(Number) as [number, number, number];
+  if (typeof dayOrInstant === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dayOrInstant))
+    [y, m, d] = dayOrInstant.split("-").map(Number) as [number, number, number];
   else {
     const p = tzParts(typeof dayOrInstant === "string" ? new Date(dayOrInstant) : dayOrInstant, tz);
     [y, m, d] = [p.year, p.month, p.day];
@@ -111,7 +133,8 @@ export function toBody(input: EventInput): Record<string, unknown> {
   };
   if (input.description !== undefined) body.description = input.description;
   if (input.location !== undefined) body.location = input.location;
-  if (input.reminderMinutes) body.reminders = { useDefault: false, overrides: input.reminderMinutes.map((m) => ({ method: "popup", minutes: m })) };
+  if (input.reminderMinutes)
+    body.reminders = { useDefault: false, overrides: input.reminderMinutes.map((m) => ({ method: "popup", minutes: m })) };
   if (input.neoKey) body.extendedProperties = { private: { neoKey: input.neoKey } };
   return body;
 }
@@ -124,7 +147,13 @@ export class Calendar {
 
   /** Events between two ISO instants (or dates), expanded recurrences, ordered by start. */
   async list(timeMin: string, timeMax: string, q?: string, max = 50): Promise<EventOut[]> {
-    const params = new URLSearchParams({ timeMin: new Date(timeMin).toISOString(), timeMax: new Date(timeMax).toISOString(), singleEvents: "true", orderBy: "startTime", maxResults: String(Math.min(250, max)) });
+    const params = new URLSearchParams({
+      timeMin: new Date(timeMin).toISOString(),
+      timeMax: new Date(timeMax).toISOString(),
+      singleEvents: "true",
+      orderBy: "startTime",
+      maxResults: String(Math.min(250, max)),
+    });
     if (q) params.set("q", q);
     const r = await this.auth.api(`${BASE}/events?${params}`);
     return (r.items ?? []).map(toOut);
@@ -135,7 +164,13 @@ export class Calendar {
   }
 
   async create(input: EventInput): Promise<EventOut> {
-    return toOut(await this.auth.api(`${BASE}/events`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(toBody(input)) }));
+    return toOut(
+      await this.auth.api(`${BASE}/events`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(toBody(input)),
+      }),
+    );
   }
 
   /** Partial update; only given fields change. */
@@ -147,19 +182,34 @@ export class Calendar {
     if (patch.start !== undefined) body.start = toEventTime(patch.start);
     if (patch.end !== undefined) body.end = toEventTime(patch.end);
     else if (patch.start !== undefined) body.end = toEventTime(defaultEnd(patch.start));
-    if (patch.reminderMinutes) body.reminders = { useDefault: false, overrides: patch.reminderMinutes.map((m) => ({ method: "popup", minutes: m })) };
-    return toOut(await this.auth.api(`${BASE}/events/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+    if (patch.reminderMinutes)
+      body.reminders = { useDefault: false, overrides: patch.reminderMinutes.map((m) => ({ method: "popup", minutes: m })) };
+    return toOut(
+      await this.auth.api(`${BASE}/events/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
   }
 
   async remove(id: string): Promise<void> {
     const token = await this.auth.token();
-    const res = await fetch(`${BASE}/events/${encodeURIComponent(id)}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } });
+    const res = await fetch(`${BASE}/events/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${token}` },
+    });
     if (!res.ok && res.status !== 410) throw new Error(`calendar delete ${res.status}`);
   }
 
   /** Find the event neo created under this key, if any (used by recipes for idempotent sync). */
   async findByKey(neoKey: string): Promise<EventOut | null> {
-    const params = new URLSearchParams({ privateExtendedProperty: `neoKey=${neoKey}`, singleEvents: "true", maxResults: "2", showDeleted: "false" });
+    const params = new URLSearchParams({
+      privateExtendedProperty: `neoKey=${neoKey}`,
+      singleEvents: "true",
+      maxResults: "2",
+      showDeleted: "false",
+    });
     const r = await this.auth.api(`${BASE}/events?${params}`);
     const e = (r.items ?? [])[0];
     return e ? toOut(e) : null;
@@ -172,8 +222,12 @@ export class Calendar {
     const want = toBody(input);
     const cur = await this.auth.api(`${BASE}/events/${encodeURIComponent(existing.id)}`);
     const same = (a: any, b: any) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-    const startSame = same(cur.start?.date ?? new Date(cur.start?.dateTime).toISOString(), (want.start as any).date ?? (want.start as any).dateTime);
-    if (cur.summary === want.summary && (cur.description ?? "") === (want.description ?? "") && startSame) return { event: existing, action: "unchanged" };
+    const startSame = same(
+      cur.start?.date ?? new Date(cur.start?.dateTime).toISOString(),
+      (want.start as any).date ?? (want.start as any).dateTime,
+    );
+    if (cur.summary === want.summary && (cur.description ?? "") === (want.description ?? "") && startSame)
+      return { event: existing, action: "unchanged" };
     return { event: await this.update(existing.id, input), action: "updated" };
   }
 }

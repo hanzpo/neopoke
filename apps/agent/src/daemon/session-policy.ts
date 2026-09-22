@@ -49,7 +49,12 @@ export interface FreshDecision {
 }
 
 /** Idle check needs no model call. */
-export function idleDecision(hasSession: boolean, lastActivityMs: number, nowMs: number, policy: SessionPolicy = DEFAULT_POLICY): FreshDecision | null {
+export function idleDecision(
+  hasSession: boolean,
+  lastActivityMs: number,
+  nowMs: number,
+  policy: SessionPolicy = DEFAULT_POLICY,
+): FreshDecision | null {
   if (!hasSession) return { fresh: false, reason: "no-session" };
   if (nowMs - lastActivityMs > policy.idleMs) return { fresh: true, reason: "idle" };
   return null; // undecided; ask Jev

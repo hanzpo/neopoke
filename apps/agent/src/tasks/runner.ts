@@ -65,7 +65,10 @@ export class TaskRunner {
     });
     this.workers.set(task.id, worker);
     try {
-      const reply = await worker.prompt(`Do the task. When finished, give your final report. If you cannot proceed without an answer from Hanz, reply with a single line starting with "BLOCKED:" followed by the question.`, this.opts.turnTimeoutMs ?? 30 * 60 * 1000);
+      const reply = await worker.prompt(
+        `Do the task. When finished, give your final report. If you cannot proceed without an answer from Hanz, reply with a single line starting with "BLOCKED:" followed by the question.`,
+        this.opts.turnTimeoutMs ?? 30 * 60 * 1000,
+      );
       await this.settle(task.id, reply);
     } catch (err) {
       const cur = this.store.get(task.id);

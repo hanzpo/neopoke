@@ -23,7 +23,13 @@ test("toBody carries reminders and the neo key", () => {
 });
 
 test("toOut formats start and exposes the key", () => {
-  const o = toOut({ id: "e1", summary: "x", start: { dateTime: "2026-09-30T03:59:00Z" }, end: { dateTime: "2026-09-30T04:59:00Z" }, extendedProperties: { private: { neoKey: "k" } } });
+  const o = toOut({
+    id: "e1",
+    summary: "x",
+    start: { dateTime: "2026-09-30T03:59:00Z" },
+    end: { dateTime: "2026-09-30T04:59:00Z" },
+    extendedProperties: { private: { neoKey: "k" } },
+  });
   assert.equal(o.neoKey, "k");
   assert.match(o.start, /Sep 29/);
   assert.equal(o.allDay, false);

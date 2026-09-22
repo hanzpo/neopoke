@@ -36,7 +36,9 @@ export default function neopokeRouter(pi: ExtensionAPI) {
   loadNeopokeEnv();
   let reg: Registry = loadRegistry();
   const jev = new JevClient();
-  const log = new DecisionLog(process.env.NEOPOKE_DECISIONS ?? join(process.env.NEOPOKE_HOME ?? join(homedir(), ".neopoke"), "decisions.jsonl"));
+  const log = new DecisionLog(
+    process.env.NEOPOKE_DECISIONS ?? join(process.env.NEOPOKE_HOME ?? join(homedir(), ".neopoke"), "decisions.jsonl"),
+  );
   let state: RouterState = freshState();
   let applying = false; // true while we call pi.setModel ourselves
 
@@ -150,7 +152,9 @@ export default function neopokeRouter(pi: ExtensionAPI) {
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
-    dbg(`before_agent_start auto=${state.auto} pinned=${state.pinned} sticky=${state.sticky} model=${ctx.model?.provider}/${ctx.model?.id}`);
+    dbg(
+      `before_agent_start auto=${state.auto} pinned=${state.pinned} sticky=${state.sticky} model=${ctx.model?.provider}/${ctx.model?.id}`,
+    );
     const current = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null;
     const withRuntime = (label: string | null) => ({ systemPrompt: runtimeNote(event.systemPrompt, label ?? current) });
     if (!state.auto) return withRuntime(current);
@@ -184,7 +188,10 @@ export default function neopokeRouter(pi: ExtensionAPI) {
   pi.on("agent_end", async (ev: any, _ctx) => {
     const msgs: any[] = ev?.messages ?? [];
     const last = [...msgs].reverse().find((m) => m?.role === "assistant");
-    if (process.env.NEOPOKE_ROUTER_DEBUG && last) console.error(`[router] answered by ${last.provider}/${last.model} stop=${last.stopReason} decision=${state.last?.provider ?? "-"} (${state.last?.reason ?? "-"})`);
+    if (process.env.NEOPOKE_ROUTER_DEBUG && last)
+      console.error(
+        `[router] answered by ${last.provider}/${last.model} stop=${last.stopReason} decision=${state.last?.provider ?? "-"} (${state.last?.reason ?? "-"})`,
+      );
     if (last?.stopReason === "error" && state.last) {
       (state.last as any).failed = true;
       if (state.sticky === state.last.provider) state.sticky = undefined;
@@ -194,12 +201,28 @@ export default function neopokeRouter(pi: ExtensionAPI) {
 
   async function route(ctx: ExtensionContext, providers: ProviderEntry[], current: string | null, prompt: string): Promise<Decision> {
     const fallback = (reason: string): Decision => {
-      const id = current && providers.some((p) => p.id === current) ? current : providers.some((p) => p.id === reg.default) ? reg.default : providers[0]!.id;
-      return { provider: id, switched: id !== current, reason, newTask: false, background: false, complexity: "moderate", probabilities: {}, confidence: 0 };
+      const id =
+        current && providers.some((p) => p.id === current)
+          ? current
+          : providers.some((p) => p.id === reg.default)
+            ? reg.default
+            : providers[0]!.id;
+      return {
+        provider: id,
+        switched: id !== current,
+        reason,
+        newTask: false,
+        background: false,
+        complexity: "moderate",
+        probabilities: {},
+        confidence: 0,
+      };
     };
     if (!jev.configured) return fallback("jev not configured (TYPESAFE_API_KEY); using default");
 
-    const messages = (buildSessionContext(ctx.sessionManager.getBranch()).messages as any[]).filter((m) => m && ["user", "assistant", "toolResult"].includes(m.role));
+    const messages = (buildSessionContext(ctx.sessionManager.getBranch()).messages as any[]).filter(
+      (m) => m && ["user", "assistant", "toolResult"].includes(m.role),
+    );
     const jevState: RouteState = { current_provider: current, recent_turns: recentTurns(messages), prompt };
     const questions = buildQuestions(providers, current);
     try {
@@ -252,12 +275,19 @@ export default function neopokeRouter(pi: ExtensionAPI) {
         }
         case "list": {
           const active = new Set(activeProviders(reg, new Set(state.disabled)).map((p) => p.id));
-          const lines = reg.providers.map((p) => `${active.has(p.id) ? "●" : "○"} ${p.id.padEnd(12)} ${p.kind === "pi" ? p.model : p.command.join(" ")}${p.id === reg.default ? "  (default)" : ""}`);
+          const lines = reg.providers.map(
+            (p) =>
+              `${active.has(p.id) ? "●" : "○"} ${p.id.padEnd(12)} ${p.kind === "pi" ? p.model : p.command.join(" ")}${p.id === reg.default ? "  (default)" : ""}`,
+          );
           say(`router providers on ${reg.host} (${reg.source}):\n${lines.join("\n")}`);
           break;
         }
         case "why":
-          say(state.last ? `router: ${state.last.provider} -> ${state.last.model ?? "?"} — ${state.last.reason}\n  complexity=${state.last.complexity} newTask=${state.last.newTask} background=${state.last.background}\n  p=${JSON.stringify(state.last.probabilities)}` : "router: no decision yet");
+          say(
+            state.last
+              ? `router: ${state.last.provider} -> ${state.last.model ?? "?"} — ${state.last.reason}\n  complexity=${state.last.complexity} newTask=${state.last.newTask} background=${state.last.background}\n  p=${JSON.stringify(state.last.probabilities)}`
+              : "router: no decision yet",
+          );
           break;
         case "reload":
           reg = loadRegistry();
@@ -266,7 +296,9 @@ export default function neopokeRouter(pi: ExtensionAPI) {
           say(`router: reloaded ${reg.providers.length} providers from ${reg.source}`);
           break;
         default:
-          say(`router: ${state.auto ? "auto" : "manual"}${state.pinned ? ` pin=${state.pinned}` : ""}${state.sticky ? ` sticky=${state.sticky}` : ""} current=${currentProviderId(ctx) ?? "none"} jev=${jev.configured ? "on" : "off"} host=${reg.host}`);
+          say(
+            `router: ${state.auto ? "auto" : "manual"}${state.pinned ? ` pin=${state.pinned}` : ""}${state.sticky ? ` sticky=${state.sticky}` : ""} current=${currentProviderId(ctx) ?? "none"} jev=${jev.configured ? "on" : "off"} host=${reg.host}`,
+          );
       }
       status(ctx);
     },

@@ -30,7 +30,14 @@ export function formatDate(internalDate: string | number | undefined): string {
 }
 
 export function decodeEntities(s: string): string {
-  return s.replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
+  return s
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
 }
 
 export function htmlToText(html: string): string {
@@ -38,13 +45,21 @@ export function htmlToText(html: string): string {
     .replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi, "")
     .replace(/<br\s*\/?>|<\/p>|<\/div>|<\/tr>|<\/li>|<\/h[1-6]>/gi, "\n")
     .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'")
-    .replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 /** Walks a Gmail payload tree; prefers text/plain, falls back to stripped text/html. Collects attachment names. */
 export function extractBody(payload: any): { body: string; attachments: string[] } {
-  let plain = "", html = "";
+  let plain = "",
+    html = "";
   const attachments: string[] = [];
   const walk = (p: any) => {
     if (!p) return;
@@ -75,7 +90,14 @@ export function summarize(m: any): MessageSummary {
 }
 
 /** RFC 2822 message, base64url-encoded, as Gmail's drafts.create wants it. */
-export function buildRaw(opts: { to: string; subject: string; body: string; cc?: string; inReplyTo?: string; references?: string }): string {
+export function buildRaw(opts: {
+  to: string;
+  subject: string;
+  body: string;
+  cc?: string;
+  inReplyTo?: string;
+  references?: string;
+}): string {
   const lines = [
     `To: ${opts.to}`,
     ...(opts.cc ? [`Cc: ${opts.cc}`] : []),
@@ -108,22 +130,43 @@ export class Gmail {
   async read(id: string, maxChars = 12_000): Promise<MessageFull> {
     const m = await this.auth.api(`${BASE}/messages/${encodeURIComponent(id)}?format=full`);
     const { body, attachments } = extractBody(m.payload);
-    return { ...summarize(m), cc: header(m.payload?.headers, "Cc"), body: body.length > maxChars ? body.slice(0, maxChars) + `\n…[truncated ${body.length - maxChars} chars]` : body, attachments };
+    return {
+      ...summarize(m),
+      cc: header(m.payload?.headers, "Cc"),
+      body: body.length > maxChars ? body.slice(0, maxChars) + `\n…[truncated ${body.length - maxChars} chars]` : body,
+      attachments,
+    };
   }
 
   async thread(id: string, maxCharsPerMessage = 3000): Promise<MessageFull[]> {
     const t = await this.auth.api(`${BASE}/threads/${encodeURIComponent(id)}?format=full`);
     return (t.messages ?? []).map((m: any) => {
       const { body, attachments } = extractBody(m.payload);
-      return { ...summarize(m), cc: header(m.payload?.headers, "Cc"), body: body.length > maxCharsPerMessage ? body.slice(0, maxCharsPerMessage) + "…" : body, attachments };
+      return {
+        ...summarize(m),
+        cc: header(m.payload?.headers, "Cc"),
+        body: body.length > maxCharsPerMessage ? body.slice(0, maxCharsPerMessage) + "…" : body,
+        attachments,
+      };
     });
   }
 
   /** Creates a draft (never sends). When replying, threads it under the original message. */
-  async draft(opts: { to: string; subject: string; body: string; cc?: string; replyToMessageId?: string }): Promise<{ draftId: string; messageId: string; threadId: string; url: string }> {
-    let inReplyTo: string | undefined, references: string | undefined, threadId: string | undefined, subject = opts.subject;
+  async draft(opts: {
+    to: string;
+    subject: string;
+    body: string;
+    cc?: string;
+    replyToMessageId?: string;
+  }): Promise<{ draftId: string; messageId: string; threadId: string; url: string }> {
+    let inReplyTo: string | undefined,
+      references: string | undefined,
+      threadId: string | undefined,
+      subject = opts.subject;
     if (opts.replyToMessageId) {
-      const orig = await this.auth.api(`${BASE}/messages/${encodeURIComponent(opts.replyToMessageId)}?format=metadata&metadataHeaders=Message-ID&metadataHeaders=References&metadataHeaders=Subject`);
+      const orig = await this.auth.api(
+        `${BASE}/messages/${encodeURIComponent(opts.replyToMessageId)}?format=metadata&metadataHeaders=Message-ID&metadataHeaders=References&metadataHeaders=Subject`,
+      );
       const h = orig.payload?.headers;
       inReplyTo = header(h, "Message-ID") || undefined;
       references = [header(h, "References"), inReplyTo].filter(Boolean).join(" ") || undefined;
@@ -132,7 +175,16 @@ export class Gmail {
       if (!subject && os) subject = /^re:/i.test(os) ? os : `Re: ${os}`;
     }
     const raw = buildRaw({ to: opts.to, cc: opts.cc, subject, body: opts.body, inReplyTo, references });
-    const d = await this.auth.api(`${BASE}/drafts`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: { raw, ...(threadId ? { threadId } : {}) } }) });
-    return { draftId: d.id, messageId: d.message?.id, threadId: d.message?.threadId, url: `https://mail.google.com/mail/u/0/#drafts?compose=${d.message?.id}` };
+    const d = await this.auth.api(`${BASE}/drafts`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: { raw, ...(threadId ? { threadId } : {}) } }),
+    });
+    return {
+      draftId: d.id,
+      messageId: d.message?.id,
+      threadId: d.message?.threadId,
+      url: `https://mail.google.com/mail/u/0/#drafts?compose=${d.message?.id}`,
+    };
   }
 }

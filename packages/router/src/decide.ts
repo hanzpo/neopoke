@@ -32,7 +32,8 @@ export function buildQuestions(providers: ProviderEntry[], current: string | nul
   const criteria: Record<string, unknown> = {};
   for (const p of providers) {
     const base = typeof p.criteria === "string" ? { what: p.criteria } : { ...p.criteria };
-    if (p.id === current) (base as any).note = "This handled the previous turn. Prefer it for follow-ups unless another option is clearly better for `prompt`.";
+    if (p.id === current)
+      (base as any).note = "This handled the previous turn. Prefer it for follow-ups unless another option is clearly better for `prompt`.";
     criteria[p.id] = base;
   }
   return {
@@ -53,7 +54,8 @@ export function buildQuestions(providers: ProviderEntry[], current: string | nul
     },
     background: {
       type: "noul",
-      instructions: "Would completing `prompt` require many tool calls or more than about a minute of work, so it should run in the background and report back?",
+      instructions:
+        "Would completing `prompt` require many tool calls or more than about a minute of work, so it should run in the background and report back?",
       criteria: {
         true: "Implementing a feature, editing several files, running and fixing tests, researching across many sources, or any job described as long.",
         false: "One reply, or at most two or three quick tool calls, finishes it.",

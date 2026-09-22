@@ -14,10 +14,12 @@ export interface Turn {
 export const GATE_QUESTIONS = {
   has_fact: {
     type: "noul",
-    instructions: "Does `prompt` tell us something about Hanz that will still be true weeks from now: a preference, a fact about his life, family, work, tools, or setup, a goal, or a decision? Any message where he asks to remember something counts as true.",
+    instructions:
+      "Does `prompt` tell us something about Hanz that will still be true weeks from now: a preference, a fact about his life, family, work, tools, or setup, a goal, or a decision? Any message where he asks to remember something counts as true.",
     criteria: {
       true: "`prompt` states a lasting preference, a personal fact (including about family or friends), a tool or setup he uses, a goal, or a decision; or he says 'remember', 'note that', or 'for future reference'.",
-      false: "`prompt` is only a question, a request for work, a reaction, small talk, or a state that lasts hours or days like being tired, busy, or hungry.",
+      false:
+        "`prompt` is only a question, a request for work, a reaction, small talk, or a state that lasts hours or days like being tired, busy, or hungry.",
     },
   } satisfies BooleanQuestion,
   kind: {
@@ -62,11 +64,14 @@ export function gateDecision(a: GateAnswers, minP = 0.5): GateDecision {
 // ---- supersede: does a new fact restate or update an existing one? ----
 
 export function supersedeQuestion(candidates: Fact[]): ChoiceQuestion {
-  const criteria: Record<string, string | null> = { none: "`new_fact` is about something different from every existing fact listed in `existing`." };
+  const criteria: Record<string, string | null> = {
+    none: "`new_fact` is about something different from every existing fact listed in `existing`.",
+  };
   for (const c of candidates) criteria[`f${c.id}`] = `\`new_fact\` restates, refines, or updates existing fact #${c.id}: "${c.text}"`;
   return {
     type: "choice",
-    instructions: "Which fact in `existing` does `new_fact` restate or update, so that the old one should be replaced by the new one? Choose `none` if `new_fact` is genuinely new information.",
+    instructions:
+      "Which fact in `existing` does `new_fact` restate or update, so that the old one should be replaced by the new one? Choose `none` if `new_fact` is genuinely new information.",
     criteria,
   };
 }
@@ -79,7 +84,11 @@ export function supersedeDecision(answer: Answers<{ s: ChoiceQuestion }>["s"], m
 
 // ---- recall: which stored facts matter for this prompt? ----
 
-const REL_LEVELS = ["not relevant to `prompt`", "loosely related; might inform tone or assumptions", "directly useful for answering `prompt` well"];
+const REL_LEVELS = [
+  "not relevant to `prompt`",
+  "loosely related; might inform tone or assumptions",
+  "directly useful for answering `prompt` well",
+];
 
 export function relevanceQuestions(candidates: Fact[]): Record<string, ScoreQuestion> {
   const qs: Record<string, ScoreQuestion> = {};
@@ -99,7 +108,12 @@ export interface RecallPick {
 }
 
 /** Keep facts whose most probable level is at least "loosely related", best first, capped. */
-export function recallDecision(candidates: Fact[], answers: Record<string, { score: number; probabilities?: Record<string, number> }>, max = 5, minLevel = 1): RecallPick[] {
+export function recallDecision(
+  candidates: Fact[],
+  answers: Record<string, { score: number; probabilities?: Record<string, number> }>,
+  max = 5,
+  minLevel = 1,
+): RecallPick[] {
   const picks: RecallPick[] = [];
   for (const c of candidates) {
     const a = answers[`r${c.id}`];
@@ -126,5 +140,9 @@ function argmax(probs: Record<string, number> | undefined, fallback: number): nu
 /** Render recalled facts for the manager's prompt. */
 export function renderMemoryBlock(picks: RecallPick[]): string {
   if (picks.length === 0) return "";
-  return ["[memory] Things you know about Hanz from earlier conversations:", ...picks.map((p) => `- (#${p.fact.id}) ${p.fact.text}`), "[/memory]"].join("\n");
+  return [
+    "[memory] Things you know about Hanz from earlier conversations:",
+    ...picks.map((p) => `- (#${p.fact.id}) ${p.fact.text}`),
+    "[/memory]",
+  ].join("\n");
 }

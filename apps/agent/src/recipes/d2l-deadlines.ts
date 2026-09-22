@@ -64,8 +64,16 @@ function loadConfig(db: DatabaseSync): Config {
       .map((e) => e.split("|"))
       .filter((p) => p.length === 2 && /^https?:\/\//.test(p[1].trim()))
       .map(([course, url]) => ({ course: course.trim(), url: url.trim() }));
-    if ((!courses.length && !sites.length) || !room) throw new Error("set d2l.courses or courses.sites, and notify.room (neo: settings set ...)");
-    return { courses, sites, syncCalendar: settings.get<boolean>("deadlines.sync_calendar"), room, remindHours: settings.get<number>("d2l.remind_hours"), digestDays: settings.get<number>("d2l.digest_days") };
+    if ((!courses.length && !sites.length) || !room)
+      throw new Error("set d2l.courses or courses.sites, and notify.room (neo: settings set ...)");
+    return {
+      courses,
+      sites,
+      syncCalendar: settings.get<boolean>("deadlines.sync_calendar"),
+      room,
+      remindHours: settings.get<number>("d2l.remind_hours"),
+      digestDays: settings.get<number>("d2l.digest_days"),
+    };
   } finally {
     settings.close();
   }
@@ -73,7 +81,11 @@ function loadConfig(db: DatabaseSync): Config {
 }
 
 async function fetchAsHanz(path: string): Promise<{ status: number; text: string }> {
-  const res = await fetch(`${SIDECAR}/fetch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: BASE + path }) });
+  const res = await fetch(`${SIDECAR}/fetch`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ url: BASE + path }),
+  });
   const d = (await res.json()) as { status?: number; text?: string; error?: string };
   if (d.error) throw new Error(d.error);
   return { status: d.status ?? 0, text: d.text ?? "" };
@@ -95,7 +107,11 @@ async function postMatrix(room: string, text: string) {
     return;
   }
   const m = JSON.parse(readFileSync(join(NEO, "matrix.json"), "utf8")) as { homeserver: string; accessToken: string };
-  const html = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/\n/g, "<br/>");
+  const html = text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\n/g, "<br/>");
   const res = await fetch(`${m.homeserver}/_matrix/client/v3/rooms/${encodeURIComponent(room)}/send/m.room.message/${randomUUID()}`, {
     method: "PUT",
     headers: { authorization: `Bearer ${m.accessToken}`, "content-type": "application/json" },
@@ -105,7 +121,9 @@ async function postMatrix(room: string, text: string) {
 }
 
 /** Mirror upcoming deadlines into Google Calendar through the daemon (idempotent by neoKey). */
-async function syncCalendar(items: { course: string; kind: string; key: string; title: string; due: string; url: string | null }[]): Promise<string> {
+async function syncCalendar(
+  items: { course: string; kind: string; key: string; title: string; due: string; url: string | null }[],
+): Promise<string> {
   const tokenFile = join(NEO, ".api-token");
   if (!existsSync(tokenFile)) return "calendar: no api token";
   const token = readFileSync(tokenFile, "utf8").trim();
@@ -121,7 +139,9 @@ async function syncCalendar(items: { course: string; kind: string; key: string; 
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({
-          summary: /\b(exam|midterm|final|test|lecture|tutorial)\b/i.test(it.title) ? `${it.course}: ${it.title}` : `${it.course}: ${it.title} due`,
+          summary: /\b(exam|midterm|final|test|lecture|tutorial)\b/i.test(it.title)
+            ? `${it.course}: ${it.title}`
+            : `${it.course}: ${it.title} due`,
           start: it.due,
           end: new Date(new Date(it.due).getTime() + 15 * 60_000).toISOString(),
           description: `${it.url ?? ""}\n\n(added by neo from ${it.kind === "site" ? "the course website" : "D2L"})`,
@@ -144,7 +164,12 @@ async function syncCalendar(items: { course: string; kind: string; key: string; 
 async function relogin(host: string): Promise<void> {
   const token = readFileSync(join(NEO, ".api-token"), "utf8").trim();
   const api = process.env.NEOPOKE_DAEMON_URL ?? "http://127.0.0.1:7331";
-  const res = await fetch(`${api}/sites/login`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ host }), signal: AbortSignal.timeout(180_000) });
+  const res = await fetch(`${api}/sites/login`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ host }),
+    signal: AbortSignal.timeout(180_000),
+  });
   const data: any = await res.json().catch(() => ({}));
   if (!res.ok || !data.ok) throw new Error(`re-login failed: ${data.message ?? data.error ?? res.status}`);
 }
@@ -162,7 +187,10 @@ async function unsyncCalendar(items: Item[]): Promise<string> {
       continue;
     }
     try {
-      const res = await fetch(`${api}/calendar/events?neoKey=${encodeURIComponent(`deadline:${it.course}:${it.kind}:${it.key}`)}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } });
+      const res = await fetch(`${api}/calendar/events?neoKey=${encodeURIComponent(`deadline:${it.course}:${it.kind}:${it.key}`)}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${token}` },
+      });
       if (res.ok) removed++;
     } catch (err) {
       console.error(`calendar unsync failed for ${it.title}: ${(err as Error).message}`);
@@ -190,7 +218,19 @@ const sources: { kind: string; path: (ou: number) => string; extract: Extract }[
     extract: (ou, course, data) =>
       (Array.isArray(data) ? data : []).flatMap((f: any) => {
         const due = iso(f.DueDate);
-        return due ? [{ course, ou, kind: "dropbox", key: String(f.Id), title: String(f.Name ?? "assignment"), due, url: `${BASE}/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=${ou}&db=${f.Id}` }] : [];
+        return due
+          ? [
+              {
+                course,
+                ou,
+                kind: "dropbox",
+                key: String(f.Id),
+                title: String(f.Name ?? "assignment"),
+                due,
+                url: `${BASE}/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=${ou}&db=${f.Id}`,
+              },
+            ]
+          : [];
       }),
   },
   {
@@ -200,7 +240,19 @@ const sources: { kind: string; path: (ou: number) => string; extract: Extract }[
       const list = Array.isArray(data) ? data : (data?.Objects ?? []);
       return list.flatMap((q: any) => {
         const due = iso(q.DueDate) ?? iso(q.EndDate);
-        return due ? [{ course, ou, kind: "quiz", key: String(q.QuizId ?? q.Id), title: String(q.Name ?? "quiz"), due, url: `${BASE}/d2l/lms/quizzing/user/quiz_summary.d2l?ou=${ou}&qi=${q.QuizId ?? q.Id}` }] : [];
+        return due
+          ? [
+              {
+                course,
+                ou,
+                kind: "quiz",
+                key: String(q.QuizId ?? q.Id),
+                title: String(q.Name ?? "quiz"),
+                due,
+                url: `${BASE}/d2l/lms/quizzing/user/quiz_summary.d2l?ou=${ou}&qi=${q.QuizId ?? q.Id}`,
+              },
+            ]
+          : [];
       });
     },
   },
@@ -213,11 +265,29 @@ const sources: { kind: string; path: (ou: number) => string; extract: Extract }[
         if (!node || typeof node !== "object") return;
         for (const t of node.Topics ?? []) {
           const due = iso(t.DueDate) ?? iso(t.EndDate);
-          if (due) out.push({ course, ou, kind: "content", key: String(t.TopicId ?? t.Id), title: String(t.Title ?? "content"), due, url: `${BASE}/d2l/le/content/${ou}/viewContent/${t.TopicId ?? t.Id}/View` });
+          if (due)
+            out.push({
+              course,
+              ou,
+              kind: "content",
+              key: String(t.TopicId ?? t.Id),
+              title: String(t.Title ?? "content"),
+              due,
+              url: `${BASE}/d2l/le/content/${ou}/viewContent/${t.TopicId ?? t.Id}/View`,
+            });
         }
         for (const m of node.Modules ?? []) {
           const due = iso(m.DueDate) ?? iso(m.EndDate);
-          if (due) out.push({ course, ou, kind: "content", key: `m${m.ModuleId ?? m.Id}`, title: String(m.Title ?? "module"), due, url: `${BASE}/d2l/le/content/${ou}/Home` });
+          if (due)
+            out.push({
+              course,
+              ou,
+              kind: "content",
+              key: `m${m.ModuleId ?? m.Id}`,
+              title: String(m.Title ?? "module"),
+              due,
+              url: `${BASE}/d2l/le/content/${ou}/Home`,
+            });
           walk(m);
         }
       };
@@ -247,7 +317,17 @@ const sources: { kind: string; path: (ou: number) => string; extract: Extract }[
         if (!linked && !deadlineish) return [];
         const due = iso(e.EndDateTime) ?? iso(e.StartDateTime) ?? iso(e.EndDay) ?? iso(e.StartDay);
         if (!due) return [];
-        return [{ course, ou, kind: "calendar", key: String(e.CalendarEventId), title: title || "event", due, url: `${BASE}/d2l/le/calendar/${ou}/event/${e.CalendarEventId}/detailsview` }];
+        return [
+          {
+            course,
+            ou,
+            kind: "calendar",
+            key: String(e.CalendarEventId),
+            title: title || "event",
+            due,
+            url: `${BASE}/d2l/le/calendar/${ou}/event/${e.CalendarEventId}/detailsview`,
+          },
+        ];
       }),
   },
 ];
@@ -279,44 +359,72 @@ class Store {
   }
   /** Site items no longer on their page (e.g. commented out again) are retired; returns the retired rows. */
   retireMissing(course: string, kind: string, liveKeys: string[]): (Item & { id: number })[] {
-    const rows = this.db.prepare("select * from deadlines where course = ? and kind = ? and retired_at is null").all(course, kind) as unknown as (Item & { id: number })[];
+    const rows = this.db
+      .prepare("select * from deadlines where course = ? and kind = ? and retired_at is null")
+      .all(course, kind) as unknown as (Item & { id: number })[];
     const gone = rows.filter((r) => !liveKeys.includes(r.key));
     const mark = this.db.prepare("update deadlines set retired_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') where id = ?");
     for (const r of gone) mark.run(r.id);
     return gone;
   }
   upsert(it: Item): "new" | "changed" | "same" {
-    const prev = this.db.prepare("select id, due, title from deadlines where course=? and kind=? and key=?").get(it.course, it.kind, it.key) as { id: number; due: string; title: string } | undefined;
-    this.db.prepare("update deadlines set retired_at = null where course=? and kind=? and key=? and retired_at is not null").run(it.course, it.kind, it.key);
+    const prev = this.db
+      .prepare("select id, due, title from deadlines where course=? and kind=? and key=?")
+      .get(it.course, it.kind, it.key) as { id: number; due: string; title: string } | undefined;
+    this.db
+      .prepare("update deadlines set retired_at = null where course=? and kind=? and key=? and retired_at is not null")
+      .run(it.course, it.kind, it.key);
     if (!prev) {
-      this.db.prepare("insert into deadlines (course,ou,kind,key,title,due,url) values (?,?,?,?,?,?,?)").run(it.course, it.ou, it.kind, it.key, it.title, it.due, it.url);
+      this.db
+        .prepare("insert into deadlines (course,ou,kind,key,title,due,url) values (?,?,?,?,?,?,?)")
+        .run(it.course, it.ou, it.kind, it.key, it.title, it.due, it.url);
       return "new";
     }
     const changed = prev.due !== it.due;
-    this.db.prepare("update deadlines set title=?, due=?, url=?, last_seen=strftime('%Y-%m-%dT%H:%M:%fZ','now'), reminded_at=case when due<>? then null else reminded_at end where id=?").run(it.title, it.due, it.url, it.due, prev.id);
+    this.db
+      .prepare(
+        "update deadlines set title=?, due=?, url=?, last_seen=strftime('%Y-%m-%dT%H:%M:%fZ','now'), reminded_at=case when due<>? then null else reminded_at end where id=?",
+      )
+      .run(it.title, it.due, it.url, it.due, prev.id);
     return changed ? "changed" : "same";
   }
   dueSoon(hours: number): Item[] {
     const until = new Date(Date.now() + hours * 3_600_000).toISOString();
     const now = new Date().toISOString();
-    return this.db.prepare("select * from deadlines where retired_at is null and due > ? and due <= ? and reminded_at is null order by due").all(now, until) as unknown as Item[];
+    return this.db
+      .prepare("select * from deadlines where retired_at is null and due > ? and due <= ? and reminded_at is null order by due")
+      .all(now, until) as unknown as Item[];
   }
   markReminded(it: Item) {
-    this.db.prepare("update deadlines set reminded_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') where course=? and kind=? and key=?").run(it.course, it.kind, it.key);
+    this.db
+      .prepare("update deadlines set reminded_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') where course=? and kind=? and key=?")
+      .run(it.course, it.kind, it.key);
   }
   future(days = 120): (Item & { url: string | null })[] {
     const until = new Date(Date.now() + days * 86_400_000).toISOString();
-    return this.db.prepare("select * from deadlines where retired_at is null and due > strftime('%Y-%m-%dT%H:%M:%fZ','now') and due <= ? order by due").all(until) as unknown as (Item & { url: string | null })[];
+    return this.db
+      .prepare("select * from deadlines where retired_at is null and due > strftime('%Y-%m-%dT%H:%M:%fZ','now') and due <= ? order by due")
+      .all(until) as unknown as (Item & { url: string | null })[];
   }
   upcoming(days: number): Item[] {
     const until = new Date(Date.now() + days * 86_400_000).toISOString();
-    return this.db.prepare("select * from deadlines where retired_at is null and due > strftime('%Y-%m-%dT%H:%M:%fZ','now') and due <= ? order by due").all(until) as unknown as Item[];
+    return this.db
+      .prepare("select * from deadlines where retired_at is null and due > strftime('%Y-%m-%dT%H:%M:%fZ','now') and due <= ? order by due")
+      .all(until) as unknown as Item[];
   }
 }
 
 // ---- main ----------------------------------------------------------------------
 
-const fmt = (d: string) => new Date(d).toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const fmt = (d: string) =>
+  new Date(d).toLocaleString("en-US", {
+    timeZone: TZ,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 const line = (it: Item) => `• **${it.course}** — ${it.title} — ${fmt(it.due)}`;
 
 async function main() {
@@ -331,11 +439,27 @@ async function main() {
   // Source A: public course websites (no login; survives a dead D2L session).
   for (const site of cfg.sites) {
     try {
-      const res = await fetch(site.url, { headers: { "user-agent": "neopoke/1 (+deadline monitor)" }, signal: AbortSignal.timeout(20_000) });
+      const res = await fetch(site.url, {
+        headers: { "user-agent": "neopoke/1 (+deadline monitor)" },
+        signal: AbortSignal.timeout(20_000),
+      });
       if (!res.ok) throw new Error(`http ${res.status}`);
       const items = parseCoursePage(await res.text());
-      collected.push(...items.map((it) => ({ course: site.course, ou: 0, kind: "site", key: slug(it.title), title: it.title, due: it.due, url: site.url })));
-      siteKeys.set(site.course, items.map((it) => slug(it.title)));
+      collected.push(
+        ...items.map((it) => ({
+          course: site.course,
+          ou: 0,
+          kind: "site",
+          key: slug(it.title),
+          title: it.title,
+          due: it.due,
+          url: site.url,
+        })),
+      );
+      siteKeys.set(
+        site.course,
+        items.map((it) => slug(it.title)),
+      );
       if (!items.length) problems.push(`${site.course}/site: no deadline table found`);
     } catch (err) {
       problems.push(`${site.course}/site: ${(err as Error).message.slice(0, 80)}`);
@@ -346,7 +470,10 @@ async function main() {
   let targets: { Id: number; Name: string }[] = [];
   if (cfg.courses.length) {
     try {
-      const enrollments = () => json(`/d2l/api/lp/${LP}/enrollments/myenrollments/?orgUnitTypeId=3&isActive=true`) as Promise<{ Items: { OrgUnit: { Id: number; Name: string } }[] }>;
+      const enrollments = () =>
+        json(`/d2l/api/lp/${LP}/enrollments/myenrollments/?orgUnitTypeId=3&isActive=true`) as Promise<{
+          Items: { OrgUnit: { Id: number; Name: string } }[];
+        }>;
       let enr: { Items: { OrgUnit: { Id: number; Name: string } }[] };
       try {
         enr = await enrollments();
@@ -389,7 +516,12 @@ async function main() {
   if (DIGEST) {
     for (const it of found) store.upsert(it);
     const up = store.upcoming(cfg.digestDays);
-    await postMatrix(cfg.room, up.length ? `📅 Due in the next ${cfg.digestDays} days:\n${up.map(line).join("\n")}` : `📅 Nothing due in the next ${cfg.digestDays} days.`);
+    await postMatrix(
+      cfg.room,
+      up.length
+        ? `📅 Due in the next ${cfg.digestDays} days:\n${up.map(line).join("\n")}`
+        : `📅 Nothing due in the next ${cfg.digestDays} days.`,
+    );
     console.log(`digest: ${up.length} item(s)`);
     if (cfg.syncCalendar) console.log(await syncCalendar(store.future()));
     if (DRY) store.db.exec("rollback");
@@ -418,7 +550,9 @@ async function main() {
     await postMatrix(cfg.room, parts.join("\n\n"));
     for (const it of soon) store.markReminded(it);
   }
-  console.log(`scanned ${targets.length} D2L course(s) + ${cfg.sites.length} site(s): ${found.length} dated item(s), ${fresh.length} new, ${changed.length} changed, ${soon.length} due soon${problems.length ? `; skipped: ${problems.join("; ")}` : ""}`);
+  console.log(
+    `scanned ${targets.length} D2L course(s) + ${cfg.sites.length} site(s): ${found.length} dated item(s), ${fresh.length} new, ${changed.length} changed, ${soon.length} due soon${problems.length ? `; skipped: ${problems.join("; ")}` : ""}`,
+  );
   if (cfg.syncCalendar) {
     console.log(await syncCalendar(store.future()));
     if (retired.length) console.log(await unsyncCalendar(retired));

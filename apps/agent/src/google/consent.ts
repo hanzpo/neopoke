@@ -61,15 +61,31 @@ server.close();
 const res = await fetch("https://oauth2.googleapis.com/token", {
   method: "POST",
   headers: { "content-type": "application/x-www-form-urlencoded" },
-  body: new URLSearchParams({ client_id: client.client_id, client_secret: client.client_secret, code, code_verifier: verifier, grant_type: "authorization_code", redirect_uri: redirect }),
+  body: new URLSearchParams({
+    client_id: client.client_id,
+    client_secret: client.client_secret,
+    code,
+    code_verifier: verifier,
+    grant_type: "authorization_code",
+    redirect_uri: redirect,
+  }),
 });
 const data: any = await res.json();
 if (!res.ok || !data.refresh_token) {
   console.error("token exchange failed:", data);
   process.exit(1);
 }
-const token: TokenFile = { refresh_token: data.refresh_token, access_token: data.access_token, expiry: Date.now() + Number(data.expires_in ?? 3600) * 1000, scopes: String(data.scope ?? "").split(" ").filter(Boolean) };
+const token: TokenFile = {
+  refresh_token: data.refresh_token,
+  access_token: data.access_token,
+  expiry: Date.now() + Number(data.expires_in ?? 3600) * 1000,
+  scopes: String(data.scope ?? "")
+    .split(" ")
+    .filter(Boolean),
+};
 writeFileSync(tokenPath, JSON.stringify(token, null, 2), { mode: 0o600 });
 console.log(`wrote ${tokenPath} (scopes: ${token.scopes!.length})\n`);
 console.log(`Install on the box (files land in /home/neo/.neopoke/secrets, mode 600, then the daemon restarts):\n`);
-console.log(`  for f in google-client.json google-token.json; do ssh neopoke "sudo -u neo sh -c 'umask 077; cat > /home/neo/.neopoke/secrets/$f'" < ${dir}/$f; done && ssh neopoke sudo systemctl restart neopoke\n`);
+console.log(
+  `  for f in google-client.json google-token.json; do ssh neopoke "sudo -u neo sh -c 'umask 077; cat > /home/neo/.neopoke/secrets/$f'" < ${dir}/$f; done && ssh neopoke sudo systemctl restart neopoke\n`,
+);

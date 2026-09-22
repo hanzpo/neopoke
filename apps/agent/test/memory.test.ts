@@ -1,7 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemoryStore, toFtsQuery } from "../src/memory/store.ts";
-import { gateDecision, explicitRemember, supersedeDecision, supersedeQuestion, recallDecision, relevanceQuestions, renderMemoryBlock } from "../src/memory/policy.ts";
+import {
+  gateDecision,
+  explicitRemember,
+  supersedeDecision,
+  supersedeQuestion,
+  recallDecision,
+  relevanceQuestions,
+  renderMemoryBlock,
+} from "../src/memory/policy.ts";
 import { parseFacts } from "../src/memory/extract.ts";
 
 test("store: insert, fts search, supersede, forget, expiry", () => {
@@ -34,11 +42,41 @@ test("explicit remember is deterministic", () => {
 
 test("gate decision thresholds", () => {
   // confident kind rescues a middling has_fact
-  assert.equal(gateDecision({ has_fact: { type: "noul", noul: 0.4 }, kind: { type: "choice", choice: "fact", probabilities: {} as any, confidence: 0.95 } }).extract, true);
-  assert.equal(gateDecision({ has_fact: { type: "noul", noul: 0.4 }, kind: { type: "choice", choice: "fact", probabilities: {} as any, confidence: 0.5 } }).extract, false);
-  assert.equal(gateDecision({ has_fact: { type: "noul", noul: 0.9 }, kind: { type: "choice", choice: "preference", probabilities: {} as any, confidence: 0.9 } }).extract, true);
-  assert.equal(gateDecision({ has_fact: { type: "noul", noul: 0.2 }, kind: { type: "choice", choice: "fact", probabilities: {} as any, confidence: 0.9 } }).extract, false);
-  assert.equal(gateDecision({ has_fact: { type: "noul", noul: 0.95 }, kind: { type: "choice", choice: "none", probabilities: {} as any, confidence: 0.9 } }).extract, false);
+  assert.equal(
+    gateDecision({
+      has_fact: { type: "noul", noul: 0.4 },
+      kind: { type: "choice", choice: "fact", probabilities: {} as any, confidence: 0.95 },
+    }).extract,
+    true,
+  );
+  assert.equal(
+    gateDecision({
+      has_fact: { type: "noul", noul: 0.4 },
+      kind: { type: "choice", choice: "fact", probabilities: {} as any, confidence: 0.5 },
+    }).extract,
+    false,
+  );
+  assert.equal(
+    gateDecision({
+      has_fact: { type: "noul", noul: 0.9 },
+      kind: { type: "choice", choice: "preference", probabilities: {} as any, confidence: 0.9 },
+    }).extract,
+    true,
+  );
+  assert.equal(
+    gateDecision({
+      has_fact: { type: "noul", noul: 0.2 },
+      kind: { type: "choice", choice: "fact", probabilities: {} as any, confidence: 0.9 },
+    }).extract,
+    false,
+  );
+  assert.equal(
+    gateDecision({
+      has_fact: { type: "noul", noul: 0.95 },
+      kind: { type: "choice", choice: "none", probabilities: {} as any, confidence: 0.9 },
+    }).extract,
+    false,
+  );
 });
 
 test("supersede question lists candidates and decision parses ids", () => {
@@ -51,7 +89,8 @@ test("supersede question lists candidates and decision parses ids", () => {
 });
 
 test("recall keeps >= loosely related, best first, capped", () => {
-  const f = (id: number) => ({ id, text: `fact ${id}`, kind: "fact", source: "auto", created_at: "", superseded_by: null, expires_at: null }) as any;
+  const f = (id: number) =>
+    ({ id, text: `fact ${id}`, kind: "fact", source: "auto", created_at: "", superseded_by: null, expires_at: null }) as any;
   const cands = [f(1), f(2), f(3)];
   const qs = relevanceQuestions(cands);
   assert.deepEqual(Object.keys(qs), ["r1", "r2", "r3"]);
@@ -60,13 +99,18 @@ test("recall keeps >= loosely related, best first, capped", () => {
     r2: { score: 1.9, probabilities: { "0": 0, "1": 0.1, "2": 0.9 } },
     r3: { score: 1.0, probabilities: { "0": 0.2, "1": 0.7, "2": 0.1 } },
   });
-  assert.deepEqual(picks.map((p) => p.fact.id), [2, 3]);
+  assert.deepEqual(
+    picks.map((p) => p.fact.id),
+    [2, 3],
+  );
   assert.match(renderMemoryBlock(picks), /\(#2\) fact 2/);
   assert.equal(renderMemoryBlock([]), "");
 });
 
 test("parseFacts tolerates prose around the array and bad kinds", () => {
-  const out = parseFacts('Sure! Here:\n[{"text":"Hanz likes ducks.","kind":"preference"},{"text":"x","kind":"fact"},{"text":"Hanz is at UW.","kind":"weird"}]\nthanks');
+  const out = parseFacts(
+    'Sure! Here:\n[{"text":"Hanz likes ducks.","kind":"preference"},{"text":"x","kind":"fact"},{"text":"Hanz is at UW.","kind":"weird"}]\nthanks',
+  );
   assert.deepEqual(out, [
     { text: "Hanz likes ducks.", kind: "preference" },
     { text: "Hanz is at UW.", kind: "fact" },

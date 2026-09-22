@@ -10,7 +10,10 @@ const MODEL = process.env.NEOPOKE_TEXT_SHIM_MODEL ?? "openai-codex/gpt-5.6-sol";
 function runPi(system: string, user: string, jsonMode: boolean): Promise<string> {
   const sys = jsonMode ? `${system}\n\nRespond with a single JSON object and nothing else.` : system;
   return new Promise((resolve, reject) => {
-    const child = spawn("pi", ["-p", "--no-tools", "--no-extensions", "--no-session", "--model", MODEL, "--system-prompt", sys, user], { stdio: ["ignore", "pipe", "pipe"], env: process.env });
+    const child = spawn("pi", ["-p", "--no-tools", "--no-extensions", "--no-session", "--model", MODEL, "--system-prompt", sys, user], {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: process.env,
+    });
     let out = "";
     let err = "";
     child.stdout.on("data", (d) => (out += d.toString()));
@@ -45,8 +48,14 @@ const server = createServer(async (req, res) => {
   try {
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     const msgs: { role: string; content: string }[] = body.messages ?? [];
-    const system = msgs.filter((m) => m.role === "system").map((m) => m.content).join("\n");
-    const user = msgs.filter((m) => m.role !== "system").map((m) => m.content).join("\n");
+    const system = msgs
+      .filter((m) => m.role === "system")
+      .map((m) => m.content)
+      .join("\n");
+    const user = msgs
+      .filter((m) => m.role !== "system")
+      .map((m) => m.content)
+      .join("\n");
     const jsonMode = body.response_format?.type === "json_object";
     const content = await runPi(system, user, jsonMode);
     res.writeHead(200, { "content-type": "application/json" });

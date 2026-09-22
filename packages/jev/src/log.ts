@@ -27,7 +27,13 @@ export class DecisionLog {
     this.path = path;
   }
 
-  record<Qs extends Questions>(site: string, state: JevState, questions: Qs, result: EvaluateResult<Qs>, meta?: Record<string, unknown>): DecisionRecord {
+  record<Qs extends Questions>(
+    site: string,
+    state: JevState,
+    questions: Qs,
+    result: EvaluateResult<Qs>,
+    meta?: Record<string, unknown>,
+  ): DecisionRecord {
     const serialized = typeof state === "string" ? state : JSON.stringify(state);
     const rec: DecisionRecord = {
       ts: new Date().toISOString(),

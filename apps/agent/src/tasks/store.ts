@@ -61,7 +61,9 @@ export class TaskStore {
   }
 
   create(roomId: string, goal: string, context?: string): Task {
-    const r = this.db.prepare("insert into tasks (room_id, goal, context) values (?, ?, ?) returning *").get(roomId, goal, context ?? null) as unknown as Task;
+    const r = this.db
+      .prepare("insert into tasks (room_id, goal, context) values (?, ?, ?) returning *")
+      .get(roomId, goal, context ?? null) as unknown as Task;
     this.event(r.id, "status", "queued");
     return r;
   }
@@ -91,9 +93,16 @@ export class TaskStore {
   }
 
   setStatus(id: number, status: TaskStatus, fields: Partial<Pick<Task, "result" | "error" | "progress">> = {}) {
-    const stamp = status === "running" ? ", started_at = coalesce(started_at, strftime('%Y-%m-%dT%H:%M:%fZ','now'))" : ["done", "failed", "stopped"].includes(status) ? ", finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')" : "";
+    const stamp =
+      status === "running"
+        ? ", started_at = coalesce(started_at, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+        : ["done", "failed", "stopped"].includes(status)
+          ? ", finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')"
+          : "";
     this.db
-      .prepare(`update tasks set status = ?, result = coalesce(?, result), error = coalesce(?, error), progress = coalesce(?, progress)${stamp} where id = ?`)
+      .prepare(
+        `update tasks set status = ?, result = coalesce(?, result), error = coalesce(?, error), progress = coalesce(?, progress)${stamp} where id = ?`,
+      )
       .run(status, fields.result ?? null, fields.error ?? null, fields.progress ?? null, id);
     this.event(id, "status", status + (fields.error ? `: ${fields.error}` : ""));
   }
@@ -108,12 +117,19 @@ export class TaskStore {
   }
 
   events(taskId: number, limit = 30): TaskEvent[] {
-    return this.db.prepare("select * from task_events where task_id = ? order by id desc limit ?").all(taskId, limit).reverse() as unknown as TaskEvent[];
+    return this.db
+      .prepare("select * from task_events where task_id = ? order by id desc limit ?")
+      .all(taskId, limit)
+      .reverse() as unknown as TaskEvent[];
   }
 
   /** On daemon restart, anything that was running is orphaned. */
   failOrphans(reason: string): number {
-    const r = this.db.prepare("update tasks set status = 'failed', error = ?, finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') where status in ('running','blocked')").run(reason);
+    const r = this.db
+      .prepare(
+        "update tasks set status = 'failed', error = ?, finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') where status in ('running','blocked')",
+      )
+      .run(reason);
     return Number(r.changes);
   }
 

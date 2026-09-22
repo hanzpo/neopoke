@@ -122,3 +122,11 @@ waiting on him. If a re-login cannot restore the session, he is alerted once and
 is skipped for an hour rather than retried every cycle.
 
 Sites are configured in the `sites.logins` setting: `site|host1,host2|login URL|done origin`.
+
+## 9. Logs
+
+Both services log to `/home/neo/.neopoke/*.log`, rotated daily and at 10M (7 kept).
+They are quiet on purpose: routine success is not logged, so anything that appears is
+worth reading. `NEOPOKE_BROWSER_VERBOSE=1` on the sidecar turns per-request and
+per-sweep lines back on for debugging. A failed site login writes the pages it saw to
+`~neo/.neopoke/shots/login-N.png`; a successful one leaves nothing behind.

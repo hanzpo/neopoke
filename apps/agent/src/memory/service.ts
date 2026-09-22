@@ -2,7 +2,18 @@
 import { JevClient, DecisionLog } from "../../../../packages/jev/src/index.ts";
 import { MemoryStore, type Fact, type FactKind } from "./store.ts";
 import { extractFacts } from "./extract.ts";
-import { GATE_QUESTIONS, gateDecision, explicitRemember, supersedeQuestion, supersedeDecision, relevanceQuestions, recallDecision, renderMemoryBlock, type Turn, type RecallPick } from "./policy.ts";
+import {
+  GATE_QUESTIONS,
+  gateDecision,
+  explicitRemember,
+  supersedeQuestion,
+  supersedeDecision,
+  relevanceQuestions,
+  recallDecision,
+  renderMemoryBlock,
+  type Turn,
+  type RecallPick,
+} from "./policy.ts";
 
 export interface MemoryServiceOptions {
   jev: JevClient;
@@ -28,7 +39,13 @@ export class MemoryService {
   async recall(prompt: string, recent: Turn[]): Promise<RecallPick[]> {
     // Lexical hits first, then the rest of the live facts (newest first) up to a cap.
     // Jev judges relevance semantically, so small stores are sent whole.
-    const candidates = this.candidates(`${prompt} ${recent.slice(-2).map((t) => t.text).join(" ")}`, 60);
+    const candidates = this.candidates(
+      `${prompt} ${recent
+        .slice(-2)
+        .map((t) => t.text)
+        .join(" ")}`,
+      60,
+    );
     if (candidates.length === 0) return [];
     if (!this.jev.configured) return candidates.slice(0, 3).map((fact) => ({ fact, score: 1 }));
     const state = { prompt, recent_turns: recent, candidate_ids: candidates.map((c) => c.id) };

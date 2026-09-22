@@ -62,7 +62,8 @@ export function parseRegistry(text: string, source: string, host: Host = detectH
     if (seen.has(p.id)) throw new Error(`${source}: duplicate provider id ${p.id}`);
     seen.add(p.id);
     if (p.kind === "pi" && !/^[^/]+\/.+$/.test(p.model ?? "")) throw new Error(`${source}: ${p.id}: model must be "provider/model"`);
-    if (p.kind === "subprocess" && (!Array.isArray(p.command) || p.command.length === 0)) throw new Error(`${source}: ${p.id}: command must be a non-empty list`);
+    if (p.kind === "subprocess" && (!Array.isArray(p.command) || p.command.length === 0))
+      throw new Error(`${source}: ${p.id}: command must be a non-empty list`);
   }
   const def = raw.default ?? raw.providers[0]!.id;
   if (!seen.has(def)) throw new Error(`${source}: default "${def}" is not a provider id`);

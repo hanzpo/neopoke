@@ -60,8 +60,14 @@ export class PiRpc {
     if (opts.runAs) {
       const env = { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", LANG: process.env.LANG ?? "C.UTF-8", ...(opts.env ?? {}) };
       // sudoers grants SETENV for this one command, so VAR=value args are the whole env.
-      const envArgs = Object.entries(env).filter(([, v]) => v !== "").map(([k, v]) => `${k}=${v}`);
-      this.child = spawn("sudo", ["-n", "-u", opts.runAs, "-H", ...envArgs, "/usr/local/bin/pi", ...args], { cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], env });
+      const envArgs = Object.entries(env)
+        .filter(([, v]) => v !== "")
+        .map(([k, v]) => `${k}=${v}`);
+      this.child = spawn("sudo", ["-n", "-u", opts.runAs, "-H", ...envArgs, "/usr/local/bin/pi", ...args], {
+        cwd: opts.cwd,
+        stdio: ["pipe", "pipe", "pipe"],
+        env,
+      });
     } else {
       this.child = spawn("pi", args, { cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...(opts.env ?? {}) } });
     }
@@ -116,7 +122,10 @@ export class PiRpc {
       case "message_end": {
         const msg = ev.message;
         if (msg?.role === "assistant" && Array.isArray(msg.content)) {
-          const text = msg.content.filter((c: any) => c.type === "text").map((c: any) => c.text).join("");
+          const text = msg.content
+            .filter((c: any) => c.type === "text")
+            .map((c: any) => c.text)
+            .join("");
           if (text.trim()) this.current.text = text;
         }
         break;

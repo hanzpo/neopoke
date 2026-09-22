@@ -36,19 +36,23 @@ test("store persists jobs, prevents duplicate scheduled runs, and controls overl
 test("store waits for a concurrent SQLite writer", async () => {
   const path = join(mkdtempSync(join(tmpdir(), "neo-schedule-lock-")), "db.sqlite");
   new ScheduleStore(path).close();
-  const holder = spawn(process.execPath, [
-    "--input-type=module",
-    "-e",
-    `import { DatabaseSync } from "node:sqlite";
+  const holder = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { DatabaseSync } from "node:sqlite";
      const db = new DatabaseSync(process.argv[1]);
      db.exec("begin exclusive");
      console.log("locked");
      setTimeout(() => { db.exec("commit"); db.close(); }, 250);`,
-    path,
-  ], { stdio: ["ignore", "pipe", "inherit"] });
+      path,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
   const exited = new Promise<void>((resolve, reject) => {
     holder.once("error", reject);
-    holder.once("exit", (code) => code === 0 ? resolve() : reject(new Error(`lock holder exited ${code}`)));
+    holder.once("exit", (code) => (code === 0 ? resolve() : reject(new Error(`lock holder exited ${code}`))));
   });
   await new Promise<void>((resolve, reject) => {
     holder.once("error", reject);

@@ -16,20 +16,63 @@ export interface SettingSpec {
 
 /** The catalogue. Add here when a new tunable appears; the manager reads this list. */
 export const SETTINGS: Record<string, SettingSpec> = {
-  "thread.idle_minutes": { type: "number", default: 60, min: 5, max: 1440, description: "Minutes of silence before a conversation resets on its own" },
+  "thread.idle_minutes": {
+    type: "number",
+    default: 60,
+    min: 5,
+    max: 1440,
+    description: "Minutes of silence before a conversation resets on its own",
+  },
   "workers.max_concurrent": { type: "number", default: 3, min: 1, max: 8, description: "How many background workers may run at once" },
   "notify.room": { type: "string", default: "", description: "Matrix room id where recipes post (defaults to the owner DM)" },
   "d2l.courses": { type: "string[]", default: [], description: "D2L course name prefixes to monitor, e.g. ECON 371" },
-  "d2l.remind_hours": { type: "number", default: 36, min: 1, max: 336, description: "Post a reminder when a deadline is within this many hours" },
+  "d2l.remind_hours": {
+    type: "number",
+    default: 36,
+    min: 1,
+    max: 336,
+    description: "Post a reminder when a deadline is within this many hours",
+  },
   "d2l.digest_days": { type: "number", default: 7, min: 1, max: 60, description: "How far ahead the morning digest looks" },
-  "email.urgent_interrupt": { type: "boolean", default: true, description: "Post right away when an email needs action now (else it waits for the morning brief)" },
+  "email.urgent_interrupt": {
+    type: "boolean",
+    default: true,
+    description: "Post right away when an email needs action now (else it waits for the morning brief)",
+  },
   "email.lookback_hours": { type: "number", default: 24, min: 1, max: 168, description: "How far back email triage looks for new mail" },
-  "calendar.remind_minutes": { type: "number", default: 30, min: 0, max: 1440, description: "Minutes before a timed event to post a reminder (0 disables)" },
+  "calendar.remind_minutes": {
+    type: "number",
+    default: 30,
+    min: 0,
+    max: 1440,
+    description: "Minutes before a timed event to post a reminder (0 disables)",
+  },
   "brief.enabled": { type: "boolean", default: true, description: "Post the 8am brief (today's events, deadlines, mail needing action)" },
-  "courses.sites": { type: "string[]", default: [], description: "Public course pages with deadline tables, as 'COURSE|URL', e.g. CS 240|https://student.cs.uwaterloo.ca/~cs240/f26/assignments.phtml" },
-  "deadlines.sync_calendar": { type: "boolean", default: true, description: "Mirror upcoming deadlines into the main Google Calendar (with 1-day and 2-hour reminders)" },
-  "sites.logins": { type: "string[]", default: ["uwaterloo|learn.uwaterloo.ca,outline.uwaterloo.ca|https://learn.uwaterloo.ca/d2l/login?target=%2fd2l%2fhome|https://learn.uwaterloo.ca"], description: "Sites neo can log into itself, as 'SITE|host1,host2|login URL|done origin'; credentials live in secrets/site-SITE.json" },
-  "memory.recall_max": { type: "number", default: 5, min: 0, max: 20, description: "Max remembered facts injected per turn (0 disables recall)" },
+  "courses.sites": {
+    type: "string[]",
+    default: [],
+    description:
+      "Public course pages with deadline tables, as 'COURSE|URL', e.g. CS 240|https://student.cs.uwaterloo.ca/~cs240/f26/assignments.phtml",
+  },
+  "deadlines.sync_calendar": {
+    type: "boolean",
+    default: true,
+    description: "Mirror upcoming deadlines into the main Google Calendar (with 1-day and 2-hour reminders)",
+  },
+  "sites.logins": {
+    type: "string[]",
+    default: [
+      "uwaterloo|learn.uwaterloo.ca,outline.uwaterloo.ca|https://learn.uwaterloo.ca/d2l/login?target=%2fd2l%2fhome|https://learn.uwaterloo.ca",
+    ],
+    description: "Sites neo can log into itself, as 'SITE|host1,host2|login URL|done origin'; credentials live in secrets/site-SITE.json",
+  },
+  "memory.recall_max": {
+    type: "number",
+    default: 5,
+    min: 0,
+    max: 20,
+    description: "Max remembered facts injected per turn (0 disables recall)",
+  },
 };
 
 export class SettingsStore {
@@ -65,7 +108,11 @@ export class SettingsStore {
   set(key: string, raw: unknown): unknown {
     const spec = SETTINGS[key];
     const value = spec ? coerce(key, spec, raw) : raw;
-    this.db.prepare("insert into settings (key, value, updated_at) values (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now')) on conflict(key) do update set value = excluded.value, updated_at = excluded.updated_at").run(key, JSON.stringify(value));
+    this.db
+      .prepare(
+        "insert into settings (key, value, updated_at) values (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now')) on conflict(key) do update set value = excluded.value, updated_at = excluded.updated_at",
+      )
+      .run(key, JSON.stringify(value));
     return value;
   }
 
@@ -78,8 +125,15 @@ export class SettingsStore {
   list(): { key: string; value: unknown; default: unknown; description: string; overridden: boolean }[] {
     const rows = this.db.prepare("select key, value from settings").all() as { key: string; value: string }[];
     const over = new Map(rows.map((r) => [r.key, safeParse(r.value)]));
-    const out = Object.entries(SETTINGS).map(([key, spec]) => ({ key, value: over.has(key) ? over.get(key) : spec.default, default: spec.default, description: spec.description, overridden: over.has(key) }));
-    for (const [key, value] of over) if (!SETTINGS[key]) out.push({ key, value, default: undefined, description: "(not in the catalogue)", overridden: true });
+    const out = Object.entries(SETTINGS).map(([key, spec]) => ({
+      key,
+      value: over.has(key) ? over.get(key) : spec.default,
+      default: spec.default,
+      description: spec.description,
+      overridden: over.has(key),
+    }));
+    for (const [key, value] of over)
+      if (!SETTINGS[key]) out.push({ key, value, default: undefined, description: "(not in the catalogue)", overridden: true });
     return out;
   }
 

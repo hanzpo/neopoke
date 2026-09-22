@@ -21,10 +21,15 @@ Rules:
 
 export function extractFacts(prompt: string, recent: Turn[], opts: { model?: string; timeoutMs?: number } = {}): Promise<Extracted[]> {
   const model = opts.model ?? process.env.NEOPOKE_EXTRACT_MODEL ?? "openai-codex/gpt-5.6-sol";
-  const context = recent.length ? `Recent turns for context (do not extract from these):\n${recent.map((t) => `${t.role}: ${t.text}`).join("\n")}\n\n` : "";
+  const context = recent.length
+    ? `Recent turns for context (do not extract from these):\n${recent.map((t) => `${t.role}: ${t.text}`).join("\n")}\n\n`
+    : "";
   const user = `${context}Message from Hanz:\n"""\n${prompt}\n"""`;
   return new Promise((resolve) => {
-    const child = spawn("pi", ["-p", "--no-tools", "--no-extensions", "--no-session", "--model", model, "--system-prompt", SYSTEM, user], { stdio: ["ignore", "pipe", "pipe"], env: process.env });
+    const child = spawn("pi", ["-p", "--no-tools", "--no-extensions", "--no-session", "--model", model, "--system-prompt", SYSTEM, user], {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: process.env,
+    });
     let out = "";
     child.stdout.on("data", (d) => (out += d.toString()));
     const timer = setTimeout(() => child.kill("SIGTERM"), opts.timeoutMs ?? 60_000);

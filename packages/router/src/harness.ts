@@ -31,7 +31,10 @@ export function parseClaudeLine(line: string): HarnessEvent | null {
   const ev: HarnessEvent = {};
   if (typeof j.session_id === "string") ev.sessionId = j.session_id;
   if (j.type === "assistant" && Array.isArray(j.message?.content)) {
-    ev.text = j.message.content.filter((c: any) => c?.type === "text").map((c: any) => c.text).join("");
+    ev.text = j.message.content
+      .filter((c: any) => c?.type === "text")
+      .map((c: any) => c.text)
+      .join("");
   } else if (j.type === "stream_event" && j.event?.type === "content_block_delta" && j.event.delta?.type === "text_delta") {
     ev.text = j.event.delta.text;
   } else if (j.type === "result") {
@@ -72,7 +75,11 @@ export interface HarnessSessionStore {
  * With a stored session we resume and send only the newest user text;
  * without one we send the whole transcript rendered as a prompt.
  */
-export function buildInvocation(p: SubprocessProvider, context: Context, sessionId: string | undefined): { args: string[]; prompt: string } {
+export function buildInvocation(
+  p: SubprocessProvider,
+  context: Context,
+  sessionId: string | undefined,
+): { args: string[]; prompt: string } {
   const [, ...rest] = p.command;
   const args = [...rest];
   let prompt: string;
@@ -94,7 +101,14 @@ export function makeHarnessStream(p: SubprocessProvider, sessions: HarnessSessio
       api: model.api,
       provider: model.provider,
       model: model.id,
-      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
       stopReason: "pending",
       timestamp: Date.now(),
     };

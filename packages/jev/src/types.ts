@@ -50,11 +50,8 @@ export interface ScoreAnswer {
 
 export type Answer = BooleanAnswer | ChoiceAnswer | ScoreAnswer;
 
-export type AnswerFor<Q extends Question> = Q extends ChoiceQuestion<infer K>
-  ? ChoiceAnswer<K>
-  : Q extends ScoreQuestion
-    ? ScoreAnswer
-    : BooleanAnswer;
+export type AnswerFor<Q extends Question> =
+  Q extends ChoiceQuestion<infer K> ? ChoiceAnswer<K> : Q extends ScoreQuestion ? ScoreAnswer : BooleanAnswer;
 
 export type Answers<Qs extends Questions> = { [K in keyof Qs]: AnswerFor<Qs[K]> };
 

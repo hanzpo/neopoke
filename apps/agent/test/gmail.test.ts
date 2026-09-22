@@ -12,10 +12,13 @@ test("extractBody prefers text/plain over html and lists attachments", () => {
   const payload = {
     mimeType: "multipart/mixed",
     parts: [
-      { mimeType: "multipart/alternative", parts: [
-        { mimeType: "text/plain", body: { data: b64("hello\r\nplain") } },
-        { mimeType: "text/html", body: { data: b64("<p>hello <b>html</b></p>") } },
-      ] },
+      {
+        mimeType: "multipart/alternative",
+        parts: [
+          { mimeType: "text/plain", body: { data: b64("hello\r\nplain") } },
+          { mimeType: "text/html", body: { data: b64("<p>hello <b>html</b></p>") } },
+        ],
+      },
       { mimeType: "application/pdf", filename: "syllabus.pdf", body: { attachmentId: "x" } },
     ],
   };
@@ -40,7 +43,19 @@ test("buildRaw produces a threaded RFC2822 message", () => {
 });
 
 test("summarize reads headers, unread flag and Toronto date", () => {
-  const s = summarize({ id: "1", threadId: "t", internalDate: "1758470400000", labelIds: ["UNREAD", "INBOX"], snippet: "s", payload: { headers: [{ name: "From", value: "X <x@y>" }, { name: "Subject", value: "Sub" }] } });
+  const s = summarize({
+    id: "1",
+    threadId: "t",
+    internalDate: "1758470400000",
+    labelIds: ["UNREAD", "INBOX"],
+    snippet: "s",
+    payload: {
+      headers: [
+        { name: "From", value: "X <x@y>" },
+        { name: "Subject", value: "Sub" },
+      ],
+    },
+  });
   assert.equal(s.from, "X <x@y>");
   assert.equal(s.subject, "Sub");
   assert.equal(s.unread, true);

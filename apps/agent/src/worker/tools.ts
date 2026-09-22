@@ -16,14 +16,25 @@ function privateAddress(input: string): boolean {
       const mapped = ip.slice(7);
       if (isIP(mapped) === 4) return privateAddress(mapped);
       const groups = mapped.split(":");
-      if (groups.length === 2) return privateAddress(`${parseInt(groups[0]!, 16) >> 8}.${parseInt(groups[0]!, 16) & 255}.${parseInt(groups[1]!, 16) >> 8}.${parseInt(groups[1]!, 16) & 255}`);
+      if (groups.length === 2)
+        return privateAddress(
+          `${parseInt(groups[0]!, 16) >> 8}.${parseInt(groups[0]!, 16) & 255}.${parseInt(groups[1]!, 16) >> 8}.${parseInt(groups[1]!, 16) & 255}`,
+        );
     }
     // Only globally routable unicast IPv6 (currently 2000::/3) is accepted.
     return !/^[23]/.test(ip);
   }
   if (family !== 4) return true;
   const [a, b] = ip.split(".").map(Number);
-  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 168) || a! >= 224;
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b! >= 16 && b! <= 31) ||
+    (a === 192 && b === 168) ||
+    a! >= 224
+  );
 }
 async function requirePublicHost(url: URL): Promise<void> {
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
@@ -51,9 +62,25 @@ async function boundedBody(res: Response): Promise<Uint8Array> {
   if (declared > MAX_ARTIFACT_BYTES) throw new Error(`download is ${declared} bytes; limit is ${MAX_ARTIFACT_BYTES}`);
   const reader = res.body?.getReader();
   if (!reader) throw new Error("response has no body");
-  const chunks: Uint8Array[] = []; let total = 0;
-  while (true) { const { done, value } = await reader.read(); if (done) break; total += value.length; if (total > MAX_ARTIFACT_BYTES) { await reader.cancel(); throw new Error(`download exceeded ${MAX_ARTIFACT_BYTES} bytes`); } chunks.push(value); }
-  const out = new Uint8Array(total); let at = 0; for (const c of chunks) { out.set(c, at); at += c.length; } return out;
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > MAX_ARTIFACT_BYTES) {
+      await reader.cancel();
+      throw new Error(`download exceeded ${MAX_ARTIFACT_BYTES} bytes`);
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.length;
+  }
+  return out;
 }
 
 export default function workerTools(pi: ExtensionAPI) {
@@ -65,22 +92,53 @@ export default function workerTools(pi: ExtensionAPI) {
     pi.registerTool({
       name: "download_image",
       label: "Download verified image",
-      description: "Download and queue a genuine web image for Matrix delivery. Requires a direct image URL, source-page URL, caption, and identity verification. Verification stays internal and delivery is image-only by default; set include_provenance only when Hanz explicitly asks to see it. Never mark verified based on filename alone; use authoritative/reputable page captions or metadata and reject uncertain or AI-generated sources.",
+      description:
+        "Download and queue a genuine web image for Matrix delivery. Requires a direct image URL, source-page URL, caption, and identity verification. Verification stays internal and delivery is image-only by default; set include_provenance only when Hanz explicitly asks to see it. Never mark verified based on filename alone; use authoritative/reputable page captions or metadata and reject uncertain or AI-generated sources.",
       promptSnippet: "Download an authentic, source-verified web image and queue it for Matrix",
-      promptGuidelines: ["Use official agencies/manufacturers/museums or adequately sourced Wikimedia Commons. Verify the exact requested subject/variant from source caption/metadata; record attribution/license when available, but keep it internal unless Hanz asks. Explicitly reject uncertain, mislabeled, generated, or lookalike images."],
-      parameters: Type.Object({ url: Type.String({ description: "direct HTTPS image URL" }), source_url: Type.String({ description: "internal provenance page URL" }), caption: Type.String({ description: "internal image description" }), attribution: Type.Optional(Type.String()), verified: Type.Boolean(), verification: Type.String({ description: "specific internal source evidence supporting identity" }), include_provenance: Type.Optional(Type.Boolean({ description: "show provenance and task report; only true when Hanz explicitly requested them" })), filename: Type.Optional(Type.String()) }),
+      promptGuidelines: [
+        "Use official agencies/manufacturers/museums or adequately sourced Wikimedia Commons. Verify the exact requested subject/variant from source caption/metadata; record attribution/license when available, but keep it internal unless Hanz asks. Explicitly reject uncertain, mislabeled, generated, or lookalike images.",
+      ],
+      parameters: Type.Object({
+        url: Type.String({ description: "direct HTTPS image URL" }),
+        source_url: Type.String({ description: "internal provenance page URL" }),
+        caption: Type.String({ description: "internal image description" }),
+        attribution: Type.Optional(Type.String()),
+        verified: Type.Boolean(),
+        verification: Type.String({ description: "specific internal source evidence supporting identity" }),
+        include_provenance: Type.Optional(
+          Type.Boolean({ description: "show provenance and task report; only true when Hanz explicitly requested them" }),
+        ),
+        filename: Type.Optional(Type.String()),
+      }),
       async execute(_id, p, signal) {
         try {
-          const u = new URL(p.url); const source = new URL(p.source_url);
-          if (u.protocol !== "https:" || !["https:", "http:"].includes(source.protocol)) throw new Error("HTTPS direct URL and HTTP(S) source URL required");
-          if (!p.verified || !p.verification.trim() || !p.caption.trim()) throw new Error("image not queued: caption and specific identity verification are required");
+          const u = new URL(p.url);
+          const source = new URL(p.source_url);
+          if (u.protocol !== "https:" || !["https:", "http:"].includes(source.protocol))
+            throw new Error("HTTPS direct URL and HTTP(S) source URL required");
+          if (!p.verified || !p.verification.trim() || !p.caption.trim())
+            throw new Error("image not queued: caption and specific identity verification are required");
           await requirePublicHost(source);
           const res = await fetchPublicHttps(u, signal);
           if (!res.ok) throw new Error(`download HTTP ${res.status}`);
           const data = await boundedBody(res);
-          const rec = await saveArtifact(artifactRoot, { data, name: p.filename || `image${extname(u.pathname) || ".jpg"}`, declaredMime: res.headers.get("content-type") || "", caption: p.caption, sourceUrl: source.toString(), attribution: p.attribution, verified: true, verification: p.verification, artifactOnly: !p.include_provenance });
-          return text(`queued ${rec.name} (${rec.mime}, ${rec.size} bytes) for Matrix delivery\nsource: ${rec.sourceUrl}\nsha256: ${rec.sha256}`);
-        } catch (e) { return text(`image rejected: ${(e as Error).message}`); }
+          const rec = await saveArtifact(artifactRoot, {
+            data,
+            name: p.filename || `image${extname(u.pathname) || ".jpg"}`,
+            declaredMime: res.headers.get("content-type") || "",
+            caption: p.caption,
+            sourceUrl: source.toString(),
+            attribution: p.attribution,
+            verified: true,
+            verification: p.verification,
+            artifactOnly: !p.include_provenance,
+          });
+          return text(
+            `queued ${rec.name} (${rec.mime}, ${rec.size} bytes) for Matrix delivery\nsource: ${rec.sourceUrl}\nsha256: ${rec.sha256}`,
+          );
+        } catch (e) {
+          return text(`image rejected: ${(e as Error).message}`);
+        }
       },
     });
     pi.registerTool({
@@ -88,16 +146,70 @@ export default function workerTools(pi: ExtensionAPI) {
       label: "Render Mermaid",
       description: "Render Mermaid source through Kroki to SVG or PNG and queue it for Matrix delivery.",
       promptSnippet: "Render a Mermaid diagram and queue the image for Matrix",
-      parameters: Type.Object({ source: Type.String(), format: Type.Optional(Type.Union([Type.Literal("svg"), Type.Literal("png")])), caption: Type.String(), filename: Type.Optional(Type.String()) }),
+      parameters: Type.Object({
+        source: Type.String(),
+        format: Type.Optional(Type.Union([Type.Literal("svg"), Type.Literal("png")])),
+        caption: Type.String(),
+        filename: Type.Optional(Type.String()),
+      }),
       async execute(_id, p, signal) {
-        try { const format = p.format || "png"; const res = await fetch(`https://kroki.io/mermaid/${format}`, { method: "POST", headers: { "content-type": "text/plain" }, body: p.source, signal }); if (!res.ok) throw new Error(`Kroki HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`); const rec = await saveArtifact(artifactRoot, { data: await boundedBody(res), name: p.filename || `diagram.${format}`, declaredMime: res.headers.get("content-type") || (format === "png" ? "image/png" : "image/svg+xml"), caption: p.caption, sourceUrl: "https://kroki.io/" }); return text(`queued ${rec.name} (${rec.size} bytes) for Matrix delivery`); } catch (e) { return text(`Mermaid render failed: ${(e as Error).message}`); }
+        try {
+          const format = p.format || "png";
+          const res = await fetch(`https://kroki.io/mermaid/${format}`, {
+            method: "POST",
+            headers: { "content-type": "text/plain" },
+            body: p.source,
+            signal,
+          });
+          if (!res.ok) throw new Error(`Kroki HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+          const rec = await saveArtifact(artifactRoot, {
+            data: await boundedBody(res),
+            name: p.filename || `diagram.${format}`,
+            declaredMime: res.headers.get("content-type") || (format === "png" ? "image/png" : "image/svg+xml"),
+            caption: p.caption,
+            sourceUrl: "https://kroki.io/",
+          });
+          return text(`queued ${rec.name} (${rec.size} bytes) for Matrix delivery`);
+        } catch (e) {
+          return text(`Mermaid render failed: ${(e as Error).message}`);
+        }
       },
     });
-    if (base) pi.registerTool({
-      name: "capture_screenshot", label: "Capture screenshot", description: "Capture a viewport, full-page, or CSS-selector screenshot and queue it for Matrix delivery.", promptSnippet: "Capture a webpage screenshot and queue it for Matrix",
-      parameters: Type.Object({ url: Type.String(), caption: Type.String(), full_page: Type.Optional(Type.Boolean()), selector: Type.Optional(Type.String()) }),
-      async execute(_id, p, signal) { try { const res = await fetch(`${base}/screenshot`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(p), signal }); const r: any = await res.json(); if (!res.ok || r.error) throw new Error(r.error || `HTTP ${res.status}`); const rec = await saveArtifact(artifactRoot, { data: Buffer.from(r.data, "base64"), name: "screenshot.png", declaredMime: "image/png", caption: p.caption, sourceUrl: r.url }); return text(`queued screenshot (${rec.size} bytes) for Matrix delivery`); } catch (e) { return text(`screenshot failed: ${(e as Error).message}`); } },
-    });
+    if (base)
+      pi.registerTool({
+        name: "capture_screenshot",
+        label: "Capture screenshot",
+        description: "Capture a viewport, full-page, or CSS-selector screenshot and queue it for Matrix delivery.",
+        promptSnippet: "Capture a webpage screenshot and queue it for Matrix",
+        parameters: Type.Object({
+          url: Type.String(),
+          caption: Type.String(),
+          full_page: Type.Optional(Type.Boolean()),
+          selector: Type.Optional(Type.String()),
+        }),
+        async execute(_id, p, signal) {
+          try {
+            const res = await fetch(`${base}/screenshot`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(p),
+              signal,
+            });
+            const r: any = await res.json();
+            if (!res.ok || r.error) throw new Error(r.error || `HTTP ${res.status}`);
+            const rec = await saveArtifact(artifactRoot, {
+              data: Buffer.from(r.data, "base64"),
+              name: "screenshot.png",
+              declaredMime: "image/png",
+              caption: p.caption,
+              sourceUrl: r.url,
+            });
+            return text(`queued screenshot (${rec.size} bytes) for Matrix delivery`);
+          } catch (e) {
+            return text(`screenshot failed: ${(e as Error).message}`);
+          }
+        },
+      });
   }
 
   if (!base) return;
@@ -105,7 +217,8 @@ export default function workerTools(pi: ExtensionAPI) {
   pi.registerTool({
     name: "send_file",
     label: "Send file",
-    description: "Send a file from the workspace to Hanz in Matrix (image, PDF, SVG, text). This is THE way to deliver anything you produced or downloaded; never reply with a path or spin up a server.",
+    description:
+      "Send a file from the workspace to Hanz in Matrix (image, PDF, SVG, text). This is THE way to deliver anything you produced or downloaded; never reply with a path or spin up a server.",
     promptSnippet: "Deliver a file you made or fetched to Hanz's chat",
     promptGuidelines: [
       "Use send_file for every image, diagram, screenshot, PDF or text file Hanz should see. Paths in a report are not visible to him.",
@@ -128,8 +241,27 @@ export default function workerTools(pi: ExtensionAPI) {
       }
       try {
         const ext = (abs.split(".").pop() ?? "").toLowerCase();
-        const declared: Record<string, string> = { txt: "text/plain", md: "text/plain", csv: "text/plain", log: "text/plain", json: "text/plain", pdf: "application/pdf", svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
-        const rec = await saveArtifact(dir, { data, name: basename(abs), declaredMime: declared[ext], caption: p.caption ?? basename(abs), artifactOnly: true });
+        const declared: Record<string, string> = {
+          txt: "text/plain",
+          md: "text/plain",
+          csv: "text/plain",
+          log: "text/plain",
+          json: "text/plain",
+          pdf: "application/pdf",
+          svg: "image/svg+xml",
+          png: "image/png",
+          jpg: "image/jpeg",
+          jpeg: "image/jpeg",
+          gif: "image/gif",
+          webp: "image/webp",
+        };
+        const rec = await saveArtifact(dir, {
+          data,
+          name: basename(abs),
+          declaredMime: declared[ext],
+          caption: p.caption ?? basename(abs),
+          artifactOnly: true,
+        });
         return text(`queued ${rec.name} (${rec.mime}, ${rec.size} bytes) for delivery to Hanz; it is sent when this task finishes.`);
       } catch (err) {
         return text(`send_file failed: ${(err as Error).message}`);
@@ -151,7 +283,9 @@ export default function workerTools(pi: ExtensionAPI) {
     ],
     parameters: Type.Object({
       url: Type.String({ description: "starting URL" }),
-      goal: Type.String({ description: "what to accomplish on the site and the stopping condition, e.g. 'search for X and stop when results are visible'" }),
+      goal: Type.String({
+        description: "what to accomplish on the site and the stopping condition, e.g. 'search for X and stop when results are visible'",
+      }),
       max_steps: Type.Optional(Type.Number({ description: "cap on actions (default 40)" })),
       screenshot: Type.Optional(Type.Boolean({ description: "save a final screenshot and return its path" })),
     }),
@@ -164,7 +298,9 @@ export default function workerTools(pi: ExtensionAPI) {
       });
       const r: any = await res.json().catch(() => ({ status: "error", error: `HTTP ${res.status}` }));
       if (r.status === "error") return text(`browse failed: ${r.error}`);
-      const steps = (r.steps ?? []).map((s: any, i: number) => `${i + 1}. ${s.action ?? "?"}${s.text ? ` "${String(s.text).slice(0, 40)}"` : ""} -> ${s.url}`).join("\n");
+      const steps = (r.steps ?? [])
+        .map((s: any, i: number) => `${i + 1}. ${s.action ?? "?"}${s.text ? ` "${String(s.text).slice(0, 40)}"` : ""} -> ${s.url}`)
+        .join("\n");
       return text(
         `status: ${r.status} (${r.elapsed_ms} ms, ${(r.steps ?? []).length} steps)\nurl: ${r.url}\ntitle: ${r.title}\n` +
           (r.screenshot_path ? `screenshot: ${r.screenshot_path}\n` : "") +
@@ -190,11 +326,18 @@ export default function workerTools(pi: ExtensionAPI) {
       headers: Type.Optional(Type.Record(Type.String(), Type.String())),
     }),
     async execute(_id, p, signal) {
-      const res = await fetch(`${base}/fetch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(p), signal });
+      const res = await fetch(`${base}/fetch`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(p),
+        signal,
+      });
       const r: any = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
       if (r.error) return text(`fetch failed: ${r.error}`);
       const moved = r.redirected && r.url && r.url !== p.url ? `\nfinal url: ${r.url}` : "";
-      return text(`HTTP ${r.status}${moved}\ncontent-type: ${r.headers?.["content-type"] ?? "?"}\n\n${String(r.text ?? "").slice(0, 60_000)}`);
+      return text(
+        `HTTP ${r.status}${moved}\ncontent-type: ${r.headers?.["content-type"] ?? "?"}\n\n${String(r.text ?? "").slice(0, 60_000)}`,
+      );
     },
   });
 }

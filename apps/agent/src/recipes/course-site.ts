@@ -7,7 +7,21 @@ export interface SiteDeadline {
   due: string; // ISO
 }
 
-const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
+const MONTHS: Record<string, number> = {
+  jan: 1,
+  feb: 2,
+  mar: 3,
+  apr: 4,
+  may: 5,
+  jun: 6,
+  jul: 7,
+  aug: 8,
+  sep: 9,
+  sept: 9,
+  oct: 10,
+  nov: 11,
+  dec: 12,
+};
 
 /** "Tuesday, September 22, 2026 at 5pm" | "Sep 22, 2026 11:59 PM" | "2026-09-22 17:00" | "Oct 6" (year inferred). Null for TBA/unparseable. */
 export function parseDueDate(text: string, now = new Date()): string | null {
@@ -31,7 +45,8 @@ export function parseDueDate(text: string, now = new Date()): string | null {
   }
   if (!m || !d || !y || m < 1 || m > 12 || d < 1 || d > 31) return null;
   // time: "5pm", "5:00 pm", "17:00", "11:59PM"; default end of day
-  let h = 23, mi = 59;
+  let h = 23,
+    mi = 59;
   const tm = t.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)\b/i) ?? t.match(/\b(\d{1,2}):(\d{2})\b(?!\s*(?:am|pm))/i);
   if (tm) {
     h = Number(tm[1]);
@@ -48,7 +63,12 @@ const strip = (html: string) =>
   html
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;/g, "'").replace(/&quot;/g, '"')
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&#39;/g, "'")
+    .replace(/&quot;/g, '"')
     .replace(/\s+/g, " ")
     .trim();
 
@@ -69,7 +89,10 @@ export function parseCourseTables(html: string, now = new Date()): SiteDeadline[
     const header = cells(rows[0]).map((c) => c.toLowerCase());
     let dueCol = header.findIndex((c) => /\bdue\b|deadline/.test(c));
     if (dueCol < 0) continue;
-    const titleCol = Math.max(0, header.findIndex((c) => /assignment|what|item|name|title|task|assessment/.test(c)));
+    const titleCol = Math.max(
+      0,
+      header.findIndex((c) => /assignment|what|item|name|title|task|assessment/.test(c)),
+    );
     for (const r of rows.slice(1)) {
       const c = cells(r);
       if (c.length <= dueCol) continue;
@@ -77,7 +100,10 @@ export function parseCourseTables(html: string, now = new Date()): SiteDeadline[
       let due = parseDueDate(c[dueCol], now);
       // Exams: the "due" column holds the end time; the start is what matters. Take the earliest time in the row.
       if (due && /\b(exam|midterm|final|test)\b/i.test(title)) {
-        const times = c.filter((_, i) => i !== titleCol).map((x) => parseDueDate(x, now)).filter((x): x is string => Boolean(x));
+        const times = c
+          .filter((_, i) => i !== titleCol)
+          .map((x) => parseDueDate(x, now))
+          .filter((x): x is string => Boolean(x));
         if (times.length) due = times.sort()[0];
       }
       if (!title || !due) continue;
@@ -116,4 +142,9 @@ export function parseCoursePage(html: string, now = new Date()): SiteDeadline[] 
 }
 
 /** Stable key for a title: "Assignment 1" -> "assignment-1", "Programming Question 1 (PQ1)" -> "programming-question-1-pq1". */
-export const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+export const slug = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 60);

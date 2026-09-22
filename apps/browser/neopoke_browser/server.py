@@ -93,8 +93,10 @@ ALERT_SCRIPT = Path(os.environ.get("NEOPOKE_REPO", "/opt/neopoke")) / "deploy" /
 _keepalive_bad = set()
 
 
-def _ask_daemon_relogin(host):
-    """The daemon owns site credentials; ask it to log this host back in (it drives /login here)."""
+def _ask_daemon_relogin(host, wait=False):
+    """The daemon owns site credentials; ask it to log this host back in (it drives /login here).
+    wait=True blocks until the attempt finished (the daemon calls back into this server, so the
+    caller must NOT hold LOCK). Returns True if the daemon accepted (async) or succeeded (wait)."""
     try:
         token = (STATE_DIR / ".api-token").read_text().strip()
     except OSError:
@@ -102,8 +104,9 @@ def _ask_daemon_relogin(host):
     try:
         import urllib.request
 
-        req = urllib.request.Request(os.environ.get("NEOPOKE_DAEMON_URL", "http://127.0.0.1:7331") + "/sites/relogin", data=json.dumps({"host": host}).encode(), method="POST", headers={"authorization": f"Bearer {token}", "content-type": "application/json"})
-        with urllib.request.urlopen(req, timeout=10) as r:
+        path = "/sites/login" if wait else "/sites/relogin"
+        req = urllib.request.Request(os.environ.get("NEOPOKE_DAEMON_URL", "http://127.0.0.1:7331") + path, data=json.dumps({"host": host}).encode(), method="POST", headers={"authorization": f"Bearer {token}", "content-type": "application/json"})
+        with urllib.request.urlopen(req, timeout=180 if wait else 10) as r:
             return r.status < 300
     except Exception as e:  # noqa: BLE001
         print(f"[browser] relogin request failed: {e}", flush=True)
@@ -563,6 +566,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(400, {"error": "url required"})
                 with LOCK:
                     result = fetch_as_me(body["url"], body.get("method", "GET"), body.get("body"), body.get("headers"))
+                if result.get("status") in (401, 403) and not body.get("no_relogin"):
+                    host = urlsplit(body["url"]).netloc
+                    print(f"[browser] fetch {host}: HTTP {result['status']}, asking the daemon to re-login", flush=True)
+                    if _ask_daemon_relogin(host, wait=True):
+                        with LOCK:
+                            ORIGIN_TABS.clear()
+                            result = fetch_as_me(body["url"], body.get("method", "GET"), body.get("body"), body.get("headers"))
                 return self._json(200, result)
             except Exception as e:  # noqa: BLE001
                 traceback.print_exc()

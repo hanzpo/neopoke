@@ -27,6 +27,15 @@ export const DEADLINES_DDL = `
     unique(course, kind, key)
   );`;
 
+/** Duplicates Hanz already knows about, so a 3-hourly poll does not repeat itself. */
+export const REPORTED_DDL = `
+  create table if not exists reported_duplicates (
+    neo_key text not null,
+    duplicate_id text not null,
+    reported_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    primary key (neo_key, duplicate_id)
+  );`;
+
 export function openStateDb() {
   return openDb(DB_PATH);
 }

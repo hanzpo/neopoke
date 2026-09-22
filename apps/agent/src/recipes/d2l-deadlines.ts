@@ -88,6 +88,7 @@ async function json(path: string): Promise<unknown> {
 
 /** Mirror upcoming deadlines into Google Calendar through the daemon (idempotent by neoKey). */
 async function syncCalendar(
+  store: Store,
   items: { course: string; kind: string; key: string; title: string; due: string; url: string | null }[],
   notes: string[] = [],
 ): Promise<string> {
@@ -114,10 +115,11 @@ async function syncCalendar(
       counts[(data.action as keyof typeof counts) ?? "unchanged"]++;
       if (data.action === "adopted")
         adopted.push(`${it.course} — ${it.title}: your entry moved from ${data.previous} to ${fmtDateTime(it.due)}`);
-      if (data.action === "duplicate")
-        duplicates.push(
-          `${it.course} — ${it.title}: yours at ${data.previous}, the real deadline is ${fmtDateTime(it.due)} (id ${data.duplicateId})`,
-        );
+      if (
+        data.action === "duplicate" &&
+        store.firstReportOfDuplicate(`deadline:${it.course}:${it.kind}:${it.key}`, String(data.duplicateId))
+      )
+        duplicates.push(`${it.course} — ${it.title}: yours at ${data.previous}, the real one is ${fmtDateTime(it.due)}`);
     } catch (err) {
       counts.failed++;
       console.error(`calendar sync failed for ${it.course} ${it.title}: ${(err as Error).message}`);
@@ -131,7 +133,7 @@ async function syncCalendar(
     notes.push(
       `🗓️ These were already on your calendar at a different time, so neo took them over and corrected them:\n${adopted.map((a) => `• ${a}`).join("\n")}`,
     );
-  return `calendar: ${counts.created} created, ${counts.updated} updated, ${counts.adopted} adopted, ${counts.unchanged} unchanged${counts.failed ? `, ${counts.failed} failed` : ""}`;
+  return `calendar: ${counts.created} created, ${counts.updated} updated, ${counts.adopted} adopted, ${counts.duplicate} duplicated, ${counts.unchanged} unchanged${counts.failed ? `, ${counts.failed} failed` : ""}`;
 }
 
 /** Ask the daemon to re-login a host (it holds the credentials); resolves when the login attempt finished. */
@@ -465,7 +467,7 @@ async function main() {
   // Sync before posting, so anything worth telling Hanz about the calendar goes out
   // in the same message rather than silently into the log.
   if (cfg.syncCalendar) {
-    console.log(await syncCalendar(store.future(), parts));
+    console.log(await syncCalendar(store, store.future(), parts));
     if (retired.length) console.log(await unsyncCalendar(retired));
   }
 

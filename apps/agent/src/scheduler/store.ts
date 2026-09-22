@@ -40,6 +40,9 @@ export interface NewJob {
   timeoutSeconds?: number;
 }
 
+/** Runs kept per job; older ones are pruned as each run finishes. */
+export const RUN_HISTORY_KEPT = 50;
+
 export class ScheduleStore {
   private db: DatabaseSync;
   constructor(path: string) {
@@ -106,6 +109,19 @@ export class ScheduleStore {
     this.db
       .prepare("update schedule_runs set status=?,finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),exit_code=?,output=?,error=? where id=?")
       .run(status, fields.exitCode ?? null, fields.output?.slice(-50000) ?? null, fields.error?.slice(-4000) ?? null, id);
+    const job = this.db.prepare("select job_id from schedule_runs where id=?").get(id) as { job_id: number } | undefined;
+    if (job) this.prune(job.job_id);
+  }
+
+  /** Keep the recent history of a job and drop the rest. Jobs run every few minutes and
+   *  each row carries its full output, so without this the table grows without end. */
+  prune(jobId: number, keep = RUN_HISTORY_KEPT): number {
+    const { changes } = this.db
+      .prepare(
+        "delete from schedule_runs where job_id=? and id not in (select id from schedule_runs where job_id=? order by id desc limit ?)",
+      )
+      .run(jobId, jobId, keep);
+    return Number(changes);
   }
   running(): ScheduleRun[] {
     return this.db.prepare("select * from schedule_runs where status in ('running','queued')").all() as unknown as ScheduleRun[];
@@ -119,7 +135,7 @@ export class ScheduleStore {
         .run(reason).changes,
     );
   }
-  history(jobId?: number, limit = 50): ScheduleRun[] {
+  history(jobId?: number, limit = RUN_HISTORY_KEPT): ScheduleRun[] {
     return (jobId
       ? this.db.prepare("select * from schedule_runs where job_id=? order by id desc limit ?").all(jobId, limit)
       : this.db.prepare("select * from schedule_runs order by id desc limit ?").all(limit)) as unknown as ScheduleRun[];

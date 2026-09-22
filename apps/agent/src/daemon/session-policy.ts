@@ -25,18 +25,20 @@ export const DEFAULT_POLICY: SessionPolicy = {
 export const SESSION_QUESTIONS = {
   new_task: {
     type: "noul",
-    instructions: "Does `prompt` begin a new topic or task that is unrelated to `recent_turns`?",
+    instructions:
+      "Does `prompt` begin a new topic or task, unrelated to both `recent_turns` and `recent_notices`? " +
+      "`recent_notices` are messages neo posted into the chat by itself (reminders, deadline changes, urgent mail).",
     criteria: {
-      true: "`prompt` changes subject or goal; it is not a follow-up, correction, or continuation of anything in `recent_turns`.",
-      false: "`prompt` continues, refines, answers, or refers back to something in `recent_turns`.",
+      true: "`prompt` changes subject or goal; it is not a follow-up, correction, or continuation of anything in `recent_turns` or a reply to anything in `recent_notices`.",
+      false: "`prompt` continues, refines, answers, or refers back to something in `recent_turns`, or responds to one of `recent_notices`.",
     },
   } satisfies BooleanQuestion,
   needs_context: {
     type: "noul",
-    instructions: "Would a good answer to `prompt` require remembering the content of `recent_turns`?",
+    instructions: "Would a good answer to `prompt` require the content of `recent_turns` or `recent_notices`?",
     criteria: {
-      true: "`prompt` uses pronouns, 'that', 'it', 'the same', or otherwise depends on what was just discussed.",
-      false: "`prompt` is self-contained and could be answered well by someone who never saw `recent_turns`.",
+      true: "`prompt` uses pronouns, 'that', 'it', 'the same', disputes or corrects something already said, or otherwise depends on what was just discussed or posted.",
+      false: "`prompt` is self-contained and could be answered well by someone who saw neither.",
     },
   } satisfies BooleanQuestion,
 };
@@ -48,15 +50,21 @@ export interface FreshDecision {
   reason: "no-session" | "idle" | "topic-change" | "continue" | "jev-unavailable";
 }
 
-/** Idle check needs no model call. */
+/** Idle check needs no model call.
+ *
+ *  `lastNoticeMs` is when neo last posted into the room by itself (a reminder, a deadline
+ *  change). That counts as activity: if neo spoke five minutes ago, Hanz's next message is
+ *  probably a reply to it, and starting a fresh thread there loses exactly the context he
+ *  is talking about. */
 export function idleDecision(
   hasSession: boolean,
   lastActivityMs: number,
   nowMs: number,
   policy: SessionPolicy = DEFAULT_POLICY,
+  lastNoticeMs = 0,
 ): FreshDecision | null {
   if (!hasSession) return { fresh: false, reason: "no-session" };
-  if (nowMs - lastActivityMs > policy.idleMs) return { fresh: true, reason: "idle" };
+  if (nowMs - Math.max(lastActivityMs, lastNoticeMs) > policy.idleMs) return { fresh: true, reason: "idle" };
   return null; // undecided; ask Jev
 }
 

@@ -6,26 +6,20 @@
 // from a set of endpoints through the sidecar's logged-in fetch, stores them in
 // the shared SQLite, diffs against last run, and posts changes to Matrix.
 //
-//   d2l-deadlines            # poll, post new/changed/due-soon
-//   d2l-deadlines --digest   # post the next 7 days (for a morning schedule)
-//   d2l-deadlines --dry-run  # print what would be posted, post nothing
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+//   d2l-deadlines            # poll, post new/changed/due-soon, sync the calendar
+//   d2l-deadlines --dry-run  # print what would be posted, change nothing
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { randomUUID } from "node:crypto";
 import { SettingsStore } from "../settings/store.ts";
 import { parseCoursePage, slug } from "./course-site.ts";
+import { DEADLINES_DDL, NEO, DB_PATH, daemonApi, fmtDateTime, openStateDb, postMatrix } from "./shared.ts";
 
-const HOME = process.env.HOME ?? homedir();
-const NEO = process.env.NEOPOKE_HOME ?? join(HOME, ".neopoke");
 const SIDECAR = process.env.NEOPOKE_BROWSER_URL ?? "http://127.0.0.1:7332";
 const BASE = "https://learn.uwaterloo.ca";
 const LE = process.env.NEOPOKE_D2L_LE ?? "1.97";
 const LP = process.env.NEOPOKE_D2L_LP ?? "1.63";
-const DIGEST = process.argv.includes("--digest");
 const DRY = process.argv.includes("--dry-run");
-const TZ = "America/Toronto";
+const ACTOR = "recipe:d2l-deadlines";
 
 interface Config {
   courses: string[]; // name prefixes, e.g. "ECON 371", "STAT 231"
@@ -33,7 +27,6 @@ interface Config {
   syncCalendar: boolean;
   room: string;
   remindHours: number;
-  digestDays: number;
 }
 
 interface Item {
@@ -48,17 +41,11 @@ interface Item {
 
 // ---- config + io -------------------------------------------------------------
 
-function loadConfig(db: DatabaseSync): Config {
-  const settings = new SettingsStore(join(NEO, "neopoke.db"));
+function loadConfig(): Config {
+  const settings = new SettingsStore(DB_PATH);
   try {
-    let courses = settings.get<string[]>("d2l.courses");
-    let room = settings.get<string>("notify.room");
-    // One-time migration from the old ~/.neopoke/d2l.json.
-    if ((!courses.length || !room) && existsSync(join(NEO, "d2l.json"))) {
-      const legacy = JSON.parse(readFileSync(join(NEO, "d2l.json"), "utf8")) as { courses?: string[]; room?: string };
-      if (!courses.length && legacy.courses?.length) courses = settings.set("d2l.courses", legacy.courses) as string[];
-      if (!room && legacy.room) room = settings.set("notify.room", legacy.room) as string;
-    }
+    const courses = settings.get<string[]>("d2l.courses");
+    const room = settings.get<string>("notify.room");
     const sites = settings
       .get<string[]>("courses.sites")
       .map((e) => e.split("|"))
@@ -72,12 +59,10 @@ function loadConfig(db: DatabaseSync): Config {
       syncCalendar: settings.get<boolean>("deadlines.sync_calendar"),
       room,
       remindHours: settings.get<number>("d2l.remind_hours"),
-      digestDays: settings.get<number>("d2l.digest_days"),
     };
   } finally {
     settings.close();
   }
-  void db;
 }
 
 async function fetchAsHanz(path: string): Promise<{ status: number; text: string }> {
@@ -101,33 +86,10 @@ async function json(path: string): Promise<unknown> {
   }
 }
 
-async function postMatrix(room: string, text: string) {
-  if (DRY) {
-    console.log("[dry-run] would post:\n" + text);
-    return;
-  }
-  const m = JSON.parse(readFileSync(join(NEO, "matrix.json"), "utf8")) as { homeserver: string; accessToken: string };
-  const html = text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/\n/g, "<br/>");
-  const res = await fetch(`${m.homeserver}/_matrix/client/v3/rooms/${encodeURIComponent(room)}/send/m.room.message/${randomUUID()}`, {
-    method: "PUT",
-    headers: { authorization: `Bearer ${m.accessToken}`, "content-type": "application/json" },
-    body: JSON.stringify({ msgtype: "m.notice", body: text, format: "org.matrix.custom.html", formatted_body: html }),
-  });
-  if (!res.ok) throw new Error(`matrix send ${res.status}`);
-}
-
 /** Mirror upcoming deadlines into Google Calendar through the daemon (idempotent by neoKey). */
 async function syncCalendar(
   items: { course: string; kind: string; key: string; title: string; due: string; url: string | null }[],
 ): Promise<string> {
-  const tokenFile = join(NEO, ".api-token");
-  if (!existsSync(tokenFile)) return "calendar: no api token";
-  const token = readFileSync(tokenFile, "utf8").trim();
-  const api = process.env.NEOPOKE_DAEMON_URL ?? "http://127.0.0.1:7331";
   const counts = { created: 0, updated: 0, unchanged: 0, failed: 0 };
   for (const it of items) {
     if (DRY) {
@@ -135,22 +97,17 @@ async function syncCalendar(
       continue;
     }
     try {
-      const res = await fetch(`${api}/calendar/events`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          summary: /\b(exam|midterm|final|test|lecture|tutorial)\b/i.test(it.title)
-            ? `${it.course}: ${it.title}`
-            : `${it.course}: ${it.title} due`,
-          start: it.due,
-          end: new Date(new Date(it.due).getTime() + 15 * 60_000).toISOString(),
-          description: `${it.url ?? ""}\n\n(added by neo from ${it.kind === "site" ? "the course website" : "D2L"})`,
-          reminderMinutes: [1440, 120],
-          neoKey: `deadline:${it.course}:${it.kind}:${it.key}`,
-        }),
+      const data = await daemonApi(ACTOR, "POST", "/calendar/events", {
+        // An exam is not "due"; everything else is.
+        summary: /\b(exam|midterm|final|test|lecture|tutorial)\b/i.test(it.title)
+          ? `${it.course}: ${it.title}`
+          : `${it.course}: ${it.title} due`,
+        start: it.due,
+        end: new Date(new Date(it.due).getTime() + 15 * 60_000).toISOString(),
+        description: `${it.url ?? ""}\n\n(added by neo from ${it.kind === "site" ? "the course website" : "D2L"})`,
+        reminderMinutes: [1440, 120],
+        neoKey: `deadline:${it.course}:${it.kind}:${it.key}`,
       });
-      const data: any = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? String(res.status));
       counts[(data.action as keyof typeof counts) ?? "unchanged"]++;
     } catch (err) {
       counts.failed++;
@@ -162,24 +119,12 @@ async function syncCalendar(
 
 /** Ask the daemon to re-login a host (it holds the credentials); resolves when the login attempt finished. */
 async function relogin(host: string): Promise<void> {
-  const token = readFileSync(join(NEO, ".api-token"), "utf8").trim();
-  const api = process.env.NEOPOKE_DAEMON_URL ?? "http://127.0.0.1:7331";
-  const res = await fetch(`${api}/sites/login`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ host }),
-    signal: AbortSignal.timeout(180_000),
-  });
-  const data: any = await res.json().catch(() => ({}));
-  if (!res.ok || !data.ok) throw new Error(`re-login failed: ${data.message ?? data.error ?? res.status}`);
+  const data = await daemonApi(ACTOR, "POST", "/sites/login", { host });
+  if (!data.ok) throw new Error(`re-login failed: ${data.message ?? "unknown"}`);
 }
 
 /** Remove calendar events for retired deadlines (by neoKey). */
 async function unsyncCalendar(items: Item[]): Promise<string> {
-  const tokenFile = join(NEO, ".api-token");
-  if (!existsSync(tokenFile)) return "calendar: no api token";
-  const token = readFileSync(tokenFile, "utf8").trim();
-  const api = process.env.NEOPOKE_DAEMON_URL ?? "http://127.0.0.1:7331";
   let removed = 0;
   for (const it of items) {
     if (DRY) {
@@ -187,11 +132,8 @@ async function unsyncCalendar(items: Item[]): Promise<string> {
       continue;
     }
     try {
-      const res = await fetch(`${api}/calendar/events?neoKey=${encodeURIComponent(`deadline:${it.course}:${it.kind}:${it.key}`)}`, {
-        method: "DELETE",
-        headers: { authorization: `Bearer ${token}` },
-      });
-      if (res.ok) removed++;
+      await daemonApi(ACTOR, "DELETE", `/calendar/events?neoKey=${encodeURIComponent(`deadline:${it.course}:${it.kind}:${it.key}`)}`);
+      removed++;
     } catch (err) {
       console.error(`calendar unsync failed for ${it.title}: ${(err as Error).message}`);
     }
@@ -335,29 +277,14 @@ const sources: { kind: string; path: (ou: number) => string; extract: Extract }[
 // ---- store ---------------------------------------------------------------------
 
 class Store {
-  db: DatabaseSync;
+  db;
   constructor() {
-    this.db = new DatabaseSync(join(NEO, "neopoke.db"));
-    this.db.exec(`
-      pragma busy_timeout = 5000;
-      pragma journal_mode = wal;
-      create table if not exists deadlines (
-        id integer primary key autoincrement,
-        course text not null, ou integer not null, kind text not null, key text not null,
-        title text not null, due text not null, url text,
-        first_seen text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-        last_seen text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-        reminded_at text,
-        unique(course, kind, key)
-      );
-    `);
-    try {
-      this.db.exec("alter table deadlines add column retired_at text");
-    } catch {
-      /* column exists */
-    }
+    this.db = openStateDb();
+    this.db.exec(DEADLINES_DDL);
   }
-  /** Site items no longer on their page (e.g. commented out again) are retired; returns the retired rows. */
+
+  /** Items no longer on a page that loaded fine (a tentative row commented out again)
+   *  are retired, not deleted: they come back with their history if the page changes. */
   retireMissing(course: string, kind: string, liveKeys: string[]): (Item & { id: number })[] {
     const rows = this.db
       .prepare("select * from deadlines where course = ? and kind = ? and retired_at is null")
@@ -367,6 +294,7 @@ class Store {
     for (const r of gone) mark.run(r.id);
     return gone;
   }
+
   upsert(it: Item): "new" | "changed" | "same" {
     const prev = this.db
       .prepare("select id, due, title from deadlines where course=? and kind=? and key=?")
@@ -406,30 +334,15 @@ class Store {
       .prepare("select * from deadlines where retired_at is null and due > strftime('%Y-%m-%dT%H:%M:%fZ','now') and due <= ? order by due")
       .all(until) as unknown as (Item & { url: string | null })[];
   }
-  upcoming(days: number): Item[] {
-    const until = new Date(Date.now() + days * 86_400_000).toISOString();
-    return this.db
-      .prepare("select * from deadlines where retired_at is null and due > strftime('%Y-%m-%dT%H:%M:%fZ','now') and due <= ? order by due")
-      .all(until) as unknown as Item[];
-  }
 }
 
 // ---- main ----------------------------------------------------------------------
 
-const fmt = (d: string) =>
-  new Date(d).toLocaleString("en-US", {
-    timeZone: TZ,
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-const line = (it: Item) => `• **${it.course}** — ${it.title} — ${fmt(it.due)}`;
+const line = (it: Item) => `• **${it.course}** — ${it.title} — ${fmtDateTime(it.due)}`;
 
 async function main() {
   const store = new Store();
-  const cfg = loadConfig(store.db);
+  const cfg = loadConfig();
   const short = (n: string) => n.replace(/\s+-\s+.*$/, "");
   if (DRY) store.db.exec("begin");
   const collected: Item[] = [];
@@ -513,21 +426,6 @@ async function main() {
     found.push(it);
   }
 
-  if (DIGEST) {
-    for (const it of found) store.upsert(it);
-    const up = store.upcoming(cfg.digestDays);
-    await postMatrix(
-      cfg.room,
-      up.length
-        ? `📅 Due in the next ${cfg.digestDays} days:\n${up.map(line).join("\n")}`
-        : `📅 Nothing due in the next ${cfg.digestDays} days.`,
-    );
-    console.log(`digest: ${up.length} item(s)`);
-    if (cfg.syncCalendar) console.log(await syncCalendar(store.future()));
-    if (DRY) store.db.exec("rollback");
-    return;
-  }
-
   const fresh: Item[] = [];
   const changed: Item[] = [];
   const nowIso = new Date().toISOString();
@@ -547,7 +445,7 @@ async function main() {
   if (soon.length) parts.push(`⏰ Due within ${cfg.remindHours}h:\n${soon.map(line).join("\n")}`);
   if (retired.length) parts.push(`🗑️ No longer listed (removed from the calendar):\n${retired.map(line).join("\n")}`);
   if (parts.length) {
-    await postMatrix(cfg.room, parts.join("\n\n"));
+    await postMatrix(cfg.room, parts.join("\n\n"), { dryRun: DRY });
     for (const it of soon) store.markReminded(it);
   }
   console.log(

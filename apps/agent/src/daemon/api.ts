@@ -35,6 +35,8 @@ export interface ApiDeps {
   sites: SiteLogin;
   /** post an operator alert to the notify room */
   alert: (text: string) => void;
+  /** post a notice into a room and record it for the manager */
+  notify: (roomId: string, text: string, source?: string) => Promise<void>;
 }
 
 export function startApi(deps: ApiDeps, port: number): Promise<number> {
@@ -64,7 +66,12 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
     const auth = req.headers.authorization ?? "";
     if (!auth.startsWith("Bearer ") || !safeEqual(auth.slice(7), deps.token)) return json(res, 401, { error: "unauthorized" });
     if (req.method !== "GET")
-      deps.audit({ actor: "manager", method: req.method, path: url.pathname, room: req.headers["x-neopoke-room"] ?? null });
+      deps.audit({
+        actor: req.headers["x-neopoke-actor"] ?? "manager",
+        method: req.method,
+        path: url.pathname,
+        room: req.headers["x-neopoke-room"] ?? null,
+      });
 
     if (parts[0] === "tasks") {
       if (req.method === "POST" && parts.length === 1) {
@@ -200,6 +207,14 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
         await deps.calendar.remove(parts[2]);
         return json(res, 200, { removed: parts[2] });
       }
+    }
+    if (parts[0] === "notify" && req.method === "POST") {
+      // Scheduled jobs post through here rather than straight to Matrix, so that what
+      // Hanz sees and what the manager knows about cannot drift apart.
+      const b = await readJson(req);
+      if (!b.roomId || !b.text) return json(res, 400, { error: "roomId and text required" });
+      await deps.notify(String(b.roomId), String(b.text), b.source ? String(b.source) : undefined);
+      return json(res, 200, { posted: true });
     }
     if (parts[0] === "sites") {
       if (req.method === "GET" && parts.length === 1)

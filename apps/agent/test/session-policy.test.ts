@@ -31,3 +31,18 @@ test("pushTurn truncates and caps the window", () => {
   assert.equal(r.length, 6);
   assert.equal(r[5]!.text, "t9");
 });
+
+test("a message soon after one of neo's own notices continues the thread", () => {
+  const now = Date.now();
+  const longAgo = now - 3 * 60 * 60 * 1000; // Hanz last spoke three hours ago
+  // Without the notice this is plainly idle...
+  assert.deepEqual(idleDecision(true, longAgo, now), { fresh: true, reason: "idle" });
+  // ...but neo posted a reminder four minutes ago, so his reply belongs to that.
+  assert.equal(idleDecision(true, longAgo, now, DEFAULT_POLICY, now - 4 * 60 * 1000), null);
+});
+
+test("an old notice does not keep a thread alive for ever", () => {
+  const now = Date.now();
+  const stale = now - 5 * 60 * 60 * 1000;
+  assert.deepEqual(idleDecision(true, stale, now, DEFAULT_POLICY, stale), { fresh: true, reason: "idle" });
+});

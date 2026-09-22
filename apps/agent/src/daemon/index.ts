@@ -28,6 +28,7 @@ import { GoogleAuth } from "../google/auth.ts";
 import { Gmail } from "../google/gmail.ts";
 import { Calendar } from "../google/calendar.ts";
 import { SiteLogin } from "../sites/login.ts";
+import { NoticeQueue } from "./notices.ts";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { MemoryStore } from "../memory/store.ts";
@@ -65,6 +66,17 @@ class Daemon {
   private scheduler: Scheduler;
   private apiUrl = "";
   private apiToken = "";
+  /** Notices the scheduler posted that the manager has not been shown yet. */
+  private notices = new NoticeQueue();
+
+  /** Post a notice into a room and record it: Matrix, history, and the manager's next turn. */
+  async postNotice(roomId: string, text: string, source = "system"): Promise<void> {
+    await this.mx.sendText(roomId, text);
+    const room = this.rooms.get(roomId);
+    this.history.store.add(roomId, room?.thread ?? "system", "system", `[${source}] ${text}`);
+    this.notices.push(roomId, text);
+  }
+
   private google: GoogleAuth;
   private gmail: Gmail;
   private calendar: Calendar;
@@ -73,7 +85,7 @@ class Daemon {
   async notifyRoom(text: string): Promise<void> {
     const room = this.settings.get<string>("notify.room") || [...this.rooms.keys()][0];
     if (!room) return;
-    await this.mx.sendText(room, text);
+    await this.postNotice(room, text, "daemon");
   }
   /** Append-only action log at $NEOPOKE_HOME/audit.jsonl: manager API mutations and worker tool calls. */
   audit(entry: Record<string, unknown>) {
@@ -177,6 +189,7 @@ class Daemon {
         gmail: this.gmail,
         calendar: this.calendar,
         sites: this.sites,
+        notify: (room, text, source) => this.postNotice(room, text, source),
         alert: (t) => void this.notifyRoom(t),
       },
       Number(process.env.NEOPOKE_API_PORT ?? 7331),
@@ -258,7 +271,7 @@ class Daemon {
     }
 
     // Automatic thread boundaries: idle timeout, or a clear topic change (Jev).
-    const decision = await this.freshDecision(room, body);
+    const decision = await this.freshDecision(roomId, room, body);
     if (decision.fresh) {
       console.log(`[neopoke:${roomId}] new thread (${decision.reason})`);
       this.resetThread(room);
@@ -274,8 +287,10 @@ class Daemon {
     try {
       const recallMax = this.settings.get<number>("memory.recall_max");
       const picks = recallMax > 0 ? (await this.memory.recall(body, room.recent)).slice(0, recallMax) : [];
-      const block = this.memory.renderBlock(picks);
-      const reply = await room.pi.prompt(block ? `${block}\n\n${body}` : body);
+      const memoryBlock = this.memory.renderBlock(picks);
+      const noticeBlock = this.notices.take(roomId);
+      const prompt = [memoryBlock, noticeBlock, body].filter(Boolean).join("\n\n");
+      const reply = await room.pi.prompt(prompt);
       if (isRealReply(reply)) await this.mx.sendText(roomId, reply);
       else console.log(`[neopoke:${roomId}] manager produced no text; nothing posted`);
       const priorRecent = room.recent;
@@ -419,13 +434,14 @@ class Daemon {
     room.thread = newThreadId();
   }
 
-  private async freshDecision(room: Room, prompt: string): Promise<FreshDecision> {
+  private async freshDecision(roomId: string, room: Room, prompt: string): Promise<FreshDecision> {
     const policy = { ...DEFAULT_POLICY, idleMs: this.settings.get<number>("thread.idle_minutes") * 60_000 };
-    const idle = idleDecision(room.pi !== undefined, room.lastActivity, Date.now(), policy);
+    const notices = this.notices.pending(roomId);
+    const idle = idleDecision(room.pi !== undefined, room.lastActivity, Date.now(), policy, this.notices.lastAt(roomId));
     if (idle) return idle;
-    if (room.recent.length === 0) return { fresh: false, reason: "continue" };
+    if (room.recent.length === 0 && notices.length === 0) return { fresh: false, reason: "continue" };
     if (!this.jev.configured) return { fresh: false, reason: "jev-unavailable" };
-    const state = { recent_turns: room.recent, prompt };
+    const state = { recent_turns: room.recent, recent_notices: notices.map((n) => n.text), prompt };
     try {
       const res = await this.jev.evaluate(state, SESSION_QUESTIONS);
       const d = topicDecision(res.answers, policy);

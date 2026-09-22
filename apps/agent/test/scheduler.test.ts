@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { cronMatches, parseCron, validateTimezone } from "../src/scheduler/cron.ts";
-import { ScheduleStore } from "../src/scheduler/store.ts";
+import { ScheduleStore, RUN_HISTORY_KEPT } from "../src/scheduler/store.ts";
 
 test("cron parses ranges, steps, names and timezone", () => {
   const spec = parseCron("*/15 9-17 * jan,mar mon-fri");
@@ -63,4 +63,24 @@ test("store waits for a concurrent SQLite writer", async () => {
   assert.ok(Date.now() - started >= 150);
   store.close();
   await exited;
+});
+
+test("finished runs are pruned so the history cannot grow without end", () => {
+  const store = new ScheduleStore(":memory:");
+  const job = store.add({
+    name: "noisy",
+    expression: "*/5 * * * *",
+    timezone: "UTC",
+    kind: "script",
+    payload: JSON.stringify({ path: "x" }),
+    roomId: "!r:t",
+  });
+  for (let i = 0; i < RUN_HISTORY_KEPT + 20; i++) {
+    const run = store.start(job.id, `2026-01-01T00:${String(i).padStart(2, "0")}:00Z`);
+    store.finish(run!.id, "succeeded", { output: "x".repeat(1000) });
+  }
+  assert.equal(store.history(job.id, 1000).length, RUN_HISTORY_KEPT);
+  // the newest run survives, the oldest is gone
+  const newest = store.history(job.id, 1)[0]!;
+  assert.match(newest.scheduled_for, /00:69:00Z|00:6[0-9]:00Z/);
 });

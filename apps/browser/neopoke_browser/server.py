@@ -161,8 +161,8 @@ def keepalive():
                 _keepalive_skip[url] = 0
                 continue
 
-            # Still broken. Tell Hanz once, then stop trying for a while (6 cycles ~= 1h).
-            _keepalive_skip[url] = 6
+            # Still broken. Tell Hanz once, then stop trying for about an hour.
+            _keepalive_skip[url] = max(1, 3600 // max(1, KEEPALIVE_EVERY_S))
             if url not in _keepalive_bad:
                 _keepalive_bad.add(url)
                 try:

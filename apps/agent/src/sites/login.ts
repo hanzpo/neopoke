@@ -59,7 +59,11 @@ export class SiteLogin {
     const file = join(this.secretsDir, `site-${spec.site}.json`);
     if (!existsSync(file)) return { ok: false, message: `no credentials for ${spec.site}: Hanz has to create secrets/site-${spec.site}.json` };
     const creds = JSON.parse(readFileSync(file, "utf8")) as { username: string; password: string };
-    await this.notify(`🔐 logging into ${spec.hosts[0]} as ${creds.username}. Approve the Duo push on your phone.`).catch(() => {});
+    // Most logins finish in ~5s with no push at all (Duo remembers the device), so stay quiet
+    // unless the flow is still going after a while, which means it is waiting on Hanz.
+    const pushHint = setTimeout(() => {
+      void this.notify(`🔐 logging into ${spec.hosts[0]} as ${creds.username}. If Duo asks, approve the push on your phone.`).catch(() => {});
+    }, 15_000);
     let res: Response;
     try {
       res = await fetch(`${this.sidecar}/login`, {
@@ -69,7 +73,10 @@ export class SiteLogin {
         signal: AbortSignal.timeout(170_000),
       });
     } catch (e) {
+      clearTimeout(pushHint);
       return { ok: false, message: `login to ${spec.hosts[0]} failed: sidecar unreachable (${(e as Error).message})` };
+    } finally {
+      clearTimeout(pushHint);
     }
     const data: any = await res.json().catch(() => ({}));
     const log: string[] = data.log ?? [];

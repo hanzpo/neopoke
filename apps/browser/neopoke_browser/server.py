@@ -91,6 +91,7 @@ KEEPALIVE_URLS = [u.strip() for u in os.environ.get("NEOPOKE_KEEPALIVE_URLS", ""
 KEEPALIVE_EVERY_S = int(os.environ.get("NEOPOKE_KEEPALIVE_SECONDS", "600"))
 ALERT_SCRIPT = Path(os.environ.get("NEOPOKE_REPO", "/opt/neopoke")) / "deploy" / "alert.sh"
 _keepalive_bad = set()
+_keepalive_skip = {}  # url -> cycles still to skip (backoff once a site is known broken)
 
 
 def _ask_daemon_relogin(host, wait=False):
@@ -114,34 +115,57 @@ def _ask_daemon_relogin(host, wait=False):
 
 
 def keepalive():
-    """Touch logged-in sites periodically so idle-timeout sessions stay alive; alert once when one dies."""
+    """Touch logged-in sites periodically so idle-timeout sessions stay alive.
+    On 401/403 ask the daemon to log back in and verify it worked; alert Hanz only when it
+    did not, once, then back off so a broken site cannot spam him every cycle."""
     import subprocess
 
     while True:
         time.sleep(KEEPALIVE_EVERY_S)
         for url in KEEPALIVE_URLS:
+            if _keepalive_skip.get(url, 0) > 0:
+                _keepalive_skip[url] -= 1
+                continue
+            host = url.split("/")[2]
             try:
                 with LOCK:
                     r = fetch_as_me(url)
                 status = r.get("status")
-                if status in (401, 403):
-                    raise RuntimeError(f"HTTP {status}")
+            except Exception as e:  # noqa: BLE001
+                status, r = None, {}
+                print(f"[browser] {time.strftime('%H:%M:%S')} keepalive {url}: {e}", flush=True)
+            if status is not None and status not in (401, 403):
                 if url in _keepalive_bad:
                     _keepalive_bad.discard(url)
                     print(f"[browser] keepalive {url}: session back", flush=True)
-            except Exception as e:  # noqa: BLE001
-                print(f"[browser] {time.strftime('%H:%M:%S')} keepalive {url}: {e}", flush=True)
-                if url not in _keepalive_bad:
-                    _keepalive_bad.add(url)
-                    host = url.split("/")[2]
-                    if _ask_daemon_relogin(host):
-                        _keepalive_bad.discard(url)
-                        print(f"[browser] keepalive {url}: re-login requested from the daemon", flush=True)
-                        continue
-                    try:
-                        subprocess.run([str(ALERT_SCRIPT), f"🔐 neo's login to {host} has expired ({e}). Log in again via chrome://inspect (see docs) so workers can use it.", "--force"], timeout=30, check=False)
-                    except Exception as e2:  # noqa: BLE001
-                        print(f"[browser] alert failed: {e2}", flush=True)
+                continue
+            if status is not None:
+                print(f"[browser] {time.strftime('%H:%M:%S')} keepalive {url}: HTTP {status}, re-logging in", flush=True)
+
+            # Re-login (blocking: the daemon drives /login here, so LOCK must be free), then verify.
+            restored = False
+            if _ask_daemon_relogin(host, wait=True):
+                try:
+                    with LOCK:
+                        ORIGIN_TABS.clear()
+                        r2 = fetch_as_me(url)
+                    restored = r2.get("status") not in (401, 403)
+                    print(f"[browser] keepalive {url}: after re-login HTTP {r2.get('status')}", flush=True)
+                except Exception as e:  # noqa: BLE001
+                    print(f"[browser] keepalive {url}: verify failed: {e}", flush=True)
+            if restored:
+                _keepalive_bad.discard(url)
+                _keepalive_skip[url] = 0
+                continue
+
+            # Still broken. Tell Hanz once, then stop trying for a while (6 cycles ~= 1h).
+            _keepalive_skip[url] = 6
+            if url not in _keepalive_bad:
+                _keepalive_bad.add(url)
+                try:
+                    subprocess.run([str(ALERT_SCRIPT), f"🔐 neo cannot keep its session to {host} alive: logging in works, but the session stops being accepted. Not retrying for an hour.", "--force"], timeout=30, check=False)
+                except Exception as e2:  # noqa: BLE001
+                    print(f"[browser] alert failed: {e2}", flush=True)
 
 
 def _is_ours(url):

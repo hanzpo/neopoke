@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SettingsStore } from "../settings/store.ts";
 import { parseCoursePage, slug } from "./course-site.ts";
-import { DEADLINES_DDL, NEO, DB_PATH, daemonApi, fmtDateTime, openStateDb, postMatrix } from "./shared.ts";
+import { DEADLINES_DDL, REPORTED_DDL, NEO, DB_PATH, daemonApi, fmtDateTime, openStateDb, postMatrix } from "./shared.ts";
 
 const SIDECAR = process.env.NEOPOKE_BROWSER_URL ?? "http://127.0.0.1:7332";
 const BASE = "https://learn.uwaterloo.ca";
@@ -300,10 +300,19 @@ class Store {
   constructor() {
     this.db = openStateDb();
     this.db.exec(DEADLINES_DDL);
+    this.db.exec(REPORTED_DDL);
   }
 
   /** Items no longer on a page that loaded fine (a tentative row commented out again)
    *  are retired, not deleted: they come back with their history if the page changes. */
+  /** True the first time this pairing is seen, so later polls stay quiet about it. */
+  firstReportOfDuplicate(neoKey: string, duplicateId: string): boolean {
+    const { changes } = this.db
+      .prepare("insert or ignore into reported_duplicates (neo_key, duplicate_id) values (?, ?)")
+      .run(neoKey, duplicateId);
+    return Number(changes) > 0;
+  }
+
   retireMissing(course: string, kind: string, liveKeys: string[]): (Item & { id: number })[] {
     const rows = this.db
       .prepare("select * from deadlines where course = ? and kind = ? and retired_at is null")

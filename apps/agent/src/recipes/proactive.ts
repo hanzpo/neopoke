@@ -7,6 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SettingsStore } from "../settings/store.ts";
+import { retrySqliteBusy } from "../lib/db.ts";
 import { JevClient } from "../../../../packages/jev/src/index.ts";
 import { DEADLINES_DDL, DB_PATH, NEO, TZ, daemonApi, fmtClock, fmtDateTime, openStateDb, postMatrix, startOfDayTz } from "./shared.ts";
 
@@ -36,20 +37,22 @@ class State {
   constructor() {
     this.db = openStateDb();
     this.settings = new SettingsStore(DB_PATH);
-    this.db.exec(`
-      create table if not exists email_triage (
-        message_id text primary key, thread_id text, from_addr text, subject text, snippet text,
-        received text, needs_action real, urgency integer, kind text, injection real,
-        seen_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-        interrupted_at text, briefed_at text
-      );
-      create table if not exists event_reminders (
-        event_id text not null, start_at text not null,
-        reminded_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-        primary key (event_id, start_at)
-      );
-    `);
-    this.db.exec(DEADLINES_DDL);
+    retrySqliteBusy(() =>
+      this.db.exec(`
+        create table if not exists email_triage (
+          message_id text primary key, thread_id text, from_addr text, subject text, snippet text,
+          received text, needs_action real, urgency integer, kind text, injection real,
+          seen_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+          interrupted_at text, briefed_at text
+        );
+        create table if not exists event_reminders (
+          event_id text not null, start_at text not null,
+          reminded_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+          primary key (event_id, start_at)
+        );
+      `),
+    );
+    retrySqliteBusy(() => this.db.exec(DEADLINES_DDL));
     if (DRY) this.db.exec("begin");
   }
   done() {
@@ -146,7 +149,7 @@ async function triage(st: State, jev: JevClient) {
     } catch (e) {
       console.error(`triage: ${m.id} ${(e as Error).message}`);
     }
-    insert.run(m.id, m.threadId, m.from, m.subject, m.snippet, m.date, needs, urgency, kind, injection);
+    retrySqliteBusy(() => insert.run(m.id, m.threadId, m.from, m.subject, m.snippet, m.date, needs, urgency, kind, injection));
     console.log(
       `triage: ${m.subject.slice(0, 50)} | needs=${needs.toFixed(2)} urgency=${urgency} kind=${kind} inj=${injection.toFixed(2)}`,
     );
@@ -157,7 +160,7 @@ async function triage(st: State, jev: JevClient) {
     const text = rows.map((r) => `📬 **needs you now** — ${r.subject}\nfrom ${r.from_addr}\n${r.snippet}`).join("\n\n");
     await postMatrix(st.room(), text, { dryRun: DRY });
     const mark = st.db.prepare("update email_triage set interrupted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') where message_id = ?");
-    for (const id of urgent) mark.run(id);
+    for (const id of urgent) retrySqliteBusy(() => mark.run(id));
   }
 }
 
@@ -217,7 +220,9 @@ async function brief(st: State) {
   else if (other > 0) parts.push(`Mail: ${other} new, nothing needing action.`);
 
   await postMatrix(st.room(), `Morning. ${today}.\n\n${parts.join("\n\n")}`, { dryRun: DRY });
-  st.db.prepare("update email_triage set briefed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') where briefed_at is null").run();
+  retrySqliteBusy(() =>
+    st.db.prepare("update email_triage set briefed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') where briefed_at is null").run(),
+  );
 }
 
 // ---- reminders ---------------------------------------------------------------
@@ -238,7 +243,7 @@ async function remind(st: State) {
     .join("\n");
   await postMatrix(st.room(), text, { dryRun: DRY });
   const ins = st.db.prepare("insert or ignore into event_reminders (event_id, start_at) values (?, ?)");
-  for (const e of due) ins.run(e.id, e.startAt);
+  for (const e of due) retrySqliteBusy(() => ins.run(e.id, e.startAt));
 }
 
 // ---- main --------------------------------------------------------------------

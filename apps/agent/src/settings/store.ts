@@ -3,7 +3,7 @@
 // CS 240" is a settings write, not a code push. Known keys carry a type, a
 // default and a description; unknown keys are allowed but flagged.
 import type { DatabaseSync } from "node:sqlite";
-import { openDb } from "../lib/db.ts";
+import { openDb, retrySqliteBusy } from "../lib/db.ts";
 
 export type SettingType = "number" | "string" | "boolean" | "string[]";
 
@@ -81,13 +81,15 @@ export class SettingsStore {
 
   constructor(path: string) {
     this.db = openDb(path);
-    this.db.exec(`
-      create table if not exists settings (
-        key text primary key,
-        value text not null,
-        updated_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-      );
-    `);
+    retrySqliteBusy(() =>
+      this.db.exec(`
+        create table if not exists settings (
+          key text primary key,
+          value text not null,
+          updated_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+      `),
+    );
   }
 
   /** Typed read with default. */

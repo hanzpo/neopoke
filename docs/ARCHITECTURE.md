@@ -11,7 +11,7 @@ hand. A daemon on his own EC2 box bridges that room to a `pi` agent process, the
 or shell tools; real work goes to background **workers**, separate `pi` processes
 running as a different, less privileged user. Alongside the conversation, a **scheduler**
 runs **recipes**: deterministic scripts that watch his courses for deadlines, brief him
-each morning, triage his inbox and remind him before events. **Jev** (TypeSafe System
+each morning, triage his inbox, remind him before events and catch new internship postings. **Jev** (TypeSafe System
 One) makes the small classification calls throughout, because they need to be fast,
 cheap and calibrated, not creative.
 
@@ -44,6 +44,7 @@ Jev answers bounded questions with calibrated probabilities. It never generates 
 | Is this worth remembering | `apps/agent/src/memory/policy.ts` | `has_fact`, `kind` |
 | Which past turns answer this | `apps/agent/src/history/service.ts` | relevance per candidate |
 | Does this email need action | `apps/agent/src/recipes/proactive.ts` | `needs_action`, `urgency`, `kind`, `injection` |
+| Is a new company at the internship bar | `apps/agent/src/recipes/swejobs.ts` | `tier` (choice), once per company, cached |
 
 It is called directly over HTTPS (`packages/jev/src/client.ts`), with retries on 429 and
 529 and a JSONL decision log at `~/.neopoke/decisions.jsonl` for later evaluation.
@@ -98,6 +99,11 @@ are debuggable.
   changes, and mirrors deadlines into Google Calendar.
 - `proactive brief|triage|remind` posts the morning brief, scores new mail with Jev, and
   reminds before timed events.
+- `swejobs` runs every minute: polls ~140 company job boards (Greenhouse, Lever, Ashby,
+  Workday, ...) plus the Simplify and NUFT lists with ETag conditional requests, and posts
+  each new SWE/quant internship at a company at the bar (curated list in
+  `swejobs-companies.json`, `swejobs.allow`/`swejobs.block`, and Jev for companies it has
+  not seen). A board seen for the first time is recorded silently.
 
 Recipes are separate processes, so they reach the daemon through its API
 (`apps/agent/src/recipes/shared.ts`) rather than sharing objects with it.

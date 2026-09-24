@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractBody, buildRaw, htmlToText, summarize, decodeEntities } from "../src/google/gmail.ts";
+import { extractBody, buildRaw, htmlToText, summarize, decodeEntities, Gmail } from "../src/google/gmail.ts";
+import type { GoogleAuth } from "../src/google/auth.ts";
 
 test("decodeEntities handles named and numeric entities", () => {
   assert.equal(decodeEntities("don&#39;t &amp; won&#x27;t &#8217;"), "don't & won't ’");
@@ -60,4 +61,26 @@ test("summarize reads headers, unread flag and Toronto date", () => {
   assert.equal(s.subject, "Sub");
   assert.equal(s.unread, true);
   assert.match(s.date, /2025|2026/);
+});
+
+test("search bounds concurrent Gmail message detail requests", async () => {
+  let active = 0;
+  let peak = 0;
+  const ids = Array.from({ length: 13 }, (_, i) => String(i));
+  const auth = {
+    async api(url: string) {
+      if (url.includes("/messages?")) return { messages: ids.map((id) => ({ id })) };
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      active--;
+      const id = url.match(/\/messages\/(\d+)/)![1]!;
+      return { id, threadId: `thread-${id}`, payload: { headers: [] } };
+    },
+  } as unknown as GoogleAuth;
+
+  const messages = await new Gmail(auth).search("in:inbox", ids.length);
+  assert.equal(messages.length, ids.length);
+  assert.ok(peak <= 5, `expected at most five concurrent detail requests, saw ${peak}`);
+  assert.ok(peak > 1, "detail requests should still run concurrently");
 });

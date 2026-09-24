@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { cronMatches, parseCron, validateTimezone } from "../src/scheduler/cron.ts";
 import { ScheduleStore, RUN_HISTORY_KEPT, type ScheduleRun } from "../src/scheduler/store.ts";
-import { Scheduler } from "../src/scheduler/service.ts";
+import { formatScriptFailure, Scheduler } from "../src/scheduler/service.ts";
 import { formatScheduleHistory } from "../src/scheduler/history.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import type { TaskRunner } from "../src/tasks/runner.ts";
@@ -91,7 +91,10 @@ test("failed script runs capture stdout and stderr in schedule history", async (
   const db = join(dir, "db.sqlite");
   const store = new ScheduleStore(db);
   const tasks = new TaskStore(db);
-  const scheduler = new Scheduler(store, tasks, { pump() {} } as TaskRunner, dir);
+  let failureNotice = "";
+  const scheduler = new Scheduler(store, tasks, { pump() {} } as TaskRunner, dir, (_job, error) => {
+    failureNotice = error;
+  });
   const job = store.add({
     name: "observable-failure",
     expression: "*/5 * * * *",
@@ -108,12 +111,27 @@ test("failed script runs capture stdout and stderr in schedule history", async (
   assert.equal(run.exit_code, 7);
   assert.match(run.output!, /useful-stdout/);
   assert.match(run.output!, /useful-stderr/);
+  assert.match(failureNotice, /^exited 7\n\nOutput tail:/);
+  assert.match(failureNotice, /useful-stdout/);
+  assert.match(failureNotice, /useful-stderr/);
   const display = formatScheduleHistory([run]);
   assert.match(display, /output \(stdout\/stderr\):/);
   assert.match(display, /useful-stderr/);
   scheduler.shutdown();
   tasks.close();
   store.close();
+});
+
+test("script failure notifications bound and sanitize the output tail", () => {
+  const notice = formatScriptFailure(
+    "exited 1",
+    `old-marker${"x".repeat(3000)}\nAuthorization: Bearer secret-token\naccess_token=also-secret\ntail-marker`,
+  );
+  assert.ok(notice.length < 2600);
+  assert.doesNotMatch(notice, /old-marker|secret-token|also-secret/);
+  assert.match(notice, /Authorization: \[REDACTED\]/);
+  assert.match(notice, /access_token=\[REDACTED\]/);
+  assert.match(notice, /tail-marker/);
 });
 
 test("schedule history display bounds captured output", () => {

@@ -6,6 +6,30 @@ import { ScheduleStore, type ScheduleJob } from "./store.ts";
 import { TaskStore } from "../tasks/store.ts";
 import { TaskRunner } from "../tasks/runner.ts";
 
+const FAILURE_ERROR_CHARS = 500;
+const FAILURE_OUTPUT_CHARS = 2000;
+
+/** Keep failure notices useful without forwarding an unbounded script log or
+ * common credential forms to Matrix/the manager. Full output remains in run history. */
+export function formatScriptFailure(error: string, output: string): string {
+  const sanitize = (value: string) =>
+    value
+      .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+      .replace(/\bAuthorization\s*[:=]\s*(?:Bearer\s+)?[^\s,;]+/gi, "Authorization: [REDACTED]")
+      .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
+      .replace(
+        /\b(access[_-]?token|refresh[_-]?token|client[_-]?secret|api[_-]?key|password)(\s*["']?\s*[:=]\s*["']?)([^\s"',;}]+)/gi,
+        "$1$2[REDACTED]",
+      )
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+  const cleanError = sanitize(error).trim().slice(-FAILURE_ERROR_CHARS);
+  const cleanOutput = sanitize(output).trim();
+  if (!cleanOutput) return cleanError;
+  const truncated = cleanOutput.length > FAILURE_OUTPUT_CHARS;
+  const tail = cleanOutput.slice(-FAILURE_OUTPUT_CHARS);
+  return `${cleanError}\n\nOutput tail:\n${truncated ? "…[truncated]\n" : ""}${tail}`;
+}
+
 export class Scheduler {
   private timer?: NodeJS.Timeout;
   private controllers = new Map<number, AbortController>();
@@ -125,7 +149,7 @@ export class Scheduler {
       else {
         const error = result.error ?? `exited ${result.code}`;
         this.store.finish(runId, "failed", { exitCode: result.code ?? undefined, output, error });
-        await this.onFailure?.(j, error);
+        await this.onFailure?.(j, formatScriptFailure(error, output));
       }
     } catch (e) {
       const error = (e as Error).message;

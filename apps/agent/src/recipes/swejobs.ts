@@ -29,6 +29,7 @@ import {
   META_GRAPHQL,
   META_PAGE,
   ago,
+  backoffMinutes,
   boardId,
   boardRequests,
   canonicalKey,
@@ -51,8 +52,9 @@ const TIMEOUT_MS = 8000;
 const UA = "Mozilla/5.0 (compatible; neopoke-swejobs; +https://github.com/hanzpo)";
 /** Jev calls per run; the rest wait a minute rather than stall this one. */
 const JEV_PER_RUN = 15;
-/** A source failing this many runs in a row (≈ minutes) is reported once. */
-const FAIL_ALERT_RUNS = 60;
+/** A source failing for this long is reported once. Measured in time, not runs, since a
+ *  rate-limited source backs off and is tried less often. */
+const FAIL_ALERT_MINUTES = 60;
 /** Same company + title within this window is one job (other locations, other lists).
  *  Past it, a reopened "Software Engineering Intern" is a new cycle and news again. */
 const IDENT_WINDOW_DAYS = 21;
@@ -169,7 +171,8 @@ class State {
     this.db.exec(`
       create table if not exists swejobs_sources (
         source text primary key, etag text, seeded_at text, fails integer not null default 0,
-        last_error text, alerted integer not null default 0, last_ok text
+        last_error text, alerted integer not null default 0, last_ok text,
+        next_at text, first_failed_at text  -- next_at: not before (interval or 429 backoff)
       );
       create table if not exists swejobs_postings (
         key text primary key, ident text not null, company text not null, title text not null,
@@ -183,6 +186,8 @@ class State {
         decided_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
       );
     `);
+    const cols = (this.db.prepare("pragma table_info(swejobs_sources)").all() as { name: string }[]).map((c) => c.name);
+    for (const c of ["next_at", "first_failed_at"]) if (!cols.includes(c)) this.db.exec(`alter table swejobs_sources add column ${c} text`);
     if (DRY) this.db.exec("begin");
   }
   done() {
@@ -197,26 +202,32 @@ class State {
   }
   source(name: string) {
     return this.db.prepare("select * from swejobs_sources where source = ?").get(name) as
-      | { etag: string | null; seeded_at: string | null; fails: number; alerted: number }
+      | { etag: string | null; seeded_at: string | null; fails: number; alerted: number; next_at: string | null }
       | undefined;
   }
-  sourceOk(name: string, etag: string | null) {
+  sourceOk(name: string, etag: string | null, nextAt: string | null) {
     this.db
       .prepare(
-        `insert into swejobs_sources (source, etag, seeded_at, fails, last_ok) values (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 0, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-         on conflict(source) do update set etag = coalesce(excluded.etag, etag), fails = 0, alerted = 0, last_error = null, last_ok = excluded.last_ok`,
+        `insert into swejobs_sources (source, etag, seeded_at, fails, last_ok, next_at) values (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 0, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?)
+         on conflict(source) do update set etag = coalesce(excluded.etag, etag), fails = 0, alerted = 0, last_error = null,
+           last_ok = excluded.last_ok, next_at = excluded.next_at, first_failed_at = null`,
       )
-      .run(name, etag);
+      .run(name, etag, nextAt);
   }
-  /** Returns the new consecutive failure count. */
-  sourceFailed(name: string, error: string): { fails: number; alerted: number } {
+  /** Records a failure; a 429 also pushes the next attempt out. Returns the new state. */
+  sourceFailed(name: string, error: string, now: Date): { fails: number; alerted: number; first_failed_at: string } {
+    const nowIso = now.toISOString();
     this.db
       .prepare(
-        `insert into swejobs_sources (source, fails, last_error) values (?, 1, ?)
-         on conflict(source) do update set fails = fails + 1, last_error = excluded.last_error`,
+        `insert into swejobs_sources (source, fails, last_error, first_failed_at) values (?, 1, ?, ?)
+         on conflict(source) do update set fails = fails + 1, last_error = excluded.last_error,
+           first_failed_at = coalesce(first_failed_at, excluded.first_failed_at)`,
       )
-      .run(name, error);
-    return this.db.prepare("select fails, alerted from swejobs_sources where source = ?").get(name) as any;
+      .run(name, error, nowIso);
+    const row = this.db.prepare("select fails, alerted, first_failed_at from swejobs_sources where source = ?").get(name) as any;
+    const next = error.includes("HTTP 429") ? new Date(now.getTime() + backoffMinutes(row.fails) * 60_000).toISOString() : null;
+    this.db.prepare("update swejobs_sources set next_at = ? where source = ?").run(next, name);
+    return row;
   }
 }
 
@@ -305,6 +316,7 @@ async function collect(st: State, cat: Catalogue): Promise<{ results: SourceResu
     reqs: Request[];
     parse: (text: string) => Posting[];
     custom?: (cached: string | null) => Promise<{ text: string; cache: string }>;
+    every?: number;
   }[] = [
     { name: "simplify", reqs: [{ method: "GET", url: SIMPLIFY_URL }], parse: parseSimplify },
     { name: "nuft", reqs: [{ method: "GET", url: NUFT_URL }], parse: parseNuft },
@@ -313,10 +325,12 @@ async function collect(st: State, cat: Catalogue): Promise<{ results: SourceResu
       reqs: b.ats === "meta" ? [] : boardRequests(b),
       parse: (t: string) => parseBoard(b, t, now),
       custom: b.ats === "meta" ? (c: string | null) => fetchMeta(c).then((r) => ({ text: r.text, cache: r.docId })) : undefined,
+      every: b.every,
     })),
   ];
   await pool(specs, CONCURRENCY, async (s) => {
     const prev = st.source(s.name);
+    if (prev?.next_at && new Date(prev.next_at) > now) return; // interval or backoff: not this run
     try {
       // A single GET is conditional on its ETag; paged or POST boards are fetched in full.
       const conditional = s.reqs.length === 1 && s.reqs[0].method === "GET";
@@ -334,17 +348,19 @@ async function collect(st: State, cat: Catalogue): Promise<{ results: SourceResu
         if (conditional) etag = r.etag;
       }
       results.push({ name: s.name, postings, seeding: !prev?.seeded_at });
-      if (!DRY) st.sourceOk(s.name, etag);
+      if (!DRY) st.sourceOk(s.name, etag, s.every ? new Date(now.getTime() + (s.every * 60 - 30) * 1000).toISOString() : null);
     } catch (e) {
       const msg = (e as Error).message;
       failed.push(s.name);
       if (DRY) return console.log(`${s.name}: ${msg}`);
-      const f = st.sourceFailed(s.name, msg);
-      if (f.fails >= FAIL_ALERT_RUNS && !f.alerted) {
+      const f = st.sourceFailed(s.name, msg, now);
+      if (!f.alerted && now.getTime() - new Date(f.first_failed_at).getTime() >= FAIL_ALERT_MINUTES * 60_000) {
         st.db.prepare("update swejobs_sources set alerted = 1 where source = ?").run(s.name);
-        await postMatrix(st.room(), `swejobs: ${s.name} has failed for an hour (${msg}). Its postings are not being watched.`, {
-          actor: ACTOR,
-        });
+        await postMatrix(
+          st.room(),
+          `swejobs: ${s.name} has failed for an hour (${msg}). Its postings are not being watched until it recovers.`,
+          { actor: ACTOR },
+        );
       }
     }
   });

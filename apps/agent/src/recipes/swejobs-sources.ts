@@ -39,6 +39,14 @@ export interface Board {
   /** Workday and Eightfold rank by relevance, not date, so a new posting can land past
    *  page one; fetch this many pages every run. */
   pages?: number;
+  /** Poll at most every N minutes, for sites that rate-limit a per-minute poll (Meta
+   *  answered 429 after about two hours of it). */
+  every?: number;
+}
+
+/** Minutes to leave a source alone after its nth consecutive 429: 5, 10, 20, 40, 60. */
+export function backoffMinutes(n: number): number {
+  return Math.min(60, 5 * 2 ** Math.max(0, n - 1));
 }
 
 export interface Request {

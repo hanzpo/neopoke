@@ -67,6 +67,21 @@ export const SETTINGS: Record<string, SettingSpec> = {
     ],
     description: "Sites neo can log into itself, as 'SITE|host1,host2|login URL|done origin'; credentials live in secrets/site-SITE.json",
   },
+  "swejobs.enabled": { type: "boolean", default: true, description: "Watch company boards for new SWE/quant internships every minute" },
+  "swejobs.room": { type: "string", default: "", description: "Matrix room for internship alerts (defaults to notify.room)" },
+  "swejobs.allow": {
+    type: "string[]",
+    default: [],
+    description: "Extra companies to alert on even if not in the curated list or Jev says no, e.g. Rilla",
+  },
+  "swejobs.block": { type: "string[]", default: [], description: "Companies never to alert on, whatever the list or Jev says" },
+  "swejobs.jev_threshold": {
+    type: "number",
+    default: 0.85,
+    min: 0,
+    max: 1,
+    description: "Jev P(elite or hot startup) a new company must reach to count as Shopify/Rilla/Kalshi tier",
+  },
   "memory.recall_max": {
     type: "number",
     default: 5,

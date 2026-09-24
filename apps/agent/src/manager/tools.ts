@@ -5,6 +5,7 @@
 import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { formatScheduleHistory } from "../scheduler/history.ts";
 
 export default function managerTools(pi: ExtensionAPI) {
   const base = process.env.NEOPOKE_DAEMON_URL;
@@ -161,9 +162,7 @@ export default function managerTools(pi: ExtensionAPI) {
       if (p.id === undefined) throw new Error(`${p.action} requires id`);
       if (p.action === "history") {
         const x = await api("GET", `/schedules/${p.id}/runs`);
-        return text(
-          x.length ? x.map((r: any) => `#${r.id} [${r.status}] ${r.scheduled_for}${r.error ? ` — ${r.error}` : ""}`).join("\n") : "no runs",
-        );
+        return text(formatScheduleHistory(x));
       }
       if (p.action === "remove") return text((await api("DELETE", `/schedules/${p.id}`)).removed ? "removed" : "not found");
       const r = await api("POST", `/schedules/${p.id}/${p.action}`);

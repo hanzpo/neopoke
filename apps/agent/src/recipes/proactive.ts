@@ -10,6 +10,7 @@ import { SettingsStore } from "../settings/store.ts";
 import { retrySqliteBusy } from "../lib/db.ts";
 import { JevClient } from "../../../../packages/jev/src/index.ts";
 import { DEADLINES_DDL, DB_PATH, NEO, TZ, daemonApi, fmtClock, fmtDateTime, openStateDb, postMatrix, startOfDayTz } from "./shared.ts";
+import { processTriageMessages, validateTriageAnswers } from "./proactive-triage.ts";
 
 const MODE = process.argv[2] ?? "";
 const DRY = process.argv.includes("--dry-run");
@@ -111,23 +112,17 @@ async function triage(st: State, jev: JevClient) {
   const list: any[] = await api(
     `/email/search?q=${encodeURIComponent(`in:inbox newer_than:${Math.max(1, Math.ceil(hours / 24))}d -category:promotions -category:social`)}&max=25`,
   );
-  const seen = st.db.prepare("select 1 from email_triage where message_id = ?");
-  const fresh = list.filter((m) => !seen.get(m.id));
-  if (!fresh.length) {
+  if (!list.length) {
     console.log("triage: nothing new");
     return;
   }
+  const seen = st.db.prepare("select 1 from email_triage where message_id = ?");
   const insert = st.db.prepare(
     "insert or ignore into email_triage (message_id, thread_id, from_addr, subject, snippet, received, needs_action, urgency, kind, injection) values (?,?,?,?,?,?,?,?,?,?)",
   );
-  const interrupt = st.settings.get<boolean>("email.urgent_interrupt");
-  const urgent: string[] = [];
-  for (const m of fresh) {
-    let needs = 0,
-      urgency = 0,
-      kind = "unknown",
-      injection = 0;
-    try {
+  const urgent = await processTriageMessages(list, {
+    isSeen: (id) => Boolean(seen.get(id)),
+    score: async (m) => {
       const full = await api(`/email/messages/${encodeURIComponent(m.id)}`);
       const state = {
         from: full.from,
@@ -137,24 +132,21 @@ async function triage(st: State, jev: JevClient) {
         body: String(full.body ?? "").slice(0, 2500),
         attachments: full.attachments,
       };
-      if (jev.configured) {
-        const r = await jev.evaluate(state, TRIAGE_QUESTIONS);
-        needs = r.answers.needs_action.noul;
-        const probs = r.answers.urgency.probabilities;
-        const levels = Object.keys(probs);
-        urgency = levels.indexOf(levels.reduce((a, b) => (probs[a] >= probs[b] ? a : b)));
-        kind = r.answers.kind.choice;
-        injection = r.answers.injection.noul;
-      }
-    } catch (e) {
-      console.error(`triage: ${m.id} ${(e as Error).message}`);
-    }
-    retrySqliteBusy(() => insert.run(m.id, m.threadId, m.from, m.subject, m.snippet, m.date, needs, urgency, kind, injection));
-    console.log(
-      `triage: ${m.subject.slice(0, 50)} | needs=${needs.toFixed(2)} urgency=${urgency} kind=${kind} inj=${injection.toFixed(2)}`,
-    );
-    if (interrupt && urgency >= 3 && needs >= 0.5 && injection < 0.5) urgent.push(m.id);
-  }
+      // The API response is untrusted at runtime despite Jev's compile-time types.
+      const result = await jev.evaluate(state, TRIAGE_QUESTIONS);
+      return validateTriageAnswers(result.answers as unknown);
+    },
+    persist: (m, score) =>
+      retrySqliteBusy(() =>
+        insert.run(m.id, m.threadId, m.from, m.subject, m.snippet, m.date, score.needs, score.urgency, score.kind, score.injection),
+      ),
+    urgentInterrupt: st.settings.get<boolean>("email.urgent_interrupt"),
+    logSuccess: (m, score) =>
+      console.log(
+        `triage: ${m.subject.slice(0, 50)} | needs=${score.needs.toFixed(2)} urgency=${score.urgency} kind=${score.kind} inj=${score.injection.toFixed(2)}`,
+      ),
+    logFailure: (reference, diagnostic) => console.error(`triage: scoring failed ${reference} error=${diagnostic}`),
+  });
   if (urgent.length) {
     const rows = urgent.map((id) => st.db.prepare("select * from email_triage where message_id = ?").get(id) as any);
     const text = rows.map((r) => `📬 **needs you now** — ${r.subject}\nfrom ${r.from_addr}\n${r.snippet}`).join("\n\n");

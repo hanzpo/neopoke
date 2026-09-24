@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   ago,
+  backoffMinutes,
   boardRequests,
   metaDocId,
   metaLsd,
@@ -185,4 +186,8 @@ test("Meta: token, script and doc_id extraction, and the GraphQL result shape", 
   assert.deepEqual(rows.map((r) => [r.title, r.url, r.location]), [
     ["Production Engineering Intern", "https://www.metacareers.com/jobs/1609178343953401/", "Bellevue, WA; Menlo Park, CA"],
   ]);
+});
+
+test("429 backoff doubles from 5 minutes and caps at an hour", () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 9].map(backoffMinutes), [5, 10, 20, 40, 60, 60]);
 });

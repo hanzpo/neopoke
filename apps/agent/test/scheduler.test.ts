@@ -1,11 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { cronMatches, parseCron, validateTimezone } from "../src/scheduler/cron.ts";
-import { ScheduleStore, RUN_HISTORY_KEPT } from "../src/scheduler/store.ts";
+import { ScheduleStore, RUN_HISTORY_KEPT, type ScheduleRun } from "../src/scheduler/store.ts";
+import { Scheduler } from "../src/scheduler/service.ts";
+import { formatScheduleHistory } from "../src/scheduler/history.ts";
+import { TaskStore } from "../src/tasks/store.ts";
+import type { TaskRunner } from "../src/tasks/runner.ts";
 
 test("cron parses ranges, steps, names and timezone", () => {
   const spec = parseCron("*/15 9-17 * jan,mar mon-fri");
@@ -77,6 +81,53 @@ test("a write waits for a concurrent writer instead of failing", async () => {
   assert.ok(waited >= 150, `expected the write to wait for the other writer, waited ${waited}ms`);
   store.close();
   await exited;
+});
+
+test("failed script runs capture stdout and stderr in schedule history", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "neo-schedule-output-"));
+  const script = join(dir, "fail.sh");
+  writeFileSync(script, "#!/bin/sh\necho useful-stdout\necho useful-stderr >&2\nexit 7\n");
+  chmodSync(script, 0o700);
+  const db = join(dir, "db.sqlite");
+  const store = new ScheduleStore(db);
+  const tasks = new TaskStore(db);
+  const scheduler = new Scheduler(store, tasks, { pump() {} } as TaskRunner, dir);
+  const job = store.add({
+    name: "observable-failure",
+    expression: "*/5 * * * *",
+    timezone: "UTC",
+    kind: "script",
+    payload: JSON.stringify({ path: "fail.sh" }),
+    roomId: "!r:t",
+  });
+  await scheduler.runNow(job.id);
+  for (let i = 0; i < 100 && store.history(job.id)[0]?.status === "running"; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+
+  const run = store.history(job.id)[0]!;
+  assert.equal(run.status, "failed");
+  assert.equal(run.exit_code, 7);
+  assert.match(run.output!, /useful-stdout/);
+  assert.match(run.output!, /useful-stderr/);
+  const display = formatScheduleHistory([run]);
+  assert.match(display, /output \(stdout\/stderr\):/);
+  assert.match(display, /useful-stderr/);
+  scheduler.shutdown();
+  tasks.close();
+  store.close();
+});
+
+test("schedule history display bounds captured output", () => {
+  const run = {
+    id: 1,
+    status: "failed",
+    scheduled_for: "2026-09-24T01:00:00Z",
+    error: "exited 1",
+    output: `old-marker${"x".repeat(20_000)}tail-marker`,
+  } as ScheduleRun;
+  const display = formatScheduleHistory([run]);
+  assert.ok(display.length <= 12_000);
+  assert.doesNotMatch(display, /old-marker/);
+  assert.match(display, /tail-marker/);
 });
 
 test("finished runs are pruned so the history cannot grow without end", () => {

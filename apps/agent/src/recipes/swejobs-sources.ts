@@ -31,7 +31,8 @@ export interface Board {
     | "gem"
     | "rippling"
     | "workable"
-    | "atlassian";
+    | "atlassian"
+    | "meta";
   slug?: string;
   /** the endpoint, for boards that are not a slug on a shared host (Workday CXS, Eightfold, ...) */
   url?: string;
@@ -247,6 +248,11 @@ export function parseBoard(b: Board, text: string, now = new Date()): Posting[] 
     case "rippling":
       for (const j of json() ?? []) add(j.name, j.url, j.workLocation?.label, null);
       break;
+    case "meta":
+      // One GraphQL response line; ids only, no dates.
+      for (const j of JSON.parse(text.split("\n")[0]).data?.job_search_with_featured_jobs?.all_jobs ?? [])
+        add(j.title, `https://www.metacareers.com/jobs/${j.id}/`, (j.locations ?? []).join("; "), null);
+      break;
     case "workable":
       for (const j of json().jobs ?? []) add(j.title, j.url, [j.city, j.country].filter(Boolean).join(", "), iso(j.published_on));
       break;
@@ -335,6 +341,56 @@ export function workdayPosted(s: string | undefined, now: Date): string | null {
   if (/yesterday/i.test(s)) return new Date(now.getTime() - day).toISOString();
   const m = s.match(/(\d+)\+?\s+days?/i);
   return m ? new Date(now.getTime() - Number(m[1]) * day).toISOString() : null;
+}
+
+// ---- Meta ------------------------------------------------------------------------
+// metacareers.com has no public API. Its search page carries an anti-CSRF token (LSD),
+// and its GraphQL query is addressed by a doc_id that lives in a JS bundle and rotates
+// with Meta's deploys, so the recipe caches the doc_id and rediscovers it on failure.
+
+export const META_PAGE = "https://www.metacareers.com/jobsearch/?q=intern";
+export const META_GRAPHQL = "https://www.metacareers.com/graphql";
+export const META_BROWSER_UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
+
+export function metaLsd(html: string): string | null {
+  return html.match(/"LSD",\[\],\{"token":"([^"]+)"/)?.[1] ?? null;
+}
+
+export function metaScripts(html: string): string[] {
+  return [...new Set([...html.matchAll(/src="(https:\/\/static[^"]+\.js[^"]*)"/g)].map((m) => m[1].replace(/&amp;/g, "&")))];
+}
+
+export function metaDocId(js: string): string | null {
+  return js.match(/CareersJobSearchResultsDataQuery_candidate_portalRelayOperation",\[\],\(function\([^)]*\)\{[^}]*?"(\d{10,})"/)?.[1] ?? null;
+}
+
+export function metaSearchBody(lsd: string, docId: string): string {
+  const variables = {
+    isLoggedIn: false,
+    search_input: {
+      q: "intern",
+      divisions: [],
+      offices: [],
+      roles: [],
+      leadership_levels: [],
+      saved_jobs: [],
+      saved_searches: [],
+      sub_teams: [],
+      teams: [],
+      is_leadership: false,
+      is_remote_only: false,
+      sort_by_new: true,
+      results_per_page: null,
+    },
+    viewasUserID: null,
+  };
+  return new URLSearchParams({
+    lsd,
+    doc_id: docId,
+    fb_api_req_friendly_name: "CareersJobSearchResultsDataQuery",
+    variables: JSON.stringify(variables),
+  }).toString();
 }
 
 // ---- community lists ------------------------------------------------------------

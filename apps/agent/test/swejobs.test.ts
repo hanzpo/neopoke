@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {
   ago,
   boardRequests,
+  metaDocId,
+  metaLsd,
+  metaScripts,
   canonicalKey,
   identity,
   normCompany,
@@ -156,4 +159,30 @@ test("paged boards request every page", () => {
   assert.deepEqual(wd.map((r) => JSON.parse(r.body!).offset), [0, 20, 40]);
   const ef = boardRequests({ name: "Microsoft", ats: "eightfold", url: "https://x.com/api/pcsx/search?domain=microsoft.com&query=intern&start=0", pages: 2 });
   assert.deepEqual(ef.map((r) => r.url.split("start=")[1]), ["0", "10"]);
+});
+
+test("Meta: token, script and doc_id extraction, and the GraphQL result shape", () => {
+  const html = `<script src="https://static.xx.fbcdn.net/rsrc.php/v4/a.js?_nc_x=1&amp;y=2"></script>["LSD",[],{"token":"AdQ7u89R"},323]`;
+  assert.equal(metaLsd(html), "AdQ7u89R");
+  assert.deepEqual(metaScripts(html), ["https://static.xx.fbcdn.net/rsrc.php/v4/a.js?_nc_x=1&y=2"]);
+  assert.equal(
+    metaDocId(`__d("CareersJobSearchResultsDataQuery_candidate_portalRelayOperation",[],(function(t,n,r,o,a,i){a.exports="27506805582236862"}),null);`),
+    "27506805582236862",
+  );
+  const rows = parseBoard(
+    { name: "Meta", ats: "meta" },
+    JSON.stringify({
+      data: {
+        job_search_with_featured_jobs: {
+          all_jobs: [
+            { id: "1609178343953401", title: "Production Engineering Intern", locations: ["Bellevue, WA", "Menlo Park, CA"] },
+            { id: "1024630157203455", title: "Program Manager, International Testing", locations: ["Menlo Park, CA"] },
+          ],
+        },
+      },
+    }) + "\n{\"extensions\":{}}",
+  );
+  assert.deepEqual(rows.map((r) => [r.title, r.url, r.location]), [
+    ["Production Engineering Intern", "https://www.metacareers.com/jobs/1609178343953401/", "Bellevue, WA; Menlo Park, CA"],
+  ]);
 });

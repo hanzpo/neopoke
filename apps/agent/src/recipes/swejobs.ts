@@ -25,11 +25,18 @@ import {
   type Request,
   NUFT_URL,
   SIMPLIFY_URL,
+  META_BROWSER_UA,
+  META_GRAPHQL,
+  META_PAGE,
   ago,
   boardId,
   boardRequests,
   canonicalKey,
   identity,
+  metaDocId,
+  metaLsd,
+  metaScripts,
+  metaSearchBody,
   normCompany,
   parseBoard,
   parseNuft,
@@ -82,14 +89,64 @@ interface Fetched {
   etag: string | null;
 }
 
-async function get(url: string, etag: string | null, method = "GET", body?: string): Promise<Fetched> {
+async function get(url: string, etag: string | null, method = "GET", body?: string, extra: Record<string, string> = {}): Promise<Fetched> {
   const headers: Record<string, string> = { "user-agent": UA, accept: "application/json, text/html, application/xml, */*" };
   if (etag) headers["if-none-match"] = etag;
   if (body) headers["content-type"] = "application/json";
+  Object.assign(headers, extra);
   const res = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (res.status === 304) return { status: 304, body: null, etag };
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return { status: res.status, body: await res.text(), etag: res.headers.get("etag") };
+}
+
+/** Meta: page (for the LSD token) then GraphQL. `docId` is the cached query id; a
+ *  failure with it triggers one rediscovery from the page's JS bundles. Returns the
+ *  response text and the doc_id that worked, which is cached in the etag column. */
+async function fetchMeta(docId: string | null): Promise<{ text: string; docId: string }> {
+  const browser = {
+    "user-agent": META_BROWSER_UA,
+    "accept-language": "en-US,en;q=0.9",
+  };
+  const page = await get(META_PAGE, null, "GET", undefined, {
+    ...browser,
+    accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "sec-fetch-mode": "navigate",
+    "sec-fetch-dest": "document",
+    "sec-fetch-site": "none",
+  });
+  const html = page.body ?? "";
+  const lsd = metaLsd(html);
+  if (!lsd) throw new Error("meta: no LSD token on the search page");
+  const search = (id: string) =>
+    get(META_GRAPHQL, null, "POST", metaSearchBody(lsd, id), {
+      ...browser,
+      accept: "*/*",
+      "content-type": "application/x-www-form-urlencoded",
+      "x-fb-lsd": lsd,
+      origin: "https://www.metacareers.com",
+      referer: META_PAGE,
+      "sec-fetch-site": "same-origin",
+      "sec-fetch-mode": "cors",
+      "sec-fetch-dest": "empty",
+    }).then((r) => {
+      const text = r.body ?? "";
+      if (!JSON.parse(text.split("\n")[0]).data?.job_search_with_featured_jobs) throw new Error("meta: unexpected response");
+      return text;
+    });
+  if (docId) {
+    try {
+      return { text: await search(docId), docId };
+    } catch {
+      /* stale doc_id: rediscover below */
+    }
+  }
+  for (const src of metaScripts(html)) {
+    const js = await get(src, null, "GET", undefined, browser).catch(() => null);
+    const found = js?.body ? metaDocId(js.body) : null;
+    if (found) return { text: await search(found), docId: found };
+  }
+  throw new Error("meta: query doc_id not found in the page's scripts");
 }
 
 async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>) {
@@ -243,10 +300,20 @@ async function collect(st: State, cat: Catalogue): Promise<{ results: SourceResu
   const results: SourceResult[] = [];
   const failed: string[] = [];
   const now = new Date();
-  const specs: { name: string; reqs: Request[]; parse: (text: string) => Posting[] }[] = [
+  const specs: {
+    name: string;
+    reqs: Request[];
+    parse: (text: string) => Posting[];
+    custom?: (cached: string | null) => Promise<{ text: string; cache: string }>;
+  }[] = [
     { name: "simplify", reqs: [{ method: "GET", url: SIMPLIFY_URL }], parse: parseSimplify },
     { name: "nuft", reqs: [{ method: "GET", url: NUFT_URL }], parse: parseNuft },
-    ...cat.boards.map((b) => ({ name: boardId(b), reqs: boardRequests(b), parse: (t: string) => parseBoard(b, t, now) })),
+    ...cat.boards.map((b) => ({
+      name: boardId(b),
+      reqs: b.ats === "meta" ? [] : boardRequests(b),
+      parse: (t: string) => parseBoard(b, t, now),
+      custom: b.ats === "meta" ? (c: string | null) => fetchMeta(c).then((r) => ({ text: r.text, cache: r.docId })) : undefined,
+    })),
   ];
   await pool(specs, CONCURRENCY, async (s) => {
     const prev = st.source(s.name);
@@ -255,6 +322,12 @@ async function collect(st: State, cat: Catalogue): Promise<{ results: SourceResu
       const conditional = s.reqs.length === 1 && s.reqs[0].method === "GET";
       const postings: Posting[] = [];
       let etag: string | null = null;
+      if (s.custom) {
+        // Custom fetchers keep their own cache (Meta: the query doc_id) in the etag column.
+        const r = await s.custom(prev?.etag ?? null);
+        postings.push(...s.parse(r.text));
+        etag = r.cache;
+      }
       for (const req of s.reqs) {
         const r = await get(req.url, conditional ? (prev?.etag ?? null) : null, req.method, req.body);
         if (r.body !== null) postings.push(...s.parse(r.body));

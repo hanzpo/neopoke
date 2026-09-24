@@ -3,6 +3,7 @@ import type { GoogleAuth } from "./auth.ts";
 
 const BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
 const TZ = "America/Toronto";
+const SEARCH_DETAIL_CONCURRENCY = 5;
 
 export interface MessageSummary {
   id: string;
@@ -112,6 +113,20 @@ export function buildRaw(opts: {
   return Buffer.from(lines.join("\r\n"), "utf8").toString("base64url");
 }
 
+async function mapConcurrent<T, U>(values: T[], concurrency: number, fn: (value: T) => Promise<U>): Promise<U[]> {
+  const results = new Array<U>(values.length);
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      const index = next++;
+      if (index >= values.length) return;
+      results[index] = await fn(values[index]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, worker));
+  return results;
+}
+
 export class Gmail {
   private auth: GoogleAuth;
   constructor(auth: GoogleAuth) {
@@ -123,7 +138,9 @@ export class Gmail {
     const list = await this.auth.api(`${BASE}/messages?${new URLSearchParams({ q, maxResults: String(n) })}`);
     const ids: string[] = (list.messages ?? []).map((m: any) => m.id);
     const qs = "format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date";
-    const msgs = await Promise.all(ids.map((id) => this.auth.api(`${BASE}/messages/${id}?${qs}`)));
+    // Gmail enforces a per-user concurrent request limit. A search can return 25
+    // messages, so do not fan every metadata request out at once.
+    const msgs = await mapConcurrent(ids, SEARCH_DETAIL_CONCURRENCY, (id) => this.auth.api(`${BASE}/messages/${id}?${qs}`));
     return msgs.map(summarize);
   }
 

@@ -13,6 +13,7 @@ import {
   parseBoard,
   parseNuft,
   parseSimplify,
+  gradOnly,
   titleWanted,
   workdayPosted,
 } from "../src/recipes/swejobs-sources.ts";
@@ -37,6 +38,45 @@ test("titleWanted keeps software/quant internships and drops everything else", (
     "University Grad | Customer Experience Associate",
   ])
     assert.equal(titleWanted(t), false, t);
+});
+
+test("gradOnly drops master's/PhD-only roles and keeps ones open to undergrads", () => {
+  for (const t of [
+    "2027 Summer Intern, MS/PhD, Software Engineer, Onboard Developer Platform",
+    "Research Scientist Intern, Robotics - Meta Superintelligence Labs (PhD)",
+    "PhD Data Scientist, Intern",
+    "Master's Machine Learning Internship 2027 (USA)",
+    "Data Scientist Product MS Intern, 2027",
+    "Firmware Engineer Intern - M.S. - Summer 2027",
+    "Software Engineering Intern (Ph.D.)",
+    "Machine Learning Intern, Masters",
+  ])
+    assert.equal(gradOnly(t), true, t);
+  for (const t of [
+    "Forward Deployed Engineering Intern, BS/MS, 2027",
+    "2027 Summer Intern, BS, Software Engineering, Labeling",
+    "Software Engineering Intern (Bachelor's/Master's)",
+    "Software Engineering Intern, 2028 Grads",
+    "Systems Engineer Intern",
+    "Platform Engineer Intern, Messaging",
+  ])
+    assert.equal(gradOnly(t), false, t);
+  assert.equal(titleWanted("PhD Research Intern - Programming Systems"), false);
+});
+
+test("parseSimplify drops listings tagged for graduate degrees only", () => {
+  const base = { active: true, is_visible: true, terms: ["Summer 2027"], category: "Software", date_posted: 1790000000, locations: ["NYC"] };
+  const ps = parseSimplify(
+    JSON.stringify([
+      { ...base, company_name: "Rivian", title: "Software Engineer Intern Co-op - Applied AI", url: "https://a.example/1", degrees: ["Master's", "PhD"] },
+      { ...base, company_name: "Ramp", title: "Software Engineer Intern", url: "https://a.example/2", degrees: ["Bachelor's", "Master's"] },
+      { ...base, company_name: "Hex", title: "Product Engineer Intern", url: "https://a.example/3", degrees: [] },
+    ]),
+  );
+  assert.deepEqual(
+    ps.map((p) => p.company),
+    ["Ramp", "Hex"],
+  );
 });
 
 test("canonicalKey folds the same job across lists and tracking params", () => {

@@ -99,9 +99,21 @@ const ROLE_RE = new RegExp(
 const NOT_ROLE_RE = /\b(hardware|mechanical|electrical|manufacturing|sales|marketing|recruit\w*|legal|accounting|designer|people|operations intern)\b/i;
 const YEAR_RE = /\b(20\d\d)\b/g;
 
-/** Is this an internship we care about: intern + software/quant role + not an old cycle. */
+// Hanz is an undergrad. A title that names only graduate degrees ("MS/PhD", "PhD Research
+// Intern", "Master's Data Science Internship") is closed to him; one that also names a
+// bachelor's ("BS/MS") is not. Letters-only lookarounds so "M.S." and "Ph.D." match.
+const GRAD_RE = /(?<![a-z])(ph\.?\s?d|doctoral|doctorate|master'?s|ms|m\.s|msc|mba|postdoc\w*|graduate\s+(?:student|degree|program))(?![a-z])/i;
+const UNDERGRAD_RE = /(?<![a-z])(bs|b\.s|bsc|ba|b\.a|bachelor'?s?|undergrad\w*)(?![a-z])/i;
+
+/** Does the title restrict the role to master's/PhD students? */
+export function gradOnly(title: string): boolean {
+  return GRAD_RE.test(title) && !UNDERGRAD_RE.test(title);
+}
+
+/** Is this an internship we care about: intern + software/quant role + open to undergrads
+ *  + not an old cycle. */
 export function titleWanted(title: string): boolean {
-  if (!INTERN_RE.test(title) || !ROLE_RE.test(title) || NOT_ROLE_RE.test(title)) return false;
+  if (!INTERN_RE.test(title) || !ROLE_RE.test(title) || NOT_ROLE_RE.test(title) || gradOnly(title)) return false;
   const years = [...title.matchAll(YEAR_RE)].map((m) => Number(m[1]));
   return !years.length || Math.max(...years) >= 2027;
 }
@@ -111,9 +123,12 @@ export function titleWanted(title: string): boolean {
  *  only for the broad data category, which is full of "Analytics Intern" roles. */
 const SIMPLIFY_SWE = new Set(["Software", "Software Engineering", "Quant", "Quantitative Finance"]);
 const SIMPLIFY_DATA = new Set(["AI/ML/Data", "Data Science, AI & Machine Learning"]);
-export function simplifyWanted(x: { terms?: string[]; category?: string; title: string }): boolean {
+export function simplifyWanted(x: { terms?: string[]; category?: string; title: string; degrees?: string[] }): boolean {
   const current = (x.terms ?? []).some((t) => [...t.matchAll(YEAR_RE)].some((m) => Number(m[1]) >= 2027));
-  if (!current || NOT_ROLE_RE.test(x.title)) return false;
+  if (!current || NOT_ROLE_RE.test(x.title) || gradOnly(x.title)) return false;
+  // Simplify tags degrees per listing; an untagged one is left to the title check.
+  const degrees = x.degrees ?? [];
+  if (degrees.length && !degrees.some((d) => /bachelor|associate/i.test(d))) return false;
   const cat = x.category ?? "";
   return SIMPLIFY_SWE.has(cat) || (SIMPLIFY_DATA.has(cat) && ROLE_RE.test(x.title));
 }

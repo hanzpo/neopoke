@@ -104,7 +104,7 @@ export class Scheduler {
       } catch (e) {
         const error = (e as Error).message;
         this.store.finish(r.id, "failed", { error });
-        await this.onFailure?.(j, error);
+        await this.notifyFailure(j, r.id, error);
         throw e;
       }
     }
@@ -149,12 +149,19 @@ export class Scheduler {
       else {
         const error = result.error ?? `exited ${result.code}`;
         this.store.finish(runId, "failed", { exitCode: result.code ?? undefined, output, error });
-        await this.onFailure?.(j, formatScriptFailure(error, output));
+        await this.notifyFailure(j, runId, formatScriptFailure(error, output));
       }
     } catch (e) {
       const error = (e as Error).message;
       this.store.finish(runId, "failed", { error });
-      await this.onFailure?.(j, error);
+      await this.notifyFailure(j, runId, error);
     }
+  }
+  /** Report the first failure of a streak only. A job that runs every five minutes against
+   *  a dead dependency (a revoked Google grant) otherwise posts the same failure a dozen
+   *  times an hour until someone disables it, and then nobody remembers to re-enable it. */
+  private async notifyFailure(j: ScheduleJob, runId: number, error: string) {
+    if (this.store.previousStatus(j.id, runId) === "failed") return;
+    await this.onFailure?.(j, `${error}\n\n(Further failures of this job are not reported until it succeeds again; see its run history.)`);
   }
 }

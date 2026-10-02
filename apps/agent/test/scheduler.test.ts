@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
@@ -117,6 +117,46 @@ test("failed script runs capture stdout and stderr in schedule history", async (
   const display = formatScheduleHistory([run]);
   assert.match(display, /output \(stdout\/stderr\):/);
   assert.match(display, /useful-stderr/);
+  scheduler.shutdown();
+  tasks.close();
+  store.close();
+});
+
+test("a failing job is reported once per streak, again after it recovers", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "neo-schedule-streak-"));
+  const script = join(dir, "flaky.sh");
+  const flag = join(dir, "ok");
+  writeFileSync(script, `#!/bin/sh\n[ -e ${flag} ] && exit 0\nexit 1\n`);
+  chmodSync(script, 0o700);
+  const db = join(dir, "db.sqlite");
+  const store = new ScheduleStore(db);
+  const tasks = new TaskStore(db);
+  const notices: string[] = [];
+  const scheduler = new Scheduler(store, tasks, { pump() {} } as TaskRunner, dir, (_job, error) => {
+    notices.push(error);
+  });
+  const job = store.add({
+    name: "flaky",
+    expression: "*/5 * * * *",
+    timezone: "UTC",
+    kind: "script",
+    payload: JSON.stringify({ path: "flaky.sh" }),
+    roomId: "!r:t",
+  });
+  const runOnce = async () => {
+    await scheduler.runNow(job.id);
+    for (let i = 0; i < 100 && store.history(job.id)[0]?.status === "running"; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  await runOnce();
+  await runOnce();
+  await runOnce();
+  assert.equal(notices.length, 1);
+  assert.match(notices[0]!, /not reported until it succeeds/);
+  writeFileSync(flag, "");
+  await runOnce();
+  rmSync(flag);
+  await runOnce();
+  assert.equal(notices.length, 2);
   scheduler.shutdown();
   tasks.close();
   store.close();

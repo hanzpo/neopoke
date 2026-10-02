@@ -150,8 +150,16 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
       return json(res, 200, { count: results.length, text: deps.history.render(results) });
     }
     if (parts[0] === "email") {
-      if (req.method === "GET" && parts[1] === "status")
-        return json(res, 200, { connected: deps.google.configured, scopes: deps.google.scopes() });
+      if (req.method === "GET" && parts[1] === "status") {
+        // Files on disk are not a connection: a revoked or expired grant still has them.
+        const error = deps.google.configured
+          ? await deps.google.token().then(
+              () => undefined,
+              (e: Error) => e.message,
+            )
+          : "token files not installed";
+        return json(res, 200, { connected: !error, scopes: deps.google.scopes(), ...(error ? { error } : {}) });
+      }
       if (!deps.google.configured)
         return json(res, 503, { error: "email not connected: Hanz has to run the Google consent script on his laptop first" });
       if (req.method === "GET" && parts[1] === "search") {

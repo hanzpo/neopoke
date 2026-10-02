@@ -123,6 +123,13 @@ export class ScheduleStore {
       .run(jobId, jobId, keep);
     return Number(changes);
   }
+  /** Status of the job's last finished run before `runId`, if any. */
+  previousStatus(jobId: number, runId: number): string | undefined {
+    const r = this.db
+      .prepare("select status from schedule_runs where job_id=? and id<? and status not in ('running','queued') order by id desc limit 1")
+      .get(jobId, runId) as { status: string } | undefined;
+    return r?.status;
+  }
   running(): ScheduleRun[] {
     return this.db.prepare("select * from schedule_runs where status in ('running','queued')").all() as unknown as ScheduleRun[];
   }

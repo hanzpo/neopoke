@@ -167,20 +167,22 @@ async function brief(st: State) {
   const today = now.toLocaleDateString("en-CA", { timeZone: TZ, weekday: "long", month: "long", day: "numeric" });
 
   // calendar
-  let events: any[] = [];
+  let events: any[] | null = null;
   try {
     events = await api(`/calendar/events?from=${dayStart.toISOString()}&to=${dayEnd.toISOString()}`);
   } catch (e) {
-    parts.push(`calendar unavailable: ${(e as Error).message}`);
+    // Not "nothing on the calendar": that reads as a free day when it means a blind one.
+    parts.push(`**Today**: calendar unavailable (${(e as Error).message})`);
   }
-  parts.push(
-    events.length
-      ? "**Today**\n" +
-          events
-            .map((e) => `• ${e.allDay ? "all day" : fmtClock(e.startAt)} ${e.summary}${e.location ? ` @ ${e.location}` : ""}`)
-            .join("\n")
-      : "**Today**: nothing on the calendar",
-  );
+  if (events)
+    parts.push(
+      events.length
+        ? "**Today**\n" +
+            events
+              .map((e) => `• ${e.allDay ? "all day" : fmtClock(e.startAt)} ${e.summary}${e.location ? ` @ ${e.location}` : ""}`)
+              .join("\n")
+        : "**Today**: nothing on the calendar",
+    );
 
   // deadlines (from the D2L recipe's table)
   const days = st.settings.get<number>("d2l.digest_days");

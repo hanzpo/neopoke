@@ -2,14 +2,16 @@
 //   node --experimental-strip-types apps/agent/src/google/consent.ts
 // Reads ~/.neopoke/google-client.json (Google Cloud > OAuth client, type "Desktop app"),
 // opens the consent page, receives the code on a loopback port (PKCE), and writes
-// ~/.neopoke/google-token.json. It then prints the command that installs both files
-// into the box's secrets dir. Nothing here runs on the server.
+// ~/.neopoke/google-token.json. It then installs both files into the box's secrets dir
+// over ssh (host alias NEOPOKE_SSH_HOST, default "neopoke"), checks the copies match, and
+// asks the daemon whether Google now answers. The daemon rereads the token on every
+// request, so no restart is needed. --no-install prints the commands instead.
 import { createServer } from "node:http";
 import { randomBytes, createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { GOOGLE_SCOPES, readClientFile, type TokenFile } from "./auth.ts";
 
 const dir = process.env.NEOPOKE_HOME ?? join(homedir(), ".neopoke");
@@ -85,7 +87,40 @@ const token: TokenFile = {
 };
 writeFileSync(tokenPath, JSON.stringify(token, null, 2), { mode: 0o600 });
 console.log(`wrote ${tokenPath} (scopes: ${token.scopes!.length})\n`);
-console.log(`Install on the box (files land in /home/neo/.neopoke/secrets, mode 600, then the daemon restarts):\n`);
-console.log(
-  `  for f in google-client.json google-token.json; do ssh neopoke "sudo -u neo sh -c 'umask 077; cat > /home/neo/.neopoke/secrets/$f'" < ${dir}/$f; done && ssh neopoke sudo systemctl restart neopoke\n`,
-);
+
+const host = process.env.NEOPOKE_SSH_HOST ?? "neopoke";
+const secrets = "/home/neo/.neopoke/secrets";
+const files = ["google-client.json", "google-token.json"];
+const manual =
+  `  for f in ${files.join(" ")}; do ssh ${host} "sudo -u neo sh -c 'umask 077; cat > ${secrets}/$f'" < ${dir}/$f || break; done\n` +
+  `  ssh ${host} 'sudo sha256sum ${secrets}/google-*.json'   # must match: shasum -a 256 ${dir}/google-*.json`;
+if (process.argv.includes("--no-install")) {
+  console.log(`Install on the box (files land in ${secrets}, mode 600; the daemon picks them up on its next Google call):\n\n${manual}\n`);
+  process.exit(0);
+}
+
+// A one-liner printed for copy-paste once failed without a word: the token never reached
+// the box and neo kept using the revoked one. So install here, and check it landed.
+const ssh = (cmd: string, input?: Buffer) => spawnSync("ssh", [host, cmd], { input, encoding: "utf8" });
+const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+for (const f of files) {
+  const body = readFileSync(join(dir, f));
+  const put = ssh(`sudo -u neo sh -c 'umask 077; cat > ${secrets}/${f}'`, body);
+  const got = ssh(`sudo sha256sum ${secrets}/${f}`).stdout?.split(" ")[0];
+  if (put.status !== 0 || got !== sha(body)) {
+    console.error(`installing ${f} on ${host} failed${put.stderr ? `: ${put.stderr.trim()}` : ""}. Install by hand:\n\n${manual}\n`);
+    process.exit(1);
+  }
+}
+const status = ssh(
+  `curl -s -H "authorization: Bearer $(sudo cat /home/neo/.neopoke/.api-token)" http://127.0.0.1:7331/email/status`,
+).stdout;
+let check: { connected?: boolean; error?: string } = {};
+try {
+  check = JSON.parse(status);
+} catch {}
+if (check.connected) console.log(`installed on ${host}; neo can reach Gmail and Calendar.`);
+else {
+  console.error(`installed on ${host}, but the daemon says: ${check.error ?? (status.trim() || "no answer from its API")}`);
+  process.exit(1);
+}

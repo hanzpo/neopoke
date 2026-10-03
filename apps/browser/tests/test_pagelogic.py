@@ -29,6 +29,11 @@ class TestPageLogic(unittest.TestCase):
         r = {"status": 200, "url": "https://adfs.uwaterloo.ca/adfs/ls/?SAMLRequest=x"}
         self.assertTrue(needs_login(r, D2L))
 
+    def test_same_origin_login_page_still_needs_login(self):
+        schedule = "https://uwaterloo.ca/final-examination-schedule/?check_logged_in=1"
+        redirected = "https://uwaterloo.ca/final-examination-schedule/user/login?destination=x"
+        self.assertTrue(needs_login({"status": 200, "url": redirected}, schedule))
+
     def test_healthy_response_is_not_a_login(self):
         self.assertFalse(needs_login({"status": 200, "url": D2L}, D2L))
         self.assertFalse(needs_login({"status": 404, "url": D2L}, D2L))

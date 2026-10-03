@@ -7,6 +7,7 @@ import re
 from urllib.parse import urlsplit
 
 AUTH_STATUSES = (401, 403)
+LOGIN_PATH_RE = re.compile(r"/(?:user/)?(?:log-?in|signin)(?:/|$)", re.I)
 
 
 def origin_of(url: str) -> str:
@@ -31,6 +32,8 @@ def needs_login(result: dict, requested_url: str) -> bool:
         return True
     final = result.get("url") or ""
     want = origin_of(requested_url)
+    if final and LOGIN_PATH_RE.search(urlsplit(final).path):
+        return True
     return bool(final and want and origin_of(final) != want)
 
 

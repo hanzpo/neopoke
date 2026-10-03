@@ -9,13 +9,15 @@ export interface SiteSpec {
   hosts: string[];
   loginUrl: string;
   doneOrigin: string;
+  /** Credential file to reuse when one account has separate service-provider sessions. */
+  credentialsSite: string;
 }
 
 export function parseSites(entries: string[]): SiteSpec[] {
   return entries
     .map((e) => e.split("|").map((x) => x.trim()))
-    .filter((p) => p.length === 4 && p[0] && p[2].startsWith("http"))
-    .map(([site, hosts, loginUrl, doneOrigin]) => ({
+    .filter((p) => (p.length === 4 || p.length === 5) && p[0] && p[2].startsWith("http"))
+    .map(([site, hosts, loginUrl, doneOrigin, credentialsSite]) => ({
       site,
       hosts: hosts
         .split(",")
@@ -23,6 +25,7 @@ export function parseSites(entries: string[]): SiteSpec[] {
         .filter(Boolean),
       loginUrl,
       doneOrigin,
+      credentialsSite: credentialsSite || site,
     }));
 }
 
@@ -49,7 +52,8 @@ export class SiteLogin {
   }
 
   hasCredentials(site: string): boolean {
-    return existsSync(join(this.secretsDir, `site-${site}.json`));
+    const spec = this.find(site);
+    return existsSync(join(this.secretsDir, `site-${spec?.credentialsSite ?? site}.json`));
   }
 
   /** Log in (deduplicated: concurrent requests for the same site share one attempt). */
@@ -64,9 +68,12 @@ export class SiteLogin {
   }
 
   private async run(spec: SiteSpec): Promise<{ ok: boolean; message: string }> {
-    const file = join(this.secretsDir, `site-${spec.site}.json`);
+    const file = join(this.secretsDir, `site-${spec.credentialsSite}.json`);
     if (!existsSync(file))
-      return { ok: false, message: `no credentials for ${spec.site}: Hanz has to create secrets/site-${spec.site}.json` };
+      return {
+        ok: false,
+        message: `no credentials for ${spec.site}: Hanz has to create secrets/site-${spec.credentialsSite}.json`,
+      };
     const creds = JSON.parse(readFileSync(file, "utf8")) as { username: string; password: string };
     // Most logins finish in ~5s with no push at all (Duo remembers the device), so stay quiet
     // unless the flow is still going after a while, which means it is waiting on Hanz.

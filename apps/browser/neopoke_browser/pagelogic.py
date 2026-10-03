@@ -37,6 +37,30 @@ def needs_login(result: dict, requested_url: str) -> bool:
     return bool(final and want and origin_of(final) != want)
 
 
+SIGN_IN_RE = re.compile(r"sign ?in|log ?in|username|password", re.I)
+
+
+def browse_hit_login(final_url: str, page_text: str, start_url: str) -> bool:
+    """A browse that started on one site and ended on another site's sign-in page was bounced
+    to the identity provider. Leaving the site is not enough on its own: following a link
+    off-site is a normal browse."""
+    return needs_login({"url": final_url}, start_url) and bool(SIGN_IN_RE.search(page_text[:2000]))
+
+
+def login_landed(page: dict, start_url: str, done_origin: str, left_done_origin: bool, prev_href: str | None) -> bool:
+    """Has a scripted login finished? Being on done_origin is not enough when the login also
+    starts there (D2L's /d2l/login, a Drupal saml_login): the first look can land before the
+    redirect to the identity provider, and calling that a success leaves the session dead.
+    So a login that never left the site only counts once it has moved off the start URL to a
+    page with no login form, and stayed there for two looks in a row."""
+    if page.get("origin") != done_origin:
+        return False
+    if left_done_origin:
+        return True
+    href = page.get("href") or ""
+    return href != start_url and not page.get("inputs") and href == prev_href
+
+
 def is_idempotent(method: str) -> bool:
     """Only these may be replayed after a re-login; replaying a POST could double-submit."""
     return (method or "GET").upper() in ("GET", "HEAD", "OPTIONS")

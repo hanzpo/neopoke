@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from neopoke_browser.pagelogic import (  # noqa: E402
-    is_idempotent, is_safe_http_url, needs_login, origin_of, username_for_page, wants_push,
+    browse_hit_login, is_idempotent, is_safe_http_url, login_landed, needs_login, origin_of, username_for_page, wants_push,
 )
 
 D2L = "https://learn.uwaterloo.ca/d2l/api/lp/1.63/users/whoami"
@@ -54,6 +54,31 @@ class TestPageLogic(unittest.TestCase):
         self.assertTrue(wants_push("choose an authentication method: send me a push"))
         self.assertFalse(wants_push("we pushed a login request to your device"))
         self.assertFalse(wants_push("enter your password"))
+
+    def test_browse_bounced_to_sso_vs_followed_a_link(self):
+        start = "https://uwaterloo.ca/final-examination-schedule/"
+        adfs = "https://adfs.uwaterloo.ca/adfs/ls/?SAMLRequest=x"
+        self.assertTrue(browse_hit_login(adfs, "Sign in with username@uwaterloo.ca Next", start))
+        self.assertFalse(browse_hit_login("https://registrar.uwaterloo.ca/exams", "Exam rules", start))
+        self.assertFalse(browse_hit_login(start + "?term=1269", "Sign in", start))
+
+    def test_login_does_not_finish_on_its_own_start_page(self):
+        start = "https://learn.uwaterloo.ca/d2l/login?target=%2fd2l%2fhome"
+        done = "https://learn.uwaterloo.ca"
+        on_start = {"origin": done, "href": start, "inputs": []}
+        self.assertFalse(login_landed(on_start, start, done, False, None))
+        self.assertFalse(login_landed(on_start, start, done, False, start))
+        # Same-origin hop before the IdP redirect: not done on first sight.
+        hop = {"origin": done, "href": done + "/d2l/lp/auth/saml/initiate-login", "inputs": []}
+        self.assertFalse(login_landed(hop, start, done, False, start))
+        # Already signed in: settles on home with no form.
+        home = {"origin": done, "href": done + "/d2l/home", "inputs": []}
+        self.assertTrue(login_landed(home, start, done, False, home["href"]))
+        form = {"origin": done, "href": done + "/d2l/lp/auth/login", "inputs": [{"type": "password"}]}
+        self.assertFalse(login_landed(form, start, done, False, form["href"]))
+        # Back from the identity provider: done at once.
+        self.assertTrue(login_landed(home, start, done, True, None))
+        self.assertFalse(login_landed({"origin": "https://adfs.uwaterloo.ca", "href": "x", "inputs": []}, start, done, True, None))
 
 
 if __name__ == "__main__":

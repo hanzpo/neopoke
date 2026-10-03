@@ -121,7 +121,7 @@ Hanz is only messaged if a login is still running after 15s, which means Duo is 
 waiting on him. If a re-login cannot restore the session, he is alerted once and the site
 is skipped for an hour rather than retried every cycle.
 
-Sites are configured in the `sites.logins` setting: `site|host1,host2|login URL|done origin|optional credential site`. The final field lets separate service-provider sessions (for example, LEARN and the exam schedule) reuse one credential file.
+Sites are configured in the `sites.logins` setting: `site|host1,host2|login URL|done origin|optional credential site`. The final field lets separate service-provider sessions (for example, LEARN and the exam schedule) reuse one credential file. A `browse` that gets bounced to a configured site's sign-in page logs in and runs once more.
 
 ## 9. Logs
 

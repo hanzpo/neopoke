@@ -296,14 +296,17 @@ export default function workerTools(pi: ExtensionAPI) {
         body: JSON.stringify({ url: p.url, goal: p.goal, max_steps: p.max_steps, screenshot: p.screenshot ?? false }),
         signal,
       });
-      const r: any = await res.json().catch(() => ({ status: "error", error: `HTTP ${res.status}` }));
-      if (r.status === "error") return text(`browse failed: ${r.error}`);
+      const r: any = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+      // The sidecar reports a crash as {error} with a 4xx/5xx; rendering that as a page
+      // turns it into "status: undefined" and an empty body, which reads as a silent failure.
+      if (!res.ok || r.error) return text(`browse failed: ${r.error ?? `HTTP ${res.status}`}`);
       const steps = (r.steps ?? [])
         .map((s: any, i: number) => `${i + 1}. ${s.action ?? "?"}${s.text ? ` "${String(s.text).slice(0, 40)}"` : ""} -> ${s.url}`)
         .join("\n");
       return text(
         `status: ${r.status} (${r.elapsed_ms} ms, ${(r.steps ?? []).length} steps)\nurl: ${r.url}\ntitle: ${r.title}\n` +
           (r.screenshot_path ? `screenshot: ${r.screenshot_path}\n` : "") +
+          (r.screenshot_error ? `screenshot failed: ${r.screenshot_error}\n` : "") +
           `\nsteps:\n${steps}\n\npage text:\n${String(r.text ?? "").slice(0, 6000)}`,
       );
     },

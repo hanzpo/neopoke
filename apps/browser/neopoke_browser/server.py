@@ -36,7 +36,9 @@ from browser_harness.helpers import cdp
 from .pagelogic import (
     LOGIN_ERROR_RE,
     TRUST_PROMPT_RE,
+    browse_hit_login,
     is_idempotent,
+    login_landed,
     is_safe_http_url,
     needs_login,
     origin_of,
@@ -559,6 +561,7 @@ def login_site(start_url, username, password, done_origin, timeout_s=150):
         cdp("Page.enable", session_id=session)
         cdp("Page.navigate", url=start_url, session_id=session)
         last_signature, last_action_at = None, time.time()
+        left_done_origin, prev_href = False, None
 
         while time.time() < deadline:
             time.sleep(0.7)
@@ -570,7 +573,10 @@ def login_site(start_url, username, password, done_origin, timeout_s=150):
             if not page:
                 continue
 
-            if page["origin"] == done_origin:
+            landed = login_landed(page, start_url, done_origin, left_done_origin, prev_href)
+            left_done_origin = left_done_origin or page["origin"] != done_origin
+            prev_href = page["href"]
+            if landed:
                 trail.append(f"landed on {page['href']}")
                 ORIGIN_TABS.clear()  # warm tabs belong to the previous session
                 save_cookies()
@@ -623,7 +629,10 @@ def browse(url, goal, max_steps=None, screenshot=False):
     max_steps = max_steps or MAX_STEPS_DEFAULT
     started = time.time()
     steps, last = [], None
-    with Agent(url, goal, screenshots=screenshot) as agent:
+    # The agent drives a background tab, which has no compositor surface: asking it for
+    # per-step screenshots hangs captureScreenshot until the CDP call times out, and the
+    # whole browse fails before its first step. Take the one final shot ourselves instead.
+    with Agent(url, goal, screenshots=False) as agent:
         for state in agent.run():
             last = state
             recent = state["history"][-1] if state["history"] else {}
@@ -647,11 +656,19 @@ def browse(url, goal, max_steps=None, screenshot=False):
             "steps": steps,
             "elapsed_ms": last["elapsed_ms"],
         }
-        if screenshot and page.get("screenshot"):
-            SHOTS.mkdir(parents=True, exist_ok=True)
-            path = SHOTS / f"{int(started)}.jpg"
-            path.write_bytes(base64.b64decode(page["screenshot"]))
-            out["screenshot_path"] = str(path)
+        if screenshot:
+            # A failed screenshot must not cost the page text the browse already got.
+            try:
+                session = agent.browser.session
+                cdp("Page.bringToFront", session_id=session)
+                shot = cdp("Page.captureScreenshot", session_id=session, _response_timeout=45, format="jpeg", quality=72)
+                SHOTS.mkdir(parents=True, exist_ok=True)
+                path = SHOTS / f"{int(started)}.jpg"
+                path.write_bytes(base64.b64decode(shot["data"]))
+                out["screenshot_path"] = str(path)
+            except Exception as e:  # noqa: BLE001
+                log(f"browse screenshot failed: {e}")
+                out["screenshot_error"] = f"{type(e).__name__}: {e}"[:300]
         return out
 
 
@@ -672,8 +689,20 @@ def route_login(body):
 
 
 def route_browse(body):
+    """Browse, and if the site bounced us to its identity provider, log in and browse again.
+    The re-login calls /login back here, so LOCK must be released while it runs."""
+    url = body["url"]
+    args = (url, body["goal"], body.get("max_steps"), bool(body.get("screenshot")))
     with LOCK:
-        return 200, browse(body["url"], body["goal"], body.get("max_steps"), bool(body.get("screenshot")))
+        result = browse(*args)
+    if not browse_hit_login(result["url"], result["text"], url):
+        return 200, result
+    host = origin_of(url).split("//")[-1]
+    log(f"browse of {host} landed on a sign-in page, re-logging in")
+    if not ask_daemon_relogin(host, wait=True):
+        return 200, result
+    with LOCK:
+        return 200, browse(*args)
 
 
 def route_screenshot(body):

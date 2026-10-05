@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  isRoutineNewLoginNotice,
   processTriageMessages,
   triageDiagnostic,
   validateTriageAnswers,
@@ -28,12 +29,12 @@ function validAnswers(): any {
   };
 }
 
-const message = (id: string): InboxMessage => ({
+const message = (id: string, subject = "subject", snippet = "snippet"): InboxMessage => ({
   id,
   threadId: `thread-${id}`,
   from: "sender@example.test",
-  subject: "subject",
-  snippet: "snippet",
+  subject,
+  snippet,
   date: "2026-09-24",
 });
 
@@ -83,6 +84,48 @@ test("a malformed Jev response is not persisted and later messages continue", as
   assert.deepEqual(urgent, ["later"], "valid urgent messages still trigger the alert path");
   assert.equal(failures.length, 1);
   assert.match(failures[0]!, /^id=bad answers\.needs_action\.noul/);
+});
+
+test("routine new-login notices do not trigger urgent interrupts", async () => {
+  const routine = [
+    message("steam", "Steam account: Access from new computer", "If this wasn't you, change your password."),
+    message("nvidia", "New login to your NVIDIA account", "Your account just logged in using a Mac device we haven't seen before."),
+    message("verify", "Verify this login", "Authenticate this login from a new IP address."),
+  ];
+  for (const mail of routine) assert.equal(isRoutineNewLoginNotice(mail), true, mail.id);
+
+  const urgent = await processTriageMessages(routine, {
+    isSeen: () => false,
+    score: async () => validateTriageAnswers(validAnswers()),
+    persist: () => {},
+    urgentInterrupt: true,
+    logSuccess: () => {},
+    logFailure: () => {},
+  });
+  assert.deepEqual(urgent, []);
+});
+
+test("actual compromise, account changes, and ordinary verification codes remain eligible for alerts", async () => {
+  const alertable = [
+    message("unauthorized", "New device login", "Unauthorized activity was detected on your account."),
+    message("password", "New device login", "Your password has been changed."),
+    message("recovery", "Security notice", "Changed your recovery email."),
+    message("otp", "Your verification code", "Use 123456 to finish signing in."),
+  ];
+  for (const mail of alertable) assert.equal(isRoutineNewLoginNotice(mail), false, mail.id);
+
+  const urgent = await processTriageMessages(alertable, {
+    isSeen: () => false,
+    score: async () => validateTriageAnswers(validAnswers()),
+    persist: () => {},
+    urgentInterrupt: true,
+    logSuccess: () => {},
+    logFailure: () => {},
+  });
+  assert.deepEqual(
+    urgent,
+    alertable.map((mail) => mail.id),
+  );
 });
 
 test("processing isolates fetch/scoring, persistence, and malformed-message failures", async () => {

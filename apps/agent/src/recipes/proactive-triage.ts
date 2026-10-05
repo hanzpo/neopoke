@@ -137,6 +137,34 @@ export interface TriageMessageDeps {
   logFailure(messageRef: string, diagnostic: string): void;
 }
 
+const ACCOUNT_CHANGE = [
+  /\b(?:password|email(?: address)?|recovery (?:email|phone|method)|security (?:info|settings?|questions?)|two[- ](?:factor|step) (?:authentication|verification)|2fa|mfa)\b.{0,40}\b(?:(?:was|were|has been|have been) )?(?:changed|updated|removed|disabled|turned off)\b/,
+  /\b(?:changed|updated|removed|disabled|turned off)\b.{0,40}\b(?:your )?(?:password|email(?: address)?|recovery (?:email|phone|method)|security (?:info|settings?|questions?)|two[- ](?:factor|step) (?:authentication|verification)|2fa|mfa)\b/,
+  /\b(?:password|credentials?) (?:was|were|has been|have been) reset\b/,
+];
+
+const EXPLICIT_COMPROMISE = [
+  /\b(?:unauthori[sz]ed|fraudulent) (?:access|activity|login|log-in|sign-in|transaction)\b/,
+  /\b(?:account|password|credentials?) (?:is |was |may be |has been )?(?:compromised|hacked|stolen)\b/,
+  /\b(?:suspicious|malicious) activity (?:was |has been )?(?:detected|found|confirmed)\b/,
+  /\b(?:login|log-in|sign-in|access) (?:was |has been )?(?:blocked|denied) (?:because|due to|for)\b.{0,30}\b(?:suspicious|malicious|unauthori[sz]ed)\b/,
+];
+
+const ROUTINE_NEW_LOGIN = [
+  /\baccess from (?:a )?(?:new|unrecognized|unrecognised|unknown) (?:computer|device|browser|location|address|ip address)\b/,
+  /\b(?:new|unrecognized|unrecognised|unknown) (?:computer|device|browser|location|address|ip address)\b.{0,50}\b(?:login|log-in|logged in|sign-in|signed in|access|authentication|verification)\b/,
+  /\b(?:login|log-in|logged in|sign-in|signed in|access|authentication|verification)\b.{0,50}\b(?:from|on|using) (?:a )?(?:new|unrecognized|unrecognised|unknown) (?:computer|device|browser|location|address|ip address)\b/,
+  /\b(?:authenticate|verify|confirm|approve)\b.{0,40}\b(?:login|log-in|sign-in)\b.{0,40}\b(?:new|unrecognized|unrecognised|unknown) (?:computer|device|browser|location|address|ip address)\b/,
+  /\bdevice (?:we|you) (?:have not|haven't|do not|don't) (?:seen|used|recognized|recognised)\b/,
+];
+
+/** Suppress only routine new-login notices, never explicit compromise or account-change reports. */
+export function isRoutineNewLoginNotice(message: InboxMessage): boolean {
+  const text = `${message.subject}\n${message.snippet}`.toLowerCase().replace(/\s+/g, " ");
+  if (ACCOUNT_CHANGE.some((pattern) => pattern.test(text)) || EXPLICIT_COMPROMISE.some((pattern) => pattern.test(text))) return false;
+  return ROUTINE_NEW_LOGIN.some((pattern) => pattern.test(text));
+}
+
 /** Process each message independently so a bad response remains retryable and cannot abort the batch. */
 export async function processTriageMessages(values: unknown[], deps: TriageMessageDeps): Promise<string[]> {
   const urgent: string[] = [];
@@ -151,7 +179,8 @@ export async function processTriageMessages(values: unknown[], deps: TriageMessa
       const score = await deps.score(message);
       deps.persist(message, score);
       deps.logSuccess(message, score);
-      if (deps.urgentInterrupt && score.urgency >= 3 && score.needs >= 0.5 && score.injection < 0.5) urgent.push(message.id);
+      if (deps.urgentInterrupt && score.urgency >= 3 && score.needs >= 0.5 && score.injection < 0.5 && !isRoutineNewLoginNotice(message))
+        urgent.push(message.id);
     } catch (error) {
       deps.logFailure(reference, triageDiagnostic(error));
     }

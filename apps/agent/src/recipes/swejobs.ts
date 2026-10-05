@@ -202,8 +202,7 @@ class State {
   }
   source(name: string) {
     return this.db.prepare("select * from swejobs_sources where source = ?").get(name) as
-      | { etag: string | null; seeded_at: string | null; fails: number; alerted: number; next_at: string | null }
-      | undefined;
+      { etag: string | null; seeded_at: string | null; fails: number; alerted: number; next_at: string | null } | undefined;
   }
   sourceOk(name: string, etag: string | null, nextAt: string | null) {
     this.db
@@ -242,7 +241,8 @@ const BAR_QUESTION = {
     instructions: "Which bucket fits this company as an employer of software engineering interns?",
     criteria: {
       elite: "FAANG-class big tech, top quant/trading firm, or top AI lab",
-      hot_startup: "well-known, high-growth, venture-backed tech startup or scale-up (e.g. Ramp, Rilla, Kalshi, Notion, Glean, Hebbia, Whatnot)",
+      hot_startup:
+        "well-known, high-growth, venture-backed tech startup or scale-up (e.g. Ramp, Rilla, Kalshi, Notion, Glean, Hebbia, Whatnot)",
       legacy_enterprise: "large established non-elite tech company (e.g. Oracle, Cisco, IBM, Intel, Texas Instruments)",
       non_tech: "bank, insurer, retailer, manufacturer, government, consultancy or other non-tech business",
       unknown_small: "small, obscure or unrecognised company",
@@ -424,9 +424,7 @@ async function run(st: State) {
 
   if (hits.length) {
     const lines = hits.map(({ p, note }) => {
-      const meta = [p.location, ago(p.postedAt, now), LISTS.has(p.source) ? `via ${p.source}` : "", note]
-        .filter(Boolean)
-        .join(" · ");
+      const meta = [p.location, ago(p.postedAt, now), LISTS.has(p.source) ? `via ${p.source}` : "", note].filter(Boolean).join(" · ");
       return `🚨 **${p.company}** — ${p.title}\n${meta}\n${p.url}`;
     });
     // One message per posting would bury the room during a big drop; one per run is enough

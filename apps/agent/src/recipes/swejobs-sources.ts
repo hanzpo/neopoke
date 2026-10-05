@@ -96,13 +96,15 @@ const ROLE_RE = new RegExp(
   ].join("|"),
   "i",
 );
-const NOT_ROLE_RE = /\b(hardware|mechanical|electrical|manufacturing|sales|marketing|recruit\w*|legal|accounting|designer|people|operations intern)\b/i;
+const NOT_ROLE_RE =
+  /\b(hardware|mechanical|electrical|manufacturing|sales|marketing|recruit\w*|legal|accounting|designer|people|operations intern)\b/i;
 const YEAR_RE = /\b(20\d\d)\b/g;
 
 // Hanz is an undergrad. A title that names only graduate degrees ("MS/PhD", "PhD Research
 // Intern", "Master's Data Science Internship") is closed to him; one that also names a
 // bachelor's ("BS/MS") is not. Letters-only lookarounds so "M.S." and "Ph.D." match.
-const GRAD_RE = /(?<![a-z])(ph\.?\s?d|doctoral|doctorate|master'?s|ms|m\.s|msc|mba|postdoc\w*|graduate\s+(?:student|degree|program))(?![a-z])/i;
+const GRAD_RE =
+  /(?<![a-z])(ph\.?\s?d|doctoral|doctorate|master'?s|ms|m\.s|msc|mba|postdoc\w*|graduate\s+(?:student|degree|program))(?![a-z])/i;
 const UNDERGRAD_RE = /(?<![a-z])(bs|b\.s|bsc|ba|b\.a|bachelor'?s?|undergrad\w*)(?![a-z])/i;
 
 /** Does the title restrict the role to master's/PhD students? */
@@ -143,7 +145,7 @@ export function normCompany(name: string): string {
     .replace(/[^a-z0-9 ]/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  for (let prev = ""; prev !== s; ) {
+  for (let prev = ""; prev !== s;) {
     prev = s;
     s = s.replace(SUFFIX_RE, "").trim();
   }
@@ -263,7 +265,12 @@ export function parseBoard(b: Board, text: string, now = new Date()): Posting[] 
       break;
     case "smartrecruiters":
       for (const j of json().content ?? [])
-        add(j.name, `https://jobs.smartrecruiters.com/${b.slug}/${j.id}`, j.location?.fullLocation ?? j.location?.city, iso(j.releasedDate));
+        add(
+          j.name,
+          `https://jobs.smartrecruiters.com/${b.slug}/${j.id}`,
+          j.location?.fullLocation ?? j.location?.city,
+          iso(j.releasedDate),
+        );
       break;
     case "gem":
       for (const j of json() ?? []) add(j.title, j.absolute_url, j.location?.name, iso(j.first_published_at ?? j.created_at));
@@ -299,7 +306,12 @@ export function parseBoard(b: Board, text: string, now = new Date()): Posting[] 
       const origin = new URL(b.url!).origin;
       for (const j of d.positions ?? d.data?.positions ?? []) {
         const path = j.canonicalPositionUrl ?? j.positionUrl ?? "";
-        add(j.name, path.startsWith("http") ? path : origin + path, (j.locations ?? [j.location]).filter(Boolean).join("; "), iso(j.postedTs ?? j.t_create));
+        add(
+          j.name,
+          path.startsWith("http") ? path : origin + path,
+          (j.locations ?? [j.location]).filter(Boolean).join("; "),
+          iso(j.postedTs ?? j.t_create),
+        );
       }
       break;
     }
@@ -331,7 +343,12 @@ export function parseBoard(b: Board, text: string, now = new Date()): Posting[] 
       for (const [, loc, lastmod] of text.matchAll(/<loc>([^<]+)<\/loc>(?:\s*<lastmod>([^<]+)<\/lastmod>)?/g)) {
         const slug = loc.split("/").filter(Boolean).pop() ?? "";
         if (!loc.includes("/details/")) continue;
-        add(slug.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()), loc, "", iso(lastmod));
+        add(
+          slug.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+          loc,
+          "",
+          iso(lastmod),
+        );
       }
       break;
     case "rss":
@@ -385,7 +402,9 @@ export function metaScripts(html: string): string[] {
 }
 
 export function metaDocId(js: string): string | null {
-  return js.match(/CareersJobSearchResultsDataQuery_candidate_portalRelayOperation",\[\],\(function\([^)]*\)\{[^}]*?"(\d{10,})"/)?.[1] ?? null;
+  return (
+    js.match(/CareersJobSearchResultsDataQuery_candidate_portalRelayOperation",\[\],\(function\([^)]*\)\{[^}]*?"(\d{10,})"/)?.[1] ?? null
+  );
 }
 
 export function metaSearchBody(lsd: string, docId: string): string {
@@ -456,7 +475,10 @@ export function parseNuft(md: string): Posting[] {
       continue;
     }
     if (!company || company === "Contributing" || company === "Using This Repository" || !/^\|.*\|$/.test(line)) continue;
-    const cols = line.split("|").slice(1, -1).map((c) => c.trim());
+    const cols = line
+      .split("|")
+      .slice(1, -1)
+      .map((c) => c.trim());
     const role = NUFT_ROLES[cols[0]];
     if (cols.length !== 2 || !role) continue;
     for (const [, label, url] of cols[1].matchAll(/\[([^\]]*)\]\(([^)]+)\)/g)) {

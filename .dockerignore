@@ -1,0 +1,6 @@
+# The agent image installs its own deps; never copy the host's (the prod box has
+# its own node_modules from deploy.sh, with symlinks that dangle inside the image).
+**/node_modules
+**/dist
+**/.venv
+.git

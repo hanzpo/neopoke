@@ -39,7 +39,7 @@ facts (cap 60), one Jev call scores each for relevance, the top 5 at
 After each turn, off the critical path, the daemon ingests: a deterministic
 "remember/note that" check or a Jev gate (`has_fact` >= 0.5, or a confident
 non-none `kind` with >= 0.35) decides whether to run the one generation step,
-a toolless `pi -p` pinned to a cheap model that emits self-contained fact
+a toolless `pi -p` on the `extract` model (`models.yaml`) that emits self-contained fact
 sentences. Each new fact is checked by Jev against existing ones and
 supersedes a restated/updated one (history kept). neo also has `remember`,
 `recall`, `forget` tools. Every decision is logged to `decisions.jsonl`
@@ -63,8 +63,8 @@ answered from data (models misreport their own version). `/router why` shows it.
 
 Workers get pi's built-ins (read, write, edit, bash) plus whatever pi packages
 are installed on the box (`~/.pi/agent/settings.json` → `packages`). Currently
-`npm:pi-web-access`: `web_search` (OpenAI search via the Codex login, Exa
-zero-config fallback), `fetch_content`, `source_check`, `parallel`. That is
+`npm:pi-web-access`: `web_search` (Exa, zero-config; it used OpenAI search via
+the Codex login until Codex was dropped), `fetch_content`, `source_check`, `parallel`. That is
 runtime config on the box (`pi install npm:<pkg>`), not repo code. The manager
 is pinned to its own tools by an allowlist in `spawnManager`.
 
@@ -78,8 +78,8 @@ only what to type. Chrome runs headless as `neopoke-chrome.service` with CDP on
 :9222, and browser-harness attaches in "cdp" mode via `BU_CDP_URL` (the
 desktop chrome://inspect permission flow does not apply). The typing model is
 `neopoke-textshim.service` (`src/browser/text-shim.ts`, :7333): an
-OpenAI-compatible endpoint that answers via toolless pi on the Codex login, so
-no API key is needed. One browse runs at a time. Set an OpenRouter/OpenAI key in
+OpenAI-compatible endpoint that answers via toolless pi on the `text_shim` model
+from `models.yaml`, so the sidecar needs no key of its own. One browse runs at a time. Set an OpenRouter/OpenAI key in
 `TEXT_MODEL_API_KEY`/`TEXT_MODEL_BASE_URL` (in `~/.neopoke/.env`) to replace
 the shim.
 

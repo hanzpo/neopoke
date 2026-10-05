@@ -174,6 +174,12 @@ export default function neopokeRouter(pi: ExtensionAPI) {
     if (state.last && (state.last as any).failed) exclude.add(state.last.provider);
     const providers = activeProviders(reg, exclude);
     if (providers.length === 0) return withRuntime(current);
+    if (providers.length === 1) {
+      // Nothing to choose between: skip the Jev call and just make sure it is active.
+      const label = await applyProvider(ctx, providers[0]!.id);
+      status(ctx);
+      return withRuntime(label);
+    }
 
     const decision = await route(ctx, providers, currentId, event.prompt);
     const label = await applyProvider(ctx, decision.provider, decision.thinking);

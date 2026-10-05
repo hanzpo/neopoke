@@ -1,10 +1,12 @@
 // Turn a message (plus a little context) into self-contained fact sentences.
 // Only called when Jev's gate says the message contains something durable,
 // so this LLM call is rare. Uses a toolless, extension-free pi run pinned to
-// a cheap model (Jev cannot generate text; this is the one generation step).
+// the cheap `extract` model from models.yaml (Jev cannot generate text; this is
+// the one generation step).
 import { spawn } from "node:child_process";
 import type { FactKind } from "./store.ts";
 import type { Turn } from "./policy.ts";
+import { modelFor } from "../../../../packages/router/src/models.ts";
 
 export interface Extracted {
   text: string;
@@ -20,7 +22,7 @@ Rules:
 - If nothing qualifies, output [].`;
 
 export function extractFacts(prompt: string, recent: Turn[], opts: { model?: string; timeoutMs?: number } = {}): Promise<Extracted[]> {
-  const model = opts.model ?? process.env.NEOPOKE_EXTRACT_MODEL ?? "openai-codex/gpt-5.6-sol";
+  const model = opts.model ?? process.env.NEOPOKE_EXTRACT_MODEL ?? modelFor("extract");
   const context = recent.length
     ? `Recent turns for context (do not extract from these):\n${recent.map((t) => `${t.role}: ${t.text}`).join("\n")}\n\n`
     : "";

@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseRegistry, activeProviders } from "../src/registry.ts";
+import { modelFor } from "../src/models.ts";
 
 const yaml = `
 default: a
@@ -36,4 +40,20 @@ test("rejects bad entries", () => {
     () => parseRegistry("providers: [{id: a, kind: pi, model: x/y, criteria: x}, {id: a, kind: pi, model: x/y, criteria: x}]", "t"),
     /duplicate/,
   );
+});
+
+test("resolves @role models through models.yaml", () => {
+  const reg = parseRegistry('providers: [{id: g, kind: pi, model: "@gatekeeper", criteria: x}]', "t", "ec2", (r) => `go/${r}-model`);
+  assert.equal((reg.providers[0] as { model: string }).model, "go/gatekeeper-model");
+  assert.throws(
+    () => parseRegistry('providers: [{id: g, kind: pi, model: "@nope", criteria: x}]', "t", "ec2", () => "a/b"),
+    /unknown role/,
+  );
+});
+
+test("the repo providers.yaml resolves against the repo models.yaml", () => {
+  const path = join(dirname(fileURLToPath(import.meta.url)), "..", "providers.yaml");
+  const reg = parseRegistry(readFileSync(path, "utf8"), path, "ec2", modelFor);
+  const gk = reg.providers.find((p) => p.id === reg.default) as { model: string };
+  assert.equal(gk.model, modelFor("gatekeeper"));
 });

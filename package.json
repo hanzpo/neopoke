@@ -10,7 +10,9 @@
     "test": "pnpm -r --if-present test",
     "dev": "pnpm --filter @neopoke/agent dev",
     "format": "prettier --write \"**/*.{ts,js,json,yml,yaml}\"",
-    "format:check": "prettier --check \"**/*.{ts,js,json,yml,yaml}\""
+    "format:check": "prettier --check \"**/*.{ts,js,json,yml,yaml}\"",
+    "models": "pnpm --filter @neopoke/agent models",
+    "replay": "pnpm --filter @neopoke/agent replay"
   },
   "devDependencies": {
     "prettier": "^3.6.2"

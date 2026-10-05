@@ -1,7 +1,8 @@
 # Provider registry for the neopoke router.
 # Copy to ~/.neopoke/providers.yaml to override per machine, or set NEOPOKE_PROVIDERS.
 #
-# kind: pi          -> a model pi already knows (provider/model as in `pi --list-models`)
+# kind: pi          -> a model pi already knows (provider/model as in `pi --list-models`),
+#                      or "@role" to use the model models.yaml gives that role
 # kind: subprocess  -> a CLI harness that owns its own context (sticky for the session)
 #
 # `criteria` is what Jev sees for this option. Either a string or
@@ -9,53 +10,15 @@
 # Jev reads literally: state the condition, not the vibe.
 # `hosts` filters by NEOPOKE_HOST (defaults: laptop | ec2 via hostname).
 
-default: codex
+default: gatekeeper
 
+# One provider since Codex was cancelled (2026-10-05): the gatekeeper answers every
+# turn, and hard reasoning or coding becomes a durable task (Claude Code in tmux)
+# instead of a model switch inside the conversation. Add a provider back here only
+# when there is a real choice to route between; with one, the router skips Jev.
 providers:
-  - id: codex
+  - id: gatekeeper
     kind: pi
-    model: openai-codex/gpt-5.6-sol
+    model: "@gatekeeper"
     criteria:
-      what: >-
-        Conversation and single-response work: questions, explanations, drafting
-        or editing text, small code snippets shown inline, quick lookups. The
-        default when nothing else clearly fits.
-      not_for: Editing files in the repository, or problems that need long careful reasoning.
-      examples: ["what does this error mean", "rewrite this paragraph", "how do I center a div"]
-    hosts: [laptop, ec2]
-
-  - id: opus
-    kind: pi
-    model: anthropic/claude-opus-4-7
-    criteria:
-      what: >-
-        Problems that need long, careful reasoning in a single response:
-        architecture trade-offs, subtle debugging with a lot of context, analyzing
-        long documents, multi-step planning, proofs.
-      not_for: Ordinary questions, chit-chat, or editing files in the repository.
-      examples: ["compare these three designs for our task queue and pick one", "why does this race condition only happen under load"]
-    hosts: [laptop, ec2]
-    thinking: { trivial: low, moderate: medium, hard: high }
-
-  - id: claude-code
-    kind: subprocess
-    command: [claude, -p, --output-format, stream-json, --verbose, --permission-mode, acceptEdits]
-    resume: [--resume]
-    criteria:
-      what: >-
-        Work that changes files in the current repository or runs commands in it:
-        implement a feature, refactor across files, run tests and fix failures,
-        git operations, anything that needs a terminal.
-      not_for: Questions, explanations, or text that is only shown to the user.
-      examples: ["add a /health endpoint and a test for it", "fix the failing tests in packages/router"]
-    hosts: [laptop]
-
-  - id: codex-cli
-    kind: subprocess
-    command: [codex, exec, --json, --sandbox, workspace-write, --skip-git-repo-check]
-    resume: [resume]
-    criteria:
-      what: Repository coding work when the user asks for Codex specifically, or as a second opinion on a coding task.
-      not_for: Anything that does not mention Codex or a second opinion.
-    hosts: [laptop]
-    enabled: false
+      what: Every turn of the conversation with Hanz.

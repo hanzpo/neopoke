@@ -1,5 +1,5 @@
 # Build context is the repo root (see deploy/docker-compose.yml).
-FROM node:24-slim AS base
+FROM node:26-slim AS base
 RUN npm install -g pnpm@12
 WORKDIR /app
 
@@ -11,7 +11,7 @@ COPY apps/agent apps/agent
 RUN pnpm --filter @neopoke/agent build
 RUN pnpm --filter @neopoke/agent --prod deploy /out
 
-FROM node:24-slim AS runtime
+FROM node:26-slim AS runtime
 ARG GIT_SHA=unknown
 ENV GIT_SHA=$GIT_SHA NODE_ENV=production
 WORKDIR /app

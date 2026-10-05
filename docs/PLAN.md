@@ -46,7 +46,7 @@ agents.hanzpo.com (React, Cloudflare) ──► board API on the box via `tailsc
 - Claude is used only through Claude Code itself. Nothing in pi calls Anthropic with the
   subscription login (`opus` provider removed).
 
-## Phase 1: models (Codex out, OpenCode Go in)
+## Phase 1: models (Codex out, OpenCode Go in) ✅ shipped 2026-10-05
 
 - `models.yaml` (repo default, per-host override like `providers.yaml`): one entry per
   role: `gatekeeper`, `ephemeral`, `extract` (memory), `text_shim` (jev-ultrafast
@@ -55,11 +55,11 @@ agents.hanzpo.com (React, Cloudflare) ──► board API on the box via `tailsc
   default, worker spawn).
 - pi gets an `opencode-go` provider pointing at the OpenAI-compatible endpoint
   `https://opencode.ai/zen/go/v1`, key in `~neo/.neopoke/secrets/`.
-- Initial picks: `opencode-go/glm-5.3-flash` for all four roles; fallback
-  `opencode-go/deepseek-v4.1-flash` (blocked on opencode issue #51077, tool calls break
-  when Go switches its upstream; its no-retention deal ends 2026-10-31). Never use
-  `*-contributor` (Meta trains on prompts), `*-free`/`*-preview`/`*-exp` (may vanish),
-  `gpt-5.6-luna` and `qwen3.8-flash` (tool-call reports).
+- Picks: `opencode-go/glm-5.3-flash` for all four roles; fallback
+  `opencode-go/mimo-v2.6-flash`. The DeepSeek models need "Global regions" in the Go
+  workspace privacy settings (off). Never use `*-contributor` (Meta trains on prompts),
+  `*-free`/`*-preview`/`*-exp` (may vanish), `gpt-5.6-luna` and `qwen3.8-flash`
+  (tool-call reports).
 - Router: drop `codex`, `codex-cli` and `opus`; default becomes the gatekeeper model.
   Coding and hard reasoning are no longer a routing choice inside one session: they are
   durable tasks.
@@ -68,8 +68,9 @@ agents.hanzpo.com (React, Cloudflare) ──► board API on the box via `tailsc
   step.
 - `scripts/replay`: replays the last N real gatekeeper turns from history through one or
   more candidate models with the real tool definitions, and writes a side-by-side report
-  (tool chosen, arguments valid, reply). Run it on GLM-5.3-Flash and the fallback before
-  switching; the seed of a proper eval later.
+  (tool chosen, arguments valid, reply). Built, but the switch went ahead without a
+  full run: Hanz prefers a sensible default over a long eval. Use it when a choice is
+  genuinely in doubt; the seed of a proper eval later.
 
 ## Phase 2: durable tasks
 
@@ -128,5 +129,4 @@ agents.hanzpo.com (React, Cloudflare) ──► board API on the box via `tailsc
 
 ## Open items
 
-- Confirm GLM-5.3-Flash on real traffic (phase 1 replay) before the switch.
 - Whether Go exposes usage numbers (phase 4).

@@ -1,0 +1,28 @@
+# Which model fills which role. The one place to change a model.
+# Override per machine at ~/.neopoke/models.yaml (or NEOPOKE_MODELS), same shape;
+# keys you leave out fall back to this file.
+#
+# Values are pi model ids ("provider/model", see `pi --list-models`). To pick a new
+# model: `pnpm models` shows what OpenCode Go offers now and what changed, then
+# `pnpm replay --models a,b` compares candidates on real gatekeeper turns.
+#
+# Never use: *-contributor (Meta trains on prompts), *-free / *-preview / *-exp (may
+# vanish), gpt-5.6-luna and qwen3.8-flash (broken tool calls reported).
+
+roles:
+  # the chat-facing manager: delegates, never does work itself
+  gatekeeper: opencode-go/glm-5.3-flash
+  # ephemeral task workers: short lookups and simple jobs
+  ephemeral: opencode-go/glm-5.3-flash
+  # memory: turns a message into fact sentences
+  extract: opencode-go/glm-5.3-flash
+  # the browser sidecar's text helper (jev-ultrafast TYPE_TEXT), via text-shim
+  text_shim: opencode-go/glm-5.3-flash
+
+# Next choice for each role if the first one misbehaves. The DeepSeek models need
+# "Global regions" in the Go workspace's privacy settings, which is off, so they are
+# not candidates; deepseek-v4.1-flash also has opencode issue #51077 (tool calls
+# break when Go switches its upstream).
+fallbacks:
+  gatekeeper: opencode-go/mimo-v2.6-flash
+  ephemeral: opencode-go/mimo-v2.6-flash

@@ -21,6 +21,7 @@ import {
 } from "./session-policy.ts";
 import { JevClient, DecisionLog } from "../../../../packages/jev/src/index.ts";
 import { loadNeopokeEnv } from "../../../../packages/router/src/env.ts";
+import { modelFor } from "../../../../packages/router/src/models.ts";
 import { TaskStore, type Task } from "../tasks/store.ts";
 import { TaskRunner } from "../tasks/runner.ts";
 import { startApi } from "./api.ts";
@@ -132,6 +133,7 @@ class Daemon {
       workspace: cfg.workspace,
       workerPromptFile: WORKER_FILE,
       workerExtensions: [WORKER_TOOLS_FILE],
+      workerModel: () => modelFor("ephemeral"),
       workerUser: process.env.NEOPOKE_WORKER_USER || undefined,
       audit: (e) => this.audit(e),
       workerEnv: {
@@ -321,7 +323,8 @@ class Daemon {
       extensions: [MANAGER_TOOLS_FILE],
       // The manager gets exactly its own tools. Package tools (web search etc.)
       // belong to workers; drop the allowlist to let neo use them directly.
-      args: ["--no-builtin-tools"], // the manager extension pins its own tool set at session_start
+      // the manager extension pins its own tool set at session_start; the router keeps the model on the gatekeeper
+      args: ["--no-builtin-tools", "--model", modelFor("gatekeeper")],
       env: { NEOPOKE_DAEMON_URL: this.apiUrl, NEOPOKE_ROOM_ID: roomId, NEOPOKE_API_TOKEN: this.apiToken },
       onNotice: (t) => console.log(`[neopoke:${roomId}] ${t}`),
     });

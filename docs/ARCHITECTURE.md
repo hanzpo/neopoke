@@ -39,7 +39,7 @@ Jev answers bounded questions with calibrated probabilities. It never generates 
 
 | Decision | Where | Questions |
 |---|---|---|
-| Which model answers this turn | `packages/router/src/decide.ts` | `route` (choice), `complexity` (score) |
+| Which model answers this turn (only with 2+ providers) | `packages/router/src/decide.ts` | `route` (choice), `complexity` (score) |
 | Is this a new conversation | `apps/agent/src/daemon/session-policy.ts` | `new_task`, `needs_context` (both noul) |
 | Is this worth remembering | `apps/agent/src/memory/policy.ts` | `has_fact`, `kind` |
 | Which past turns answer this | `apps/agent/src/history/service.ts` | relevance per candidate |
@@ -71,13 +71,33 @@ Workers (`apps/agent/src/worker/tools.ts`) are the opposite: file, shell and bro
 no secrets. They run as `neo-worker` through one sudoers rule, with a curated environment.
 A worker that needs a credential is expected to stop and say so.
 
+### Models (`packages/router/models.yaml`)
+
+One file says which model fills each role: `gatekeeper` (the manager), `ephemeral`
+(workers), `extract` (memory) and `text_shim` (the browser's text helper). Every call
+site asks for a role instead of naming a model, so a switch is a one-line edit; a
+per-host override at `~/.neopoke/models.yaml` merges over it key by key. All roles run
+on OpenCode Go (pi's built-in `opencode-go` provider, key in neo's pi `auth.json`).
+
+Picking a model is repeatable: `pnpm models` lists what Go offers now, what changed
+since the last run and what pi does not know yet (`--sync` adds those to pi's
+`models.json`, since pi's catalog lags Go's), and flags roles pointing at retired or
+unsafe models. `pnpm replay --models a,b` replays the last 50 real gatekeeper turns
+through candidates, with the real manager tools pointed at a stub API, and writes a
+side-by-side report.
+
 ### Router (`packages/router`, a pi extension)
 
 Loaded into every pi session. On each turn it asks Jev which provider should answer and
 switches if the margin is convincing (margin > 0.3, confidence > 0.5, to avoid flapping
 mid-conversation). Providers come from `providers.yaml`, overridable per host at
-`~/.neopoke/providers.yaml`. Two kinds: `pi` (a model pi itself can call) and `subprocess`
+`~/.neopoke/providers.yaml`; a `pi` provider's model can be `@role` to take it from
+`models.yaml`. Two kinds: `pi` (a model pi itself can call) and `subprocess`
 (another agent CLI driven over stdio). Commands: `/router auto|pin|unpin|list|disable|enable|why|reload`.
+
+Today there is one provider, the gatekeeper, so the router skips Jev and just keeps that
+model active. Hard reasoning and coding are not a model switch inside the conversation
+any more; they become durable tasks (`docs/PLAN.md`).
 
 Workers do not route: they have no Jev key, and `NEOPOKE_ROLE=worker` turns routing off.
 
@@ -139,7 +159,7 @@ Everything lives under `~neo/.neopoke`:
 |---|---|
 | All tables (tasks, schedules, deadlines, memory, history, settings, triage) | `neopoke.db` (SQLite, WAL) |
 | Secrets (Google, site credentials) | `secrets/`, mode 700, daemon only |
-| Bot login, env, provider overrides | `matrix.json`, `.env`, `providers.yaml` |
+| Bot login, env, model and provider overrides | `matrix.json`, `.env`, `models.yaml`, `providers.yaml` |
 | Chrome profile and cookies | `chrome-profile/`, `cookies.json` |
 | Worker scratch space | `workspace/`, owned by `neo-worker` |
 | Records | `decisions.jsonl`, `audit.jsonl`, `*.log` |
@@ -167,7 +187,10 @@ gates on health. Commits authored by neo may not touch `deploy/` or `.github/`.
 ## Decisions already made
 
 - **pi is the harness.** It already has auth, sessions, extensions and tool calling. Not
-  worth rebuilding.
+  worth rebuilding. Re-checked against opencode on 2026-10-05: still pi.
+- **Cheap OpenCode Go models for the conversation and small jobs, Claude Code for hard
+  ones.** Codex was dropped (2026-10-05). Claude is only ever used through Claude Code
+  itself, never through pi on the subscription login.
 - **Jev for classification, never for prose.** Calibrated probabilities are the point.
 - **The manager does not do work.** It delegates. This is what keeps the chat responsive
   and the privileged surface small.

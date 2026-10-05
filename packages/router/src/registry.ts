@@ -3,6 +3,7 @@ import { homedir, hostname } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
+import { ROLES, modelFor, type Role } from "./models.ts";
 
 export type Host = string;
 export type Complexity = "trivial" | "moderate" | "hard";
@@ -20,7 +21,7 @@ interface ProviderBase {
 }
 export interface PiProvider extends ProviderBase {
   kind: "pi";
-  /** "provider/model" as in `pi --list-models` */
+  /** "provider/model" as in `pi --list-models`, or "@role" for the model models.yaml gives that role */
   model: string;
 }
 export interface SubprocessProvider extends ProviderBase {
@@ -51,7 +52,14 @@ export function registryPath(): string {
   return join(dirname(fileURLToPath(import.meta.url)), "..", "providers.yaml");
 }
 
-export function parseRegistry(text: string, source: string, host: Host = detectHost()): Registry {
+export function parseRegistry(
+  text: string,
+  source: string,
+  host: Host = detectHost(),
+  roleModel: (role: Role) => string = (r) => {
+    throw new Error(`no models.yaml to resolve @${r}`);
+  },
+): Registry {
   const raw = YAML.parse(text) as { default?: string; providers?: ProviderEntry[] };
   if (!raw || !Array.isArray(raw.providers) || raw.providers.length === 0) {
     throw new Error(`${source}: "providers" must be a non-empty list`);
@@ -61,7 +69,13 @@ export function parseRegistry(text: string, source: string, host: Host = detectH
     if (!p.id || !p.kind || !p.criteria) throw new Error(`${source}: provider needs id, kind, criteria: ${JSON.stringify(p)}`);
     if (seen.has(p.id)) throw new Error(`${source}: duplicate provider id ${p.id}`);
     seen.add(p.id);
-    if (p.kind === "pi" && !/^[^/]+\/.+$/.test(p.model ?? "")) throw new Error(`${source}: ${p.id}: model must be "provider/model"`);
+    if (p.kind === "pi" && p.model?.startsWith("@")) {
+      const role = p.model.slice(1);
+      if (!(ROLES as readonly string[]).includes(role)) throw new Error(`${source}: ${p.id}: unknown role ${p.model}`);
+      p.model = roleModel(role as Role);
+    }
+    if (p.kind === "pi" && !/^[^/]+\/.+$/.test(p.model ?? ""))
+      throw new Error(`${source}: ${p.id}: model must be "provider/model" or "@role"`);
     if (p.kind === "subprocess" && (!Array.isArray(p.command) || p.command.length === 0))
       throw new Error(`${source}: ${p.id}: command must be a non-empty list`);
   }
@@ -72,7 +86,7 @@ export function parseRegistry(text: string, source: string, host: Host = detectH
 
 export function loadRegistry(host?: Host): Registry {
   const path = registryPath();
-  return parseRegistry(readFileSync(path, "utf8"), path, host);
+  return parseRegistry(readFileSync(path, "utf8"), path, host, modelFor);
 }
 
 /** Providers usable on this host, minus anything disabled in the file or by the session. */

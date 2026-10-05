@@ -1,11 +1,12 @@
 // Minimal OpenAI-compatible /v1/chat/completions server that answers by running a
-// toolless pi (Codex subscription). Exists so jev-ultrafast's TYPE_TEXT helper has
+// toolless pi on the `text_shim` model from models.yaml. Exists so jev-ultrafast's TYPE_TEXT helper has
 // a text model without an API key. Loopback only. Set TEXT_MODEL_BASE_URL to it.
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
+import { modelFor } from "../../../../packages/router/src/models.ts";
 
 const PORT = Number(process.env.NEOPOKE_TEXT_SHIM_PORT ?? 7333);
-const MODEL = process.env.NEOPOKE_TEXT_SHIM_MODEL ?? "openai-codex/gpt-5.6-sol";
+const MODEL = process.env.NEOPOKE_TEXT_SHIM_MODEL ?? modelFor("text_shim");
 
 function runPi(system: string, user: string, jsonMode: boolean): Promise<string> {
   const sys = jsonMode ? `${system}\n\nRespond with a single JSON object and nothing else.` : system;

@@ -12,6 +12,8 @@ export interface RunnerOptions {
   workerExtensions?: string[];
   /** extra env for workers (e.g. NEOPOKE_BROWSER_URL) */
   workerEnv?: Record<string, string>;
+  /** model for each new worker ("provider/model"); read per spawn so models.yaml edits apply */
+  workerModel?: () => string;
   /** run workers as this OS user (privilege split); undefined = same user as the daemon */
   workerUser?: string;
   /** audit sink: every worker tool call is recorded with its task id */
@@ -53,6 +55,7 @@ export class TaskRunner {
       sessionName: `task-${task.id}`,
       systemPromptFile: this.opts.workerPromptFile,
       extensions: this.opts.workerExtensions,
+      args: this.opts.workerModel ? ["--model", this.opts.workerModel()] : undefined,
       env: { ...this.opts.workerEnv, NEOPOKE_ARTIFACT_DIR: join(this.opts.workspace, ".artifacts", `task-${task.id}`) },
       runAs: this.opts.workerUser,
       contextText: `## Task #${task.id}\n\nGoal: ${task.goal}${task.context ? `\n\nContext from the manager:\n${task.context}` : ""}`,

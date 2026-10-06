@@ -5,6 +5,8 @@ import {
   CheckCircle,
   Cloud,
   Copy,
+  Eye,
+  EyeSlash,
   Laptop,
   ListBullets,
   Question,
@@ -81,13 +83,31 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
               {durable ? "Interrupt" : "Stop"}
             </Button>
           )}
+          {(task.status === "done" || task.status === "failed" || task.status === "stopped") && (
+            <Button
+              onClick={() =>
+                void act(
+                  api.hide(task.id, !task.hidden).then((r) => ({
+                    message: r.ok
+                      ? task.hidden
+                        ? "Shown on the board again."
+                        : "Hidden from the board."
+                      : "Only finished tasks can be hidden.",
+                  })),
+                )
+              }
+            >
+              {task.hidden ? <Eye size={16} /> : <EyeSlash size={16} />}
+              {task.hidden ? "Unhide" : "Hide"}
+            </Button>
+          )}
           {durable && task.tmux && (
             <Button
               variant={task.status === "awaiting" ? "primary" : "secondary"}
               onClick={() => confirm(`Mark task #${task.id} done and close its window?`) && void act(api.close(task.id))}
             >
               <CheckCircle size={16} />
-              Mark done
+              {task.status === "done" ? "Close window" : "Mark done"}
             </Button>
           )}
           {task.attach && (

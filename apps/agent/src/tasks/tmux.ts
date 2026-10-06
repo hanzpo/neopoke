@@ -71,7 +71,17 @@ export function hostConfigs(env: NodeJS.ProcessEnv, apiPort: () => number): Reco
       },
     },
     mac: {
-      prefix: ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", env.NEOPOKE_DURABLE_MAC_SSH ?? "hanzp@hanzs-macbook-pro"],
+      // accept-new: trust the Mac's host key on first contact (over the tailnet), pin it after.
+      prefix: [
+        "ssh",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=8",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        env.NEOPOKE_DURABLE_MAC_SSH ?? "hanzp@hanzs-macbook-pro",
+      ],
       tmux: env.NEOPOKE_DURABLE_MAC_TMUX ?? "/opt/homebrew/bin/tmux",
       workRoot: env.NEOPOKE_DURABLE_MAC_ROOT ?? "~/projects",
       repo: env.NEOPOKE_DURABLE_MAC_REPO ?? "~/projects/neopoke",

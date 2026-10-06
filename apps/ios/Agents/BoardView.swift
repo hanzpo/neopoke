@@ -18,11 +18,13 @@ struct BoardView: View {
         NavigationStack {
             List {
                 if let e = model.error { Text(e).foregroundStyle(Color.gRed).listRowBackground(Color.surface) }
-                Section {
+                // A header rather than a row: rows are clipped to the section's rounded
+                // corners, which shaved the outer corners off the first and last card.
+                Section {} header: {
                     StatsRow()
+                        .textCase(nil)
+                        .listRowInsets(EdgeInsets())
                 }
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
                 ForEach(sections, id: \.0) { title, statuses in
                     let items = model.durable.filter { statuses.contains($0.status) }
                     if !items.isEmpty {

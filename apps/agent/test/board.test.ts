@@ -152,3 +152,40 @@ test("usage: keeps Claude's status-line limits, fetches Go's with the pi key", a
   process.env.PI_CODING_AGENT_DIR = prev.dir;
   if (prev.key) process.env.OPENCODE_API_KEY = prev.key;
 });
+
+test("devices: paired with a Google sign-in, then sign in with their own token, revocable", async () => {
+  const { DeviceStore } = await import("../src/daemon/devices.ts");
+  const devices = new DeviceStore(":memory:");
+  const store = new TaskStore(":memory:");
+  const { port, close } = await startBoard(
+    {
+      store,
+      runner: {} as TaskRunner,
+      durable: {} as DurableTasks,
+      verifier: new GoogleIdVerifier("cid", ["hanz@example.com"], certs, () => NOW),
+      chooseKind: async () => "ephemeral",
+      defaultRoom: () => "!r",
+      audit: () => {},
+      origins: [],
+      devices,
+    },
+    0,
+  );
+  const base = `http://127.0.0.1:${port}`;
+  const google = { authorization: `Bearer ${jwt(good)}`, "content-type": "application/json" };
+  const paired = (await (
+    await fetch(`${base}/api/devices`, { method: "POST", headers: google, body: JSON.stringify({ name: "iPhone" }) })
+  ).json()) as any;
+  assert.match(paired.token, /^dev_/);
+  const asDevice = { authorization: `Bearer ${paired.token}` };
+  assert.equal((await fetch(`${base}/api/tasks`, { headers: asDevice })).status, 200);
+  assert.equal(
+    (await fetch(`${base}/api/devices`, { method: "POST", headers: asDevice, body: "{}" })).status,
+    403,
+    "a device cannot mint devices",
+  );
+  await fetch(`${base}/api/devices/${paired.id}/revoke`, { method: "POST", headers: google, body: "{}" });
+  assert.equal((await fetch(`${base}/api/tasks`, { headers: asDevice })).status, 401, "revoked");
+  assert.equal((await fetch(`${base}/api/tasks`, { headers: { authorization: "Bearer dev_made_up" } })).status, 401);
+  close();
+});

@@ -8,6 +8,7 @@ import type { TaskRunner } from "../tasks/runner.ts";
 import type { Task, TaskHost, TaskKind, TaskStore } from "../tasks/store.ts";
 import type { GoogleIdVerifier } from "./google-id.ts";
 import type { UsageService } from "./usage.ts";
+import { DEVICE_PREFIX, type DeviceStore } from "./devices.ts";
 
 export interface BoardDeps {
   store: TaskStore;
@@ -22,6 +23,8 @@ export interface BoardDeps {
   origins: string[];
   /** usage readings for the home page */
   usage?: UsageService;
+  /** paired devices (the iOS app), which sign in with their own token */
+  devices?: DeviceStore;
   /** talking to neo (the gatekeeper) from the board, in the same room as Matrix */
   chat?: BoardChat;
 }
@@ -84,11 +87,23 @@ async function handle(deps: BoardDeps, req: IncomingMessage, res: ServerResponse
     if (parts[0] !== "api") return send(404, { error: "not found" });
 
     const auth = String(req.headers.authorization ?? "");
-    const who = auth.startsWith("Bearer ") ? await deps.verifier.verify(auth.slice(7)) : null;
+    const bearer = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+    const device = bearer.startsWith(DEVICE_PREFIX) ? (deps.devices?.verify(bearer) ?? null) : null;
+    const who = device ? { email: `device:${device.name}`, device: device.id } : bearer ? await deps.verifier.verify(bearer) : null;
     if (!who) return send(401, { error: "sign in with an allowed Google account" });
     if (req.method === "POST") deps.audit({ actor: `board:${who.email}`, method: req.method, path: url.pathname });
 
     if (parts[1] === "me") return send(200, who);
+    if (parts[1] === "devices" && deps.devices) {
+      // Pairing and revoking need a real Google sign-in, never another device token.
+      if (device) return send(403, { error: "manage devices from the web board" });
+      if (req.method === "GET") return send(200, deps.devices.list());
+      if (req.method === "POST" && !parts[2]) {
+        const b = await body(req);
+        return send(201, deps.devices.pair(String(b.name ?? "device")));
+      }
+      if (req.method === "POST" && parts[3] === "revoke") return send(200, { ok: deps.devices.revoke(Number(parts[2])) });
+    }
     if (parts[1] === "usage") return send(200, deps.usage ? await deps.usage.snapshot() : {});
     if (parts[1] === "chat" && deps.chat) {
       if (req.method === "GET") return send(200, deps.chat.turns());

@@ -60,6 +60,8 @@ struct BoardView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Color.bg)
+            // Tasks glide between sections as their status changes instead of jumping.
+            .animation(.smooth(duration: 0.4), value: model.durable.map { "\($0.id)\($0.status.rawValue)" })
             .navigationTitle("Board")
             .navigationDestination(for: Int.self) { TaskDetailView(id: $0) }
             // A tapped "needs you" notification opens its task.
@@ -86,6 +88,7 @@ struct BoardView: View {
 
 struct StatsRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let t = model.tasks
@@ -103,11 +106,21 @@ struct StatsRow: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.caption2).foregroundStyle(Color.fg2).lineLimit(1).minimumScaleFactor(0.8)
             Text("\(n)").font(.title3.weight(.semibold).monospacedDigit()).foregroundStyle(warn && n > 0 ? Color.gYellow : Color.fgStrong)
+                .contentTransition(.numericText(value: Double(n)))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .background(warn && n > 0 ? Color.gYellow.opacity(0.08) : Color.surface, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(warn && n > 0 ? Color.gYellow.opacity(0.45) : Color.line))
+        .overlay {
+            if warn && n > 0 && !reduceMotion {
+                // Something is waiting on Hanz: the border breathes until it's answered.
+                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.gYellow)
+                    .phaseAnimator([0.3, 0.75]) { v, o in v.opacity(o) } animation: { _ in .easeInOut(duration: 1.3) }
+            } else {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(warn && n > 0 ? Color.gYellow.opacity(0.45) : Color.line)
+            }
+        }
+        .animation(.snappy, value: n)
     }
 }
 

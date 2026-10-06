@@ -34,6 +34,7 @@ struct QuickJobsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Color.bg)
+            .animation(.smooth(duration: 0.4), value: model.quick.prefix(80).map { "\($0.id)\($0.status.rawValue)" })
             .navigationTitle("Quick jobs")
             .navigationDestination(for: Int.self) { TaskDetailView(id: $0) }
             .refreshable { await model.refresh() }
@@ -58,6 +59,9 @@ struct ChatView: View {
     @State private var position = ScrollPosition(edge: .bottom)
     /// neo's messages that arrived while you were scrolled up, shown on the jump button.
     @State private var unseen = 0
+    /// Set once the first fetch has landed, so only messages that arrive afterwards pop in.
+    @State private var settled = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Outgoing: Identifiable {
         let id = UUID()
@@ -116,6 +120,17 @@ struct ChatView: View {
                             .foregroundStyle(Color.bg)
                             .frame(width: 30, height: 30)
                             .background(Color.fg2, in: Circle())
+                            .overlay {
+                                // A ring ripples out of the avatar while neo is working on a reply.
+                                if chat?.busy == true && !reduceMotion {
+                                    Circle().stroke(Color.gOrange, lineWidth: 1.5)
+                                        .phaseAnimator([false, true]) { v, out in
+                                            v.scaleEffect(out ? 1.45 : 1).opacity(out ? 0 : 0.9)
+                                        } animation: { out in out ? .easeOut(duration: 1.3) : nil }
+                                        .transition(.opacity)
+                                }
+                            }
+                            .animation(.smooth, value: chat?.busy)
                         Text("neo").font(.caption2.weight(.medium)).foregroundStyle(Color.fgStrong)
                     }
                     .accessibilityElement(children: .combine)
@@ -128,6 +143,10 @@ struct ChatView: View {
                         chat = c
                         let mine = c.turns.filter { $0.role == "user" }.map(\.text)
                         pending.removeAll { !$0.failed && mine.contains($0.text) }
+                        if !settled {
+                            try? await Task.sleep(for: .milliseconds(400))
+                            settled = true
+                        }
                     }
                     try? await Task.sleep(for: .seconds(2.5))
                 }
@@ -222,6 +241,8 @@ struct ChatView: View {
             Text(line.outgoing == nil ? "Delivered" : "Sending…")
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(Color.fg3)
+                .contentTransition(.interpolate)
+                .transition(.opacity)
         }
     }
 
@@ -243,6 +264,9 @@ struct ChatView: View {
                 }
             }
             .opacity(line.outgoing?.failed == false ? 0.7 : 1)
+            // Your sends and neo's replies spring out of their own side, as in Messages. A sent
+            // message swapping from pending to confirmed keeps still; it already popped.
+            .modifier(PopIn(active: settled && (line.outgoing != nil || !line.mine), anchor: line.mine ? .bottomTrailing : .bottomLeading))
             .containerRelativeFrame(.horizontal, alignment: line.mine ? .trailing : .leading) { w, _ in w * 0.78 }
             .frame(maxWidth: .infinity, alignment: line.mine ? .trailing : .leading)
     }
@@ -272,6 +296,29 @@ struct Bubble: Shape {
         }
         // Drawn for the right-hand side; mirror for neo's bubbles on the left.
         return mine ? path : path.applying(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: r.minX + r.maxX, ty: 0))
+    }
+}
+
+/// Springs a newly inserted view up from an anchor. Scale and opacity only, so layout (and
+/// the chat's bottom anchoring) sees the final size straight away.
+private struct PopIn: ViewModifier {
+    let anchor: UnitPoint
+    @State private var shown: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(active: Bool, anchor: UnitPoint) {
+        self.anchor = anchor
+        _shown = State(initialValue: !active)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(shown || reduceMotion ? 1 : 0.6, anchor: anchor)
+            .opacity(shown ? 1 : 0)
+            .onAppear {
+                guard !shown else { return }
+                withAnimation(.bouncy(duration: 0.4, extraBounce: 0.08)) { shown = true }
+            }
     }
 }
 
@@ -309,6 +356,8 @@ struct JumpToLatest: View {
             Image(systemName: "arrow.down")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Color.fgStrong)
+                // Nudges each time another message lands out of view.
+                .symbolEffect(.bounce.down, value: unseen)
                 .frame(width: 38, height: 38)
         }
         .glassEffect(.regular.interactive(), in: .circle)
@@ -317,12 +366,15 @@ struct JumpToLatest: View {
                 Text("\(unseen)")
                     .font(.caption2.weight(.bold).monospacedDigit())
                     .foregroundStyle(Color.bg)
+                    .contentTransition(.numericText(value: Double(unseen)))
                     .padding(.horizontal, 5)
                     .frame(minWidth: 18, minHeight: 18)
                     .background(Color.gOrange, in: Capsule())
                     .offset(x: 4, y: -4)
+                    .transition(.scale(scale: 0.3).combined(with: .opacity))
             }
         }
+        .animation(.bouncy(duration: 0.35), value: unseen)
         .accessibilityLabel(unseen > 0 ? "Jump to latest, \(unseen) new" : "Jump to latest")
     }
 }
@@ -334,8 +386,13 @@ private struct HidesTabBarWithKeyboard: ViewModifier {
     func body(content: Content) -> some View {
         content
             .toolbarVisibility(typing ? .hidden : .visible, for: .tabBar)
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
+            // Slide the bar away alongside the keyboard rather than popping it.
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                withAnimation(.smooth(duration: 0.25)) { typing = true }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                withAnimation(.smooth(duration: 0.25)) { typing = false }
+            }
     }
 }
 

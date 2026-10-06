@@ -26,6 +26,7 @@ import { DurableTasks } from "../tasks/durable.ts";
 import { startBoard, taskLink } from "./board.ts";
 import { UsageService } from "./usage.ts";
 import { DeviceStore } from "./devices.ts";
+import { ChannelStore, ensureChannels } from "./channels.ts";
 import { Apns, Pusher, type PushMessage } from "./push.ts";
 import { GoogleIdVerifier } from "./google-id.ts";
 import { hostConfigs } from "../tasks/tmux.ts";
@@ -87,12 +88,16 @@ class Daemon {
   private notices = new NoticeQueue();
   /** paired devices; set when the board starts */
   private devices?: DeviceStore;
+  /** the rooms the apps show as channels */
+  private channels: ChannelStore;
   private pusher: Pusher;
 
-  /** Push something neo said to the phone, if it landed in the room the app's chat mirrors. */
+  /** Push something posted into a channel to the phone, unless that channel is muted. */
   private pushChat(roomId: string, text: string) {
-    if (roomId !== this.boardRoom()) return;
-    void this.pusher.notify({ title: "neo", body: text, thread: "chat", data: { chat: true } });
+    const ch = this.channels.get(roomId);
+    if (!ch || ch.muted) return;
+    const main = ch.kind === "main";
+    void this.pusher.notify({ title: main ? "neo" : ch.name, body: text, thread: main ? "chat" : `chat-${ch.kind}`, data: { chat: true, room: roomId } });
   }
 
   /** Post a notice into a room and record it: Matrix, history, and the manager's next turn. */
@@ -134,6 +139,7 @@ class Daemon {
     this.pusher = new Pusher(Apns.load(cfg.home), () => this.devices);
     mkdirSync(cfg.workspace, { recursive: true });
     const dbPath = join(dirname(cfg.workspace), "neopoke.db");
+    this.channels = new ChannelStore(dbPath);
     this.store = new TaskStore(dbPath);
     this.settings = new SettingsStore(dbPath);
     this.google = new GoogleAuth(join(cfg.home, "secrets"));
@@ -213,18 +219,30 @@ class Daemon {
         usage: this.usage,
         devices: (this.devices = new DeviceStore(join(dirname(this.cfg.workspace), "neopoke.db"))),
         chat: {
-          turns: () => {
-            const roomId = this.boardRoom();
-            const room = roomId ? this.rooms.get(roomId) : undefined;
+          turns: (room) => {
+            const roomId = this.channelRoom(room);
             return {
               room: roomId ?? null,
-              busy: !!room && (room.busy || room.queue.length > 0),
+              busy: this.busy(roomId),
               turns: roomId
                 ? this.history.store.roomTurns(roomId, 50).map((t) => ({ id: t.id, role: t.role, text: t.text, ts: t.ts }))
                 : [],
             };
           },
-          send: (text) => this.boardMessage(text),
+          send: (text, room) => this.boardMessage(text, this.channelRoom(room)),
+          channels: () =>
+            this.channels.list().map((c) => {
+              const last = this.history.store.roomTurns(c.room_id, 1)[0];
+              return {
+                id: c.room_id,
+                name: c.name,
+                kind: c.kind,
+                muted: !!c.muted,
+                busy: this.busy(c.room_id),
+                last: last ? { role: last.role, text: last.text.slice(0, 200), ts: last.ts } : null,
+              };
+            }),
+          mute: (room, muted) => this.channels.setMuted(room, muted),
         },
         chooseKind: (goal, context) => this.chooseKind(goal, context),
         defaultRoom: () => this.boardRoom(),
@@ -263,14 +281,25 @@ class Daemon {
     }
   }
 
+  /** The main channel: neo's own conversation, which the apps open on. */
   private boardRoom(): string | undefined {
-    return process.env.NEOPOKE_BOARD_ROOM || this.history.store.latestUserRoom();
+    return this.channels.byKind("main")?.room_id || process.env.NEOPOKE_BOARD_ROOM || this.history.store.latestUserRoom();
+  }
+
+  /** A room the apps asked for, if it is a channel; otherwise the main one. Never an
+   *  arbitrary room, so the board can't be used to post anywhere the bot happens to be. */
+  private channelRoom(room?: string): string | undefined {
+    return room && this.channels.get(room) ? room : this.boardRoom();
+  }
+
+  private busy(roomId?: string): boolean {
+    const room = roomId ? this.rooms.get(roomId) : undefined;
+    return !!room && (room.busy || room.queue.length > 0);
   }
 
   /** A message typed on the board: same room, thread, memory and queue as Matrix. It is
    *  mirrored into Matrix first so the room stays the complete record. */
-  private async boardMessage(text: string) {
-    const roomId = this.boardRoom();
+  private async boardMessage(text: string, roomId = this.boardRoom()) {
     if (!roomId) throw new Error("no chat room yet");
     await this.mx.sendText(roomId, `[from the board] ${text}`).catch(() => {});
     const room = this.room(roomId);
@@ -342,6 +371,13 @@ class Daemon {
     this.durable.pump();
     setInterval(() => void this.titleTasks(), 30_000).unref();
     void this.titleTasks();
+    // The apps' channels: main neo, plus a room for each recipe feed (created on first boot).
+    await ensureChannels(
+      this.channels,
+      this.settings,
+      process.env.NEOPOKE_BOARD_ROOM || this.settings.get<string>("notify.room") || this.history.store.latestUserRoom(),
+      (name, topic) => this.mx.createRoom({ name, topic, invite: this.cfg.owners }),
+    ).catch((err) => console.error("[channels]", (err as Error).message));
     await this.startBoard();
     this.scheduler.start();
     const who = await this.mx.whoami();

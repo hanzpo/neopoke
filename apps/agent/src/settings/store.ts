@@ -26,6 +26,8 @@ export const SETTINGS: Record<string, SettingSpec> = {
   },
   "workers.max_concurrent": { type: "number", default: 3, min: 1, max: 8, description: "How many background workers may run at once" },
   "notify.room": { type: "string", default: "", description: "Matrix room id where recipes post (defaults to the owner DM)" },
+  "inbox.room": { type: "string", default: "", description: "Matrix room for urgent-email interrupts, the Inbox channel (defaults to notify.room)" },
+  "school.room": { type: "string", default: "", description: "Matrix room for D2L deadlines, the School channel (defaults to notify.room)" },
   "d2l.courses": { type: "string[]", default: [], description: "D2L course name prefixes to monitor, e.g. ECON 371" },
   "d2l.remind_hours": {
     type: "number",

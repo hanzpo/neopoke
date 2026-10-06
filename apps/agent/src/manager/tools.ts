@@ -83,7 +83,7 @@ export default function managerTools(pi: ExtensionAPI) {
       const t = await api("POST", "/tasks", { roomId, goal: p.goal, context: p.context, kind: p.kind, host: p.host, cwd: p.cwd });
       if (t.kind === "durable")
         return text(
-          `started durable task #${t.id} (Claude Code on ${t.host}${t.cwd ? ` in ${t.cwd}` : ""}). Attach: ${t.attach}\nTell Hanz it's running; you'll be told when Claude finishes or needs him.`,
+          `started durable task #${t.id} (Claude Code on ${t.host}${t.cwd ? ` in ${t.cwd}` : ""}). Attach: ${t.attach}\nTell Hanz it's running and that he can follow it on the agents board; you'll only be told if Claude needs him.`,
         );
       return text(`started task #${t.id}. Tell Hanz it's running; you'll be told when it finishes.`);
     },

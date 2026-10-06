@@ -141,6 +141,10 @@ struct ConversationView: View {
     @State private var loaded = false
     @State private var draft = ""
     @State private var pending: [String] = []
+    /// Same landing rules as the neo chat: open on the newest entry, follow new ones only
+    /// when already at the bottom, and stay pinned there as the keyboard comes and goes.
+    @State private var ready = false
+    @State private var atBottom = true
 
     private var canSend: Bool { task.durable ? task.tmux != nil : (task.status == .running || task.status == .blocked) }
     private var who: String { task.durable ? "Claude" : "Worker" }
@@ -170,13 +174,40 @@ struct ConversationView: View {
                         }
                     }
                     Color.clear.frame(height: 1).id("end")
+                        .background(alignment: .bottom) {
+                            Color.clear.frame(height: 60)
+                                .onScrollVisibilityChange(threshold: 0.01) { atBottom = $0 }
+                        }
                 }
                 .padding(16)
+                .opacity(ready ? 1 : 0)
             }
-            .onChange(of: entries.count) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: loaded) {
+                Task { @MainActor in
+                    await Task.yield()
+                    proxy.scrollTo("end", anchor: .bottom)
+                    ready = true
+                    try? await Task.sleep(for: .milliseconds(50))
+                    proxy.scrollTo("end", anchor: .bottom)
+                }
+            }
+            .onChange(of: entries.count) { if ready && atBottom { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
+            .onChange(of: pending.count) { old, new in if new > old { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height - $0.contentInsets.bottom } action: { _, _ in
+                if ready && atBottom { proxy.scrollTo("end", anchor: .bottom) }
+            }
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.bottom)
             .keepsBottomWithKeyboard(proxy)
+            .overlay(alignment: .bottomTrailing) {
+                if ready && !atBottom {
+                    JumpToLatest(unseen: 0) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+                        .padding(.trailing, 14)
+                        .padding(.bottom, 8)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy(duration: 0.2), value: atBottom)
         }
         .safeAreaInset(edge: .bottom) {
             if canSend {
@@ -193,6 +224,8 @@ struct ConversationView: View {
                     loaded = true
                     let said = e.filter { $0.role == "user" && $0.kind == "text" }.map(\.text)
                     pending.removeAll { p in said.contains { $0.contains(p) } }
+                } else if !loaded {
+                    ready = true // nothing to land on; show the error-free empty state
                 }
                 try? await Task.sleep(for: .seconds(2.5))
             }

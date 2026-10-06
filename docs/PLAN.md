@@ -72,7 +72,7 @@ agents.hanzpo.com (React, Cloudflare) ──► board API on the box via `tailsc
   full run: Hanz prefers a sensible default over a long eval. Use it when a choice is
   genuinely in doubt; the seed of a proper eval later.
 
-## Phase 2: durable tasks ✅ shipped 2026-10-06 (Mac host waits on phase 3 for its hook URL)
+## Phase 2: durable tasks ✅ shipped 2026-10-06
 
 - **Store**: `tasks` gains `kind` (ephemeral | durable), `host` (ec2 | mac), `tmux`
   (session:window), `claude_session_id`, `transcript_path`, `cwd`. Durable statuses on
@@ -101,7 +101,7 @@ agents.hanzpo.com (React, Cloudflare) ──► board API on the box via `tailsc
 - **Box setup**: done 2026-10-05: t3a.xlarge (4 vCPU / 16 GB), 100 GB disk, `claude`
   installed and logged in as `ubuntu`. Still needed: GitHub token.
 
-## Phase 3: board (agents.hanzpo.com)
+## Phase 3: board (agents.hanzpo.com) ✅ shipped 2026-10-06
 
 - **API** in the daemon, served on the tailnet with `tailscale serve` at
   `https://neopoke.taila023d5.ts.net`: list tasks, task detail, transcript (tail of
@@ -117,7 +117,7 @@ agents.hanzpo.com (React, Cloudflare) ──► board API on the box via `tailsc
 - Needs from Hanz: a Google OAuth web client ID with `https://agents.hanzpo.com` as an
   origin; DNS for `agents.hanzpo.com` on Cloudflare.
 
-## Phase 4: usage panel
+## Phase 4: usage panel ✅ shipped 2026-10-06
 
 - **Claude**: the status-line script installed into each durable session POSTs
   `rate_limits.five_hour` / `seven_day` (`used_percentage`, `resets_at`) to the daemon;
@@ -128,4 +128,7 @@ agents.hanzpo.com (React, Cloudflare) ──► board API on the box via `tailsc
 
 ## Open items
 
-- Whether Go exposes usage numbers (phase 4).
+- Mac host: needs Remote Login on the Mac and the box's `neo` SSH key authorised there,
+  then one end-to-end durable task on the Mac.
+- Board CI deploy: needs a `CLOUDFLARE_API_TOKEN` repo secret ("Edit Cloudflare Workers").
+- When this is all true in `ARCHITECTURE.md` (it mostly is), delete this file.

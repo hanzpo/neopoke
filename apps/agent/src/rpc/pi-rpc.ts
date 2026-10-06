@@ -29,8 +29,16 @@ export interface PiRpcOptions {
   onEntry?: (entry: { role: "user" | "assistant"; kind: "text" | "tool" | "result" | "thinking"; text: string }) => void;
 }
 
+/** pi's ImageContent: base64 bytes plus their type. */
+export interface PiImage {
+  type: "image";
+  data: string;
+  mimeType: string;
+}
+
 interface Pending {
   message: string;
+  images?: PiImage[];
   resolve: (reply: string) => void;
   reject: (err: Error) => void;
   text: string;
@@ -173,14 +181,14 @@ export class PiRpc {
     this.current = next;
     next.started = true;
     next.timer = setTimeout(() => this.finish(new Error("pi prompt timed out")), next.timeoutMs);
-    this.send({ type: "prompt", message: next.message });
+    this.send({ type: "prompt", message: next.message, ...(next.images?.length ? { images: next.images } : {}) });
   }
 
   /** Send a prompt; resolves with the assistant's final text when that turn settles. Serialized per process. */
-  prompt(message: string, timeoutMs = 300_000): Promise<string> {
+  prompt(message: string, timeoutMs = 300_000, images?: PiImage[]): Promise<string> {
     if (this.closed) return Promise.reject(new Error("pi process is closed"));
     return new Promise<string>((resolve, reject) => {
-      this.queue.push({ message, resolve, reject, text: "", timeoutMs, started: false });
+      this.queue.push({ message, images, resolve, reject, text: "", timeoutMs, started: false });
       this.pump();
     });
   }

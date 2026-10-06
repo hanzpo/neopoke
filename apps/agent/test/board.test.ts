@@ -1,16 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSign, generateKeyPairSync } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { GoogleIdVerifier } from "../src/daemon/google-id.ts";
 import { startBoard, taskLink } from "../src/daemon/board.ts";
 import { parseTranscript, type DurableTasks } from "../src/tasks/durable.ts";
 import { TaskStore } from "../src/tasks/store.ts";
+import { BadImage, ChatMedia } from "../src/daemon/chat-media.ts";
 import type { TaskRunner } from "../src/tasks/runner.ts";
 
 const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256", use: "sig" };
 const certs = (async () => new Response(JSON.stringify({ keys: [jwk] }))) as typeof fetch;
 const NOW = 1_800_000_000_000;
+// A 1x1 transparent PNG.
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
 
 function jwt(claims: Record<string, unknown>, kid = "k1") {
   const b = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -74,6 +80,8 @@ test("board api: needs a valid sign-in, lists tasks without hook tokens, answers
   const hooks: number[] = [];
   const sent: string[] = [];
   const mutes: string[] = [];
+  const media = new ChatMedia(mkdtempSync(join(tmpdir(), "media-")));
+  const pics: string[] = [];
   const durable = {
     hook: async (id: number, tok: string) => (hooks.push(id), tok === "secret"),
     message: async () => "sent",
@@ -90,7 +98,11 @@ test("board api: needs a valid sign-in, lists tasks without hook tokens, answers
       origins: ["https://agents.hanzpo.com"],
       chat: {
         turns: (room) => ({ room: room ?? "!r", busy: sent.length > 0, turns: sent.map((text, i) => ({ id: i, role: "user", text, ts: "t" })) }),
-        send: async (text, room) => void sent.push(room ? `${room}: ${text}` : text),
+        send: async (text, room, images) => {
+          for (const b of images ?? []) pics.push(media.save(b).id);
+          sent.push(room ? `${room}: ${text}` : text);
+        },
+        media: (id) => media.read(id),
         channels: () => [{ id: "!r", name: "neo", kind: "main", muted: false, busy: false, last: null }],
         mute: (room, muted) => (mutes.push(`${room}=${muted}`), room === "!jobs"),
       },
@@ -141,7 +153,33 @@ test("board api: needs a valid sign-in, lists tasks without hook tokens, answers
   const mute = await fetch(`${base}/api/channels/${encodeURIComponent("!jobs")}/mute`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ muted: true }) });
   assert.deepEqual(await mute.json(), { ok: true });
   assert.deepEqual(mutes, ["!jobs=true"]);
+  // Pictures: base64 in, checked by their bytes, served back by id.
+  const say = (b: object) => fetch(`${base}/api/chat`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify(b) });
+  assert.equal((await say({ images: [`data:image/png;base64,${PNG.toString("base64")}`] })).status, 202);
+  assert.equal(sent.at(-1), "", "a picture needs no words");
+  assert.equal(pics.length, 1);
+  const img = await fetch(`${base}/api/chat/media/${pics[0]}`, { headers: auth });
+  assert.equal(img.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await img.arrayBuffer()), PNG);
+  assert.equal((await fetch(`${base}/api/chat/media/${pics[0]}`)).status, 401, "pictures need a sign-in too");
+  assert.equal((await fetch(`${base}/api/chat/media/..%2F..%2Fneopoke.db`, { headers: auth })).status, 404);
+  const svg = await say({ images: [Buffer.from("<svg onload=alert(1)></svg>").toString("base64")] });
+  assert.equal(svg.status, 400, "no SVG: it could run script in the board");
+  assert.equal((await say({ images: Array(5).fill(PNG.toString("base64")) })).status, 400);
+  assert.equal((await say({ text: " " })).status, 400);
   close();
+});
+
+test("chat media: raster pictures only, stored under the workspace", () => {
+  const ws = mkdtempSync(join(tmpdir(), "media-"));
+  const m = new ChatMedia(ws);
+  const saved = m.save(PNG);
+  assert.match(saved.id, /\.png$/);
+  assert.equal(m.path(saved.id), join(ws, "chat-media", saved.id));
+  assert.equal(m.read(saved.id)?.mime, "image/png");
+  assert.equal(m.read("../x.png"), undefined);
+  assert.throws(() => m.save(Buffer.from("hello")), BadImage);
+  assert.throws(() => m.save(Buffer.alloc(0)), BadImage);
 });
 
 test("usage: keeps Claude's status-line limits, fetches Go's with the pi key", async () => {

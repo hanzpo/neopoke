@@ -24,6 +24,16 @@ test("turns: add, search with neighbours, thread isolation", () => {
   h.close();
 });
 
+test("turns keep the ids of pictures sent with them", () => {
+  const h = new HistoryStore(":memory:");
+  h.add("!r", "t1", "user", "", undefined, ["a.png", "b.jpg"]);
+  h.add("!r", "t1", "assistant", "nice cat");
+  const [pic, reply] = h.chatTurns("!r");
+  assert.deepEqual(JSON.parse(pic!.media!), ["a.png", "b.jpg"]);
+  assert.equal(reply!.media, null);
+  h.close();
+});
+
 test("history query drops chatter words", () => {
   assert.equal(toFtsQuery("what did we say about litestream last week"), '"litestream"');
 });

@@ -18,6 +18,8 @@ export interface RoomMessage {
   body: string;
   ts: number;
   encrypted: boolean;
+  /** pictures sent with it from the apps, already stored in the workspace */
+  images?: { id: string; mime: string; data: Buffer }[];
 }
 
 type MessageHandler = (m: RoomMessage) => void | Promise<void>;

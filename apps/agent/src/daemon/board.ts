@@ -17,6 +17,7 @@ import type { Task, TaskHost, TaskKind, TaskStore } from "../tasks/store.ts";
 import type { GoogleIdVerifier } from "./google-id.ts";
 import type { UsageService } from "./usage.ts";
 import { DEVICE_PREFIX, type DeviceStore } from "./devices.ts";
+import { BadImage, MAX_IMAGE_BYTES, MAX_IMAGES } from "./chat-media.ts";
 
 export interface BoardDeps {
   store: TaskStore;
@@ -39,17 +40,34 @@ export interface BoardDeps {
 
 export interface BoardChat {
   /** a channel's recent turns; the main channel when `room` is missing or not a channel */
-  turns(room?: string): { room: string | null; busy: boolean; turns: { id: number; role: string; text: string; ts: string }[] };
-  send(text: string, room?: string): Promise<void>;
+  turns(room?: string): {
+    room: string | null;
+    busy: boolean;
+    turns: { id: number; role: string; text: string; ts: string; images?: string[] }[];
+  };
+  /** `images` are the raw bytes the app sent; the daemon checks and stores them */
+  send(text: string, room?: string, images?: Buffer[]): Promise<void>;
+  /** a stored chat picture by id */
+  media(id: string): { mime: string; data: Buffer } | undefined;
   channels(): { id: string; name: string; kind: string; muted: boolean; busy: boolean; last: { role: string; text: string; ts: string } | null }[];
   mute(room: string, muted: boolean): boolean;
 }
 
 const pub = ({ hook_token: _secret, ...t }: Task) => ({ ...t, attach: t.kind === "durable" ? attachCommand(t) : null });
 
+// Room for MAX_IMAGES pictures as base64 plus the text.
+const MAX_BODY = Math.ceil((MAX_IMAGES * MAX_IMAGE_BYTES * 4) / 3) + 1024 * 1024;
+
+class TooLarge extends Error {}
+
 async function body(req: IncomingMessage): Promise<any> {
   const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(c as Buffer);
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > MAX_BODY) throw new TooLarge("request too large");
+    chunks.push(c as Buffer);
+  }
   const raw = Buffer.concat(chunks).toString("utf8");
   return raw ? JSON.parse(raw) : {};
 }
@@ -133,12 +151,30 @@ async function handle(deps: BoardDeps, req: IncomingMessage, res: ServerResponse
       }
     }
     if (parts[1] === "chat" && deps.chat) {
+      if (req.method === "GET" && parts[2] === "media") {
+        const m = parts[3] ? deps.chat.media(parts[3]) : undefined;
+        if (!m) return send(404, { error: "not found" });
+        res.writeHead(200, {
+          "content-type": m.mime,
+          "content-length": m.data.length,
+          "cache-control": "private, max-age=31536000, immutable",
+          "x-content-type-options": "nosniff",
+          ...cors,
+        });
+        return res.end(m.data);
+      }
       if (req.method === "GET") return send(200, deps.chat.turns(url.searchParams.get("room") ?? undefined));
       if (req.method === "POST") {
         const b = await body(req);
-        if (!b.text || !String(b.text).trim()) return send(400, { error: "text required" });
+        const text = typeof b.text === "string" ? b.text.trim() : "";
+        const raw: unknown[] = Array.isArray(b.images) ? b.images : [];
+        if (raw.length > MAX_IMAGES) return send(400, { error: `at most ${MAX_IMAGES} images per message` });
+        if (raw.some((i) => typeof i !== "string")) return send(400, { error: "images must be base64 strings" });
+        const images = (raw as string[]).map((i) => Buffer.from(i.replace(/^data:[^,]*,/, ""), "base64"));
+        if (images.some((i) => i.length > MAX_IMAGE_BYTES)) return send(413, { error: `each image must be under ${MAX_IMAGE_BYTES / 1024 / 1024} MB` });
+        if (!text && !images.length) return send(400, { error: "text or an image required" });
         if (!deps.defaultRoom()) return send(409, { error: "no chat room yet; message neo in Matrix once first" });
-        await deps.chat.send(String(b.text).trim(), b.room ? String(b.room) : undefined);
+        await deps.chat.send(text, b.room ? String(b.room) : undefined, images.length ? images : undefined);
         return send(202, { ok: true });
       }
     }
@@ -191,6 +227,11 @@ async function handle(deps: BoardDeps, req: IncomingMessage, res: ServerResponse
     if (action === "close") return send(200, { message: await deps.durable.close(id) });
     return send(404, { error: "not found" });
   } catch (err) {
+    if (err instanceof TooLarge) {
+      send(413, { error: err.message });
+      return void req.destroy();
+    }
+    if (err instanceof BadImage) return send(400, { error: err.message });
     send(500, { error: (err as Error).message });
   }
 }

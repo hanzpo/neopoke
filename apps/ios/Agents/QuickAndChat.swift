@@ -111,11 +111,12 @@ struct ChatView: View {
                 }
                 .animation(.snappy(duration: 0.2), value: atBottom)
                 .onChange(of: model.chatReselect) { withAnimation { position.scrollTo(edge: .bottom) } }
-            }
-            .background { Color.bg.ignoresSafeArea() }
-            .safeAreaInset(edge: .bottom) {
+                // Stacked under the scroll view rather than floating over it in a safe-area inset: the
+                // scroll view then ends exactly at the composer, so its bottom is always reachable
+                // however the keyboard, tab bar and composer height change around it.
                 Composer(placeholder: "Message neo…", text: $draft) { send(Outgoing(text: $0)) }
             }
+            .background { Color.bg.ignoresSafeArea() }
             .navigationBarTitleDisplayMode(.inline)
             .hidesTabBarWithKeyboard()
             .toolbar {

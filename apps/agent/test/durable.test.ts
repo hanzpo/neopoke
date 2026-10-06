@@ -61,6 +61,7 @@ function setup(answer: "finished" | "needs_hanz" | "continuing" = "finished", sc
     onFinished: (t) => void finished.push(t),
     onBlocked: (t, q) => void blocked.push([t, q]),
     tmux: () => fake.tmux,
+    readFile: () => async () => "",
     pollMs: 1,
     readyTimeoutMs: 500,
     settleMs: 5,

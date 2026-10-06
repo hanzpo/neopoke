@@ -30,6 +30,7 @@ export function StatusIcon({ status, size = 14 }: { status: Status; size?: numbe
     queued: "var(--grey)",
     running: "var(--blue)",
     blocked: "var(--yellow)",
+    awaiting: "var(--purple)",
     done: "var(--green)",
     failed: "var(--red)",
     stopped: "var(--fg-3)",
@@ -58,6 +59,12 @@ export function StatusIcon({ status, size = 14 }: { status: Status; size?: numbe
           <circle cx="7" cy="10.1" r="0.95" fill="var(--bg)" />
         </>
       )}
+      {status === "awaiting" && (
+        <>
+          <circle cx="7" cy="7" r="5.5" stroke={c} strokeWidth="1.5" />
+          <circle cx="7" cy="7" r="2.6" fill={c} />
+        </>
+      )}
       {status === "done" && (
         <>
           <circle cx="7" cy="7" r="6.25" fill={c} />
@@ -83,6 +90,7 @@ export const STATUS_WORD: Record<Status, string> = {
   queued: "Queued",
   running: "Working",
   blocked: "Needs you",
+  awaiting: "Awaiting instructions",
   done: "Done",
   failed: "Failed",
   stopped: "Stopped",

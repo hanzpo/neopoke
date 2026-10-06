@@ -15,7 +15,7 @@ import {
 } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Api, Task, TranscriptEntry } from "./api.ts";
-import { Button, ChatInput, duration, IconButton, Lozenge, Md, StickyScroll, usePoll } from "./ui.tsx";
+import { Button, ChatInput, duration, IconButton, Lozenge, Md, StatusIcon, StickyScroll, usePoll } from "./ui.tsx";
 
 type Tab = "conversation" | "terminal" | "activity";
 
@@ -79,7 +79,10 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
             </Button>
           )}
           {durable && task.tmux && (
-            <Button onClick={() => confirm(`Close task #${task.id} and kill its window?`) && void act(api.close(task.id))}>
+            <Button
+              variant={task.status === "awaiting" ? "primary" : "secondary"}
+              onClick={() => confirm(`Mark task #${task.id} done and close its window?`) && void act(api.close(task.id))}
+            >
               <CheckCircle size={16} />
               Mark done
             </Button>
@@ -115,6 +118,15 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
               <div>
                 <div className="callout-title">{durable ? "Claude" : "The worker"} is waiting on you</div>
                 <div className="callout-body">{task.progress?.replace(/^waiting on Hanz: /, "")}</div>
+              </div>
+            </div>
+          )}
+          {task.status === "awaiting" && (
+            <div className="callout info">
+              <StatusIcon status="awaiting" size={18} />
+              <div>
+                <div className="callout-title">Claude finished its turn</div>
+                <div className="callout-body">Tell it what to do next below, or mark the task done to close its window.</div>
               </div>
             </div>
           )}
@@ -226,7 +238,9 @@ function Conversation({ api, task, onChanged }: { api: Api; task: Task; onChange
       </StickyScroll>
       {task.tmux ? (
         <ChatInput
-          placeholder={task.status === "blocked" ? "Answer Claude…" : "Message Claude…"}
+          placeholder={
+            task.status === "blocked" ? "Answer Claude…" : task.status === "awaiting" ? "Tell Claude what to do next…" : "Message Claude…"
+          }
           onSend={async (text) => {
             setPending((p) => [...p, { text, base: said }]);
             await api.message(task.id, text).catch(() => {});

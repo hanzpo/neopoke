@@ -109,7 +109,9 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
 (`tasks.kind`); Hanz can override in his message.
 
 - **Ephemeral**: a pi worker on the cheap `ephemeral` model for small jobs. The runner
-  starts it, streams tool names back as progress, and interprets the final message: a
+  starts it, streams tool names back as progress, records every message, tool call and
+  result in `task_log` (the board shows it as the job's conversation), and interprets
+  the final message: a
   line starting with `BLOCKED:` becomes a question for Hanz, anything else is the result.
   Tasks can be stopped (abort) or redirected mid-run (steer). Concurrency is a setting.
 - **Durable** (`durable.ts`): Claude Code running interactively in tmux, for hard or long
@@ -121,9 +123,27 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   through the API; Hanz can attach to the same window. Claude's hooks POST to
   `/durable/<id>/hook` with a per-task token: `Stop` carries Claude's last message and
   Jev decides finished or needs Hanz (`durable.stop`); a watchdog asks Jev whether a
-  session quiet for 15 minutes is stuck at a prompt (`durable.stuck`). Durable tasks
-  survive daemon restarts: the daemon re-adopts their windows on boot. A finished task
-  keeps its window until it is closed.
+  session quiet for 15 minutes is stuck at a prompt (`durable.stuck`).
+  Statuses: queued, running, blocked (Claude asked something), **awaiting** (Claude
+  finished its turn; the window stays open for more instructions) and done. Only closing
+  the task (Hanz's call, from chat or the board) makes it done; an awaiting task left for
+  a day makes neo ask him once whether to close it.
+  The tmux server runs as its own unit (`neopoke-tmux`, as `ubuntu`), so windows outlive
+  daemon restarts and deploys; on boot the daemon re-adopts them. Each session's status
+  line (`apps/agent/scripts/claude-statusline.sh`) reports Claude's rate limits to the
+  daemon for the board.
+
+### Agents board (`apps/board`, `apps/agent/src/daemon/board.ts`)
+
+A React app at agents.hanzpo.com (Cloudflare static assets; deployed by the `board`
+workflow, or `pnpm --filter @neopoke/board deploy`). It talks straight to the daemon,
+never through Cloudflare: the daemon serves the board API on loopback :7340 and
+`tailscale serve` publishes it to the tailnet only, at `https://neopoke.<tailnet>.ts.net`.
+Every `/api` request carries a Google ID token for an email in `NEOPOKE_BOARD_EMAILS`.
+It shows durable tasks as a kanban, quick jobs as a table, each task's conversation,
+live tmux panes and activity, and Claude and OpenCode Go usage; Hanz can message Claude,
+run commands, start a dev server, interrupt or close tasks from it. The same listener
+takes hook reports from the Mac, which has no loopback path to the daemon.
 
 ### Scheduler and recipes (`apps/agent/src/scheduler`, `apps/agent/src/recipes`)
 
@@ -180,6 +200,7 @@ Everything lives under `~neo/.neopoke`:
 | Chrome profile and cookies | `chrome-profile/`, `cookies.json` |
 | Worker scratch space | `workspace/`, owned by `neo-worker` |
 | Records | `decisions.jsonl`, `audit.jsonl`, `*.log` |
+| Latest Claude usage reading | `claude-usage.json` |
 
 There is no separate database server and no ORM: `node:sqlite` directly.
 

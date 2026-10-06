@@ -194,7 +194,9 @@ struct ConversationView: View {
 
     var body: some View {
         ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                // Not lazy: animating to the bottom of a lazy stack lands on rows it hasn't
+                // built yet and shows blank until the next scroll. The transcript is capped.
+                VStack(alignment: .leading, spacing: 12) {
                     if loaded && entries.isEmpty && pending.isEmpty {
                         Text("Nothing yet. The conversation shows up once \(who.lowercased()) has started.").font(.footnote).foregroundStyle(Color.fg3)
                     }

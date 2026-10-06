@@ -87,25 +87,31 @@ struct ChatView: View {
 
     var body: some View {
         NavigationStack {
-            messages
-            .pinnedToBottom($position, atBottom: $atBottom)
-            .onChange(of: chat?.turns.count) { old, new in
-                if !atBottom { unseen += max(0, (new ?? 0) - (old ?? 0)) }
-            }
-            .onChange(of: atBottom) { if atBottom { unseen = 0 } }
-            .onChange(of: pending.count) { old, new in
-                if new > old { withAnimation { position.scrollTo(edge: .bottom) } }
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .overlay(alignment: .bottomTrailing) {
-                if !atBottom {
-                    JumpToLatest(unseen: unseen) { withAnimation { position.scrollTo(edge: .bottom) } }
-                        .padding(.trailing, 14)
-                        .padding(.bottom, 8)
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+            // Not the tab's bare root: iOS scrolls a tab's root scroll view to the top when its
+            // tab is tapped again, which in a chat means the oldest message. A re-tap jumps to
+            // the newest one instead (below).
+            VStack(spacing: 0) {
+                messages
+                .pinnedToBottom($position, atBottom: $atBottom)
+                .onChange(of: chat?.turns.count) { old, new in
+                    if !atBottom { unseen += max(0, (new ?? 0) - (old ?? 0)) }
                 }
+                .onChange(of: atBottom) { if atBottom { unseen = 0 } }
+                .onChange(of: pending.count) { old, new in
+                    if new > old { withAnimation { position.scrollTo(edge: .bottom) } }
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .overlay(alignment: .bottomTrailing) {
+                    if !atBottom {
+                        JumpToLatest(unseen: unseen) { withAnimation { position.scrollTo(edge: .bottom) } }
+                            .padding(.trailing, 14)
+                            .padding(.bottom, 8)
+                            .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    }
+                }
+                .animation(.snappy(duration: 0.2), value: atBottom)
+                .onChange(of: model.chatReselect) { withAnimation { position.scrollTo(edge: .bottom) } }
             }
-            .animation(.snappy(duration: 0.2), value: atBottom)
             .background { Color.bg.ignoresSafeArea() }
             .safeAreaInset(edge: .bottom) {
                 Composer(placeholder: "Message neo…", text: $draft) { send(Outgoing(text: $0)) }

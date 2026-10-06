@@ -189,7 +189,7 @@ export class DurableTasks {
   }
 
   /** The task's Claude conversation so far (empty until SessionStart has reported). */
-  async transcript(id: number, limit = 400): Promise<TranscriptEntry[]> {
+  async transcript(id: number, limit = 200): Promise<TranscriptEntry[]> {
     const t = this.d.store.get(id);
     if (!t?.transcript) return [];
     const host = this.host(t);

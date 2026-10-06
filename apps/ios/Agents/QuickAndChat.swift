@@ -52,7 +52,6 @@ struct ChatView: View {
     @State private var chat: ChatState?
     @State private var pending: [String] = []
     @State private var draft = ""
-    @FocusState private var focused: Bool
 
     var body: some View {
         NavigationStack {
@@ -74,9 +73,15 @@ struct ChatView: View {
                 .onChange(of: chat?.turns.count) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
                 .onChange(of: pending.count) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
                 .scrollDismissesKeyboard(.interactively)
+                .defaultScrollAnchor(.bottom)
             }
             .background(Color.bg)
-            .safeAreaInset(edge: .bottom) { composer }
+            .safeAreaInset(edge: .bottom) {
+                Composer(placeholder: "Message neo…", text: $draft) { text in
+                    pending.append(text)
+                    Task { _ = await model.run { try await $0.say(text) } }
+                }
+            }
             .navigationTitle("Chat with neo")
             .navigationBarTitleDisplayMode(.inline)
             .task {
@@ -90,30 +95,6 @@ struct ChatView: View {
                 }
             }
         }
-    }
-
-    private var composer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message neo…", text: $draft, axis: .vertical)
-                .lineLimit(1...6)
-                .focused($focused)
-                .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(Color.surface, in: RoundedRectangle(cornerRadius: 18))
-                .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(focused ? Color.gOrange : Color.line))
-            Button {
-                let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else { return }
-                draft = ""
-                pending.append(text)
-                Task { _ = await model.run { try await $0.say(text) } }
-            } label: {
-                Image(systemName: "arrow.up.circle.fill").font(.system(size: 32)).foregroundStyle(draft.isEmpty ? Color.fg3 : Color.gOrange)
-            }
-            .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
-            .accessibilityLabel("Send")
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(.ultraThinMaterial)
     }
 
     private func bubble(_ mine: Bool, _ text: String, _ ts: String?) -> some View {

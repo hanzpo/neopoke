@@ -114,6 +114,8 @@ export class Apns {
         resolve({ status, reason });
       });
       req.on("error", reject);
+      // A timed-out request is closed without ever ending; settle it rather than hang.
+      req.on("close", () => resolve({ status, reason: status ? undefined : "Timeout" }));
       req.end(payload);
     });
   }

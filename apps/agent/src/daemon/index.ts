@@ -25,6 +25,7 @@ import { modelFor } from "../../../../packages/router/src/models.ts";
 import { DurableTasks } from "../tasks/durable.ts";
 import { startBoard } from "./board.ts";
 import { UsageService } from "./usage.ts";
+import { DeviceStore } from "./devices.ts";
 import { GoogleIdVerifier } from "./google-id.ts";
 import { hostConfigs } from "../tasks/tmux.ts";
 import { KIND_QUESTIONS, kindDecision } from "../tasks/judge.ts";
@@ -198,6 +199,7 @@ class Daemon {
         durable: this.durable,
         verifier: new GoogleIdVerifier(clientId, emails),
         usage: this.usage,
+        devices: new DeviceStore(join(dirname(this.cfg.workspace), "neopoke.db")),
         chat: {
           turns: () => {
             const roomId = this.boardRoom();

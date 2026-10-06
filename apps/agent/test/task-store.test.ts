@@ -59,3 +59,22 @@ test("worker transcript log: append and read back in order", () => {
   assert.equal(s.log(t.id, 1)[0]!.text, "Friday.", "limit keeps the newest");
   s.close();
 });
+
+test("hiding: only finished tasks, one at a time or all at once", () => {
+  const s = new TaskStore(":memory:");
+  const live = s.create("!r", "running");
+  s.setStatus(live.id, "running");
+  const done = s.create("!r", "done");
+  s.setStatus(done.id, "done");
+  const failed = s.create("!r", "failed", undefined, { kind: "durable" });
+  s.setStatus(failed.id, "failed");
+  assert.equal(s.setHidden(live.id, true), false, "a running task cannot be hidden");
+  assert.equal(s.setHidden(done.id, true), true);
+  assert.equal(s.get(done.id)!.hidden, 1);
+  assert.equal(s.setHidden(done.id, false), true);
+  assert.equal(s.hideFinished("durable"), 1);
+  assert.equal(s.get(failed.id)!.hidden, 1);
+  assert.equal(s.get(done.id)!.hidden, 0, "kind filter respected");
+  assert.equal(s.hideFinished(), 1);
+  s.close();
+});

@@ -38,8 +38,11 @@ export interface BoardDeps {
 }
 
 export interface BoardChat {
-  turns(): { room: string | null; busy: boolean; turns: { id: number; role: string; text: string; ts: string }[] };
-  send(text: string): Promise<void>;
+  /** a channel's recent turns; the main channel when `room` is missing or not a channel */
+  turns(room?: string): { room: string | null; busy: boolean; turns: { id: number; role: string; text: string; ts: string }[] };
+  send(text: string, room?: string): Promise<void>;
+  channels(): { id: string; name: string; kind: string; muted: boolean; busy: boolean; last: { role: string; text: string; ts: string } | null }[];
+  mute(room: string, muted: boolean): boolean;
 }
 
 const pub = ({ hook_token: _secret, ...t }: Task) => ({ ...t, attach: t.kind === "durable" ? attachCommand(t) : null });
@@ -122,13 +125,20 @@ async function handle(deps: BoardDeps, req: IncomingMessage, res: ServerResponse
       if (req.method === "POST" && parts[3] === "revoke") return send(200, { ok: deps.devices.revoke(Number(parts[2])) });
     }
     if (parts[1] === "usage") return send(200, deps.usage ? await deps.usage.snapshot() : {});
+    if (parts[1] === "channels" && deps.chat) {
+      if (req.method === "GET" && !parts[2]) return send(200, deps.chat.channels());
+      if (req.method === "POST" && parts[3] === "mute") {
+        const b = await body(req);
+        return send(200, { ok: deps.chat.mute(decodeURIComponent(parts[2]!), !!b.muted) });
+      }
+    }
     if (parts[1] === "chat" && deps.chat) {
-      if (req.method === "GET") return send(200, deps.chat.turns());
+      if (req.method === "GET") return send(200, deps.chat.turns(url.searchParams.get("room") ?? undefined));
       if (req.method === "POST") {
         const b = await body(req);
         if (!b.text || !String(b.text).trim()) return send(400, { error: "text required" });
         if (!deps.defaultRoom()) return send(409, { error: "no chat room yet; message neo in Matrix once first" });
-        await deps.chat.send(String(b.text).trim());
+        await deps.chat.send(String(b.text).trim(), b.room ? String(b.room) : undefined);
         return send(202, { ok: true });
       }
     }

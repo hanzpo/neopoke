@@ -73,6 +73,7 @@ test("board api: needs a valid sign-in, lists tasks without hook tokens, answers
   store.setDurable(t.id, { hook_token: "secret", tmux: "@1" });
   const hooks: number[] = [];
   const sent: string[] = [];
+  const mutes: string[] = [];
   const durable = {
     hook: async (id: number, tok: string) => (hooks.push(id), tok === "secret"),
     message: async () => "sent",
@@ -88,8 +89,10 @@ test("board api: needs a valid sign-in, lists tasks without hook tokens, answers
       audit: () => {},
       origins: ["https://agents.hanzpo.com"],
       chat: {
-        turns: () => ({ room: "!r", busy: sent.length > 0, turns: sent.map((text, i) => ({ id: i, role: "user", text, ts: "t" })) }),
-        send: async (text) => void sent.push(text),
+        turns: (room) => ({ room: room ?? "!r", busy: sent.length > 0, turns: sent.map((text, i) => ({ id: i, role: "user", text, ts: "t" })) }),
+        send: async (text, room) => void sent.push(room ? `${room}: ${text}` : text),
+        channels: () => [{ id: "!r", name: "neo", kind: "main", muted: false, busy: false, last: null }],
+        mute: (room, muted) => (mutes.push(`${room}=${muted}`), room === "!jobs"),
       },
     },
     0,
@@ -130,6 +133,14 @@ test("board api: needs a valid sign-in, lists tasks without hook tokens, answers
   const chat = (await (await fetch(`${base}/api/chat`, { headers: auth })).json()) as any;
   assert.equal(chat.busy, true);
   assert.equal(chat.turns[0].text, "what's running?");
+  // Channels: a room picks the conversation; muting goes through by room id.
+  await fetch(`${base}/api/chat`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ text: "skip it", room: "!jobs" }) });
+  assert.equal(sent[1], "!jobs: skip it");
+  assert.equal(((await (await fetch(`${base}/api/chat?room=!jobs`, { headers: auth })).json()) as any).room, "!jobs");
+  assert.equal(((await (await fetch(`${base}/api/channels`, { headers: auth })).json()) as any)[0].kind, "main");
+  const mute = await fetch(`${base}/api/channels/${encodeURIComponent("!jobs")}/mute`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ muted: true }) });
+  assert.deepEqual(await mute.json(), { ok: true });
+  assert.deepEqual(mutes, ["!jobs=true"]);
   close();
 });
 

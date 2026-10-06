@@ -66,6 +66,10 @@ class State {
     if (!r) throw new Error("notify.room is not set");
     return r;
   }
+  /** Urgent mail goes to the Inbox channel when there is one. */
+  inboxRoom(): string {
+    return this.settings.get<string>("inbox.room") || this.room();
+  }
 }
 
 // ---- triage ------------------------------------------------------------------
@@ -150,7 +154,7 @@ async function triage(st: State, jev: JevClient) {
   if (urgent.length) {
     const rows = urgent.map((id) => st.db.prepare("select * from email_triage where message_id = ?").get(id) as any);
     const text = rows.map((r) => `📬 **needs you now** — ${r.subject}\nfrom ${r.from_addr}\n${r.snippet}`).join("\n\n");
-    await postMatrix(st.room(), text, { dryRun: DRY });
+    await postMatrix(st.inboxRoom(), text, { dryRun: DRY });
     const mark = st.db.prepare("update email_triage set interrupted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') where message_id = ?");
     for (const id of urgent) retrySqliteBusy(() => mark.run(id));
   }

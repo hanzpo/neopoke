@@ -45,7 +45,7 @@ function loadConfig(): Config {
   const settings = new SettingsStore(DB_PATH);
   try {
     const courses = settings.get<string[]>("d2l.courses");
-    const room = settings.get<string>("notify.room");
+    const room = settings.get<string>("school.room") || settings.get<string>("notify.room");
     const sites = settings
       .get<string[]>("courses.sites")
       .map((e) => e.split("|"))

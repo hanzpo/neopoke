@@ -49,7 +49,43 @@ function Authed() {
     auth?.prompt();
   }, [auth]);
   if (!api) return <SignIn auth={auth} />;
+  const pair = new URLSearchParams(location.search).get("pair");
+  if (pair) return <Pair api={api} name={pair} />;
   return <Shell api={api} auth={auth} onExpired={expired} />;
+}
+
+/** Pairing a device (the iOS app opens this in a Safari sheet): mint a device token and
+ *  hand it back through the app's own URL scheme, never anywhere else. */
+function Pair({ api, name }: { api: Api; name: string }) {
+  const [link, setLink] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    api.pairDevice(name).then(
+      (d) => {
+        const url = `agents://auth?token=${encodeURIComponent(d.token)}`;
+        setLink(url);
+        location.href = url;
+      },
+      (e: Error) => setErr(e.message),
+    );
+  }, [api, name]);
+  return (
+    <main className="signin">
+      <div className="signin-card">
+        <img src={mark} alt="" className="mark-lg" />
+        <h1>{err ? "Couldn't pair" : "Pairing your device"}</h1>
+        <p>{err ?? `Signing in “${name}” to agents. This page hands it back to the app.`}</p>
+        {link && (
+          <a className="btn btn-primary" href={link}>
+            Open the app
+          </a>
+        )}
+      </div>
+    </main>
+  );
 }
 
 function SignIn({ auth }: { auth: Auth | null }) {

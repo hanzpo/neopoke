@@ -1,5 +1,5 @@
-// Small shared pieces in the hanz po idiom: hairline ghost buttons, muted icon buttons,
-// a chat input (enter sends, shift+enter breaks a line), markdown, and polling.
+// Shared pieces: buttons, status lozenges, a chat input (enter sends, shift+enter
+// breaks a line), markdown, and polling.
 import { PaperPlaneRight } from "@phosphor-icons/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import Markdown from "react-markdown";
@@ -7,10 +7,10 @@ import remarkGfm from "remark-gfm";
 import { AuthError, type Status } from "./api.ts";
 
 export function Button({
-  variant = "ghost",
+  variant = "secondary",
   className = "",
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "ghost" | "solid" | "text" }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "subtle" }) {
   return <button type="button" className={`btn btn-${variant} ${className}`} {...rest} />;
 }
 
@@ -27,18 +27,37 @@ export function Dot({ status }: { status: Status }) {
 }
 
 export const STATUS_WORD: Record<Status, string> = {
-  queued: "queued",
-  running: "working",
-  blocked: "needs you",
-  done: "done",
-  failed: "failed",
-  stopped: "stopped",
+  queued: "Queued",
+  running: "Working",
+  blocked: "Needs you",
+  done: "Done",
+  failed: "Failed",
+  stopped: "Stopped",
 };
+
+/** Status lozenge, Atlassian-style: a small tinted pill with a dot. */
+export function Lozenge({ status }: { status: Status }) {
+  return (
+    <span className={`lozenge lz-${status}`}>
+      <Dot status={status} />
+      {STATUS_WORD[status]}
+    </span>
+  );
+}
+
+/** Wall-clock duration between two timestamps (or until now). */
+export function duration(from: string | null | undefined, to?: string | null): string {
+  if (!from) return "";
+  const s = Math.max(0, ((to ? Date.parse(to) : Date.now()) - Date.parse(from)) / 1000);
+  if (s < 60) return `${Math.round(s)}s`;
+  if (s < 3600) return `${Math.round(s / 60)}m`;
+  return `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m`;
+}
 
 export function ago(iso: string | null | undefined): string {
   if (!iso) return "";
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
-  if (s < 45) return "just now";
+  if (s < 45) return "Just now";
   if (s < 3600) return `${Math.round(s / 60)}m ago`;
   if (s < 86400) return `${Math.round(s / 3600)}h ago`;
   return `${Math.round(s / 86400)}d ago`;
@@ -101,7 +120,7 @@ export function ChatInput(props: {
         }}
       />
       {props.trailing}
-      <IconButton label="send" className="send" disabled={busy || (!v.trim() && !props.allowEmpty)} onClick={() => void send()}>
+      <IconButton label="Send (Enter)" className="send" disabled={busy || (!v.trim() && !props.allowEmpty)} onClick={() => void send()}>
         <PaperPlaneRight size={18} weight="fill" />
       </IconButton>
     </div>

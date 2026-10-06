@@ -26,6 +26,7 @@ import { DurableTasks } from "../tasks/durable.ts";
 import { startBoard } from "./board.ts";
 import { UsageService } from "./usage.ts";
 import { DeviceStore } from "./devices.ts";
+import { Apns, Pusher, type PushMessage } from "./push.ts";
 import { GoogleIdVerifier } from "./google-id.ts";
 import { hostConfigs } from "../tasks/tmux.ts";
 import { KIND_QUESTIONS, kindDecision } from "../tasks/judge.ts";
@@ -80,10 +81,20 @@ class Daemon {
   private apiToken = "";
   /** Notices the scheduler posted that the manager has not been shown yet. */
   private notices = new NoticeQueue();
+  /** paired devices; set when the board starts */
+  private devices?: DeviceStore;
+  private pusher: Pusher;
+
+  /** Push something neo said to the phone, if it landed in the room the app's chat mirrors. */
+  private pushChat(roomId: string, text: string) {
+    if (roomId !== this.boardRoom()) return;
+    void this.pusher.notify({ title: "neo", body: text, thread: "chat", data: { chat: true } });
+  }
 
   /** Post a notice into a room and record it: Matrix, history, and the manager's next turn. */
   async postNotice(roomId: string, text: string, source = "system"): Promise<void> {
     await this.mx.sendText(roomId, text);
+    this.pushChat(roomId, text);
     const room = this.rooms.get(roomId);
     this.history.store.add(roomId, room?.thread ?? "system", "system", `[${source}] ${text}`);
     this.notices.push(roomId, text);
@@ -116,6 +127,7 @@ class Daemon {
   constructor(cfg: DaemonConfig) {
     this.cfg = cfg;
     this.mx = new MatrixClient(cfg.matrix);
+    this.pusher = new Pusher(Apns.load(cfg.home), () => this.devices);
     mkdirSync(cfg.workspace, { recursive: true });
     const dbPath = join(dirname(cfg.workspace), "neopoke.db");
     this.store = new TaskStore(dbPath);
@@ -195,7 +207,7 @@ class Daemon {
         durable: this.durable,
         verifier: new GoogleIdVerifier(clientId, emails),
         usage: this.usage,
-        devices: new DeviceStore(join(dirname(this.cfg.workspace), "neopoke.db")),
+        devices: (this.devices = new DeviceStore(join(dirname(this.cfg.workspace), "neopoke.db"))),
         chat: {
           turns: () => {
             const roomId = this.boardRoom();
@@ -421,8 +433,10 @@ class Daemon {
       const noticeBlock = this.notices.take(roomId);
       const prompt = [memoryBlock, noticeBlock, body].filter(Boolean).join("\n\n");
       const reply = await room.pi.prompt(prompt);
-      if (isRealReply(reply)) await this.mx.sendText(roomId, reply);
-      else console.log(`[neopoke:${roomId}] manager produced no text; nothing posted`);
+      if (isRealReply(reply)) {
+        await this.mx.sendText(roomId, reply);
+        this.pushChat(roomId, reply);
+      } else console.log(`[neopoke:${roomId}] manager produced no text; nothing posted`);
       const priorRecent = room.recent;
       room.recent = pushTurn(pushTurn(room.recent, { role: "user", text: body }), { role: "assistant", text: reply });
       room.lastActivity = Date.now();
@@ -458,16 +472,20 @@ class Daemon {
     });
   }
 
-  /** Tell the manager something happened; it phrases the update for Hanz. */
-  private async relayToManager(roomId: string, notice: string) {
+  /** Tell the manager something happened; it phrases the update for Hanz. `push` turns
+   *  the reply into a more specific notification than the plain chat one. */
+  private async relayToManager(roomId: string, notice: string, push?: (reply: string) => PushMessage) {
     const room = this.room(roomId);
     if (!room.pi) room.pi = this.spawnManager(roomId);
     room.lastActivity = Date.now();
     await this.mx.setTyping(roomId, true).catch(() => {});
     try {
       const reply = await room.pi.prompt(notice);
-      if (isRealReply(reply)) await this.mx.sendText(roomId, reply);
-      else console.log(`[neopoke:${roomId}] manager relayed nothing for a system notice; nothing posted`);
+      if (isRealReply(reply)) {
+        await this.mx.sendText(roomId, reply);
+        if (push) void this.pusher.notify(push(reply));
+        else this.pushChat(roomId, reply);
+      } else console.log(`[neopoke:${roomId}] manager relayed nothing for a system notice; nothing posted`);
       room.recent = pushTurn(pushTurn(room.recent, { role: "user", text: notice }), { role: "assistant", text: reply });
       this.history.store.add(roomId, room.thread, "system", notice);
       this.history.store.add(roomId, room.thread, "assistant", reply);
@@ -550,6 +568,13 @@ class Daemon {
     await this.relayToManager(
       t.room_id,
       `[system] Task #${t.id} ("${t.goal.slice(0, 120)}") is blocked and asks: ${question}\n\nPut the question to Hanz. When he answers, pass it back with message_task(${t.id}, ...).`,
+      // One notification that opens the task, in place of the chat one for neo's relay.
+      (reply) => ({
+        title: `Needs you: ${t.title ?? t.goal.slice(0, 60)}`,
+        body: reply,
+        thread: `task-${t.id}`,
+        data: { task: t.id },
+      }),
     );
   }
 

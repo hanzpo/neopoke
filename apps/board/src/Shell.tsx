@@ -13,7 +13,7 @@ import { UsageCard } from "./UsageCard.tsx";
 
 type View = "board" | "quick" | "chat";
 const VIEWS: View[] = ["board", "quick", "chat"];
-const TITLES: Record<View, string> = { board: "Board", quick: "Quick jobs", chat: "Chat with neo" };
+const TITLES: Record<View, string> = { board: "Board", quick: "Quick jobs", chat: "Chat" };
 type HostFilter = "all" | "ec2" | "mac";
 
 /** The signed-in app: sidebar (or the phone tab bar), toolbar, the current view, and overlays. */
@@ -49,6 +49,8 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
     else u.searchParams.delete("task");
     if (view !== "board") u.searchParams.set("view", view);
     else u.searchParams.delete("view");
+    // The chat keeps its channel in the URL itself; it means nothing anywhere else.
+    if (view !== "chat") u.searchParams.delete("channel");
     history.replaceState(history.state, "", u);
   }, [open, view]);
   // Opening a task is a history entry, so the browser's back button and the phone's
@@ -162,7 +164,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             onClick={() => setView("quick")}
             badge={quickLive || undefined}
           />
-          <NavItem icon={<ChatsCircle size={18} />} label="Chat with neo" active={view === "chat"} onClick={() => setView("chat")} />
+          <NavItem icon={<ChatsCircle size={18} />} label="Chat" active={view === "chat"} onClick={() => setView("chat")} />
         </nav>
         <div className="sidebar-foot">
           <UsageCard usage={usage} />

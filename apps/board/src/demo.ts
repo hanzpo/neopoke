@@ -218,7 +218,30 @@ export function demoClient(): Api {
     dev: () => ok("dev server started."),
     stop: () => ok("interrupted."),
     close: () => ok("closed."),
-    chat: async () => ({
+    channels: async () => [
+      { id: "!demo", name: "neo", kind: "main", muted: false, busy: false, last: { role: "assistant", text: "Two things: #71 Claude is adding the usage panel…", ts: iso(2) } },
+      { id: "!jobs", name: "SWE jobs", kind: "swejobs", muted: false, busy: true, last: { role: "system", text: "[recipe:swejobs] 🚨 **Cloudflare** — Software Engineer Intern (2027)", ts: iso(14) } },
+      { id: "!inbox", name: "Inbox", kind: "inbox", muted: true, busy: false, last: { role: "system", text: "📬 **needs you now** — Offer deadline extended", ts: iso(60 * 26) } },
+      { id: "!school", name: "School", kind: "school", muted: false, busy: false, last: null },
+    ],
+    mute: async () => ({ ok: true }),
+    chat: async (room) =>
+      room && room !== "!demo"
+        ? {
+            room,
+            busy: room === "!jobs",
+            turns:
+              room === "!jobs"
+                ? [
+                    { id: 11, role: "system" as const, text: "[recipe:swejobs] 🚨 **Tenstorrent** — AI SW Intern, Infrastructure\nToronto · posted 4m ago", ts: iso(90) },
+                    { id: 12, role: "system" as const, text: "[recipe:swejobs] 🚨 **Cloudflare** — Software Engineer Intern (2027)\nIn-Office · posted 1m ago", ts: iso(14) },
+                    { id: 13, role: "user" as const, text: "skip tenstorrent from now on", ts: iso(3) },
+                  ]
+                : room === "!inbox"
+                  ? [{ id: 21, role: "system" as const, text: "📬 **needs you now** — Offer deadline extended\nfrom recruiting@example.com", ts: iso(60 * 26) }]
+                  : [],
+          }
+        : {
       room: "!demo",
       busy: false,
       turns: [
@@ -232,7 +255,7 @@ export function demoClient(): Api {
           ts: iso(2),
         },
       ],
-    }),
+    },
     say: async () => ({ ok: true }),
     pairDevice: async () => ({ id: 1, token: "dev_demo" }),
     hide: async () => ({ ok: true }),

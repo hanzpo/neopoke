@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { client, type Api } from "./api.ts";
-import { initAuth, savedToken, type Auth } from "./auth.ts";
+import { forget, googleToken, initAuth, savedToken, type Auth } from "./auth.ts";
 import mark from "./logo-mark.svg";
 import { Shell } from "./Shell.tsx";
 
@@ -18,17 +18,28 @@ export default function App() {
 function Authed() {
   const [token, setToken] = useState<string | null>(savedToken());
   const [auth, setAuth] = useState<Auth | null>(null);
+  // Bumped on every sign-in, so pairing notices a fresh Google token even when the
+  // board's own credential (this browser's device token) didn't change.
+  const [, signedIn] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
-    void initAuth(setToken).then(setAuth);
+    void initAuth((t) => {
+      setToken(t);
+      signedIn();
+    }).then(setAuth);
   }, []);
   const api = useMemo(() => (token ? client(token) : null), [token]);
   const expired = useCallback(() => {
-    setToken(null);
+    if (token) forget(token);
+    setToken(savedToken());
     auth?.prompt();
-  }, [auth]);
-  if (!api) return <SignIn auth={auth} />;
+  }, [auth, token]);
   const pair = new URLSearchParams(location.search).get("pair");
-  if (pair) return <Pair api={api} name={pair} />;
+  if (pair) {
+    // Pairing needs a real Google sign-in; a device token can't mint another one.
+    const google = googleToken();
+    return google ? <Pair api={client(google)} name={pair} /> : <SignIn auth={auth} />;
+  }
+  if (!api) return <SignIn auth={auth} />;
   return <Shell api={api} auth={auth} onExpired={expired} />;
 }
 

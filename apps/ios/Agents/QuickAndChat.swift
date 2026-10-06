@@ -147,6 +147,9 @@ struct ChatView: View {
                             await Task.yield()
                             proxy.scrollTo("end", anchor: .bottom)
                             ready = true
+                            // Once more after the reveal, in case layout settled late.
+                            try? await Task.sleep(for: .milliseconds(50))
+                            proxy.scrollTo("end", anchor: .bottom)
                         }
                         return
                     }
@@ -160,6 +163,12 @@ struct ChatView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .defaultScrollAnchor(.bottom)
                 .keepsBottomWithKeyboard(proxy)
+                // The visible area changes under us: the keyboard comes and goes, and the tab
+                // bar hides and returns with it. Stay pinned to the newest message through all
+                // of that if we were there, or it ends up tucked under the composer.
+                .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height - $0.contentInsets.bottom } action: { _, _ in
+                    if atBottom && ready { proxy.scrollTo("end", anchor: .bottom) }
+                }
                 .overlay(alignment: .bottomTrailing) {
                     if !atBottom {
                         JumpToLatest(unseen: unseen) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }

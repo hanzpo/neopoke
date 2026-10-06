@@ -59,9 +59,10 @@ function SignIn({ auth }: { auth: Auth | null }) {
 }
 
 const COLUMNS: { key: Status; title: string; empty: string; match: (s: Status) => boolean }[] = [
-  { key: "blocked", title: "Needs you", empty: "Nothing is waiting on you.", match: (s) => s === "blocked" },
-  { key: "running", title: "Working", empty: "Nothing running.", match: (s) => s === "running" },
   { key: "queued", title: "Queued", empty: "Nothing waiting to start.", match: (s) => s === "queued" },
+  { key: "running", title: "Working", empty: "Nothing running.", match: (s) => s === "running" },
+  { key: "blocked", title: "Needs you", empty: "Nothing is waiting on you.", match: (s) => s === "blocked" },
+  { key: "awaiting", title: "Awaiting instructions", empty: "Nothing finished its turn.", match: (s) => s === "awaiting" },
   { key: "done", title: "Done", empty: "Nothing finished yet.", match: (s) => s === "done" || s === "failed" || s === "stopped" },
 ];
 
@@ -110,7 +111,7 @@ function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
   const stats = {
     blocked: count((t) => t.status === "blocked"),
     running: count((t) => t.status === "running"),
-    queued: count((t) => t.status === "queued"),
+    awaiting: count((t) => t.status === "awaiting"),
     doneToday: count((t) => t.status === "done" && !!t.finished_at && Date.parse(t.finished_at) > dayAgo),
   };
   const quickLive = count((t) => t.kind === "ephemeral" && (t.status === "running" || t.status === "queued" || t.status === "blocked"));
@@ -222,7 +223,7 @@ function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
               <section className="stats">
                 <Stat label="Needs you" value={stats.blocked} tone={stats.blocked ? "warn" : undefined} hint="Asked you something" />
                 <Stat label="Working" value={stats.running} hint="Claude and quick jobs" />
-                <Stat label="Queued" value={stats.queued} hint="Waiting for a host" />
+                <Stat label="Awaiting instructions" value={stats.awaiting} hint="Finished a turn, window open" />
                 <Stat label="Done today" value={stats.doneToday} hint="Last 24 hours" />
               </section>
               <div className="mobile-only">
@@ -317,6 +318,7 @@ function Card({ t, active, onOpen }: { t: Task; active: boolean; onOpen: () => v
         </div>
       )}
       {t.status === "running" && t.progress && <p className="card-sub">{t.progress}</p>}
+      {t.status === "awaiting" && t.result && <p className="card-sub">{t.result}</p>}
       {t.status === "failed" && t.error && <p className="card-sub bad">{t.error}</p>}
       <div className="card-meta">
         <span className="chip">

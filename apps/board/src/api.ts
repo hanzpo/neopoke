@@ -4,7 +4,7 @@ export const CLIENT_ID =
   import.meta.env.VITE_GOOGLE_CLIENT_ID ?? "108010140874-eq3vc8tnjp06csv2d7gf7dmlssmrum07.apps.googleusercontent.com";
 export const API = import.meta.env.VITE_API_URL ?? "https://neopoke.taila023d5.ts.net";
 
-export type Status = "queued" | "running" | "blocked" | "done" | "failed" | "stopped";
+export type Status = "queued" | "running" | "blocked" | "awaiting" | "done" | "failed" | "stopped";
 
 export interface Task {
   id: number;

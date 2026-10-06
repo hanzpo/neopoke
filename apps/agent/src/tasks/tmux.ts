@@ -50,6 +50,9 @@ export function hostRun(cfg: HostConfig, bin: string, args: string[], input?: st
       if (code === 0) resolve(out);
       else reject(new Error(`${bin.split("/").pop()} ${args[0] ?? ""} on ${remote ? "mac" : "ec2"}: ${err.trim() || `exit ${code}`}`));
     });
+    // A command that exits before reading its input (cat on a missing file) closes the
+    // pipe; that EPIPE must not become an uncaught error that takes the daemon down.
+    child.stdin.on("error", () => {});
     child.stdin.end(input ?? "");
   });
 }

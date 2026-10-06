@@ -47,49 +47,110 @@ struct QuickJobsView: View {
 }
 
 /// Talking to neo. Same conversation as the Matrix room; messages are mirrored there.
+/// Laid out like Messages: tailed bubbles grouped by sender, centred timestamps
+/// between bursts, a typing bubble, and a delivery line under your latest message.
 struct ChatView: View {
     @Environment(AppModel.self) private var model
     @State private var chat: ChatState?
-    @State private var pending: [String] = []
+    @State private var pending: [Outgoing] = []
     @State private var draft = ""
+
+    private struct Outgoing: Identifiable {
+        let id = UUID()
+        let text: String
+        var failed = false
+    }
+
+    private struct Line: Identifiable {
+        let id: String
+        let mine: Bool
+        let text: String
+        let date: Date?
+        var outgoing: Outgoing?
+    }
+
+    /// Bursts further apart than this get their own timestamp, as in Messages.
+    private static let gap: TimeInterval = 15 * 60
+
+    private var lines: [Line] {
+        (chat?.turns ?? []).map { Line(id: "t\($0.id)", mine: $0.role == "user", text: $0.text, date: $0.ts.date) }
+            + pending.map { Line(id: $0.id.uuidString, mine: true, text: $0.text, date: nil, outgoing: $0) }
+    }
 
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(chat?.turns ?? []) { t in bubble(t.role == "user", t.text, t.ts) }
-                        ForEach(Array(pending.enumerated()), id: \.offset) { _, p in bubble(true, p, nil).opacity(0.6) }
-                        if chat?.busy == true || !pending.isEmpty {
-                            HStack(spacing: 6) {
-                                StatusIcon(status: .running, size: 11)
-                                Text("neo is replying").font(.footnote).foregroundStyle(Color.fg2)
+                    let lines = lines
+                    let typing = chat?.busy == true || pending.contains { !$0.failed }
+                    let lastMine = lines.lastIndex { $0.mine }
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(lines.enumerated()), id: \.element.id) { i, line in
+                            let prev = i > 0 ? lines[i - 1] : nil
+                            let next = i + 1 < lines.count ? lines[i + 1] : nil
+                            let stamp = stampAbove(line, after: prev)
+                            let startsGroup = stamp != nil || prev?.mine != line.mine
+                            let endsGroup = next == nil || next?.mine != line.mine || stampAbove(next!, after: line) != nil
+                            if let stamp {
+                                Text(stamp)
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(Color.fg3)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.top, i == 0 ? 4 : 18)
+                                    .padding(.bottom, 6)
                             }
+                            bubble(line, tail: endsGroup && !(line.mine == false && typing && next == nil))
+                                .padding(.top, startsGroup && stamp == nil ? 10 : 2)
+                            if i == lastMine, let status = delivery(line) {
+                                status
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                                    .padding(.trailing, 6)
+                                    .padding(.top, 3)
+                            }
+                        }
+                        if typing {
+                            TypingBubble()
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.top, lines.last?.mine == false ? 2 : 10)
+                                .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .bottomLeading)))
                         }
                         Color.clear.frame(height: 1).id("end")
                     }
-                    .padding(16)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .animation(.snappy, value: typing)
                 }
                 .onChange(of: chat?.turns.count) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
                 .onChange(of: pending.count) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+                .onChange(of: chat?.busy) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
                 .scrollDismissesKeyboard(.interactively)
                 .defaultScrollAnchor(.bottom)
             }
             .background(Color.bg)
             .safeAreaInset(edge: .bottom) {
-                Composer(placeholder: "Message neo…", text: $draft) { text in
-                    pending.append(text)
-                    Task { _ = await model.run { try await $0.say(text) } }
+                Composer(placeholder: "Message neo…", text: $draft) { send(Outgoing(text: $0)) }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 2) {
+                        Text("n")
+                            .font(.system(size: 15, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Color.bg)
+                            .frame(width: 30, height: 30)
+                            .background(Color.fg2, in: Circle())
+                        Text("neo").font(.caption2.weight(.medium)).foregroundStyle(Color.fgStrong)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Chat with neo")
                 }
             }
-            .navigationTitle("Chat with neo")
-            .navigationBarTitleDisplayMode(.inline)
             .task {
                 while !Task.isCancelled {
                     if let api = model.api, let c = try? await api.chat() {
                         chat = c
                         let mine = c.turns.filter { $0.role == "user" }.map(\.text)
-                        pending.removeAll { mine.contains($0) }
+                        pending.removeAll { !$0.failed && mine.contains($0.text) }
                     }
                     try? await Task.sleep(for: .seconds(2.5))
                 }
@@ -97,21 +158,121 @@ struct ChatView: View {
         }
     }
 
-    private func bubble(_ mine: Bool, _ text: String, _ ts: String?) -> some View {
-        VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Text(mine ? "You" : "neo").font(.caption.weight(.semibold)).foregroundStyle(Color.fg2)
-                if let d = ts?.date { Text(d.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(Color.fg3) }
+    private func send(_ out: Outgoing) {
+        pending.append(out)
+        Task {
+            if await model.run({ try await $0.say(out.text) }) != nil,
+               let i = pending.firstIndex(where: { $0.id == out.id }) {
+                pending[i].failed = true
             }
-            Text(mine ? AttributedString(text) : markdown(text))
-                .font(.subheadline)
-                .foregroundStyle(mine ? Color.fgStrong : Color.fg)
-                .textSelection(.enabled)
-                .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(mine ? Color.gOrange.opacity(0.16) : Color.surface, in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(mine ? Color.gOrange.opacity(0.3) : Color.line))
         }
-        .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
-        .padding(mine ? .leading : .trailing, 40)
+    }
+
+    private func retry(_ out: Outgoing) {
+        pending.removeAll { $0.id == out.id }
+        send(Outgoing(text: out.text))
+    }
+
+    private func stampAbove(_ line: Line, after prev: Line?) -> String? {
+        guard let d = line.date else { return nil }
+        if let p = prev?.date, d.timeIntervalSince(p) < Self.gap { return nil }
+        if prev != nil && prev?.date == nil { return nil }
+        let cal = Calendar.current
+        let time = d.formatted(date: .omitted, time: .shortened)
+        if cal.isDateInToday(d) { return "Today \(time)" }
+        if cal.isDateInYesterday(d) { return "Yesterday \(time)" }
+        if let week = cal.date(byAdding: .day, value: -6, to: .now), d > week {
+            return "\(d.formatted(.dateTime.weekday(.wide))) \(time)"
+        }
+        return "\(d.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())) at \(time)"
+    }
+
+    @ViewBuilder
+    private func delivery(_ line: Line) -> (some View)? {
+        if let out = line.outgoing, out.failed {
+            Button { retry(out) } label: {
+                Label("Not Delivered · Tap to retry", systemImage: "exclamationmark.circle.fill")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(Color.gRed)
+            }
+            .buttonStyle(.plain)
+        } else {
+            Text(line.outgoing == nil ? "Delivered" : "Sending…")
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(Color.fg3)
+        }
+    }
+
+    private func bubble(_ line: Line, tail: Bool) -> some View {
+        let shape = Bubble(mine: line.mine, tail: tail)
+        return Text(line.mine ? AttributedString(line.text) : markdown(line.text))
+            .font(.body)
+            .foregroundStyle(line.mine ? Color.bg : Color.fgStrong)
+            .tint(line.mine ? Color.bg : Color.gBlue)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .padding(line.mine ? .trailing : .leading, Bubble.tailWidth)
+            .background(line.mine ? Color.gOrange : Color.surface3, in: shape)
+            .contentShape(.contextMenuPreview, shape)
+            .contextMenu {
+                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = line.text }
+                if let d = line.date {
+                    Text(d.formatted(date: .abbreviated, time: .shortened))
+                }
+            }
+            .opacity(line.outgoing?.failed == false ? 0.7 : 1)
+            .containerRelativeFrame(.horizontal, alignment: line.mine ? .trailing : .leading) { w, _ in w * 0.78 }
+            .frame(maxWidth: .infinity, alignment: line.mine ? .trailing : .leading)
+    }
+}
+
+/// A Messages bubble: a rounded body plus, on the last bubble of a burst, a tail that
+/// curls out of the bottom corner on the sender's side. Space for the tail is always
+/// reserved so tailed and untailed bubbles line up.
+struct Bubble: Shape {
+    static let tailWidth: CGFloat = 6
+    let mine: Bool
+    let tail: Bool
+
+    func path(in r: CGRect) -> Path {
+        let radius: CGFloat = 18
+        let edge = r.maxX - Self.tailWidth
+        let body = CGRect(x: r.minX, y: r.minY, width: edge - r.minX, height: r.height)
+        var path = Path(roundedRect: body, cornerRadius: min(radius, r.height / 2), style: .continuous)
+        if tail {
+            var t = Path()
+            t.move(to: CGPoint(x: edge - 5, y: r.maxY - 15))
+            t.addLine(to: CGPoint(x: edge, y: r.maxY - 15))
+            t.addQuadCurve(to: CGPoint(x: r.maxX, y: r.maxY), control: CGPoint(x: edge, y: r.maxY - 3))
+            t.addQuadCurve(to: CGPoint(x: edge - 13, y: r.maxY - 3), control: CGPoint(x: edge - 4, y: r.maxY + 0.5))
+            t.closeSubpath()
+            path = Path(path.cgPath.union(t.cgPath))
+        }
+        // Drawn for the right-hand side; mirror for neo's bubbles on the left.
+        return mine ? path : path.applying(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: r.minX + r.maxX, ty: 0))
+    }
+}
+
+/// neo's "…" bubble while a reply is on its way.
+struct TypingBubble: View {
+    var body: some View {
+        TimelineView(.animation) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 4) {
+                ForEach(0..<3) { i in
+                    let phase = (sin((t * 2 * .pi / 1.2) - Double(i) * 0.9) + 1) / 2
+                    Circle()
+                        .fill(Color.fg2)
+                        .frame(width: 8, height: 8)
+                        .opacity(0.35 + 0.65 * phase)
+                        .offset(y: -2 * phase)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .padding(.leading, Bubble.tailWidth)
+        .background(Color.surface3, in: Bubble(mine: false, tail: true))
+        .accessibilityLabel("neo is typing")
     }
 }

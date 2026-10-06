@@ -22,7 +22,7 @@ import {
 import { JevClient, DecisionLog } from "../../../../packages/jev/src/index.ts";
 import { loadNeopokeEnv } from "../../../../packages/router/src/env.ts";
 import { modelFor } from "../../../../packages/router/src/models.ts";
-import { DurableTasks } from "../tasks/durable.ts";
+import { DurableTasks, hostLostHint } from "../tasks/durable.ts";
 import { startBoard, taskLink } from "./board.ts";
 import { UsageService } from "./usage.ts";
 import { DeviceStore } from "./devices.ts";
@@ -99,7 +99,12 @@ class Daemon {
     const ch = this.channels.get(roomId);
     if (!ch || ch.muted) return;
     const main = ch.kind === "main";
-    void this.pusher.notify({ title: main ? "neo" : ch.name, body: text, thread: main ? "chat" : `chat-${ch.kind}`, data: { chat: true, room: roomId } });
+    void this.pusher.notify({
+      title: main ? "neo" : ch.name,
+      body: text,
+      thread: main ? "chat" : `chat-${ch.kind}`,
+      data: { chat: true, room: roomId },
+    });
   }
 
   /** Post a notice into a room and record it: Matrix, history, and the manager's next turn. */
@@ -201,6 +206,16 @@ class Daemon {
       log: this.decisions,
       onFinished: (t) => this.onTaskFinished(t),
       onBlocked: (t, q) => this.onTaskBlocked(t, q),
+      // A queued task whose host refuses neopoke (a key the Mac no longer accepts) never
+      // starts by retrying: tell Hanz once, per distinct cause.
+      onHostLost: (t, note) => {
+        const why = hostLostHint({ message: note });
+        void this.postNotice(
+          t.room_id,
+          `(task note) Task #${t.id} is waiting to run on its host: ${note}${why ? ` — ${why}, and retrying won't fix it` : " — and retrying won't fix it"}. The task stays queued and will start on its own once the host lets neopoke in.`,
+          "durable host",
+        );
+      },
     });
   }
 
@@ -512,10 +527,18 @@ class Daemon {
       const priorRecent = room.recent;
       room.recent = pushTurn(pushTurn(room.recent, { role: "user", text: body }), { role: "assistant", text: reply });
       room.lastActivity = Date.now();
-      this.history.store.add(roomId, room.thread, "user", m.body.trim(), undefined, images.map((i) => i.id));
+      this.history.store.add(
+        roomId,
+        room.thread,
+        "user",
+        m.body.trim(),
+        undefined,
+        images.map((i) => i.id),
+      );
       this.history.store.add(roomId, room.thread, "assistant", reply);
       // Off the critical path: decide whether this message taught us something.
-      if (m.body.trim()) void this.memory.ingest(body, priorRecent, roomId).catch((err) => console.error("[memory] ingest error:", (err as Error).message));
+      if (m.body.trim())
+        void this.memory.ingest(body, priorRecent, roomId).catch((err) => console.error("[memory] ingest error:", (err as Error).message));
       console.log(`[neopoke:${roomId}] replied in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
     } catch (err) {
       const msg = (err as Error).message;
@@ -536,7 +559,14 @@ class Daemon {
     try {
       id = this.media.save(Buffer.from(data), MAX_ARTIFACT_BYTES).id;
     } catch {}
-    this.history.store.add(roomId, thread, "assistant", id ? (caption ?? "") : [`Sent ${name}`, caption].filter(Boolean).join("\n\n"), undefined, id ? [id] : undefined);
+    this.history.store.add(
+      roomId,
+      thread,
+      "assistant",
+      id ? (caption ?? "") : [`Sent ${name}`, caption].filter(Boolean).join("\n\n"),
+      undefined,
+      id ? [id] : undefined,
+    );
   }
 
   private spawnManager(roomId: string): PiRpc {

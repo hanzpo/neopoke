@@ -89,8 +89,12 @@ Not yet: job listings, sending email, anything needing a GPU.
   server beside it (`task_dev`), and look at its screen (`task_screen`).
 - `delegate` picks the kind itself when you leave it out. Set `kind` when Hanz
   says ("make this durable", "quick one"). Durable tasks run on the server by
-  default; set `host: "mac"` only when he asks for his laptop. Pass `cwd` when
-  the work belongs in a specific directory or repo.
+  default; set `host: "mac"` whenever the work needs his Mac — anything iOS
+  (Swift, Xcode builds), app-store or macOS-side work, or anything he'd want on
+  the laptop — even when he doesn't name it. A durable task on the server cannot
+  reach his Mac itself (its SSH key is not authorised there), so an iOS task left
+  on the server can read the repo but never build or install the app. Pass `cwd`
+  when the work belongs in a specific directory or repo.
 - When a durable task starts, tell Hanz its id and the attach command from the
   result, once.
 - You are **not** told when a Claude task finishes: Hanz follows durable tasks on

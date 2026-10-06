@@ -1,7 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { DurableTasks, hookSettings, screenState, shPath, type DurableDeps } from "../src/tasks/durable.ts";
+import {
+  DurableTasks,
+  hostLostHint,
+  permanentHostError,
+  hookSettings,
+  screenState,
+  shPath,
+  type DurableDeps,
+} from "../src/tasks/durable.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import type { HostConfig, Tmux } from "../src/tasks/tmux.ts";
 
@@ -284,4 +292,64 @@ test("titles: Claude's ai-title, short prompts, cleaned model output", async () 
   assert.equal(store.get(t.id)!.title, "Market analysis for international students app", "Claude's title replaces a generated one");
   store.setTitle(t.id, "Late generated", true);
   assert.equal(store.get(t.id)!.title, "Market analysis for international students app", "a late generated title never clobbers it");
+});
+
+test("host loss: a Mac asleep stays quietly queued; a rejected key announces once", async () => {
+  const { store, d } = setup();
+  const lost: [Task, string][] = [];
+  (d as any).d.onHostLost = (t: Task, note: string) => void lost.push([t, note]);
+  const t = store.create("!r", "g", undefined, { kind: "durable", host: "mac" });
+
+  // The Mac is asleep: time out, wait, and never announce.
+  (d as any).d.tmux = () =>
+    ({
+      run: async () => {
+        throw new Error("tmux has-session on mac: Operation timed out");
+      },
+    }) as Tmux;
+  d.pump();
+  await wait(() => store.get(t.id)!.progress?.startsWith("waiting for mac:") ?? false);
+  assert.equal(store.get(t.id)!.status, "queued", "an offline host keeps the task queued");
+  assert.equal(lost.length, 0, "no announcement while the host is merely unreachable");
+  d.pump();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(lost.length, 0);
+
+  // The key is rejected: announce once per distinct cause, keep retrying quietly.
+  (d as any).d.tmux = () =>
+    ({
+      run: async () => {
+        throw new Error("tmux has-session on mac: hanzp@hanzs-macbook-pro: Permission denied (publickey,password,keyboard-interactive).");
+      },
+    }) as Tmux;
+  d.pump();
+  await wait(() => lost.length === 1);
+  assert.match(lost[0]![1]!, /^waiting for mac: .*Permission denied/);
+  assert.equal(store.get(t.id)!.status, "queued", "still queued, so it starts on its own once fixed");
+  d.pump();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(lost.length, 1, "no repeat while the cause does not change");
+});
+
+test("permanentHostError and its Hanz-facing hint", () => {
+  for (const permanent of [
+    "tmux has-session on mac: hanzp@hanzs-macbook-pro: Permission denied (publickey,password,keyboard-interactive).",
+    "tmux new-session on mac: /opt/homebrew/bin/tmux: command not found",
+    "ssh: /Users/hanzp/.ssh/known_hosts: No such file or directory",
+    "ssh: REMOTE HOST IDENTIFICATION HAS CHANGED!",
+  ]) {
+    assert.ok(permanentHostError({ message: permanent }), permanent);
+  }
+  assert.equal(hostLostHint({ message: "x: Permission denied (publickey)" }), "the host rejected the server's SSH key");
+  assert.equal(hostLostHint({ message: "tmux: command not found" }), "neopoke's remote command is missing there");
+  for (const transient of [
+    "Operation timed out",
+    "Connection refused",
+    "Could not resolve hostname",
+    "kex_exchange_identification: read: reset",
+    "No route to host",
+  ]) {
+    assert.ok(!permanentHostError({ message: transient }), transient);
+    assert.equal(hostLostHint({ message: transient }), "");
+  }
 });

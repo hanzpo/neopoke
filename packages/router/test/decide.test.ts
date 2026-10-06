@@ -6,7 +6,7 @@ import type { ProviderEntry } from "../src/registry.ts";
 const providers: ProviderEntry[] = [
   { id: "codex", kind: "pi", model: "openai-codex/gpt", criteria: "default" },
   { id: "opus", kind: "pi", model: "anthropic/opus", criteria: "hard", thinking: { hard: "xhigh" } },
-  { id: "cc", kind: "subprocess", command: ["claude", "-p"], criteria: "coding" },
+  { id: "cc", kind: "pi", model: "x/coder", criteria: "coding" },
 ];
 
 const answers = (choice: string, probs: Record<string, number>, conf = 0.9, complexity = 1, newTask = 0.1, background = 0.1) => ({

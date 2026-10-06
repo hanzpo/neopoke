@@ -12,9 +12,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { buildSessionContext, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { JevClient, DecisionLog } from "@neopoke/jev";
-import { activeProviders, findProvider, loadRegistry, type ProviderEntry, type Registry, type SubprocessProvider } from "./registry.ts";
+import { activeProviders, findProvider, loadRegistry, type ProviderEntry, type Registry } from "./registry.ts";
 import { buildQuestions, decide, type Decision, type RouteState } from "./decide.ts";
-import { HARNESS_PROVIDER_ID, makeHarnessStream, type HarnessSessionStore } from "./harness.ts";
 import { recentTurns } from "./transcript.ts";
 import { loadNeopokeEnv } from "./env.ts";
 
@@ -23,14 +22,12 @@ const ENTRY_TYPE = "neopoke-router";
 interface RouterState {
   auto: boolean;
   pinned?: string;
-  sticky?: string; // subprocess provider id whose harness session is live
   disabled: string[];
-  harnessSessions: Record<string, string>;
   last?: Decision & { at: string; prompt: string; model?: string };
 }
 
 // Workers run under a separate user with no Jev key; they stay on pi's default model.
-const freshState = (): RouterState => ({ auto: process.env.NEOPOKE_ROLE !== "worker", disabled: [], harnessSessions: {} });
+const freshState = (): RouterState => ({ auto: process.env.NEOPOKE_ROLE !== "worker", disabled: [] });
 
 export default function neopokeRouter(pi: ExtensionAPI) {
   loadNeopokeEnv();
@@ -42,55 +39,13 @@ export default function neopokeRouter(pi: ExtensionAPI) {
   let state: RouterState = freshState();
   let applying = false; // true while we call pi.setModel ourselves
 
-  const sessions: HarnessSessionStore = {
-    get: (id) => state.harnessSessions[id],
-    set: (id, sid) => {
-      if (state.harnessSessions[id] !== sid) {
-        state.harnessSessions[id] = sid;
-        persist();
-      }
-    },
-    clear: (id) => {
-      delete state.harnessSessions[id];
-      persist();
-    },
-  };
-
   function persist() {
     pi.appendEntry(ENTRY_TYPE, state);
   }
 
-  function registerHarness() {
-    const subs = reg.providers.filter((p): p is SubprocessProvider => p.kind === "subprocess");
-    if (subs.length === 0) return;
-    pi.registerProvider(HARNESS_PROVIDER_ID, {
-      name: "neopoke harness (CLI agents)",
-      baseUrl: "local://harness",
-      apiKey: "local",
-      api: "neopoke-harness",
-      models: subs.map((p) => ({
-        id: p.id,
-        name: `${p.id} (${p.command[0]})`,
-        reasoning: false,
-        input: ["text"],
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: 200_000,
-        maxTokens: 32_000,
-      })),
-      streamSimple: (model, context, options) => {
-        dbg(`harness streamSimple ${model.id} messages=${context.messages.length}`);
-        const p = reg.providers.find((x): x is SubprocessProvider => x.kind === "subprocess" && x.id === model.id);
-        if (!p) throw new Error(`unknown harness ${model.id}`);
-        return makeHarnessStream(p, sessions, process.cwd())(model, context, options);
-      },
-    });
-  }
-  registerHarness();
-
   function currentProviderId(ctx: ExtensionContext): string | null {
     const m = ctx.model;
     if (!m) return null;
-    if (m.provider === HARNESS_PROVIDER_ID) return findProvider(reg, m.id) ? m.id : null;
     const key = `${m.provider}/${m.id}`;
     return reg.providers.find((p) => p.kind === "pi" && p.model === key)?.id ?? null;
   }
@@ -98,9 +53,9 @@ export default function neopokeRouter(pi: ExtensionAPI) {
   async function applyProvider(ctx: ExtensionContext, id: string, thinking?: Decision["thinking"]): Promise<string | null> {
     const p = findProvider(reg, id);
     if (!p) return null;
-    const model = p.kind === "pi" ? ctx.modelRegistry.find(...splitModel(p.model)) : ctx.modelRegistry.find(HARNESS_PROVIDER_ID, p.id);
+    const model = ctx.modelRegistry.find(...splitModel(p.model));
     if (!model) {
-      notify(ctx, `router: model for "${id}" not found in pi (${p.kind === "pi" ? p.model : "harness"})`, "error");
+      notify(ctx, `router: model for "${id}" not found in pi (${p.model})`, "error");
       return null;
     }
     applying = true;
@@ -115,18 +70,17 @@ export default function neopokeRouter(pi: ExtensionAPI) {
           return null;
         }
       }
-      if (thinking && p.kind === "pi") pi.setThinkingLevel(thinking);
+      if (thinking) pi.setThinkingLevel(thinking);
     } finally {
       applying = false;
     }
-    if (p.kind === "subprocess") state.sticky = p.id;
     return `${model.provider}/${model.id}`;
   }
 
   function status(ctx: ExtensionContext) {
     if (!ctx.hasUI) return;
     const cur = currentProviderId(ctx) ?? "?";
-    const mode = state.pinned ? `pin:${state.pinned}` : state.sticky ? `sticky:${state.sticky}` : state.auto ? "auto" : "manual";
+    const mode = state.pinned ? `pin:${state.pinned}` : state.auto ? "auto" : "manual";
     const conf = state.last ? ` ${state.last.confidence.toFixed(2)}` : "";
     ctx.ui.setStatus("router", `router ${mode}→${cur}${conf}`);
   }
@@ -152,19 +106,12 @@ export default function neopokeRouter(pi: ExtensionAPI) {
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
-    dbg(
-      `before_agent_start auto=${state.auto} pinned=${state.pinned} sticky=${state.sticky} model=${ctx.model?.provider}/${ctx.model?.id}`,
-    );
+    dbg(`before_agent_start auto=${state.auto} pinned=${state.pinned} model=${ctx.model?.provider}/${ctx.model?.id}`);
     const current = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null;
     const withRuntime = (label: string | null) => ({ systemPrompt: runtimeNote(event.systemPrompt, label ?? current) });
     if (!state.auto) return withRuntime(current);
     if (state.pinned) {
       const label = await applyProvider(ctx, state.pinned);
-      status(ctx);
-      return withRuntime(label);
-    }
-    if (state.sticky) {
-      const label = await applyProvider(ctx, state.sticky);
       status(ctx);
       return withRuntime(label);
     }
@@ -200,7 +147,6 @@ export default function neopokeRouter(pi: ExtensionAPI) {
       );
     if (last?.stopReason === "error" && state.last) {
       (state.last as any).failed = true;
-      if (state.sticky === state.last.provider) state.sticky = undefined;
       persist();
     }
   });
@@ -265,7 +211,6 @@ export default function neopokeRouter(pi: ExtensionAPI) {
           break;
         case "unpin":
           state.pinned = undefined;
-          state.sticky = undefined;
           persist();
           say("router: unpinned");
           break;
@@ -282,8 +227,7 @@ export default function neopokeRouter(pi: ExtensionAPI) {
         case "list": {
           const active = new Set(activeProviders(reg, new Set(state.disabled)).map((p) => p.id));
           const lines = reg.providers.map(
-            (p) =>
-              `${active.has(p.id) ? "●" : "○"} ${p.id.padEnd(12)} ${p.kind === "pi" ? p.model : p.command.join(" ")}${p.id === reg.default ? "  (default)" : ""}`,
+            (p) => `${active.has(p.id) ? "●" : "○"} ${p.id.padEnd(12)} ${p.model}${p.id === reg.default ? "  (default)" : ""}`,
           );
           say(`router providers on ${reg.host} (${reg.source}):\n${lines.join("\n")}`);
           break;
@@ -297,13 +241,11 @@ export default function neopokeRouter(pi: ExtensionAPI) {
           break;
         case "reload":
           reg = loadRegistry();
-          pi.unregisterProvider(HARNESS_PROVIDER_ID);
-          registerHarness();
           say(`router: reloaded ${reg.providers.length} providers from ${reg.source}`);
           break;
         default:
           say(
-            `router: ${state.auto ? "auto" : "manual"}${state.pinned ? ` pin=${state.pinned}` : ""}${state.sticky ? ` sticky=${state.sticky}` : ""} current=${currentProviderId(ctx) ?? "none"} jev=${jev.configured ? "on" : "off"} host=${reg.host}`,
+            `router: ${state.auto ? "auto" : "manual"}${state.pinned ? ` pin=${state.pinned}` : ""} current=${currentProviderId(ctx) ?? "none"} jev=${jev.configured ? "on" : "off"} host=${reg.host}`,
           );
       }
       status(ctx);

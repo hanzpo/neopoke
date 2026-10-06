@@ -21,11 +21,11 @@ type Tab = "conversation" | "terminal" | "activity";
 
 export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: Task; onClose: () => void; onChanged: () => void }) {
   const durable = task.kind === "durable";
-  const [tab, setTab] = useState<Tab>(durable ? "conversation" : "activity");
+  const [tab, setTab] = useState<Tab>("conversation");
   const [note, setNote] = useState<string | null>(null);
   const [goalOpen, setGoalOpen] = useState(false);
   useEffect(() => {
-    setTab(durable ? "conversation" : "activity");
+    setTab("conversation");
     setNote(null);
     setGoalOpen(false);
   }, [task.id, durable]);
@@ -60,7 +60,10 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
         { key: "terminal", label: "Terminal", icon: <TerminalWindow size={16} /> },
         { key: "activity", label: "Activity", icon: <ListBullets size={16} /> },
       ]
-    : [{ key: "activity", label: "Activity", icon: <ListBullets size={16} /> }];
+    : [
+        { key: "conversation", label: "Conversation", icon: <ChatCircleText size={16} /> },
+        { key: "activity", label: "Activity", icon: <ListBullets size={16} /> },
+      ];
   const when = (iso: string | null) =>
     iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
 
@@ -149,7 +152,7 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
           <div className="panel-body">
             {tab === "conversation" && <Conversation api={api} task={task} onChanged={onChanged} />}
             {tab === "terminal" && <Terminal api={api} task={task} onNote={setNote} onChanged={onChanged} />}
-            {tab === "activity" && <Activity api={api} task={task} onChanged={onChanged} />}
+            {tab === "activity" && <Activity api={api} task={task} />}
           </div>
         </div>
 
@@ -218,15 +221,25 @@ function Conversation({ api, task, onChanged }: { api: Api; task: Task; onChange
   const shown = pending.filter((p) => said <= p.base);
   const blocks = useMemo(() => toBlocks(data ?? []), [data]);
   const working = task.status === "running";
+  const durable = task.kind === "durable";
+  const who = durable ? "Claude" : "The worker";
+  // Claude tasks take messages while their window is open; quick jobs only while running or blocked.
+  const canSend = durable ? !!task.tmux : task.status === "running" || task.status === "blocked";
 
   return (
     <div className="convo">
       <StickyScroll watch={`${data?.length}-${shown.length}`} className="convo-scroll">
         {!data && !error && <p className="quiet">Loading the conversation…</p>}
         {error && error !== "auth" && <p className="quiet">{error}</p>}
-        {data && !data.length && !shown.length && <p className="quiet">Nothing yet. The conversation shows up once Claude has started.</p>}
+        {data && !data.length && !shown.length && (
+          <p className="quiet">Nothing yet. The conversation shows up once {durable ? "Claude" : "the worker"} has started.</p>
+        )}
         {blocks.map((b, i) =>
-          b.kind === "say" ? <Say key={i} e={b.e} /> : <Steps key={i} items={b.items} live={working && i === blocks.length - 1} />,
+          b.kind === "say" ? (
+            <Say key={i} e={b.e} speaker={durable ? "Claude" : "Worker"} />
+          ) : (
+            <Steps key={i} items={b.items} live={working && i === blocks.length - 1} />
+          ),
         )}
         {shown.map((p, i) => (
           <div key={`p${i}`} className="say you pending">
@@ -234,12 +247,20 @@ function Conversation({ api, task, onChanged }: { api: Api; task: Task; onChange
             <div className="say-text">{p.text}</div>
           </div>
         ))}
-        {working && <div className="thinking-line">Claude is working</div>}
+        {working && <div className="thinking-line">{who} is working</div>}
       </StickyScroll>
-      {task.tmux ? (
+      {canSend ? (
         <ChatInput
           placeholder={
-            task.status === "blocked" ? "Answer Claude…" : task.status === "awaiting" ? "Tell Claude what to do next…" : "Message Claude…"
+            !durable
+              ? task.status === "blocked"
+                ? "Answer the worker…"
+                : "Steer the worker…"
+              : task.status === "blocked"
+                ? "Answer Claude…"
+                : task.status === "awaiting"
+                  ? "Tell Claude what to do next…"
+                  : "Message Claude…"
           }
           onSend={async (text) => {
             setPending((p) => [...p, { text, base: said }]);
@@ -248,13 +269,13 @@ function Conversation({ api, task, onChanged }: { api: Api; task: Task; onChange
           }}
         />
       ) : (
-        <p className="quiet closed">This task's window is closed.</p>
+        <p className="quiet closed">{durable ? "This task's window is closed." : "This quick job has ended."}</p>
       )}
     </div>
   );
 }
 
-function Say({ e }: { e: TranscriptEntry }) {
+function Say({ e, speaker }: { e: TranscriptEntry; speaker: string }) {
   const [more, setMore] = useState(false);
   const you = e.role === "user";
   // neo's first prompt ends with standing instructions for Claude; the goal is what matters here.
@@ -263,7 +284,7 @@ function Say({ e }: { e: TranscriptEntry }) {
   return (
     <div className={`say ${you ? "you" : "claude"}`}>
       <div className="say-who">
-        {you ? "You / neo" : "Claude"}
+        {you ? "You / neo" : speaker}
         {e.ts && <span className="say-ts">{new Date(e.ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>}
       </div>
       <div className="say-text">
@@ -374,10 +395,9 @@ function Terminal({ api, task, onNote, onChanged }: { api: Api; task: Task; onNo
   );
 }
 
-function Activity({ api, task, onChanged }: { api: Api; task: Task; onChanged: () => void }) {
+function Activity({ api, task }: { api: Api; task: Task }) {
   const { data } = usePoll(() => api.task(task.id), 3000, `a${task.id}`);
   const events = data?.events ?? [];
-  const steerable = task.kind === "ephemeral" && (task.status === "running" || task.status === "blocked");
   return (
     <div className="convo">
       <StickyScroll watch={events.length} className="convo-scroll">
@@ -403,15 +423,6 @@ function Activity({ api, task, onChanged }: { api: Api; task: Task; onChanged: (
           </div>
         )}
       </StickyScroll>
-      {steerable && (
-        <ChatInput
-          placeholder={task.status === "blocked" ? "Answer the worker…" : "Steer the worker…"}
-          onSend={async (text) => {
-            await api.message(task.id, text).catch(() => {});
-            onChanged();
-          }}
-        />
-      )}
     </div>
   );
 }

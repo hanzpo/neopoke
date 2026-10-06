@@ -20,7 +20,7 @@ import {
 } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Api, Task, TranscriptEntry } from "./api.ts";
-import { Button, ChatInput, duration, IconButton, Lozenge, Md, StickyScroll, usePoll } from "./ui.tsx";
+import { Button, ChatInput, duration, IconButton, Lozenge, Md, StickyScroll, useIndicator, usePoll, usePresence } from "./ui.tsx";
 
 type Tab = "conversation" | "terminal" | "activity";
 
@@ -33,10 +33,25 @@ function readFull() {
   }
 }
 
-export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: Task; onClose: () => void; onChanged: () => void }) {
+export function TaskPanel({
+  api,
+  task,
+  onClose,
+  onChanged,
+  leaving = false,
+}: {
+  api: Api;
+  task: Task;
+  onClose: () => void;
+  onChanged: () => void;
+  /** closing: play the exit animation */
+  leaving?: boolean;
+}) {
   const durable = task.kind === "durable";
   const [tab, setTab] = useState<Tab>("conversation");
   const [note, setNote] = useState<string | null>(null);
+  const toast = usePresence(note, 160);
+  const tabsRef = useIndicator<HTMLElement>(`${tab}-${task.id}`);
   const [goalOpen, setGoalOpen] = useState(false);
   // Full screen gives the conversation and terminal the whole window; remembered per browser.
   const [full, setFull] = useState(readFull);
@@ -91,7 +106,7 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
     iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
 
   return (
-    <aside className={`panel ${full ? "full" : ""}`} aria-label={`Task ${task.id}`}>
+    <aside className={`panel ${full ? "full" : ""} ${leaving ? "leaving" : ""}`} aria-label={`Task ${task.id}`}>
       <header className="panel-head">
         <IconButton label="Back" className="mobile-only panel-back" onClick={onClose}>
           <CaretLeft size={20} weight="bold" />
@@ -148,9 +163,9 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
           </IconButton>
         </div>
       </header>
-      {note && (
-        <div className="toast" role="status">
-          {note}
+      {toast.value && (
+        <div className={`toast ${toast.leaving ? "leaving" : ""}`} role="status">
+          {toast.value}
         </div>
       )}
 
@@ -185,7 +200,7 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
             </div>
           )}
           {tabs.length > 1 && (
-            <nav className="tabs" role="tablist">
+            <nav className="tabs has-ind" role="tablist" ref={tabsRef}>
               {tabs.map((t) => (
                 <button
                   key={t.key}
@@ -400,6 +415,7 @@ const PANES = [
 
 function Terminal({ api, task, onNote, onChanged }: { api: Api; task: Task; onNote: (s: string) => void; onChanged: () => void }) {
   const [pane, setPane] = useState(0);
+  const panesRef = useIndicator<HTMLDivElement>(pane);
   const { data, error, refresh } = usePoll(() => api.screen(task.id, pane), 1500, `s${task.id}-${pane}`);
   const screen = (data?.screen ?? "").replace(/\s+$/, "");
   const send = async (text: string) => {
@@ -415,7 +431,7 @@ function Terminal({ api, task, onNote, onChanged }: { api: Api; task: Task; onNo
   };
   return (
     <div className="term">
-      <div className="segmented" role="tablist">
+      <div className="segmented has-ind" role="tablist" ref={panesRef}>
         {PANES.map((p) => (
           <button key={p.n} role="tab" aria-selected={pane === p.n} className={pane === p.n ? "on" : ""} onClick={() => setPane(p.n)}>
             {p.label}

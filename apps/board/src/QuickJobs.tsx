@@ -1,4 +1,5 @@
 import { Eye, EyeSlash, List } from "@phosphor-icons/react";
+import type { CSSProperties } from "react";
 import type { Task } from "./api.ts";
 import { ago, Button, duration, isFinished, Lozenge, type HiddenControls } from "./ui.tsx";
 
@@ -65,16 +66,17 @@ function QuickTable(p: { tasks: Task[]; loaded: boolean; filtered: boolean; onOp
           </tr>
         </thead>
         <tbody>
-          {p.tasks.map((t) => (
+          {p.tasks.map((t, i) => (
             <tr
               key={t.id}
               className={t.id === p.active ? "active" : ""}
               onClick={() => p.onOpen(t.id)}
               tabIndex={0}
               onKeyDown={(e) => e.key === "Enter" && p.onOpen(t.id)}
+              style={{ "--i": Math.min(i, 12) } as CSSProperties}
             >
               <td>
-                <Lozenge status={t.status} />
+                <Lozenge key={t.status} status={t.status} />
               </td>
               <td className="cell-title">
                 <span className="cell-key">#{t.id}</span> {t.title ?? t.goal}

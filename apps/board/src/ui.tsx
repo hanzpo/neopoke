@@ -247,3 +247,48 @@ export function StickyScroll({ children, watch, className = "" }: { children: Re
     </div>
   );
 }
+
+const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Keep the last value around for `ms` after it goes away, so a panel, modal or toast can
+ *  animate out before it unmounts. `leaving` is true during that exit. */
+export function usePresence<T>(value: T | null | undefined | false, ms = 180): { value: T | null; leaving: boolean } {
+  const [kept, setKept] = useState<T | null>(value || null);
+  useEffect(() => {
+    if (value) return setKept(value);
+    if (reducedMotion()) return setKept(null);
+    const t = setTimeout(() => setKept(null), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return { value: value || kept, leaving: !value && !!kept };
+}
+
+/** A sliding "you are here" indicator for a group of tabs or nav items: measures the
+ *  active child (.on, aria-selected or aria-current) and hands its box to CSS as
+ *  --ind-x/-y/-w/-h on the container, which draws it with ::before. Transitions only switch
+ *  on after the first placement, so it doesn't sweep in from the corner on load. */
+export function useIndicator<T extends HTMLElement>(active: unknown) {
+  const ref = useRef<T>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const place = () => {
+      const on = el.querySelector<HTMLElement>(":scope > .on, :scope > [aria-selected='true'], :scope > [aria-current='page']");
+      el.style.setProperty("--ind-o", on ? "1" : "0");
+      if (!on) return;
+      el.style.setProperty("--ind-x", `${on.offsetLeft}px`);
+      el.style.setProperty("--ind-y", `${on.offsetTop}px`);
+      el.style.setProperty("--ind-w", `${on.offsetWidth}px`);
+      el.style.setProperty("--ind-h", `${on.offsetHeight}px`);
+    };
+    place();
+    const ready = requestAnimationFrame(() => (el.dataset.ind = "ready"));
+    const ro = new ResizeObserver(place);
+    ro.observe(el);
+    return () => {
+      cancelAnimationFrame(ready);
+      ro.disconnect();
+    };
+  }, [active]);
+  return ref;
+}

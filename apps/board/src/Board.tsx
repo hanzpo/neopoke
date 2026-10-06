@@ -1,4 +1,5 @@
 import { Cloud, Eye, EyeSlash, Laptop } from "@phosphor-icons/react";
+import type { CSSProperties } from "react";
 import type { Status, Task, Usage } from "./api.ts";
 import { ago, IconButton, isFinished, Lozenge, StatusIcon, type HiddenControls } from "./ui.tsx";
 import { UsageCard } from "./UsageCard.tsx";
@@ -71,8 +72,8 @@ export function BoardView(p: {
               <div className="cards">
                 {!loaded && !failed && <div className="card skeleton" />}
                 {loaded && items.length === 0 && <p className="column-empty">{filtered ? "No matches." : c.empty}</p>}
-                {items.map((t) => (
-                  <Card key={t.id} t={t} active={t.id === open} onOpen={() => onOpen(t.id)} />
+                {items.map((t, i) => (
+                  <Card key={t.id} t={t} i={i} active={t.id === open} onOpen={() => onOpen(t.id)} />
                 ))}
               </div>
             </div>
@@ -97,12 +98,18 @@ function Stat({ label, value, hint, tone }: { label: string; value: number; hint
   );
 }
 
-function Card({ t, active, onOpen }: { t: Task; active: boolean; onOpen: () => void }) {
+function Card({ t, i, active, onOpen }: { t: Task; i: number; active: boolean; onOpen: () => void }) {
   const where = t.cwd?.replace(/^\/home\/ubuntu\/projects\/?/, "").replace(/^~\/projects\/?/, "") || null;
   return (
-    <button className={`card ${active ? "active" : ""} card-${t.status} ${t.hidden ? "is-hidden" : ""}`} onClick={onOpen}>
+    <button
+      className={`card ${active ? "active" : ""} card-${t.status} ${t.hidden ? "is-hidden" : ""}`}
+      onClick={onOpen}
+      // Cards rise in one after another on first render; capped so long columns don't drag.
+      style={{ "--i": Math.min(i, 8) } as CSSProperties}
+    >
       <div className="card-top">
-        <StatusIcon status={t.status} />
+        {/* Keyed by status so a change remounts the glyph and plays its pop. */}
+        <StatusIcon key={t.status} status={t.status} />
         <span className="card-key">#{t.id}</span>
         {(t.status === "failed" || t.status === "stopped") && (
           <span className={`chip ${t.status === "failed" ? "chip-bad" : ""}`}>{t.status === "failed" ? "Failed" : "Stopped"}</span>

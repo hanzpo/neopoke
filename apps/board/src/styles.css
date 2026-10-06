@@ -386,6 +386,9 @@ textarea:focus {
 }
 .gbutton {
   min-height: 44px;
+  /* Google's button is a light iframe; on a dark page the browser paints an opaque
+     white backdrop behind it unless the iframe's scheme matches its document. */
+  color-scheme: light;
 }
 
 /* shell */

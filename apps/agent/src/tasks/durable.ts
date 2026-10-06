@@ -87,6 +87,8 @@ export interface TranscriptEntry {
   role: "user" | "assistant";
   kind: "text" | "tool" | "result" | "thinking";
   text: string;
+  /** the model behind an assistant entry (e.g. "claude-opus-5-5"), so the board can show it */
+  model?: string;
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
@@ -111,16 +113,19 @@ export function parseTranscript(jsonl: string): TranscriptEntry[] {
     if ((e.type !== "user" && e.type !== "assistant") || !e.message || e.isMeta) continue;
     const ts = e.timestamp ?? null;
     const content = e.message.content;
+    // Claude Code marks its own canned replies "<synthetic>"; only real models are worth showing.
+    const m = e.type === "assistant" && typeof e.message.model === "string" && !e.message.model.startsWith("<") ? e.message.model : undefined;
+    const model = m ? { model: m } : {};
     if (typeof content === "string") {
-      if (content.trim()) out.push({ ts, role: e.type, kind: "text", text: content });
+      if (content.trim()) out.push({ ts, role: e.type, kind: "text", text: content, ...model });
       continue;
     }
     for (const c of Array.isArray(content) ? content : []) {
-      if (c.type === "text" && c.text?.trim()) out.push({ ts, role: e.type, kind: "text", text: c.text });
+      if (c.type === "text" && c.text?.trim()) out.push({ ts, role: e.type, kind: "text", text: c.text, ...model });
       else if (c.type === "thinking" && c.thinking?.trim())
-        out.push({ ts, role: "assistant", kind: "thinking", text: clip(c.thinking, 2000) });
+        out.push({ ts, role: "assistant", kind: "thinking", text: clip(c.thinking, 2000), ...model });
       else if (c.type === "tool_use")
-        out.push({ ts, role: "assistant", kind: "tool", text: `${c.name} ${clip(JSON.stringify(c.input ?? {}), 600)}` });
+        out.push({ ts, role: "assistant", kind: "tool", text: `${c.name} ${clip(JSON.stringify(c.input ?? {}), 600)}`, ...model });
       else if (c.type === "tool_result") out.push({ ts, role: "user", kind: "result", text: clip(contentText(c.content), 1500) });
     }
   }

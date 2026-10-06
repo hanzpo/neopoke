@@ -37,6 +37,7 @@ test("transcript: messages, tool calls and results, skipping meta lines", () => 
       type: "assistant",
       timestamp: "t2",
       message: {
+        model: "claude-opus-5-5",
         content: [
           { type: "text", text: "On it." },
           { type: "tool_use", name: "Bash", input: { command: "ls" } },
@@ -45,6 +46,7 @@ test("transcript: messages, tool calls and results, skipping meta lines", () => 
     },
     { type: "user", timestamp: "t3", message: { content: [{ type: "tool_result", content: [{ type: "text", text: "a.ts" }] }] } },
     { type: "user", isMeta: true, message: { content: "<system>" } },
+    { type: "assistant", message: { model: "<synthetic>", content: [{ type: "text", text: "No response requested." }] } },
     { type: "summary", summary: "x" },
   ];
   const out = parseTranscript(lines.map((l) => JSON.stringify(l)).join("\n") + "\nnot json\n");
@@ -55,7 +57,13 @@ test("transcript: messages, tool calls and results, skipping meta lines", () => 
       ["assistant", "text", "On it."],
       ["assistant", "tool", 'Bash {"command":"ls"}'],
       ["user", "result", "a.ts"],
+      ["assistant", "text", "No response requested."],
     ],
+  );
+  assert.deepEqual(
+    out.map((e) => e.model),
+    [undefined, "claude-opus-5-5", "claude-opus-5-5", undefined, undefined],
+    "real models ride on assistant entries; synthetic ones don't",
   );
 });
 

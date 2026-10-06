@@ -24,13 +24,7 @@ export interface PiProvider extends ProviderBase {
   /** "provider/model" as in `pi --list-models`, or "@role" for the model models.yaml gives that role */
   model: string;
 }
-export interface SubprocessProvider extends ProviderBase {
-  kind: "subprocess";
-  command: string[];
-  /** args to append when resuming a harness session; session id is appended after */
-  resume?: string[];
-}
-export type ProviderEntry = PiProvider | SubprocessProvider;
+export type ProviderEntry = PiProvider;
 
 export interface Registry {
   default: string;
@@ -69,15 +63,13 @@ export function parseRegistry(
     if (!p.id || !p.kind || !p.criteria) throw new Error(`${source}: provider needs id, kind, criteria: ${JSON.stringify(p)}`);
     if (seen.has(p.id)) throw new Error(`${source}: duplicate provider id ${p.id}`);
     seen.add(p.id);
-    if (p.kind === "pi" && p.model?.startsWith("@")) {
+    if (p.kind !== "pi") throw new Error(`${source}: ${p.id}: only kind "pi" is supported (CLI agents run as durable tasks now)`);
+    if (p.model?.startsWith("@")) {
       const role = p.model.slice(1);
       if (!(ROLES as readonly string[]).includes(role)) throw new Error(`${source}: ${p.id}: unknown role ${p.model}`);
       p.model = roleModel(role as Role);
     }
-    if (p.kind === "pi" && !/^[^/]+\/.+$/.test(p.model ?? ""))
-      throw new Error(`${source}: ${p.id}: model must be "provider/model" or "@role"`);
-    if (p.kind === "subprocess" && (!Array.isArray(p.command) || p.command.length === 0))
-      throw new Error(`${source}: ${p.id}: command must be a non-empty list`);
+    if (!/^[^/]+\/.+$/.test(p.model ?? "")) throw new Error(`${source}: ${p.id}: model must be "provider/model" or "@role"`);
   }
   const def = raw.default ?? raw.providers[0]!.id;
   if (!seen.has(def)) throw new Error(`${source}: default "${def}" is not a provider id`);

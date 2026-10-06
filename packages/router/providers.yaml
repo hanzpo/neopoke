@@ -3,7 +3,6 @@
 #
 # kind: pi          -> a model pi already knows (provider/model as in `pi --list-models`),
 #                      or "@role" to use the model models.yaml gives that role
-# kind: subprocess  -> a CLI harness that owns its own context (sticky for the session)
 #
 # `criteria` is what Jev sees for this option. Either a string or
 #   { what: ..., not_for: ..., examples: [...] }  -- the object form sharpens boundaries.

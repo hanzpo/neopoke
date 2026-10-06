@@ -10,7 +10,7 @@ const yaml = `
 default: a
 providers:
   - { id: a, kind: pi, model: x/y, criteria: A, hosts: [laptop, ec2] }
-  - { id: b, kind: subprocess, command: [claude, -p], criteria: B, hosts: [laptop] }
+  - { id: b, kind: pi, model: x/b, criteria: B, hosts: [laptop] }
   - { id: c, kind: pi, model: x/z, criteria: C, enabled: false }
 `;
 
@@ -36,6 +36,7 @@ test("rejects bad entries", () => {
   assert.throws(() => parseRegistry("providers: []", "t"), /non-empty/);
   assert.throws(() => parseRegistry("providers: [{id: a, kind: pi, model: nope, criteria: x}]", "t"), /provider\/model/);
   assert.throws(() => parseRegistry("default: zz\nproviders: [{id: a, kind: pi, model: x/y, criteria: x}]", "t"), /default/);
+  assert.throws(() => parseRegistry("providers: [{id: a, kind: subprocess, command: [claude], criteria: x}]", "t"), /only kind "pi"/);
   assert.throws(
     () => parseRegistry("providers: [{id: a, kind: pi, model: x/y, criteria: x}, {id: a, kind: pi, model: x/y, criteria: x}]", "t"),
     /duplicate/,

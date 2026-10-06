@@ -10,6 +10,7 @@ function safeEqual(a: string, b: string): boolean {
 import { TaskStore, type TaskHost, type TaskKind } from "../tasks/store.ts";
 import { TaskRunner } from "../tasks/runner.ts";
 import { attachCommand, type DurableTasks } from "../tasks/durable.ts";
+import type { UsageService } from "./usage.ts";
 import type { MemoryService } from "../memory/service.ts";
 import type { HistoryService } from "../history/service.ts";
 import type { SettingsStore } from "../settings/store.ts";
@@ -27,6 +28,7 @@ export interface ApiDeps {
   store: TaskStore;
   runner: TaskRunner;
   durable: DurableTasks;
+  usage: UsageService;
   /** Jev's pick when the caller does not say which kind a task is */
   chooseKind: (goal: string, context?: string) => Promise<TaskKind>;
   memory: MemoryService;
@@ -74,6 +76,12 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
   try {
     if (req.method === "GET" && url.pathname === "/health") return json(res, 200, { ok: true });
     // Claude Code hooks of a durable task. They hold only that task's token, never the API token.
+    if (req.method === "POST" && parts[0] === "durable" && parts[2] === "usage") {
+      if (!deps.durable.authorize(Number(parts[1]), String(req.headers["x-neopoke-hook"] ?? "")))
+        return json(res, 401, { error: "unauthorized" });
+      deps.usage.reportClaude(await readJson(req).catch(() => ({})));
+      return json(res, 200, { ok: true });
+    }
     if (req.method === "POST" && parts[0] === "durable" && parts[2] === "hook") {
       const ok = await deps.durable.hook(
         Number(parts[1]),

@@ -6,7 +6,13 @@ import { TaskStore, type Task } from "../src/tasks/store.ts";
 import type { HostConfig, Tmux } from "../src/tasks/tmux.ts";
 
 const READY = "❯ \n  ⏵⏵ bypass permissions on (shift+tab to cycle)";
-const host: HostConfig = { prefix: [], tmux: "tmux", workRoot: "/home/ubuntu/projects", hookUrl: "http://127.0.0.1:7331" };
+const host: HostConfig = {
+  prefix: [],
+  tmux: "tmux",
+  workRoot: "/home/ubuntu/projects",
+  hookUrl: "http://127.0.0.1:7331",
+  repo: "/opt/neopoke",
+};
 
 function fakeTmux(screens: string[] = [READY], windows = ["@5"]) {
   const calls: { args: string[]; input?: string }[] = [];
@@ -156,4 +162,6 @@ test("helpers: screen states, path quoting, hook settings", () => {
   const s = JSON.parse(hookSettings("http://h", 7, "tok"));
   assert.match(s.hooks.Stop[0].hooks[0].command, /x-neopoke-hook:tok .*http:\/\/h\/durable\/7\/hook$/);
   assert.equal(hookSettings("http://h", 7, "tok").includes("'"), false, "safe inside single quotes");
+  const withStatus = JSON.parse(hookSettings("http://h", 7, "tok", "/opt/neopoke"));
+  assert.equal(withStatus.statusLine.command, "/opt/neopoke/apps/agent/scripts/claude-statusline.sh http://h 7 tok");
 });

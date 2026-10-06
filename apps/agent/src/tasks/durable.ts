@@ -48,10 +48,15 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The --settings JSON that wires a session's hooks to the daemon. No quotes inside the
  *  command, so the whole JSON can sit in single quotes on a shell line. */
-export function hookSettings(baseUrl: string, taskId: number, token: string): string {
+export function hookSettings(baseUrl: string, taskId: number, token: string, repo?: string): string {
   const command = `curl -s -m 10 -o /dev/null -X POST -H content-type:application/json -H x-neopoke-hook:${token} --data-binary @- ${baseUrl}/durable/${taskId}/hook`;
   const hooks = Object.fromEntries(HOOK_EVENTS.map((e) => [e, [{ hooks: [{ type: "command", command, timeout: 15 }] }]]));
-  return JSON.stringify({ hooks });
+  // The status line is the only place Claude Code exposes its rate limits; the script
+  // reports them to the board (throttled) and prints a one-line status.
+  const statusLine = repo
+    ? { type: "command", command: `${repo}/apps/agent/scripts/claude-statusline.sh ${baseUrl} ${taskId} ${token}` }
+    : undefined;
+  return JSON.stringify({ hooks, ...(statusLine ? { statusLine } : {}) });
 }
 
 /** What Claude gets as its first prompt. */
@@ -204,7 +209,7 @@ export class DurableTasks {
       const cd = cdCommand(cwd);
       await tm.run(["send-keys", "-t", `${windowId}.1`, "-l", cd]);
       await tm.run(["send-keys", "-t", `${windowId}.1`, "Enter"]);
-      const claude = `${cd} && claude --dangerously-skip-permissions --settings ${shq(hookSettings(cfg.hookUrl, t.id, token))}`;
+      const claude = `${cd} && claude --dangerously-skip-permissions --settings ${shq(hookSettings(cfg.hookUrl, t.id, token, cfg.repo))}`;
       await tm.run(["send-keys", "-t", `${windowId}.0`, "-l", claude]);
       await tm.run(["send-keys", "-t", `${windowId}.0`, "Enter"]);
       await this.waitReady(tm, `${windowId}.0`);
@@ -243,10 +248,16 @@ export class DurableTasks {
     await tm.run(["send-keys", "-t", pane, "Enter"]);
   }
 
+  /** Whether `token` is this durable task's hook token. */
+  authorize(id: number, token: string): boolean {
+    const t = this.d.store.get(id);
+    return !!t && t.kind === "durable" && !!t.hook_token && token === t.hook_token;
+  }
+
   /** A hook report. Returns false if the token does not match (caller answers 401). */
   async hook(id: number, token: string, body: HookBody): Promise<boolean> {
     const t = this.d.store.get(id);
-    if (!t || t.kind !== "durable" || !t.hook_token || token !== t.hook_token) return false;
+    if (!t || !this.authorize(id, token)) return false;
     this.d.store.setDurable(id, { last_hook_at: new Date().toISOString() });
     const ev = body.hook_event_name;
     if (ev === "SessionStart") {

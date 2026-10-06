@@ -13,6 +13,8 @@ export interface HostConfig {
   workRoot: string;
   /** base URL the host's hooks use to reach the daemon */
   hookUrl: string;
+  /** a neopoke checkout on the host, for the Claude status-line script */
+  repo: string;
 }
 
 export interface Tmux {
@@ -63,6 +65,7 @@ export function hostConfigs(env: NodeJS.ProcessEnv, apiPort: () => number): Reco
       prefix: (env.NEOPOKE_DURABLE_EC2_PREFIX ?? "sudo -n -u ubuntu -H").split(" ").filter(Boolean),
       tmux: env.NEOPOKE_DURABLE_EC2_TMUX ?? "/usr/bin/tmux",
       workRoot: env.NEOPOKE_DURABLE_EC2_ROOT ?? "/home/ubuntu/projects",
+      repo: env.NEOPOKE_REPO ?? "/opt/neopoke",
       get hookUrl() {
         return `http://127.0.0.1:${apiPort()}`;
       },
@@ -71,6 +74,7 @@ export function hostConfigs(env: NodeJS.ProcessEnv, apiPort: () => number): Reco
       prefix: ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", env.NEOPOKE_DURABLE_MAC_SSH ?? "hanzp@hanzs-macbook-pro"],
       tmux: env.NEOPOKE_DURABLE_MAC_TMUX ?? "/opt/homebrew/bin/tmux",
       workRoot: env.NEOPOKE_DURABLE_MAC_ROOT ?? "~/projects",
+      repo: env.NEOPOKE_DURABLE_MAC_REPO ?? "~/projects/neopoke",
       // The Mac reaches the daemon over the tailnet (tailscale serve, phase 3).
       hookUrl: env.NEOPOKE_TAILNET_URL ?? "https://neopoke.taila023d5.ts.net",
     },

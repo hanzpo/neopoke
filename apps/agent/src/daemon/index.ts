@@ -175,11 +175,6 @@ class Daemon {
       log: this.decisions,
       onFinished: (t) => this.onTaskFinished(t),
       onBlocked: (t, q) => this.onTaskBlocked(t, q),
-      onStale: (t) =>
-        this.relayToManager(
-          t.room_id,
-          `[system] Durable task #${t.id} ("${t.goal.slice(0, 120)}") has been awaiting instructions for a day with its window open. Ask Hanz once whether he wants more done or to close it (close_task). Don't close it unless he says so.`,
-        ),
     });
   }
 
@@ -463,6 +458,10 @@ class Daemon {
       `Task #${t.id} (${t.status}): ${t.goal}\n\n${t.result ?? t.error ?? ""}`.trim(),
       t.id,
     );
+    // Claude tasks report on the board and the app, not through neo's chat (Hanz's call,
+    // 2026-10-06); only a question for him (onTaskBlocked) still goes through neo. The
+    // history entry above lets neo answer if he asks about the task.
+    if (t.kind === "durable") return;
     const artifactRoot = join(this.cfg.workspace, ".artifacts", `task-${t.id}`);
     let delivered = 0;
     const artifactErrors: string[] = [];

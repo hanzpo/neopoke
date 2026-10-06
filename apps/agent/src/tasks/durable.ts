@@ -493,11 +493,11 @@ export class DurableTasks {
     for (const t of this.d.store.liveDurable()) {
       // Open windows pile up otherwise. Never closed for him: he is asked once, and the
       // progress line records that he was.
-      if (t.status === "awaiting" && this.d.onStale && !t.progress?.startsWith(STALE_NOTE)) {
+      if (t.status === "awaiting" && !t.progress?.startsWith(STALE_NOTE)) {
         const since = Date.parse(t.last_hook_at ?? t.started_at ?? "");
         if (Number.isFinite(since) && now - since >= stale) {
-          this.d.store.progress(t.id, `${STALE_NOTE}; asked whether to close it`);
-          await this.d.onStale(this.d.store.get(t.id)!);
+          this.d.store.progress(t.id, this.d.onStale ? `${STALE_NOTE}; asked whether to close it` : `${STALE_NOTE}; still open`);
+          await this.d.onStale?.(this.d.store.get(t.id)!);
         }
         continue;
       }

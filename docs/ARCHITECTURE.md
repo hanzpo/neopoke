@@ -126,8 +126,10 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   session quiet for 15 minutes is stuck at a prompt (`durable.stuck`).
   Statuses: queued, running, blocked (Claude asked something), **awaiting** (Claude
   finished its turn; the window stays open for more instructions) and done. Only closing
-  the task (Hanz's call, from chat or the board) makes it done; an awaiting task left for
-  a day makes neo ask him once whether to close it.
+  the task (Hanz's call, from chat or the board) makes it done. Durable results are not
+  relayed through neo's chat: Hanz follows them on the board and the app, and neo only
+  hears about a task when Claude needs him (blocked). An awaiting task left for a day is
+  marked as such on its card.
   The tmux server runs as its own unit (`neopoke-tmux`, as `ubuntu`), so windows outlive
   daemon restarts and deploys; on boot the daemon re-adopts them. Each session's status
   line (`apps/agent/scripts/claude-statusline.sh`) reports Claude's rate limits to the

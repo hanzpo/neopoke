@@ -4,7 +4,7 @@ import { client, type Api, type Status, type Task, type Usage } from "./api.ts";
 import { initAuth, savedToken } from "./auth.ts";
 import mark from "./logo-mark.svg";
 import { TaskPanel } from "./TaskPanel.tsx";
-import { ago, Button, duration, IconButton, Lozenge, usePoll } from "./ui.tsx";
+import { ago, Button, duration, IconButton, Lozenge, StatusIcon, usePoll } from "./ui.tsx";
 
 type Auth = Awaited<ReturnType<typeof initAuth>>;
 type View = "board" | "quick";
@@ -58,7 +58,7 @@ function SignIn({ auth }: { auth: Auth | null }) {
   );
 }
 
-const COLUMNS: { key: string; title: string; empty: string; match: (s: Status) => boolean }[] = [
+const COLUMNS: { key: Status; title: string; empty: string; match: (s: Status) => boolean }[] = [
   { key: "blocked", title: "Needs you", empty: "Nothing is waiting on you.", match: (s) => s === "blocked" },
   { key: "running", title: "Working", empty: "Nothing running.", match: (s) => s === "running" },
   { key: "queued", title: "Queued", empty: "Nothing waiting to start.", match: (s) => s === "queued" },
@@ -234,6 +234,7 @@ function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
                   return (
                     <div key={c.key} className={`column col-${c.key}`}>
                       <div className="column-head">
+                        <StatusIcon status={c.key} />
                         <span className="column-title">{c.title}</span>
                         <span className="count">{tasks ? items.length : "–"}</span>
                       </div>
@@ -301,8 +302,11 @@ function Card({ t, active, onOpen }: { t: Task; active: boolean; onOpen: () => v
   return (
     <button className={`card ${active ? "active" : ""} card-${t.status}`} onClick={onOpen}>
       <div className="card-top">
+        <StatusIcon status={t.status} />
         <span className="card-key">#{t.id}</span>
-        {(t.status === "failed" || t.status === "stopped") && <Lozenge status={t.status} />}
+        {(t.status === "failed" || t.status === "stopped") && (
+          <span className={`chip ${t.status === "failed" ? "chip-bad" : ""}`}>{t.status === "failed" ? "Failed" : "Stopped"}</span>
+        )}
         {t.status === "done" && t.tmux && <span className="chip">Window open</span>}
         <span className="card-time">{ago(t.finished_at ?? t.started_at ?? t.created_at)}</span>
       </div>

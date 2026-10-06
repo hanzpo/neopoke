@@ -22,8 +22,61 @@ export function IconButton({ label, children, className = "", ...rest }: ButtonH
   );
 }
 
+/** Linear-style status glyph: the shape says the state, colour only reinforces it.
+ *  queued = dashed ring, working = half-filled, needs you = ring with "!",
+ *  done = filled check, failed/stopped = ring with a cross. */
+export function StatusIcon({ status, size = 14 }: { status: Status; size?: number }) {
+  const c = {
+    queued: "var(--grey)",
+    running: "var(--blue)",
+    blocked: "var(--yellow)",
+    done: "var(--green)",
+    failed: "var(--red)",
+    stopped: "var(--fg-3)",
+  }[status];
+  return (
+    <svg
+      className={`status-icon si-${status}`}
+      width={size}
+      height={size}
+      viewBox="0 0 14 14"
+      fill="none"
+      aria-label={STATUS_WORD[status]}
+      role="img"
+    >
+      {status === "queued" && <circle cx="7" cy="7" r="5.5" stroke={c} strokeWidth="1.5" strokeDasharray="2.2 1.85" />}
+      {status === "running" && (
+        <>
+          <circle cx="7" cy="7" r="5.5" stroke={c} strokeWidth="1.5" />
+          <path d="M7 3.5 A3.5 3.5 0 0 1 7 10.5 Z" fill={c} />
+        </>
+      )}
+      {status === "blocked" && (
+        <>
+          <circle cx="7" cy="7" r="6.25" fill={c} />
+          <path d="M7 3.6v4.1" stroke="var(--bg)" strokeWidth="1.6" strokeLinecap="round" />
+          <circle cx="7" cy="10.1" r="0.95" fill="var(--bg)" />
+        </>
+      )}
+      {status === "done" && (
+        <>
+          <circle cx="7" cy="7" r="6.25" fill={c} />
+          <path d="M4.4 7.2 6.2 9 9.7 5.3" stroke="var(--bg)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      )}
+      {(status === "failed" || status === "stopped") && (
+        <>
+          <circle cx="7" cy="7" r="6.25" fill={c} />
+          <path d="M4.9 4.9 9.1 9.1M9.1 4.9 4.9 9.1" stroke="var(--bg)" strokeWidth="1.6" strokeLinecap="round" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+/** Kept for places that only want a hint of state (the "Claude is working" line). */
 export function Dot({ status }: { status: Status }) {
-  return <span className={`dot dot-${status}`} aria-hidden />;
+  return <StatusIcon status={status} size={12} />;
 }
 
 export const STATUS_WORD: Record<Status, string> = {
@@ -39,7 +92,7 @@ export const STATUS_WORD: Record<Status, string> = {
 export function Lozenge({ status }: { status: Status }) {
   return (
     <span className={`lozenge lz-${status}`}>
-      <Dot status={status} />
+      <StatusIcon status={status} size={12} />
       {STATUS_WORD[status]}
     </span>
   );

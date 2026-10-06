@@ -330,9 +330,6 @@ textarea:focus {
 .lz-stopped {
   --c: var(--fg-2);
 }
-.lozenge .dot {
-  background: currentColor;
-}
 .chip {
   display: inline-flex;
   align-items: center;
@@ -644,23 +641,7 @@ textarea:focus {
   gap: 8px;
   padding: 6px 8px 10px;
 }
-.column-head::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  background: var(--st-queued);
-}
-.col-running .column-head::before {
-  background: var(--st-running);
-}
-.col-blocked .column-head::before {
-  background: var(--st-blocked);
-}
-.col-done .column-head::before {
-  background: var(--st-done);
-}
-.column-title {
+.col-running .col-blocked .col-done .column-title {
   font-size: 12px;
   font-weight: 600;
   text-transform: uppercase;
@@ -707,16 +688,6 @@ textarea:focus {
 }
 .card.active {
   border-color: var(--accent);
-}
-.card-blocked {
-  box-shadow:
-    inset 3px 0 0 var(--yellow),
-    var(--shadow-1);
-}
-.card-running {
-  box-shadow:
-    inset 3px 0 0 var(--blue),
-    var(--shadow-1);
 }
 .card-top {
   display: flex;
@@ -1499,6 +1470,23 @@ textarea:focus {
   margin-right: auto;
   font-size: 12px;
   color: var(--fg-3);
+}
+
+.status-icon {
+  flex: none;
+  display: block;
+}
+.lozenge .status-icon circle[fill]:not([fill="var(--bg)"]),
+.lozenge .status-icon path[fill]:not([fill="var(--bg)"]) {
+  fill: currentColor;
+}
+.lozenge .status-icon [stroke]:not([stroke="var(--bg)"]) {
+  stroke: currentColor;
+}
+
+.chip-bad {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 14%, transparent);
 }
 
 /* responsive */

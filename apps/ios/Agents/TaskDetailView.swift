@@ -25,10 +25,10 @@ struct TaskDetailView: View {
                         Text(t.goal).font(.footnote).foregroundStyle(Color.fg2).lineLimit(promptOpen ? nil : 2)
                             .onTapGesture { withAnimation(.snappy) { promptOpen.toggle() } }
                     }
+                    // The status, composer and Done button already say what to do; only a
+                    // blocked task's question is worth the space.
                     if t.status == .blocked, let q = t.question {
-                        callout(icon: "questionmark.circle.fill", title: "\(t.durable ? "Claude" : "The worker") is waiting on you", body: q, color: .gYellow)
-                    } else if t.status == .awaiting {
-                        callout(icon: "smallcircle.filled.circle", title: "Claude finished its turn", body: "Tell it what to do next, or mark the task done.", color: .gPurple)
+                        question(q)
                     }
                     Picker("View", selection: $tab) {
                         Text("Conversation").tag("Conversation")
@@ -47,6 +47,8 @@ struct TaskDetailView: View {
             }
             .background(Color.bg)
             .navigationBarTitleDisplayMode(.inline)
+            // A task page is a place to read and reply; give it the whole screen.
+            .toolbarVisibility(.hidden, for: .tabBar)
             .toolbar { actions(t) }
             .overlay(alignment: .top) {
                 if let toast {
@@ -99,18 +101,16 @@ struct TaskDetailView: View {
         }
     }
 
-    private func callout(icon: String, title: String, body: String, color: Color) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon).foregroundStyle(color)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.footnote.weight(.semibold)).foregroundStyle(color)
-                Text(body).font(.footnote).foregroundStyle(Color.fgStrong).lineLimit(8)
-            }
+    private func question(_ q: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "questionmark.circle.fill").foregroundStyle(Color.gYellow)
+            Text(q).font(.footnote).foregroundStyle(Color.fgStrong).lineLimit(6)
             Spacer(minLength: 0)
         }
-        .padding(12)
-        .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(0.3)))
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(Color.gYellow.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.gYellow.opacity(0.3)))
+        .accessibilityLabel("Waiting on you: \(q)")
     }
 }
 
@@ -355,6 +355,7 @@ struct Composer: View {
     var mono = false
     let send: (String) -> Void
     @FocusState private var focused: Bool
+    @State private var sent = 0
 
     private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -373,6 +374,7 @@ struct Composer: View {
                     let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !t.isEmpty else { return }
                     text = ""
+                    sent += 1
                     send(t)
                 } label: {
                     Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).frame(width: 30, height: 30)
@@ -381,6 +383,7 @@ struct Composer: View {
                 .buttonBorderShape(.circle)
                 .tint(.gOrange)
                 .disabled(empty)
+                .sensoryFeedback(.impact(weight: .light), trigger: sent)
                 .accessibilityLabel("Send")
             }
         }

@@ -39,14 +39,21 @@ struct Root: View {
 
 struct Tabs: View {
     @Environment(AppModel.self) private var model
+    @State private var tab: String = {
+        #if DEBUG
+        // Simulator testing: `-tab chat` opens on that tab.
+        if let t = UserDefaults.standard.string(forKey: "tab") { return t }
+        #endif
+        return "board"
+    }()
 
     var body: some View {
-        TabView {
-            Tab("Board", systemImage: "rectangle.split.3x1") { BoardView() }
+        TabView(selection: $tab) {
+            Tab("Board", systemImage: "rectangle.split.3x1", value: "board") { BoardView() }
                 .badge(model.blockedCount)
-            Tab("Quick jobs", systemImage: "bolt") { QuickJobsView() }
+            Tab("Quick jobs", systemImage: "bolt", value: "quick") { QuickJobsView() }
                 .badge(model.quickLive)
-            Tab("Chat", systemImage: "bubble.left.and.bubble.right") { ChatView() }
+            Tab("Chat", systemImage: "bubble.left.and.bubble.right", value: "chat") { ChatView() }
         }
     }
 }

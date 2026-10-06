@@ -81,7 +81,7 @@ struct TaskDetailView: View {
         }
         if t.durable && t.status == .awaiting {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Done") { confirmClose = true }.fontWeight(.semibold)
+                Button("Done") { confirmClose = true }.fontWeight(.semibold).buttonStyle(.glassProminent).tint(.gOrange)
             }
         }
     }
@@ -170,6 +170,7 @@ struct ConversationView: View {
             }
             .onChange(of: entries.count) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
             .scrollDismissesKeyboard(.interactively)
+            .defaultScrollAnchor(.bottom)
         }
         .safeAreaInset(edge: .bottom) {
             if canSend {
@@ -340,6 +341,8 @@ struct ActivityView: View {
     }
 }
 
+/// The message bar that floats over chat and task screens: a Liquid Glass capsule with a
+/// glass send button, so content scrolls underneath it.
 struct Composer: View {
     let placeholder: String
     @Binding var text: String
@@ -347,29 +350,34 @@ struct Composer: View {
     let send: (String) -> Void
     @FocusState private var focused: Bool
 
+    private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField(placeholder, text: $text, axis: .vertical)
-                .font(mono ? .system(.subheadline, design: .monospaced) : .subheadline)
-                .lineLimit(1...6)
-                .focused($focused)
-                .autocorrectionDisabled(mono)
-                .textInputAutocapitalization(mono ? .never : .sentences)
-                .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(Color.surface, in: RoundedRectangle(cornerRadius: 18))
-                .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(focused ? Color.gOrange : Color.line))
-            Button {
-                let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !t.isEmpty else { return }
-                text = ""
-                send(t)
-            } label: {
-                Image(systemName: "arrow.up.circle.fill").font(.system(size: 32)).foregroundStyle(text.isEmpty ? Color.fg3 : Color.gOrange)
+        GlassEffectContainer(spacing: 8) {
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(placeholder, text: $text, axis: .vertical)
+                    .font(mono ? .system(.subheadline, design: .monospaced) : .subheadline)
+                    .lineLimit(1...6)
+                    .focused($focused)
+                    .autocorrectionDisabled(mono)
+                    .textInputAutocapitalization(mono ? .never : .sentences)
+                    .padding(.horizontal, 16).padding(.vertical, 11)
+                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+                Button {
+                    let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !t.isEmpty else { return }
+                    text = ""
+                    send(t)
+                } label: {
+                    Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).frame(width: 30, height: 30)
+                }
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.circle)
+                .tint(.gOrange)
+                .disabled(empty)
+                .accessibilityLabel("Send")
             }
-            .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
-            .accessibilityLabel("Send")
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(.ultraThinMaterial)
     }
 }

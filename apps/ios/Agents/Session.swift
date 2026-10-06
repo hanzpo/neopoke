@@ -60,6 +60,18 @@ final class AppModel {
     }()
     /// bumped when the Chat tab is tapped while already showing, to jump to the newest message
     var chatReselect = 0
+    /// a channel (room id) to open in the Chat tab, from a tapped notification
+    var openChannel: String?
+    /// a channel kind to open on launch: `-channel swejobs` (DEBUG, simulator testing)
+    var openChannelKind: String? = {
+        #if DEBUG
+        return UserDefaults.standard.string(forKey: "channel")
+        #else
+        return nil
+        #endif
+    }()
+    /// the channel conversation on screen, so its own pushes don't banner over it
+    var channelOnScreen: String?
     /// a task to open on the board, from a tapped notification
     var openTask: Int? = {
         #if DEBUG

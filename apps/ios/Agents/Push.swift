@@ -20,11 +20,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         print("[push] registration failed: \(error.localizedDescription)")
     }
 
-    /// Banners while the app is open, except neo's messages when the chat is already on screen.
+    /// Banners while the app is open, except a channel's messages while that channel is on screen.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions {
-        let chat = notification.request.content.userInfo["chat"] as? Bool == true
-        return await MainActor.run { chat && model.tab == "chat" } ? [] : [.banner, .list, .sound]
+        let room = notification.request.content.userInfo["room"] as? String
+        let onScreen = await MainActor.run { room != nil && model.tab == "chat" && model.channelOnScreen == room }
+        return onScreen ? [] : [.banner, .list, .sound]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
@@ -35,6 +36,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 model.openTask = id
             } else if info["chat"] as? Bool == true {
                 model.tab = "chat"
+                model.openChannel = info["room"] as? String
             }
         }
     }

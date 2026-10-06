@@ -69,7 +69,7 @@ struct Tabs: View {
                 .badge(model.blockedCount)
             Tab("Quick jobs", systemImage: "bolt", value: "quick") { QuickJobsView() }
                 .badge(model.quickLive)
-            Tab("Chat", systemImage: "bubble.left.and.bubble.right", value: "chat") { ChatView() }
+            Tab("Chat", systemImage: "bubble.left.and.bubble.right", value: "chat") { ChannelsView() }
         }
         .sensoryFeedback(.selection, trigger: model.tab)
         // neo's relays end with a board link to the task; open it here rather than in Safari.

@@ -7,27 +7,22 @@ struct TaskDetailView: View {
     @State private var tab = "Conversation"
     @State private var toast: String?
     @State private var confirmClose = false
-    @State private var promptOpen = false
+    @State private var showPrompt = false
+    /// The model Claude is answering with, read off its transcript.
+    @State private var modelName: String?
 
     private var task: AgentTask? { model.tasks.first { $0.id == id } }
 
     var body: some View {
         if let t = task {
             VStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("\(t.durable ? "Claude" : "Quick job") · #\(t.id)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.fg2)
-                        Lozenge(status: t.status)
-                        Spacer()
-                    }
-                    Text(t.heading).font(.headline).foregroundStyle(Color.fgStrong).lineLimit(3)
-                    if t.title != nil {
-                        Text(t.goal).font(.footnote).foregroundStyle(Color.fg2).lineLimit(promptOpen ? nil : 2)
-                            .onTapGesture { withAnimation(.snappy) { promptOpen.toggle() } }
-                    }
-                    // The status, composer and Done button already say what to do; only a
-                    // blocked task's question is worth the space.
-                    if t.status == .blocked, let q = t.question {
+                // Title, status and model live in the navigation bar; the screen goes to the
+                // conversation, terminal and activity. The prompt is one tap away in the menu.
+                VStack(alignment: .leading, spacing: 8) {
+                    // The status, composer and Done button already say what to do. A blocked
+                    // Claude task's question is just its last message, already in view; only a
+                    // quick job's question isn't in the conversation.
+                    if t.status == .blocked, !t.durable, let q = t.question {
                         question(q)
                     }
                     Picker("View", selection: $tab) {
@@ -37,12 +32,12 @@ struct TaskDetailView: View {
                     }
                     .pickerStyle(.segmented)
                 }
-                .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 10)
+                .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
 
                 switch tab {
                 case "Terminal": TerminalView(task: t, toast: $toast)
                 case "Activity": ActivityView(task: t)
-                default: ConversationView(task: t)
+                default: ConversationView(task: t, modelName: $modelName)
                 }
             }
             .background(Color.bg)
@@ -57,6 +52,19 @@ struct TaskDetailView: View {
                         .task { try? await Task.sleep(for: .seconds(3)); self.toast = nil }
                 }
             }
+            .sheet(isPresented: $showPrompt) {
+                NavigationStack {
+                    ScrollView {
+                        Text(t.goal).font(.subheadline).foregroundStyle(Color.fgStrong).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                    }
+                    .background(Color.bg)
+                    .navigationTitle("Prompt")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showPrompt = false } } }
+                }
+                .presentationDetents([.medium, .large])
+            }
             .confirmationDialog("Mark #\(t.id) done and close its window?", isPresented: $confirmClose, titleVisibility: .visible) {
                 Button("Mark done", role: .destructive) { act { try await $0.close(t.id) } }
             }
@@ -66,8 +74,21 @@ struct TaskDetailView: View {
     }
 
     @ToolbarContentBuilder private func actions(_ t: AgentTask) -> some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            VStack(spacing: 1) {
+                Text(t.heading).font(.subheadline.weight(.semibold)).foregroundStyle(Color.fgStrong).lineLimit(1)
+                HStack(spacing: 4) {
+                    StatusIcon(status: t.status, size: 9)
+                    Text([t.status.word, modelName ?? (t.durable ? nil : "Quick job"), t.folder].compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption2).foregroundStyle(Color.fg2).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: 230)
+            .accessibilityElement(children: .combine)
+        }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
+                Button("Show prompt", systemImage: "text.quote") { showPrompt = true }
                 if t.status.live {
                     Button(t.durable ? "Interrupt Claude" : "Stop", systemImage: "stop") { act { try await $0.stop(t.id) } }
                 }
@@ -104,7 +125,7 @@ struct TaskDetailView: View {
     private func question(_ q: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "questionmark.circle.fill").foregroundStyle(Color.gYellow)
-            Text(q).font(.footnote).foregroundStyle(Color.fgStrong).lineLimit(6)
+            Text(q).font(.footnote).foregroundStyle(Color.fgStrong).lineLimit(3)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
@@ -136,6 +157,7 @@ private func blocks(_ entries: [TranscriptEntry]) -> [Block] {
 
 struct ConversationView: View {
     let task: AgentTask
+    @Binding var modelName: String?
     @Environment(AppModel.self) private var model
     @State private var entries: [TranscriptEntry] = []
     @State private var loaded = false
@@ -199,6 +221,7 @@ struct ConversationView: View {
                 if let api = model.api, let e = try? await api.transcript(task.id) {
                     entries = e
                     loaded = true
+                    if let m = e.last(where: { $0.model != nil })?.model { modelName = prettyModel(m) }
                     let said = e.filter { $0.role == "user" && $0.kind == "text" }.map(\.text)
                     pending.removeAll { p in said.contains { $0.contains(p) } }
                 }

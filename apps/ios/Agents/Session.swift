@@ -59,7 +59,14 @@ final class AppModel {
         return "board"
     }()
     /// a task to open on the board, from a tapped notification
-    var openTask: Int?
+    var openTask: Int? = {
+        #if DEBUG
+        // Simulator testing: `-task 12` opens that task.
+        let t = UserDefaults.standard.integer(forKey: "task")
+        if t > 0 { return t }
+        #endif
+        return nil
+    }()
     private let presenter = AuthPresenter()
     private var authSession: ASWebAuthenticationSession?
 

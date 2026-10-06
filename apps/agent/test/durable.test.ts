@@ -183,6 +183,35 @@ test("background work: subagents, 'continuing' and an auto-resume never announce
   assert.equal(c.store.get(u.id)!.progress, "Continuing in the background");
 });
 
+test("Claude Code's helper agents and closed dialogs after a stop do not hide it", async () => {
+  const { store, d, finished, blocked } = setup("finished");
+  const t = store.create("!r", "g", undefined, { kind: "durable" });
+  d.pump();
+  await wait(() => store.get(t.id)!.progress === "Claude is working");
+  const tok = store.get(t.id)!.hook_token!;
+  await d.hook(t.id, tok, { hook_event_name: "Stop", last_assistant_message: "Done." });
+  // Sent about 2s after a turn that used tools, with no SubagentStart before it.
+  await d.hook(t.id, tok, { hook_event_name: "SubagentStop", agent_id: "helper" });
+  await d.hook(t.id, tok, { hook_event_name: "Notification", notification_type: "elicitation_complete" });
+  await wait(() => store.get(t.id)!.status === "awaiting");
+  assert.equal(store.get(t.id)!.status, "awaiting");
+  assert.equal(finished.length, 1);
+  assert.equal(blocked.length, 0);
+});
+
+test("a stop whose settle timer was lost to a restart is announced by the watchdog", async () => {
+  const { store, d, blocked } = setup("needs_hanz");
+  const t = store.create("!r", "g", undefined, { kind: "durable" });
+  store.setDurable(t.id, { tmux: "@5", transcript: "/t.jsonl", last_hook_at: new Date(Date.now() - 120_000).toISOString() });
+  store.setStatus(t.id, "running", { progress: "Wrapping up" });
+  (d as any).d.readFile = () => async () =>
+    JSON.stringify({ type: "assistant", message: { model: "m", content: [{ type: "text", text: "Should I fix it?" }] } });
+  await d.tick();
+  await wait(() => store.get(t.id)!.status === "blocked");
+  assert.equal(store.get(t.id)!.status, "blocked");
+  assert.equal(blocked[0]![1], "Should I fix it?");
+});
+
 test("close kills the window; adopt fails tasks whose window is gone", async () => {
   const { store, d, calls } = setup();
   const t = store.create("!r", "g", undefined, { kind: "durable" });

@@ -122,8 +122,10 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   Mac over SSH. The manager types into Claude, runs shell commands and reads the screen
   through the API; Hanz can attach to the same window. Claude's hooks POST to
   `/durable/<id>/hook` with a per-task token: `Stop` carries Claude's last message and
-  Jev decides finished or needs Hanz (`durable.stop`); a watchdog asks Jev whether a
-  session quiet for 15 minutes is stuck at a prompt (`durable.stuck`).
+  Jev decides finished or needs Hanz (`durable.stop`). The stop is announced after 20s
+  unless a new prompt or a real subagent starts first; if a restart loses that timer, the
+  watchdog announces it a minute later. A watchdog also asks Jev whether a session quiet
+  for an hour is stuck at a prompt (`durable.stuck`).
   Statuses: queued, running, blocked (Claude asked something), **awaiting** (Claude
   finished its turn; the window stays open for more instructions) and done. Only closing
   the task (Hanz's call, from chat or the board) makes it done. Durable results are not

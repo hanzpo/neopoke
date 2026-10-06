@@ -141,17 +141,15 @@ struct ConversationView: View {
     @State private var loaded = false
     @State private var draft = ""
     @State private var pending: [String] = []
-    /// Same landing rules as the neo chat: open on the newest entry, follow new ones only
-    /// when already at the bottom, and stay pinned there as the keyboard comes and goes.
-    @State private var ready = false
+    /// Same scrolling as the neo chat: see `PinnedToBottom`.
     @State private var atBottom = true
+    @State private var position = ScrollPosition(edge: .bottom)
 
     private var canSend: Bool { task.durable ? task.tmux != nil : (task.status == .running || task.status == .blocked) }
     private var who: String { task.durable ? "Claude" : "Worker" }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
+        ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if loaded && entries.isEmpty && pending.isEmpty {
                         Text("Nothing yet. The conversation shows up once \(who.lowercased()) has started.").font(.footnote).foregroundStyle(Color.fg3)
@@ -173,42 +171,21 @@ struct ConversationView: View {
                             Text("\(task.durable ? "Claude" : "The worker") is working").font(.footnote).foregroundStyle(Color.fg2)
                         }
                     }
-                    Color.clear.frame(height: 1).id("end")
-                        .background(alignment: .bottom) {
-                            Color.clear.frame(height: 60)
-                                .onScrollVisibilityChange(threshold: 0.01) { atBottom = $0 }
-                        }
                 }
                 .padding(16)
-                .opacity(ready ? 1 : 0)
             }
-            .onChange(of: loaded) {
-                Task { @MainActor in
-                    await Task.yield()
-                    proxy.scrollTo("end", anchor: .bottom)
-                    ready = true
-                    try? await Task.sleep(for: .milliseconds(50))
-                    proxy.scrollTo("end", anchor: .bottom)
-                }
-            }
-            .onChange(of: entries.count) { if ready && atBottom { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
-            .onChange(of: pending.count) { old, new in if new > old { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height - $0.contentInsets.bottom } action: { _, _ in
-                if ready && atBottom { proxy.scrollTo("end", anchor: .bottom) }
-            }
+            .pinnedToBottom($position, atBottom: $atBottom)
+            .onChange(of: pending.count) { old, new in if new > old { withAnimation { position.scrollTo(edge: .bottom) } } }
             .scrollDismissesKeyboard(.interactively)
-            .defaultScrollAnchor(.bottom)
-            .keepsBottomWithKeyboard(proxy)
             .overlay(alignment: .bottomTrailing) {
-                if ready && !atBottom {
-                    JumpToLatest(unseen: 0) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+                if !atBottom {
+                    JumpToLatest(unseen: 0) { withAnimation { position.scrollTo(edge: .bottom) } }
                         .padding(.trailing, 14)
                         .padding(.bottom, 8)
                         .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
             }
             .animation(.snappy(duration: 0.2), value: atBottom)
-        }
         .safeAreaInset(edge: .bottom) {
             if canSend {
                 Composer(placeholder: task.status == .blocked ? "Answer \(who)…" : task.status == .awaiting ? "Tell Claude what to do next…" : task.durable ? "Message Claude…" : "Steer the worker…", text: $draft) { text in
@@ -224,8 +201,6 @@ struct ConversationView: View {
                     loaded = true
                     let said = e.filter { $0.role == "user" && $0.kind == "text" }.map(\.text)
                     pending.removeAll { p in said.contains { $0.contains(p) } }
-                } else if !loaded {
-                    ready = true // nothing to land on; show the error-free empty state
                 }
                 try? await Task.sleep(for: .seconds(2.5))
             }

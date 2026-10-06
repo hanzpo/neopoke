@@ -8,3 +8,6 @@ dist/
 data/
 .venv/
 __pycache__/
+
+# iOS app build output
+apps/ios/build/

@@ -1,0 +1,375 @@
+import SwiftUI
+import UIKit
+
+struct TaskDetailView: View {
+    let id: Int
+    @Environment(AppModel.self) private var model
+    @State private var tab = "Conversation"
+    @State private var toast: String?
+    @State private var confirmClose = false
+
+    private var task: AgentTask? { model.tasks.first { $0.id == id } }
+
+    var body: some View {
+        if let t = task {
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("\(t.durable ? "Claude" : "Quick job") · #\(t.id)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.fg2)
+                        Lozenge(status: t.status)
+                        Spacer()
+                    }
+                    Text(t.goal).font(.headline).foregroundStyle(Color.fgStrong).lineLimit(4)
+                    if t.status == .blocked, let q = t.question {
+                        callout(icon: "questionmark.circle.fill", title: "\(t.durable ? "Claude" : "The worker") is waiting on you", body: q, color: .gYellow)
+                    } else if t.status == .awaiting {
+                        callout(icon: "smallcircle.filled.circle", title: "Claude finished its turn", body: "Tell it what to do next, or mark the task done.", color: .gPurple)
+                    }
+                    Picker("View", selection: $tab) {
+                        Text("Conversation").tag("Conversation")
+                        if t.durable { Text("Terminal").tag("Terminal") }
+                        Text("Activity").tag("Activity")
+                    }
+                    .pickerStyle(.segmented)
+                }
+                .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 10)
+
+                switch tab {
+                case "Terminal": TerminalView(task: t, toast: $toast)
+                case "Activity": ActivityView(task: t)
+                default: ConversationView(task: t)
+                }
+            }
+            .background(Color.bg)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { actions(t) }
+            .overlay(alignment: .top) {
+                if let toast {
+                    Text(toast).font(.footnote).padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Color.surface3, in: Capsule()).padding(.top, 4)
+                        .task { try? await Task.sleep(for: .seconds(3)); self.toast = nil }
+                }
+            }
+            .confirmationDialog("Mark #\(t.id) done and close its window?", isPresented: $confirmClose, titleVisibility: .visible) {
+                Button("Mark done", role: .destructive) { act { try await $0.close(t.id) } }
+            }
+        } else {
+            ContentUnavailableView("Task not found", systemImage: "questionmark.square.dashed").background(Color.bg)
+        }
+    }
+
+    @ToolbarContentBuilder private func actions(_ t: AgentTask) -> some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                if t.status.live {
+                    Button(t.durable ? "Interrupt Claude" : "Stop", systemImage: "stop") { act { try await $0.stop(t.id) } }
+                }
+                if t.durable && t.tmux != nil {
+                    Button(t.status == .done ? "Close window" : "Mark done", systemImage: "checkmark.circle") { confirmClose = true }
+                }
+                if t.status.finished {
+                    Button(t.hidden == 1 ? "Unhide" : "Hide", systemImage: t.hidden == 1 ? "eye" : "eye.slash") {
+                        act { try await $0.hide(t.id, t.hidden == 0); return t.hidden == 1 ? "Shown again." : "Hidden from the board." }
+                    }
+                }
+                if let attach = t.attach {
+                    Button("Copy attach command", systemImage: "doc.on.doc") { UIPasteboard.general.string = attach; toast = "Copied." }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+        }
+        if t.durable && t.status == .awaiting {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Done") { confirmClose = true }.fontWeight(.semibold)
+            }
+        }
+    }
+
+    private func act(_ body: @escaping (API) async throws -> String) {
+        Task {
+            var msg = ""
+            let err = await model.run { msg = try await body($0) }
+            toast = err ?? msg
+        }
+    }
+
+    private func callout(icon: String, title: String, body: String, color: Color) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon).foregroundStyle(color)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.footnote.weight(.semibold)).foregroundStyle(color)
+                Text(body).font(.footnote).foregroundStyle(Color.fgStrong).lineLimit(8)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(0.3)))
+    }
+}
+
+/// Messages stay messages; runs of tool calls and results fold into one step group.
+private enum Block: Hashable {
+    case say(TranscriptEntry)
+    case steps([TranscriptEntry])
+}
+
+private func blocks(_ entries: [TranscriptEntry]) -> [Block] {
+    var out: [Block] = []
+    for e in entries {
+        if e.kind == "text" { out.append(.say(e)); continue }
+        if case .steps(var items) = out.last {
+            items.append(e)
+            out[out.count - 1] = .steps(items)
+        } else {
+            out.append(.steps([e]))
+        }
+    }
+    return out
+}
+
+struct ConversationView: View {
+    let task: AgentTask
+    @Environment(AppModel.self) private var model
+    @State private var entries: [TranscriptEntry] = []
+    @State private var loaded = false
+    @State private var draft = ""
+    @State private var pending: [String] = []
+
+    private var canSend: Bool { task.durable ? task.tmux != nil : (task.status == .running || task.status == .blocked) }
+    private var who: String { task.durable ? "Claude" : "Worker" }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    if loaded && entries.isEmpty && pending.isEmpty {
+                        Text("Nothing yet. The conversation shows up once \(who.lowercased()) has started.").font(.footnote).foregroundStyle(Color.fg3)
+                    }
+                    ForEach(Array(blocks(entries).enumerated()), id: \.offset) { _, b in
+                        switch b {
+                        case .say(let e): say(e)
+                        case .steps(let items): StepsView(items: items)
+                        }
+                    }
+                    ForEach(Array(pending.enumerated()), id: \.offset) { _, p in
+                        Text(p).font(.subheadline).foregroundStyle(Color.fgStrong).padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.surface, in: RoundedRectangle(cornerRadius: 8)).opacity(0.6)
+                    }
+                    if task.status == .running {
+                        HStack(spacing: 6) {
+                            StatusIcon(status: .running, size: 11)
+                            Text("\(task.durable ? "Claude" : "The worker") is working").font(.footnote).foregroundStyle(Color.fg2)
+                        }
+                    }
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .padding(16)
+            }
+            .onChange(of: entries.count) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if canSend {
+                Composer(placeholder: task.status == .blocked ? "Answer \(who)…" : task.status == .awaiting ? "Tell Claude what to do next…" : task.durable ? "Message Claude…" : "Steer the worker…", text: $draft) { text in
+                    pending.append(text)
+                    Task { _ = await model.run { _ = try await $0.message(task.id, text) } }
+                }
+            }
+        }
+        .task(id: task.id) {
+            while !Task.isCancelled {
+                if let api = model.api, let e = try? await api.transcript(task.id) {
+                    entries = e
+                    loaded = true
+                    let said = e.filter { $0.role == "user" && $0.kind == "text" }.map(\.text)
+                    pending.removeAll { p in said.contains { $0.contains(p) } }
+                }
+                try? await Task.sleep(for: .seconds(2.5))
+            }
+        }
+    }
+
+    private func say(_ e: TranscriptEntry) -> some View {
+        let you = e.role == "user"
+        let text = you ? (e.text.components(separatedBy: "\n\nYou are durable task #").first ?? e.text) : e.text
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(you ? "You / neo" : who).font(.caption.weight(.semibold)).foregroundStyle(Color.fg2)
+                if let d = e.ts?.date { Text(d.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(Color.fg3) }
+            }
+            Text(you ? AttributedString(text) : markdown(text))
+                .font(.subheadline)
+                .foregroundStyle(you ? Color.fgStrong : Color.fg)
+                .textSelection(.enabled)
+                .lineLimit(you ? 12 : nil)
+                .padding(you ? 10 : 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(you ? Color.surface : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+}
+
+struct StepsView: View {
+    let items: [TranscriptEntry]
+    @State private var open = false
+
+    var body: some View {
+        let tools = items.filter { $0.kind == "tool" }
+        let names = Array(NSOrderedSet(array: tools.map { String($0.text.split(separator: " ").first ?? "") })) as? [String] ?? []
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation(.snappy) { open.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").font(.caption2).rotationEffect(.degrees(open ? 90 : 0))
+                    Text(tools.isEmpty ? "Thinking" : "\(tools.count) step\(tools.count == 1 ? "" : "s")").font(.footnote.weight(.medium))
+                    Text(names.prefix(4).joined(separator: ", ")).font(.footnote).foregroundStyle(Color.fg3).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Color.fg2)
+            }
+            .buttonStyle(.plain)
+            if open {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, s in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(s.kind == "tool" ? String(s.text.split(separator: " ").first ?? "") : s.kind)
+                            .font(.caption.weight(.medium)).foregroundStyle(s.kind == "tool" ? Color.fgStrong : Color.fg3)
+                            .frame(width: 70, alignment: .leading)
+                        Text(s.kind == "tool" ? s.text.split(separator: " ", maxSplits: 1).dropFirst().joined() : s.text)
+                            .font(.caption.monospaced()).foregroundStyle(Color.fg2).lineLimit(6)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(Color.bgSidebar, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.line))
+    }
+}
+
+struct TerminalView: View {
+    let task: AgentTask
+    @Binding var toast: String?
+    @Environment(AppModel.self) private var model
+    @State private var pane = 0
+    @State private var screen = ""
+    @State private var draft = ""
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Picker("Pane", selection: $pane) {
+                Text("Claude").tag(0)
+                Text("Shell").tag(1)
+                Text("Dev server").tag(2)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            ScrollViewReader { proxy in
+                ScrollView([.vertical]) {
+                    Text(screen.isEmpty ? (pane == 2 ? "No dev server running." : " ") : screen)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color.fg)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .background(Color.termBg, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.line))
+                .padding(.horizontal, 16)
+                .onChange(of: screen) { proxy.scrollTo("end", anchor: .bottom) }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if task.tmux != nil {
+                Composer(placeholder: ["Message Claude…", "Run a command…", "Start a dev server, e.g. npm run dev…"][pane], text: $draft, mono: pane != 0) { text in
+                    Task {
+                        var msg = ""
+                        let err = await model.run { api in
+                            msg = pane == 0 ? try await api.message(task.id, text) : pane == 1 ? try await api.shell(task.id, text) : try await api.dev(task.id, text)
+                        }
+                        toast = err ?? msg
+                    }
+                }
+            }
+        }
+        .task(id: "\(task.id)-\(pane)") {
+            while !Task.isCancelled {
+                if let api = model.api, let s = try? await api.screen(task.id, pane: pane) {
+                    screen = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                try? await Task.sleep(for: .seconds(1.5))
+            }
+        }
+    }
+}
+
+struct ActivityView: View {
+    let task: AgentTask
+    @Environment(AppModel.self) private var model
+    @State private var events: [TaskEvent] = []
+
+    var body: some View {
+        List {
+            if let c = task.context {
+                Section("Context from the chat") { Text(c).font(.footnote) }
+            }
+            Section("Events") {
+                ForEach(events) { e in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(e.ts.date?.formatted(date: .omitted, time: .shortened) ?? "").font(.caption.monospacedDigit()).foregroundStyle(Color.fg3)
+                        Text(e.kind).font(.caption).foregroundStyle(Color.fg3)
+                        Text(e.text).font(.footnote).foregroundStyle(Color.fg)
+                    }
+                }
+            }
+            if let r = task.result ?? task.error {
+                Section(task.error != nil ? "Error" : "Result") { Text(markdown(r)).font(.footnote) }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .task(id: task.id) {
+            while !Task.isCancelled {
+                if let api = model.api, let d = try? await api.detail(task.id) { events = d.events }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+}
+
+struct Composer: View {
+    let placeholder: String
+    @Binding var text: String
+    var mono = false
+    let send: (String) -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField(placeholder, text: $text, axis: .vertical)
+                .font(mono ? .system(.subheadline, design: .monospaced) : .subheadline)
+                .lineLimit(1...6)
+                .focused($focused)
+                .autocorrectionDisabled(mono)
+                .textInputAutocapitalization(mono ? .never : .sentences)
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .background(Color.surface, in: RoundedRectangle(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(focused ? Color.gOrange : Color.line))
+            Button {
+                let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !t.isEmpty else { return }
+                text = ""
+                send(t)
+            } label: {
+                Image(systemName: "arrow.up.circle.fill").font(.system(size: 32)).foregroundStyle(text.isEmpty ? Color.fg3 : Color.gOrange)
+            }
+            .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+            .accessibilityLabel("Send")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(.ultraThinMaterial)
+    }
+}

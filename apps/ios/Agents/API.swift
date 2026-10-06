@@ -1,0 +1,183 @@
+import Foundation
+
+/// The daemon's board API, reached over the tailnet. Same endpoints as agents.hanzpo.com;
+/// the app signs in with a paired device token instead of a Google ID token.
+enum Config {
+    static let api = URL(string: "https://neopoke.taila023d5.ts.net")!
+    static let board = URL(string: "https://agents.hanzpo.com")!
+}
+
+enum Status: String, Codable, CaseIterable {
+    case queued, running, blocked, awaiting, done, failed, stopped
+
+    var word: String {
+        switch self {
+        case .queued: "Queued"
+        case .running: "Working"
+        case .blocked: "Needs you"
+        case .awaiting: "Awaiting instructions"
+        case .done: "Done"
+        case .failed: "Failed"
+        case .stopped: "Stopped"
+        }
+    }
+
+    var finished: Bool { self == .done || self == .failed || self == .stopped }
+    var live: Bool { self == .queued || self == .running || self == .blocked }
+}
+
+struct AgentTask: Codable, Identifiable, Hashable {
+    let id: Int
+    let goal: String
+    let context: String?
+    let status: Status
+    let kind: String
+    let host: String?
+    let cwd: String?
+    let tmux: String?
+    let progress: String?
+    let result: String?
+    let error: String?
+    let createdAt: String
+    let startedAt: String?
+    let finishedAt: String?
+    let attach: String?
+    let hidden: Int
+
+    var durable: Bool { kind == "durable" }
+    /// The task's folder relative to the projects root; nil when it is the root itself.
+    var folder: String? {
+        guard var c = cwd else { return nil }
+        for root in ["/home/ubuntu/projects", "~/projects"] where c.hasPrefix(root) {
+            c = String(c.dropFirst(root.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        }
+        return c.isEmpty ? nil : c
+    }
+    var onMac: Bool { host == "mac" }
+    /// What a blocked task is asking, without the "waiting on Hanz:" prefix.
+    var question: String? { progress.map { $0.replacingOccurrences(of: "waiting on Hanz: ", with: "") } }
+}
+
+struct TaskEvent: Codable, Identifiable, Hashable {
+    let id: Int
+    let ts: String
+    let kind: String
+    let text: String
+}
+
+struct TaskDetail: Codable {
+    let events: [TaskEvent]
+}
+
+struct TranscriptEntry: Codable, Hashable {
+    let ts: String?
+    let role: String
+    let kind: String
+    let text: String
+}
+
+struct ChatTurn: Codable, Identifiable, Hashable {
+    let id: Int
+    let role: String
+    let text: String
+    let ts: String
+}
+
+struct ChatState: Codable {
+    let room: String?
+    let busy: Bool
+    let turns: [ChatTurn]
+}
+
+struct Usage: Codable {
+    struct ClaudeWindow: Codable { let usedPercentage: Double; let resetsAt: Double }
+    struct Claude: Codable { let fiveHour: ClaudeWindow?; let sevenDay: ClaudeWindow?; let at: String? }
+    struct GoWindow: Codable { let percent: Double; let resetsAt: String }
+    struct Go: Codable { let rolling: GoWindow?; let weekly: GoWindow?; let monthly: GoWindow? }
+    let claude: Claude?
+    let go: Go?
+}
+
+struct Message: Codable { let message: String }
+
+enum APIError: LocalizedError {
+    case signedOut, unreachable, server(String)
+    var errorDescription: String? {
+        switch self {
+        case .signedOut: "Signed out"
+        case .unreachable: "Can't reach neo. Is Tailscale on?"
+        case .server(let m): m
+        }
+    }
+}
+
+struct API {
+    let token: String
+
+    private static let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.keyDecodingStrategy = .convertFromSnakeCase
+        return d
+    }()
+
+    private func call<T: Decodable>(_ method: String, _ path: String, _ body: [String: Any?]? = nil) async throws -> T {
+        var req = URLRequest(url: URL(string: path, relativeTo: Config.api)!)
+        req.httpMethod = method
+        req.timeoutInterval = 20
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body.compactMapValues { $0 })
+        }
+        let data: Data, res: URLResponse
+        do { (data, res) = try await URLSession.shared.data(for: req) } catch { throw APIError.unreachable }
+        let code = (res as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 { throw APIError.signedOut }
+        guard (200..<300).contains(code) else {
+            let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+            throw APIError.server(msg ?? "Error \(code)")
+        }
+        return try Self.decoder.decode(T.self, from: data)
+    }
+
+    func tasks() async throws -> [AgentTask] { try await call("GET", "api/tasks") }
+    func detail(_ id: Int) async throws -> TaskDetail { try await call("GET", "api/tasks/\(id)") }
+    func transcript(_ id: Int) async throws -> [TranscriptEntry] { try await call("GET", "api/tasks/\(id)/transcript") }
+    func screen(_ id: Int, pane: Int) async throws -> String {
+        struct S: Codable { let screen: String }
+        let s: S = try await call("GET", "api/tasks/\(id)/screen?pane=\(pane)")
+        return s.screen
+    }
+    func usage() async throws -> Usage { try await call("GET", "api/usage") }
+    func chat() async throws -> ChatState { try await call("GET", "api/chat") }
+    func say(_ text: String) async throws { let _: [String: Bool] = try await call("POST", "api/chat", ["text": text]) }
+
+    func create(goal: String, kind: String?, host: String, cwd: String?) async throws -> AgentTask {
+        try await call("POST", "api/tasks", ["goal": goal, "kind": kind, "host": host, "cwd": cwd])
+    }
+    func message(_ id: Int, _ text: String) async throws -> String { try await (call("POST", "api/tasks/\(id)/message", ["text": text]) as Message).message }
+    func shell(_ id: Int, _ command: String) async throws -> String { try await (call("POST", "api/tasks/\(id)/shell", ["command": command]) as Message).message }
+    func dev(_ id: Int, _ command: String?) async throws -> String { try await (call("POST", "api/tasks/\(id)/dev", ["command": command]) as Message).message }
+    func stop(_ id: Int) async throws -> String { try await (call("POST", "api/tasks/\(id)/stop", [:]) as Message).message }
+    func close(_ id: Int) async throws -> String { try await (call("POST", "api/tasks/\(id)/close", [:]) as Message).message }
+    func hide(_ id: Int, _ hidden: Bool) async throws { let _: [String: Bool] = try await call("POST", "api/tasks/\(id)/hide", ["hidden": hidden]) }
+    func hideFinished(kind: String) async throws { let _: [String: Int] = try await call("POST", "api/tasks/hide-finished", ["kind": kind]) }
+}
+
+extension String {
+    /// SQLite timestamps ("2026-10-06T03:32:50.123Z") as dates.
+    var date: Date? {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.date(from: self) ?? ISO8601DateFormatter().date(from: self)
+    }
+
+    var ago: String {
+        guard let d = date else { return "" }
+        let s = max(0, Date().timeIntervalSince(d))
+        if s < 45 { return "Just now" }
+        if s < 3600 { return "\(Int((s / 60).rounded()))m ago" }
+        if s < 86400 { return "\(Int((s / 3600).rounded()))h ago" }
+        return "\(Int((s / 86400).rounded()))d ago"
+    }
+}

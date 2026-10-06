@@ -120,6 +120,22 @@ test("hooks need the task's token; Stop goes through Jev to done or blocked", as
   assert.equal(ask.store.get(u.id)!.status, "running");
 });
 
+test("an awaiting task left for a day is raised once, never closed", async () => {
+  const { store, d } = setup();
+  const stale: number[] = [];
+  (d as any).d.onStale = (t: Task) => void stale.push(t.id);
+  const t = store.create("!r", "g", undefined, { kind: "durable" });
+  d.pump();
+  await wait(() => store.get(t.id)!.progress === "Claude is working");
+  await d.hook(t.id, store.get(t.id)!.hook_token!, { hook_event_name: "Stop", last_assistant_message: "Done." });
+  const later = Date.now() + 25 * 3_600_000;
+  await d.tick(later);
+  await d.tick(later + 60_000);
+  assert.deepEqual(stale, [t.id]);
+  assert.equal(store.get(t.id)!.status, "awaiting");
+  assert.notEqual(store.get(t.id)!.tmux, null);
+});
+
 test("close kills the window; adopt fails tasks whose window is gone", async () => {
   const { store, d, calls } = setup();
   const t = store.create("!r", "g", undefined, { kind: "durable" });

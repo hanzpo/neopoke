@@ -299,7 +299,7 @@ function Stat({ label, value, hint, tone }: { label: string; value: number; hint
 }
 
 function Card({ t, active, onOpen }: { t: Task; active: boolean; onOpen: () => void }) {
-  const where = t.cwd?.replace(/^\/home\/ubuntu\/work\/?/, "").replace(/^~\/projects\/?/, "") || null;
+  const where = t.cwd?.replace(/^\/home\/ubuntu\/projects\/?/, "").replace(/^~\/projects\/?/, "") || null;
   return (
     <button className={`card ${active ? "active" : ""} card-${t.status}`} onClick={onOpen}>
       <div className="card-top">
@@ -503,7 +503,7 @@ function NewTask({ api, onClose, onCreated }: { api: Api; onClose: () => void; o
                   className="mono"
                   value={cwd}
                   onChange={(e) => setCwd(e.target.value)}
-                  placeholder={host === "mac" ? "~/projects/…" : "/home/ubuntu/work/…"}
+                  placeholder={host === "mac" ? "~/projects/…" : "/home/ubuntu/projects/…"}
                 />
               </label>
             </div>

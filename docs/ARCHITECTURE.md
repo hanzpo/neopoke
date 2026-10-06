@@ -116,7 +116,7 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   work. One window per task (`task-<id>` in tmux session `neo`): pane 0 runs
   `claude --dangerously-skip-permissions`, pane 1 is a shell, pane 2 an optional dev
   server. On EC2 it runs as `ubuntu` (the daemon has one sudoers rule for `ubuntu`'s
-  tmux; working directories live under `/home/ubuntu/work`, which Claude trusts); on the
+  tmux; working directories live under `/home/ubuntu/projects`, which Claude trusts); on the
   Mac over SSH. The manager types into Claude, runs shell commands and reads the screen
   through the API; Hanz can attach to the same window. Claude's hooks POST to
   `/durable/<id>/hook` with a per-task token: `Stop` carries Claude's last message and

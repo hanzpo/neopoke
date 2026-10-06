@@ -229,3 +229,29 @@ test("helpers: screen states, path quoting, hook settings", () => {
   const withStatus = JSON.parse(hookSettings("http://h", 7, "tok", "/opt/neopoke"));
   assert.equal(withStatus.statusLine.command, "/opt/neopoke/apps/agent/scripts/claude-statusline.sh http://h 7 tok");
 });
+
+test("titles: Claude's ai-title, short prompts, cleaned model output", async () => {
+  const { aiTitle, cleanTitle, promptAsTitle } = await import("../src/tasks/titles.ts");
+  const jsonl = [
+    JSON.stringify({ type: "user", message: { content: "x" } }),
+    JSON.stringify({ type: "ai-title", aiTitle: "First guess" }),
+    "not json",
+    JSON.stringify({ type: "ai-title", aiTitle: "Market analysis for international students app" }),
+  ].join("\n");
+  assert.equal(aiTitle(jsonl), "Market analysis for international students app", "the newest title wins");
+  assert.equal(aiTitle('{"type":"user"}'), null);
+  assert.equal(promptAsTitle("find the due date for econ 371 a3."), "Find the due date for econ 371 a3");
+  assert.equal(promptAsTitle("x".repeat(51)), null, "long prompts get a generated title");
+  assert.equal(cleanTitle('\n  Title: "Fix the flaky swejobs test."\nmore'), "Fix the flaky swejobs test");
+  assert.equal(cleanTitle("   "), null);
+
+  const { store, d } = setup();
+  const t = store.create("!r", "a long goal ".repeat(10), undefined, { kind: "durable" });
+  (d as any).d.readFile = () => async () => jsonl;
+  store.setDurable(t.id, { transcript: "/t.jsonl" });
+  store.setTitle(t.id, "Generated title");
+  await d.refreshTitle(t.id);
+  assert.equal(store.get(t.id)!.title, "Market analysis for international students app", "Claude's title replaces a generated one");
+  store.setTitle(t.id, "Late generated", true);
+  assert.equal(store.get(t.id)!.title, "Market analysis for international students app", "a late generated title never clobbers it");
+});

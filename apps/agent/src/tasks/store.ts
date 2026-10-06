@@ -38,6 +38,8 @@ export interface Task {
   last_hook_at: string | null;
   /** 1 when Hanz hid it from the board (finished tasks only) */
   hidden: number;
+  /** short title for cards: Claude's own for durable tasks, else from the cheap model */
+  title: string | null;
 }
 
 export interface LogEntry {
@@ -64,6 +66,7 @@ const LATER_COLUMNS: Record<string, string> = {
   hook_token: "text",
   last_hook_at: "text",
   hidden: "integer not null default 0",
+  title: "text",
 };
 
 export interface TaskEvent {
@@ -149,6 +152,16 @@ export class TaskStore {
     if (activeOnly) where.push(`status in (${ACTIVE.map((s) => `'${s}'`).join(",")})`);
     const sql = `select * from tasks ${where.length ? "where " + where.join(" and ") : ""} order by id desc limit 50`;
     return this.db.prepare(sql).all(...args) as unknown as Task[];
+  }
+
+  /** Set a task's title. `onlyIfEmpty` keeps a title that arrived meanwhile (Claude's wins). */
+  setTitle(id: number, title: string, onlyIfEmpty = false) {
+    this.db.prepare(`update tasks set title = ? where id = ?${onlyIfEmpty ? " and title is null" : ""}`).run(title.slice(0, 120), id);
+  }
+
+  /** Recent tasks still without a title, newest first. */
+  untitled(limit = 20): Task[] {
+    return this.db.prepare("select * from tasks where title is null order by id desc limit ?").all(limit) as unknown as Task[];
   }
 
   /** Hide or show a finished task on the board. Live tasks are never hidden. */

@@ -9,6 +9,7 @@ roles:
   ephemeral: go/b
   extract: go/c
   text_shim: go/d
+  title: go/e
 fallbacks:
   gatekeeper: go/z
 `;

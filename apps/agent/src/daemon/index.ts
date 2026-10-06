@@ -29,6 +29,7 @@ import { DeviceStore } from "./devices.ts";
 import { GoogleIdVerifier } from "./google-id.ts";
 import { hostConfigs } from "../tasks/tmux.ts";
 import { KIND_QUESTIONS, kindDecision } from "../tasks/judge.ts";
+import { generateTitle, promptAsTitle } from "../tasks/titles.ts";
 import { TaskStore, type Task, type TaskKind } from "../tasks/store.ts";
 import { TaskRunner } from "../tasks/runner.ts";
 import { startApi } from "./api.ts";
@@ -219,6 +220,33 @@ class Daemon {
     console.log(`[board] api on 127.0.0.1:${port}`);
   }
 
+  private titling = false;
+
+  /** Give untitled tasks a short title for their cards, a few at a time, newest first:
+   *  a short prompt as it is, a Claude task's own title once it has one, otherwise the
+   *  cheap `title` model. Also backfills older tasks. */
+  private async titleTasks() {
+    if (this.titling) return;
+    this.titling = true;
+    try {
+      for (const t of this.store.untitled(10)) {
+        const short = promptAsTitle(t.goal);
+        if (short) {
+          this.store.setTitle(t.id, short, true);
+          continue;
+        }
+        if (t.kind === "durable") {
+          await this.durable.refreshTitle(t.id).catch(() => {});
+          if (this.store.get(t.id)?.title) continue;
+        }
+        const title = await generateTitle(t.goal, modelFor("title"));
+        if (title) this.store.setTitle(t.id, title, true);
+      }
+    } finally {
+      this.titling = false;
+    }
+  }
+
   private boardRoom(): string | undefined {
     return process.env.NEOPOKE_BOARD_ROOM || this.history.store.latestUserRoom();
   }
@@ -296,6 +324,8 @@ class Daemon {
     await this.durable.adopt().catch((err) => console.error("[durable] adopt failed:", (err as Error).message));
     setInterval(() => void this.durable.tick().catch((err) => console.error("[durable] tick:", (err as Error).message)), 60_000).unref();
     this.durable.pump();
+    setInterval(() => void this.titleTasks(), 30_000).unref();
+    void this.titleTasks();
     await this.startBoard();
     this.scheduler.start();
     const who = await this.mx.whoami();

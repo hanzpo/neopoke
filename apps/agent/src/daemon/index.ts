@@ -24,6 +24,7 @@ import { loadNeopokeEnv } from "../../../../packages/router/src/env.ts";
 import { modelFor } from "../../../../packages/router/src/models.ts";
 import { DurableTasks } from "../tasks/durable.ts";
 import { startBoard } from "./board.ts";
+import { UsageService } from "./usage.ts";
 import { GoogleIdVerifier } from "./google-id.ts";
 import { hostConfigs } from "../tasks/tmux.ts";
 import { KIND_QUESTIONS, kindDecision } from "../tasks/judge.ts";
@@ -66,6 +67,7 @@ class Daemon {
   private store: TaskStore;
   private runner: TaskRunner;
   private durable: DurableTasks;
+  private usage: UsageService;
   private apiPort = 0;
   private memory: MemoryService;
   private history: HistoryService;
@@ -164,6 +166,7 @@ class Daemon {
       process.env.NEOPOKE_SCRIPTS_DIR ?? join(dirname(cfg.workspace), "scripts"),
       (j, e) => this.relayToManager(j.room_id, `[system] Scheduled job "${j.name}" failed: ${e}`),
     );
+    this.usage = new UsageService(cfg.home);
     this.durable = new DurableTasks({
       store: this.store,
       hosts: hostConfigs(process.env, () => this.apiPort),
@@ -189,6 +192,7 @@ class Daemon {
         runner: this.runner,
         durable: this.durable,
         verifier: new GoogleIdVerifier(clientId, emails),
+        usage: this.usage,
         chooseKind: (goal, context) => this.chooseKind(goal, context),
         defaultRoom: () => process.env.NEOPOKE_BOARD_ROOM || this.history.store.latestUserRoom(),
         audit: (e) => this.audit(e),
@@ -238,6 +242,7 @@ class Daemon {
         store: this.store,
         runner: this.runner,
         durable: this.durable,
+        usage: this.usage,
         chooseKind: (goal, context) => this.chooseKind(goal, context),
         memory: this.memory,
         history: this.history,

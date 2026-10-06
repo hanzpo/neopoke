@@ -109,3 +109,31 @@ test("board api: needs a valid sign-in, lists tasks without hook tokens, answers
   assert.equal(hook.status, 200, "Mac hooks come in without a Google token");
   close();
 });
+
+test("usage: keeps Claude's status-line limits, fetches Go's with the pi key", async () => {
+  const { mkdtempSync, writeFileSync, mkdirSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { UsageService } = await import("../src/daemon/usage.ts");
+  const home = mkdtempSync(join(tmpdir(), "usage-"));
+  mkdirSync(join(home, "pi"));
+  writeFileSync(join(home, "pi", "auth.json"), JSON.stringify({ "opencode-go": { type: "api_key", key: "k1" } }));
+  const prev = { dir: process.env.PI_CODING_AGENT_DIR, key: process.env.OPENCODE_API_KEY };
+  process.env.PI_CODING_AGENT_DIR = join(home, "pi");
+  delete process.env.OPENCODE_API_KEY;
+  let auth = "";
+  const fake = (async (_url: string, init: RequestInit) => {
+    auth = String((init.headers as Record<string, string>).authorization);
+    return new Response(JSON.stringify({ usage: { rolling: { status: "ok", percent: 12, resetsAt: "x" } } }));
+  }) as unknown as typeof fetch;
+  const u = new UsageService(home, fake);
+  u.reportClaude({ rate_limits: { five_hour: { used_percentage: 40, resets_at: 1 }, seven_day: { used_percentage: "bad" } } });
+  const snap = await u.snapshot();
+  assert.equal(snap.claude?.five_hour?.used_percentage, 40);
+  assert.equal(snap.claude?.seven_day, undefined);
+  assert.equal(snap.go?.rolling?.percent, 12);
+  assert.equal(auth, "Bearer k1");
+  assert.equal((await new UsageService(home, fake).snapshot()).claude?.five_hour?.used_percentage, 40, "survives a restart");
+  process.env.PI_CODING_AGENT_DIR = prev.dir;
+  if (prev.key) process.env.OPENCODE_API_KEY = prev.key;
+});

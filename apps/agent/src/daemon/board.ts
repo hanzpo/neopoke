@@ -7,6 +7,7 @@ import { attachCommand, type DurableTasks } from "../tasks/durable.ts";
 import type { TaskRunner } from "../tasks/runner.ts";
 import type { Task, TaskHost, TaskKind, TaskStore } from "../tasks/store.ts";
 import type { GoogleIdVerifier } from "./google-id.ts";
+import type { UsageService } from "./usage.ts";
 
 export interface BoardDeps {
   store: TaskStore;
@@ -19,8 +20,8 @@ export interface BoardDeps {
   audit: (entry: Record<string, unknown>) => void;
   /** origins allowed to call the API from a browser */
   origins: string[];
-  /** usage readings for the home page (phase 4); empty until then */
-  usage?: () => Promise<unknown>;
+  /** usage readings for the home page */
+  usage?: UsageService;
 }
 
 const pub = ({ hook_token: _secret, ...t }: Task) => ({ ...t, attach: t.kind === "durable" ? attachCommand(t) : null });
@@ -63,6 +64,12 @@ async function handle(deps: BoardDeps, req: IncomingMessage, res: ServerResponse
     const url = new URL(req.url ?? "/", "http://localhost");
     const parts = url.pathname.split("/").filter(Boolean);
 
+    if (req.method === "POST" && parts[0] === "durable" && parts[2] === "usage") {
+      if (!deps.durable.authorize(Number(parts[1]), String(req.headers["x-neopoke-hook"] ?? "")))
+        return send(401, { error: "unauthorized" });
+      deps.usage?.reportClaude(await body(req).catch(() => ({})));
+      return send(200, { ok: true });
+    }
     if (req.method === "POST" && parts[0] === "durable" && parts[2] === "hook") {
       const ok = await deps.durable.hook(Number(parts[1]), String(req.headers["x-neopoke-hook"] ?? ""), await body(req).catch(() => ({})));
       return send(ok ? 200 : 401, ok ? { ok: true } : { error: "unauthorized" });
@@ -75,7 +82,7 @@ async function handle(deps: BoardDeps, req: IncomingMessage, res: ServerResponse
     if (req.method === "POST") deps.audit({ actor: `board:${who.email}`, method: req.method, path: url.pathname });
 
     if (parts[1] === "me") return send(200, who);
-    if (parts[1] === "usage") return send(200, deps.usage ? await deps.usage() : {});
+    if (parts[1] === "usage") return send(200, deps.usage ? await deps.usage.snapshot() : {});
     if (parts[1] !== "tasks") return send(404, { error: "not found" });
 
     if (parts.length === 2 && req.method === "GET") return send(200, deps.store.recent(150).map(pub));

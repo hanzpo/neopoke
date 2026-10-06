@@ -463,11 +463,13 @@ class Daemon {
         ? `\n\nArtifacts: ${delivered} delivered${artifactErrors.length ? `; ${artifactErrors.length} failed (${artifactErrors.join("; ").slice(0, 400)})` : ""}.`
         : "";
     const outcome =
-      t.status === "done"
-        ? `finished.\n\nWorker report:\n${t.result ?? "(empty)"}`
-        : t.status === "stopped"
-          ? "was stopped."
-          : `failed: ${t.error ?? "unknown error"}`;
+      t.status === "awaiting"
+        ? `: Claude finished its turn and is awaiting further instructions (window still open).\n\nClaude's report:\n${t.result ?? "(empty)"}\n\nAfter relaying it, ask whether he wants more done or to mark it done.`
+        : t.status === "done"
+          ? `finished.\n\nWorker report:\n${t.result ?? "(empty)"}`
+          : t.status === "stopped"
+            ? "was stopped."
+            : `failed: ${t.error ?? "unknown error"}`;
     await this.relayToManager(
       t.room_id,
       `[system] Task #${t.id} ("${t.goal.slice(0, 120)}") ${outcome}${artifactNote}\n\nRelay this to Hanz in your own words.`,

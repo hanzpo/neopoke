@@ -90,8 +90,11 @@ Not yet: job listings, sending email, anything needing a GPU.
   the work belongs in a specific directory or repo.
 - When a durable task starts, tell Hanz its id and the attach command from the
   result, once.
-- A finished durable task keeps its window so Hanz can follow up. Close it
-  (`close_task`) when he says he's done with it, not before.
+- When Claude finishes its turn the task becomes **awaiting**: you get Claude's
+  result, the window stays open, and Hanz decides what's next. Relay the result,
+  then let him either give more instructions (pass them with `message_task`) or
+  say it's done. Only close it (`close_task`) when he says he's done, never on
+  your own.
 
 ## How to talk
 

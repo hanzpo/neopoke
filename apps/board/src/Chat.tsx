@@ -1,12 +1,155 @@
-import { ChatsCircle } from "@phosphor-icons/react";
-import { useRef, useState } from "react";
-import type { Api } from "./api.ts";
-import { ChatInput, Md, StickyScroll, usePoll } from "./ui.tsx";
+import { Bell, BellSlash, Briefcase, CaretLeft, ChatCircleDots, ChatsCircle, GraduationCap, Hash, Tray } from "@phosphor-icons/react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { Api, Channel } from "./api.ts";
+import { ChatInput, IconButton, Md, StickyScroll, useIndicator, usePoll } from "./ui.tsx";
 
-/** Talking to neo, the gatekeeper, from the board. It is the same conversation as the
- *  Matrix room: messages sent here are mirrored there and neo replies in both. */
+const ICONS: Record<string, (size: number) => ReactNode> = {
+  main: (s) => <ChatCircleDots size={s} weight="fill" />,
+  swejobs: (s) => <Briefcase size={s} weight="fill" />,
+  inbox: (s) => <Tray size={s} weight="fill" />,
+  school: (s) => <GraduationCap size={s} weight="fill" />,
+};
+const icon = (kind: string, size = 16) => (ICONS[kind] ?? ((s: number) => <Hash size={s} weight="bold" />))(size);
+
+const CHANNEL_KEY = "agents-channel";
+
+/** Recipes post as "[recipe:swejobs] …"; the channel already says where it came from. */
+const plain = (text: string) => text.replace(/^\[(recipe:[^\]]+|from the board|system)\]\s*/i, "");
+
+/** "3:42 PM" today, "Mon" this week, "Oct 2" before that: list times, Slack-style. */
+function short(iso: string): string {
+  const d = new Date(iso.endsWith("Z") ? iso : `${iso}Z`);
+  const days = (Date.now() - d.getTime()) / 86_400_000;
+  if (d.toDateString() === new Date().toDateString()) return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (days < 6) return d.toLocaleDateString([], { weekday: "short" });
+  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+function initialChannel(): string {
+  const fromUrl = new URLSearchParams(location.search).get("channel");
+  if (fromUrl) return fromUrl;
+  try {
+    return localStorage.getItem(CHANNEL_KEY) ?? "main";
+  } catch {
+    return "main";
+  }
+}
+
+/** Channels: neo itself plus a room per recipe feed (SWE jobs, Inbox, School), each its own
+ *  conversation with neo. A list beside the conversation on a desktop; on a phone, the list
+ *  first and a tap into one, like Messages. */
 export function Chat({ api }: { api: Api }) {
-  const { data, error, refresh } = usePoll(() => api.chat(), 2500, "chat");
+  const { data: channels, error, refresh } = usePoll(() => api.channels(), 5000, "channels");
+  const [kind, setKind] = useState(initialChannel);
+  // Phones show one pane at a time; a channel named in the URL opens straight into it.
+  const [open, setOpen] = useState(() => new URLSearchParams(location.search).has("channel"));
+  const [muted, setMuted] = useState<Record<string, boolean>>({});
+  const list = useIndicator<HTMLDivElement>(`${kind}-${channels?.length}`);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHANNEL_KEY, kind);
+    } catch {}
+    const u = new URL(location.href);
+    u.searchParams.set("channel", kind);
+    history.replaceState(history.state, "", u);
+  }, [kind]);
+
+  // An older daemon without channels: just the one conversation, as before.
+  if (error && error !== "auth" && !channels) return <Conversation api={api} name="neo" kind="main" />;
+
+  const all = channels ?? [];
+  const current = all.find((c) => c.kind === kind) ?? all[0];
+  const isMuted = (c: Channel) => muted[c.id] ?? c.muted;
+  const toggleMute = (c: Channel) => {
+    const next = !isMuted(c);
+    setMuted((m) => ({ ...m, [c.id]: next }));
+    void api.mute(c.id, next).then(refresh, () => setMuted((m) => ({ ...m, [c.id]: !next })));
+  };
+  const choose = (c: Channel) => {
+    setKind(c.kind);
+    setOpen(true);
+  };
+
+  return (
+    <section className={`chats ${open ? "open" : ""}`}>
+      <div className="channel-list has-ind" role="listbox" aria-label="Channels" ref={list}>
+        {!channels && <p className="quiet">Loading channels…</p>}
+        {all.map((c) => (
+          <div
+            key={c.id}
+            className={`channel ${c === current ? "on" : ""} ${isMuted(c) ? "muted" : ""}`}
+            role="option"
+            aria-selected={c === current}
+            onContextMenu={(e) => (e.preventDefault(), toggleMute(c))}
+          >
+            <button className="channel-open" onClick={() => choose(c)}>
+              <span className={`channel-icon k-${c.kind}`}>{icon(c.kind)}</span>
+              <span className="channel-text">
+                <span className="channel-top">
+                  <span className="channel-name">{c.name}</span>
+                  {isMuted(c) && <BellSlash size={12} className="channel-muted" aria-label="Muted" />}
+                  {c.last && <span className="channel-time">{short(c.last.ts)}</span>}
+                </span>
+                <span className="channel-preview">
+                  {c.busy ? (
+                    <span className="dots" aria-label="neo is replying">
+                      <span />
+                      <span />
+                      <span />
+                    </span>
+                  ) : c.last ? (
+                    `${c.last.role === "user" ? "You: " : ""}${plain(c.last.text).replace(/\*\*/g, "").replace(/\s+/g, " ")}`
+                  ) : (
+                    "No messages yet"
+                  )}
+                </span>
+              </span>
+            </button>
+            <IconButton label={isMuted(c) ? "Unmute" : "Mute notifications"} className="channel-mute small" onClick={() => toggleMute(c)}>
+              {isMuted(c) ? <Bell size={14} /> : <BellSlash size={14} />}
+            </IconButton>
+          </div>
+        ))}
+      </div>
+      {current ? (
+        <Conversation
+          key={current.id}
+          api={api}
+          room={current.id}
+          name={current.name}
+          kind={current.kind}
+          muted={isMuted(current)}
+          onMute={() => toggleMute(current)}
+          onBack={() => setOpen(false)}
+        />
+      ) : (
+        <div className="conversation" />
+      )}
+    </section>
+  );
+}
+
+/** One channel's conversation. It is the same conversation as its Matrix room: messages
+ *  sent here are mirrored there and neo replies in both. */
+function Conversation({
+  api,
+  room,
+  name,
+  kind,
+  muted,
+  onMute,
+  onBack,
+}: {
+  api: Api;
+  room?: string;
+  name: string;
+  kind: string;
+  muted?: boolean;
+  onMute?: () => void;
+  onBack?: () => void;
+}) {
+  const { data, error, refresh } = usePoll(() => api.chat(room), 2500, `chat-${room ?? "main"}`);
   const [pending, setPending] = useState<{ text: string; after: number }[]>([]);
   const turns = data?.turns ?? [];
   const lastId = turns.at(-1)?.id ?? 0;
@@ -19,13 +162,28 @@ export function Chat({ api }: { api: Api }) {
   const seen = useRef<number | null>(null);
   if (data && seen.current === null) seen.current = lastId;
   const fresh = (id: number, role: string) => seen.current !== null && id > seen.current && role !== "user";
+  const main = kind === "main";
   const day = (iso: string) =>
     new Date(iso.endsWith("Z") ? iso : `${iso}Z`).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
   const time = (iso: string) =>
     new Date(iso.endsWith("Z") ? iso : `${iso}Z`).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
   return (
-    <section className="chat">
+    <div className="conversation">
+      {onBack && (
+        <header className="conversation-head">
+          <IconButton label="Channels" className="mobile-only conversation-back" onClick={onBack}>
+            <CaretLeft size={20} weight="bold" />
+          </IconButton>
+          <span className={`channel-icon k-${kind}`}>{icon(kind, 14)}</span>
+          <span className="conversation-name">{name}</span>
+          {onMute && (
+            <IconButton label={muted ? "Unmute" : "Mute notifications"} className="small conversation-mute" onClick={onMute}>
+              {muted ? <BellSlash size={16} /> : <Bell size={16} />}
+            </IconButton>
+          )}
+        </header>
+      )}
       <StickyScroll watch={`${lastId}-${shown.length}-${busy}`} className="chat-scroll">
         {!data && !error && <p className="quiet">Loading the conversation…</p>}
         {error && error !== "auth" && <p className="quiet">{error}</p>}
@@ -33,23 +191,29 @@ export function Chat({ api }: { api: Api }) {
           <div className="empty-state">
             <ChatsCircle size={28} />
             <p>
-              {data.room
-                ? "No messages yet. Say something to neo."
-                : "Message neo in Matrix once first; the board joins that conversation."}
+              {!data.room
+                ? "Message neo in Matrix once first; the board joins that conversation."
+                : main
+                  ? "No messages yet. Say something to neo."
+                  : `Nothing in ${name} yet. Posts land here, and neo answers here with this channel's context.`}
             </p>
           </div>
         )}
         {turns.map((t, i) => {
           const newDay = i === 0 || day(turns[i - 1]!.ts) !== day(t.ts);
+          const you = t.role === "user";
           return (
             <div key={t.id} className="chat-row">
               {newDay && <div className="chat-day">{day(t.ts)}</div>}
-              <div className={`bubble ${t.role === "user" ? "from-you" : "from-neo"} ${fresh(t.id, t.role) ? "enter" : ""}`}>
+              <div className={`bubble ${you ? "from-you" : "from-neo"} ${fresh(t.id, t.role) ? "enter" : ""}`}>
                 <div className="say-who">
-                  {t.role === "user" ? "You" : "neo"}
+                  {you ? "You" : t.role === "system" && !main ? name : "neo"}
                   <span className="say-ts">{time(t.ts)}</span>
                 </div>
-                <div className="say-text">{t.role === "user" ? t.text : <Md>{t.text}</Md>}</div>
+                <div className="say-text">
+                  {/* Recipe posts break lines with single newlines, which markdown would join. */}
+                  {you ? t.text : <Md>{t.role === "system" ? plain(t.text).replace(/\n(?!\n)/g, "  \n") : t.text}</Md>}
+                </div>
               </div>
             </div>
           );
@@ -77,14 +241,14 @@ export function Chat({ api }: { api: Api }) {
       <div className="chat-compose">
         <ChatInput
           autoFocus
-          placeholder="Message neo…"
+          placeholder={main ? "Message neo…" : `Message neo in ${name}…`}
           onSend={async (text) => {
             setPending((p) => [...p, { text, after: mine }]);
-            await api.say(text).catch(() => setPending((p) => p.filter((x) => x.text !== text)));
+            await api.say(text, room).catch(() => setPending((p) => p.filter((x) => x.text !== text)));
             refresh();
           }}
         />
       </div>
-    </section>
+    </div>
   );
 }

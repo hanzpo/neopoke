@@ -29,9 +29,21 @@ export interface Task {
 
 export interface ChatTurn {
   id: number;
-  role: "user" | "assistant";
+  /** system: a notice a recipe or the scheduler posted into the room */
+  role: "user" | "assistant" | "system";
   text: string;
   ts: string;
+}
+
+/** A conversation the apps show: neo itself, or a room a recipe posts into, where neo
+ *  answers with that room's context. */
+export interface Channel {
+  id: string;
+  name: string;
+  kind: "main" | "swejobs" | "inbox" | "school" | (string & {});
+  muted: boolean;
+  busy: boolean;
+  last: { role: string; text: string; ts: string } | null;
 }
 
 export interface TaskEvent {
@@ -80,8 +92,11 @@ export function client(token: string) {
     close: (id: number) => call<{ message: string }>("POST", `/api/tasks/${id}/close`),
     usage: () => call<Usage>("GET", "/api/usage"),
     pairDevice: (name: string) => call<{ id: number; token: string }>("POST", "/api/devices", { name }),
-    chat: () => call<{ room: string | null; busy: boolean; turns: ChatTurn[] }>("GET", "/api/chat"),
-    say: (text: string) => call<{ ok: boolean }>("POST", "/api/chat", { text }),
+    chat: (room?: string) =>
+      call<{ room: string | null; busy: boolean; turns: ChatTurn[] }>("GET", `/api/chat${room ? `?room=${encodeURIComponent(room)}` : ""}`),
+    say: (text: string, room?: string) => call<{ ok: boolean }>("POST", "/api/chat", { text, room }),
+    channels: () => call<Channel[]>("GET", "/api/channels"),
+    mute: (room: string, muted: boolean) => call<{ ok: boolean }>("POST", `/api/channels/${encodeURIComponent(room)}/mute`, { muted }),
     hide: (id: number, hidden: boolean) => call<{ ok: boolean }>("POST", `/api/tasks/${id}/hide`, { hidden }),
     hideFinished: (kind?: "durable" | "ephemeral") => call<{ hidden: number }>("POST", "/api/tasks/hide-finished", { kind }),
   };

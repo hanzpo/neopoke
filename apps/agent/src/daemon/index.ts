@@ -50,6 +50,7 @@ import { SettingsStore } from "../settings/store.ts";
 import { ScheduleStore } from "../scheduler/store.ts";
 import { Scheduler } from "../scheduler/service.ts";
 import { cleanupArtifacts, loadArtifacts } from "../artifacts/service.ts";
+import { ChatMedia } from "./chat-media.ts";
 
 interface Room {
   pi?: PiRpc;
@@ -73,6 +74,7 @@ class Daemon {
   private rooms = new Map<string, Room>();
   private jev = new JevClient();
   private store: TaskStore;
+  private media: ChatMedia;
   private runner: TaskRunner;
   private durable: DurableTasks;
   private usage: UsageService;
@@ -138,6 +140,7 @@ class Daemon {
     this.mx = new MatrixClient(cfg.matrix);
     this.pusher = new Pusher(Apns.load(cfg.home), () => this.devices);
     mkdirSync(cfg.workspace, { recursive: true });
+    this.media = new ChatMedia(cfg.workspace);
     const dbPath = join(dirname(cfg.workspace), "neopoke.db");
     this.channels = new ChannelStore(dbPath);
     this.store = new TaskStore(dbPath);
@@ -225,11 +228,18 @@ class Daemon {
               room: roomId ?? null,
               busy: this.busy(roomId),
               turns: roomId
-                ? this.history.store.chatTurns(roomId, 50).map((t) => ({ id: t.id, role: t.role, text: t.text, ts: t.ts }))
+                ? this.history.store.chatTurns(roomId, 50).map((t) => ({
+                    id: t.id,
+                    role: t.role,
+                    text: t.text,
+                    ts: t.ts,
+                    ...(t.media ? { images: JSON.parse(t.media) as string[] } : {}),
+                  }))
                 : [],
             };
           },
-          send: (text, room) => this.boardMessage(text, this.channelRoom(room)),
+          send: (text, room, images) => this.boardMessage(text, this.channelRoom(room), images),
+          media: (id) => this.media.read(id),
           channels: () =>
             this.channels.list().map((c) => {
               const last = this.history.store.chatTurns(c.room_id, 1)[0];
@@ -239,7 +249,7 @@ class Daemon {
                 kind: c.kind,
                 muted: !!c.muted,
                 busy: this.busy(c.room_id),
-                last: last ? { role: last.role, text: last.text.slice(0, 200), ts: last.ts } : null,
+                last: last ? { role: last.role, text: last.text.slice(0, 200) || (last.media ? "Picture" : ""), ts: last.ts } : null,
               };
             }),
           mute: (room, muted) => this.channels.setMuted(room, muted),
@@ -299,11 +309,14 @@ class Daemon {
 
   /** A message typed on the board: same room, thread, memory and queue as Matrix. It is
    *  mirrored into Matrix first so the room stays the complete record. */
-  private async boardMessage(text: string, roomId = this.boardRoom()) {
+  private async boardMessage(text: string, roomId = this.boardRoom(), raw: Buffer[] = []) {
     if (!roomId) throw new Error("no chat room yet");
-    await this.mx.sendText(roomId, `[from the board] ${text}`).catch(() => {});
+    const images = raw.map((b) => this.media.save(b));
+    for (const img of images)
+      await this.mx.sendMedia(roomId, img.data, { name: img.id, mime: img.mime, caption: "[from the board]" }).catch(() => {});
+    if (text) await this.mx.sendText(roomId, `[from the board] ${text}`).catch(() => {});
     const room = this.room(roomId);
-    room.queue.push({ roomId, eventId: "", sender: this.cfg.owners[0] ?? "", body: text, ts: Date.now(), encrypted: false });
+    room.queue.push({ roomId, eventId: "", sender: this.cfg.owners[0] ?? "", body: text, ts: Date.now(), encrypted: false, images });
     if (!room.busy) void this.drain(roomId);
   }
 
@@ -439,7 +452,9 @@ class Daemon {
   }
 
   private async handle(roomId: string, room: Room, m: RoomMessage) {
-    const body = m.body.trim();
+    const images = m.images ?? [];
+    // What the thread policy, memory and history see for a picture sent without words.
+    const body = m.body.trim() || (images.length ? `[sent ${images.length === 1 ? "a picture" : `${images.length} pictures`}]` : "");
 
     // Lightweight built-in commands handled by the daemon (neo's prompt documents these).
     if (body === "/new") {
@@ -471,8 +486,16 @@ class Daemon {
       const picks = recallMax > 0 ? (await this.memory.recall(body, room.recent)).slice(0, recallMax) : [];
       const memoryBlock = this.memory.renderBlock(picks);
       const noticeBlock = this.notices.take(roomId);
-      const prompt = [memoryBlock, noticeBlock, body].filter(Boolean).join("\n\n");
-      const reply = await room.pi.prompt(prompt);
+      // The model sees the pictures; the paths let neo hand them to a worker.
+      const attached = images.length
+        ? `[Attached ${images.length === 1 ? "picture" : "pictures"}, saved in the workspace at: ${images.map((i) => this.media.path(i.id)).join(", ")}]`
+        : "";
+      const prompt = [memoryBlock, noticeBlock, m.body.trim(), attached].filter(Boolean).join("\n\n");
+      const reply = await room.pi.prompt(
+        prompt,
+        undefined,
+        images.map((i) => ({ type: "image" as const, data: i.data.toString("base64"), mimeType: i.mime })),
+      );
       if (isRealReply(reply)) {
         await this.mx.sendText(roomId, reply);
         this.pushChat(roomId, reply);
@@ -480,10 +503,10 @@ class Daemon {
       const priorRecent = room.recent;
       room.recent = pushTurn(pushTurn(room.recent, { role: "user", text: body }), { role: "assistant", text: reply });
       room.lastActivity = Date.now();
-      this.history.store.add(roomId, room.thread, "user", body);
+      this.history.store.add(roomId, room.thread, "user", m.body.trim(), undefined, images.map((i) => i.id));
       this.history.store.add(roomId, room.thread, "assistant", reply);
       // Off the critical path: decide whether this message taught us something.
-      void this.memory.ingest(body, priorRecent, roomId).catch((err) => console.error("[memory] ingest error:", (err as Error).message));
+      if (m.body.trim()) void this.memory.ingest(body, priorRecent, roomId).catch((err) => console.error("[memory] ingest error:", (err as Error).message));
       console.log(`[neopoke:${roomId}] replied in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
     } catch (err) {
       const msg = (err as Error).message;

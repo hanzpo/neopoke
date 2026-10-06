@@ -13,6 +13,8 @@ export interface StoredTurn {
   role: TurnRole;
   text: string;
   task_id: number | null;
+  /** JSON array of chat-media ids for pictures sent with the turn */
+  media: string | null;
   ts: string;
 }
 
@@ -43,12 +45,14 @@ export class HistoryStore {
         insert into turns_fts(rowid, text) values (new.id, new.text);
       end;
     `);
+    const cols = this.db.prepare("pragma table_info(turns)").all() as { name: string }[];
+    if (!cols.some((c) => c.name === "media")) this.db.exec("alter table turns add column media text");
   }
 
-  add(roomId: string, thread: string, role: TurnRole, text: string, taskId?: number): StoredTurn {
+  add(roomId: string, thread: string, role: TurnRole, text: string, taskId?: number, media?: string[]): StoredTurn {
     return this.db
-      .prepare("insert into turns (room_id, thread, role, text, task_id) values (?, ?, ?, ?, ?) returning *")
-      .get(roomId, thread, role, text.slice(0, 8000), taskId ?? null) as unknown as StoredTurn;
+      .prepare("insert into turns (room_id, thread, role, text, task_id, media) values (?, ?, ?, ?, ?, ?) returning *")
+      .get(roomId, thread, role, text.slice(0, 8000), taskId ?? null, media?.length ? JSON.stringify(media) : null) as unknown as StoredTurn;
   }
 
   /** The conversation in a room as Hanz saw it (his messages and neo's), oldest first. */

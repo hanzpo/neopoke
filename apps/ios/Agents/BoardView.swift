@@ -114,7 +114,7 @@ struct TaskRow: View {
                 Spacer()
                 Text((task.finishedAt ?? task.startedAt ?? task.createdAt).ago).font(.caption).foregroundStyle(Color.fg3)
             }
-            Text(task.goal).font(.subheadline.weight(.medium)).foregroundStyle(Color.fgStrong).lineLimit(3)
+            Text(task.heading).font(.subheadline.weight(.medium)).foregroundStyle(Color.fgStrong).lineLimit(3)
             if task.status == .blocked, let q = task.question {
                 Text(q).font(.footnote).foregroundStyle(Color.fgStrong).lineLimit(3)
                     .padding(8).frame(maxWidth: .infinity, alignment: .leading)

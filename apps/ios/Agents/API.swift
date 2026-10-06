@@ -43,6 +43,10 @@ struct AgentTask: Codable, Identifiable, Hashable {
     let finishedAt: String?
     let attach: String?
     let hidden: Int
+    /// Short title (Claude's own for Claude tasks, else from the cheap model); nil until made.
+    let title: String?
+
+    var heading: String { title ?? goal }
 
     var durable: Bool { kind == "durable" }
     /// The task's folder relative to the projects root; nil when it is the root itself.

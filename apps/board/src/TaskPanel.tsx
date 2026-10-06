@@ -1,7 +1,21 @@
-import { Brain, CaretRight, ChatCircleText, CheckCircle, Copy, ListBullets, Stop, TerminalWindow, Wrench, X } from "@phosphor-icons/react";
+import {
+  Brain,
+  CaretRight,
+  ChatCircleText,
+  CheckCircle,
+  Cloud,
+  Copy,
+  Laptop,
+  ListBullets,
+  Question,
+  Stop,
+  TerminalWindow,
+  Wrench,
+  X,
+} from "@phosphor-icons/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Api, Task, TranscriptEntry } from "./api.ts";
-import { ago, ChatInput, Dot, IconButton, Md, STATUS_WORD, StickyScroll, usePoll } from "./ui.tsx";
+import { Button, ChatInput, duration, IconButton, Lozenge, Md, StickyScroll, usePoll } from "./ui.tsx";
 
 type Tab = "conversation" | "terminal" | "activity";
 
@@ -38,93 +52,131 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
       setNote((e as Error).message);
     }
   };
+  const copy = (text: string, what: string) => void navigator.clipboard.writeText(text).then(() => setNote(`Copied ${what}.`));
   const live = task.status === "running" || task.status === "blocked" || task.status === "queued";
   const tabs: { key: Tab; label: string; icon: ReactNode }[] = durable
     ? [
-        { key: "conversation", label: "conversation", icon: <ChatCircleText size={16} /> },
-        { key: "terminal", label: "terminal", icon: <TerminalWindow size={16} /> },
-        { key: "activity", label: "activity", icon: <ListBullets size={16} /> },
+        { key: "conversation", label: "Conversation", icon: <ChatCircleText size={16} /> },
+        { key: "terminal", label: "Terminal", icon: <TerminalWindow size={16} /> },
+        { key: "activity", label: "Activity", icon: <ListBullets size={16} /> },
       ]
-    : [{ key: "activity", label: "activity", icon: <ListBullets size={16} /> }];
+    : [{ key: "activity", label: "Activity", icon: <ListBullets size={16} /> }];
+  const when = (iso: string | null) =>
+    iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
 
   return (
-    <aside className="panel glass" aria-label={`task ${task.id}`}>
+    <aside className="panel" aria-label={`Task ${task.id}`}>
       <header className="panel-head">
-        <div className="panel-meta">
-          <Dot status={task.status} />
-          <span>{STATUS_WORD[task.status]}</span>
-          <span className="sep">·</span>
-          <span>#{task.id}</span>
-          <span className="sep">·</span>
-          <span>{durable ? `claude on ${task.host === "mac" ? "mac" : "ec2"}` : "quick job"}</span>
-          <span className="sep">·</span>
-          <span>{ago(task.started_at ?? task.created_at)}</span>
-        </div>
-        <div className="panel-tools">
+        <span className="panel-key">
+          {durable ? "Claude" : "Quick job"} · #{task.id}
+        </span>
+        <Lozenge status={task.status} />
+        <div className="panel-actions">
+          {live && (
+            <Button onClick={() => void act(api.stop(task.id))}>
+              <Stop size={16} />
+              {durable ? "Interrupt" : "Stop"}
+            </Button>
+          )}
+          {durable && task.tmux && (
+            <Button onClick={() => confirm(`Close task #${task.id} and kill its window?`) && void act(api.close(task.id))}>
+              <CheckCircle size={16} />
+              Mark done
+            </Button>
+          )}
           {task.attach && (
-            <IconButton
-              label="copy attach command"
-              onClick={() => void navigator.clipboard.writeText(task.attach!).then(() => setNote("attach command copied."))}
-            >
+            <IconButton label="Copy attach command" className="only-narrow" onClick={() => copy(task.attach!, "the attach command")}>
               <Copy size={18} />
             </IconButton>
           )}
-          {live && (
-            <IconButton label={durable ? "interrupt claude" : "stop"} onClick={() => void act(api.stop(task.id))}>
-              <Stop size={18} />
-            </IconButton>
-          )}
-          {durable && task.tmux && (
-            <IconButton
-              label="done: close the window"
-              onClick={() => confirm(`close task #${task.id} and kill its window?`) && void act(api.close(task.id))}
-            >
-              <CheckCircle size={18} />
-            </IconButton>
-          )}
-          <IconButton label="close panel" onClick={onClose}>
+          <IconButton label="Close (Esc)" onClick={onClose}>
             <X size={18} />
           </IconButton>
         </div>
       </header>
-
-      <button
-        className={`panel-goal ${goalOpen ? "open" : ""}`}
-        onClick={() => setGoalOpen(!goalOpen)}
-        title={goalOpen ? "collapse" : "expand"}
-      >
-        {task.goal}
-      </button>
-      {task.cwd && <div className="panel-cwd mono">{task.cwd}</div>}
-      {task.status === "blocked" && (
-        <div className="blocker">
-          <span className="blocker-label">claude is waiting on you</span>
-          <span>{task.progress?.replace(/^waiting on Hanz: /, "")}</span>
+      {note && (
+        <div className="toast" role="status">
+          {note}
         </div>
       )}
-      {note && <div className="toast">{note}</div>}
 
-      {tabs.length > 1 && (
-        <nav className="tabs" role="tablist">
-          {tabs.map((t) => (
-            <button
-              key={t.key}
-              role="tab"
-              aria-selected={tab === t.key}
-              className={`tab ${tab === t.key ? "on" : ""}`}
-              onClick={() => setTab(t.key)}
-            >
-              {t.icon}
-              {t.label}
-            </button>
-          ))}
-        </nav>
-      )}
+      <div className="panel-grid">
+        <div className="panel-main">
+          <button
+            className={`panel-title ${goalOpen ? "open" : ""}`}
+            onClick={() => setGoalOpen(!goalOpen)}
+            title={goalOpen ? "Collapse" : "Show the whole goal"}
+          >
+            {task.goal}
+          </button>
+          {task.status === "blocked" && (
+            <div className="callout warn">
+              <Question size={18} weight="fill" />
+              <div>
+                <div className="callout-title">{durable ? "Claude" : "The worker"} is waiting on you</div>
+                <div className="callout-body">{task.progress?.replace(/^waiting on Hanz: /, "")}</div>
+              </div>
+            </div>
+          )}
+          {tabs.length > 1 && (
+            <nav className="tabs" role="tablist">
+              {tabs.map((t) => (
+                <button
+                  key={t.key}
+                  role="tab"
+                  aria-selected={tab === t.key}
+                  className={`tab ${tab === t.key ? "on" : ""}`}
+                  onClick={() => setTab(t.key)}
+                >
+                  {t.icon}
+                  {t.label}
+                </button>
+              ))}
+            </nav>
+          )}
+          <div className="panel-body">
+            {tab === "conversation" && <Conversation api={api} task={task} onChanged={onChanged} />}
+            {tab === "terminal" && <Terminal api={api} task={task} onNote={setNote} onChanged={onChanged} />}
+            {tab === "activity" && <Activity api={api} task={task} onChanged={onChanged} />}
+          </div>
+        </div>
 
-      <div className="panel-body">
-        {tab === "conversation" && <Conversation api={api} task={task} onChanged={onChanged} />}
-        {tab === "terminal" && <Terminal api={api} task={task} onNote={setNote} onChanged={onChanged} />}
-        {tab === "activity" && <Activity api={api} task={task} onChanged={onChanged} />}
+        <dl className="details">
+          <dt>Status</dt>
+          <dd>
+            <Lozenge status={task.status} />
+          </dd>
+          <dt>Runs as</dt>
+          <dd>{durable ? "Claude Code (durable)" : "Quick job (ephemeral)"}</dd>
+          {durable && (
+            <>
+              <dt>Host</dt>
+              <dd className="with-icon">
+                {task.host === "mac" ? <Laptop size={15} /> : <Cloud size={15} />}
+                {task.host === "mac" ? "Mac" : "EC2"}
+              </dd>
+              <dt>Folder</dt>
+              <dd className="mono">{task.cwd ?? "—"}</dd>
+            </>
+          )}
+          <dt>Created</dt>
+          <dd>{when(task.created_at)}</dd>
+          <dt>Started</dt>
+          <dd>{when(task.started_at)}</dd>
+          <dt>{task.finished_at ? "Finished" : "Running for"}</dt>
+          <dd>{task.finished_at ? when(task.finished_at) : task.started_at ? duration(task.started_at) : "—"}</dd>
+          {task.attach && (
+            <>
+              <dt>Attach</dt>
+              <dd>
+                <button className="copy-field mono" onClick={() => copy(task.attach!, "the attach command")} title="Copy">
+                  <span>{task.attach}</span>
+                  <Copy size={14} />
+                </button>
+              </dd>
+            </>
+          )}
+        </dl>
       </div>
     </aside>
   );
@@ -158,23 +210,23 @@ function Conversation({ api, task, onChanged }: { api: Api; task: Task; onChange
   return (
     <div className="convo">
       <StickyScroll watch={`${data?.length}-${shown.length}`} className="convo-scroll">
-        {!data && !error && <p className="quiet">loading the conversation…</p>}
+        {!data && !error && <p className="quiet">Loading the conversation…</p>}
         {error && error !== "auth" && <p className="quiet">{error}</p>}
-        {data && !data.length && !shown.length && <p className="quiet">nothing yet. the conversation shows up once claude has started.</p>}
+        {data && !data.length && !shown.length && <p className="quiet">Nothing yet. The conversation shows up once Claude has started.</p>}
         {blocks.map((b, i) =>
           b.kind === "say" ? <Say key={i} e={b.e} /> : <Steps key={i} items={b.items} live={working && i === blocks.length - 1} />,
         )}
         {shown.map((p, i) => (
           <div key={`p${i}`} className="say you pending">
-            <div className="say-who">you</div>
+            <div className="say-who">You</div>
             <div className="say-text">{p.text}</div>
           </div>
         ))}
-        {working && <div className="thinking-line">claude is working</div>}
+        {working && <div className="thinking-line">Claude is working</div>}
       </StickyScroll>
       {task.tmux ? (
         <ChatInput
-          placeholder={task.status === "blocked" ? "answer claude…" : "message claude…"}
+          placeholder={task.status === "blocked" ? "Answer Claude…" : "Message Claude…"}
           onSend={async (text) => {
             setPending((p) => [...p, { text, base: said }]);
             await api.message(task.id, text).catch(() => {});
@@ -182,7 +234,7 @@ function Conversation({ api, task, onChanged }: { api: Api; task: Task; onChange
           }}
         />
       ) : (
-        <p className="quiet closed">this task's window is closed.</p>
+        <p className="quiet closed">This task's window is closed.</p>
       )}
     </div>
   );
@@ -197,14 +249,14 @@ function Say({ e }: { e: TranscriptEntry }) {
   return (
     <div className={`say ${you ? "you" : "claude"}`}>
       <div className="say-who">
-        {you ? "you / neo" : "claude"}
+        {you ? "You / neo" : "Claude"}
         {e.ts && <span className="say-ts">{new Date(e.ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>}
       </div>
       <div className="say-text">
         {you ? long && !more ? `${text.slice(0, 600)}…` : text : <Md>{text}</Md>}
         {long && (
           <button className="link" onClick={() => setMore(!more)}>
-            {more ? "show less" : "show all"}
+            {more ? "Show less" : "Show all"}
           </button>
         )}
       </div>
@@ -222,7 +274,7 @@ function Steps({ items, live }: { items: TranscriptEntry[]; live: boolean }) {
       <button className="steps-head" onClick={() => setOpen(!open)} aria-expanded={open}>
         <CaretRight size={12} className="caret" />
         <span>
-          {tools.length ? `${tools.length} step${tools.length === 1 ? "" : "s"}` : "thinking"}
+          {tools.length ? `${tools.length} step${tools.length === 1 ? "" : "s"}` : "Thinking"}
           {names.length > 0 && <span className="muted"> · {names.slice(0, 4).join(", ")}</span>}
         </span>
         {live && latest && !open && <span className="steps-now mono">{latest.text.slice(0, 90)}</span>}
@@ -255,9 +307,9 @@ function Step({ s }: { s: TranscriptEntry }) {
 }
 
 const PANES = [
-  { n: 0, label: "claude", hint: "message claude…" },
-  { n: 1, label: "shell", hint: "run a command in the task's shell…" },
-  { n: 2, label: "dev server", hint: "start a dev server, e.g. npm run dev…" },
+  { n: 0, label: "Claude", hint: "Message Claude…" },
+  { n: 1, label: "Shell", hint: "Run a command in the task's shell…" },
+  { n: 2, label: "Dev server", hint: "Start a dev server, e.g. npm run dev…" },
 ] as const;
 
 function Terminal({ api, task, onNote, onChanged }: { api: Api; task: Task; onNote: (s: string) => void; onChanged: () => void }) {
@@ -285,7 +337,7 @@ function Terminal({ api, task, onNote, onChanged }: { api: Api; task: Task; onNo
         ))}
       </div>
       <StickyScroll watch={screen} className="term-screen">
-        <pre>{error ? error : data ? screen || (pane === 2 ? "no dev server running." : "(blank)") : "…"}</pre>
+        <pre>{error ? error : data ? screen || (pane === 2 ? "No dev server running." : "(blank)") : "…"}</pre>
       </StickyScroll>
       {task.tmux ? (
         <ChatInput
@@ -295,14 +347,14 @@ function Terminal({ api, task, onNote, onChanged }: { api: Api; task: Task; onNo
           onSend={send}
           trailing={
             pane === 2 && screen ? (
-              <IconButton label="stop the dev server" onClick={() => void send("")}>
+              <IconButton label="Stop the dev server" onClick={() => void send("")}>
                 <Stop size={18} />
               </IconButton>
             ) : undefined
           }
         />
       ) : (
-        <p className="quiet closed">this task's window is closed.</p>
+        <p className="quiet closed">This task's window is closed.</p>
       )}
     </div>
   );
@@ -317,7 +369,7 @@ function Activity({ api, task, onChanged }: { api: Api; task: Task; onChanged: (
       <StickyScroll watch={events.length} className="convo-scroll">
         {task.context && (
           <div className="say you">
-            <div className="say-who">context from the chat</div>
+            <div className="say-who">Context from the chat</div>
             <div className="say-text">{task.context}</div>
           </div>
         )}
@@ -332,14 +384,14 @@ function Activity({ api, task, onChanged }: { api: Api; task: Task; onChanged: (
         </ol>
         {(task.result || task.error) && (
           <div className={`say claude ${task.error ? "bad" : ""}`}>
-            <div className="say-who">{task.error ? "error" : "result"}</div>
+            <div className="say-who">{task.error ? "Error" : "Result"}</div>
             <div className="say-text">{task.error ? task.error : <Md>{task.result!}</Md>}</div>
           </div>
         )}
       </StickyScroll>
       {steerable && (
         <ChatInput
-          placeholder={task.status === "blocked" ? "answer the worker…" : "steer the worker…"}
+          placeholder={task.status === "blocked" ? "Answer the worker…" : "Steer the worker…"}
           onSend={async (text) => {
             await api.message(task.id, text).catch(() => {});
             onChanged();

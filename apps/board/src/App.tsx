@@ -1,12 +1,14 @@
-import { Cloud, Laptop, Lightning, Plus, SignOut, X } from "@phosphor-icons/react";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Cloud, Kanban, Laptop, Lightning, List, MagnifyingGlass, Plus, SignOut, X } from "@phosphor-icons/react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { client, type Api, type Status, type Task, type Usage } from "./api.ts";
 import { initAuth, savedToken } from "./auth.ts";
 import mark from "./logo-mark.svg";
 import { TaskPanel } from "./TaskPanel.tsx";
-import { ago, Button, Dot, IconButton, STATUS_WORD, usePoll } from "./ui.tsx";
+import { ago, Button, duration, IconButton, Lozenge, usePoll } from "./ui.tsx";
 
 type Auth = Awaited<ReturnType<typeof initAuth>>;
+type View = "board" | "quick";
+type HostFilter = "all" | "ec2" | "mac";
 
 export default function App() {
   const [demo, setDemo] = useState<Api | null>(null);
@@ -15,7 +17,7 @@ export default function App() {
     if (import.meta.env.DEV && new URLSearchParams(location.search).has("demo"))
       void import("./demo.ts").then((m) => setDemo(m.demoClient()));
   }, []);
-  if (demo) return <Board api={demo} auth={null} onExpired={() => {}} />;
+  if (demo) return <Shell api={demo} auth={null} onExpired={() => {}} />;
   return <Authed />;
 }
 
@@ -31,7 +33,7 @@ function Authed() {
     auth?.prompt();
   }, [auth]);
   if (!api) return <SignIn auth={auth} />;
-  return <Board api={api} auth={auth} onExpired={expired} />;
+  return <Shell api={api} auth={auth} onExpired={expired} />;
 }
 
 function SignIn({ auth }: { auth: Auth | null }) {
@@ -44,10 +46,12 @@ function SignIn({ auth }: { auth: Auth | null }) {
   }, [auth]);
   return (
     <main className="signin">
-      <div className="signin-card rise">
+      <div className="signin-card">
         <img src={mark} alt="" className="mark-lg" />
-        <h1>agents.</h1>
-        <p>what neo and claude are working on. sign in with the google account neo knows; it only works from devices on your tailnet.</p>
+        <h1>Sign in to agents</h1>
+        <p>
+          Everything neo and Claude are working on. Use the Google account neo knows; the board only works from devices on your tailnet.
+        </p>
         <div ref={el} className="gbutton" />
       </div>
     </main>
@@ -55,18 +59,22 @@ function SignIn({ auth }: { auth: Auth | null }) {
 }
 
 const COLUMNS: { key: string; title: string; empty: string; match: (s: Status) => boolean }[] = [
-  { key: "queued", title: "queued", empty: "nothing waiting to start.", match: (s) => s === "queued" },
-  { key: "working", title: "working", empty: "nothing running.", match: (s) => s === "running" },
-  { key: "blocker", title: "blocker", empty: "nothing needs you.", match: (s) => s === "blocked" },
-  { key: "done", title: "done", empty: "nothing finished yet.", match: (s) => s === "done" || s === "failed" || s === "stopped" },
+  { key: "blocked", title: "Needs you", empty: "Nothing is waiting on you.", match: (s) => s === "blocked" },
+  { key: "running", title: "Working", empty: "Nothing running.", match: (s) => s === "running" },
+  { key: "queued", title: "Queued", empty: "Nothing waiting to start.", match: (s) => s === "queued" },
+  { key: "done", title: "Done", empty: "Nothing finished yet.", match: (s) => s === "done" || s === "failed" || s === "stopped" },
 ];
 
-function Board({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpired: () => void }) {
+function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpired: () => void }) {
   const { data: tasks, error, refresh } = usePoll(() => api.tasks(), 3000, "tasks");
   const { data: usage } = usePoll(() => api.usage(), 60_000, "usage");
-  const [open, setOpen] = useState<number | null>(() => Number(new URLSearchParams(location.search).get("task")) || null);
-  const [tray, setTray] = useState(false);
+  const params = new URLSearchParams(location.search);
+  const [view, setView] = useState<View>(params.get("view") === "quick" ? "quick" : "board");
+  const [open, setOpen] = useState<number | null>(Number(params.get("task")) || null);
+  const [query, setQuery] = useState("");
+  const [host, setHost] = useState<HostFilter>("all");
   const [creating, setCreating] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (error === "auth") onExpired();
@@ -75,54 +83,124 @@ function Board({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
     const u = new URL(location.href);
     if (open) u.searchParams.set("task", String(open));
     else u.searchParams.delete("task");
+    if (view === "quick") u.searchParams.set("view", "quick");
+    else u.searchParams.delete("view");
     history.replaceState(null, "", u);
-  }, [open]);
+  }, [open, view]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName);
-      if (typing || e.metaKey || e.ctrlKey) return;
-      if (e.key === "n") (e.preventDefault(), setCreating(true));
-      if (e.key === "q") setTray((t) => !t);
-      if (e.key === "Escape") setTray(false);
+      if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "c") (e.preventDefault(), setCreating(true));
+      if (e.key === "/") (e.preventDefault(), search.current?.focus());
+      if (e.key === "g") setView((v) => (v === "board" ? "quick" : "board"));
     };
     addEventListener("keydown", k);
     return () => removeEventListener("keydown", k);
   }, []);
 
-  const durable = useMemo(() => (tasks ?? []).filter((t) => t.kind === "durable"), [tasks]);
-  const quick = useMemo(() => (tasks ?? []).filter((t) => t.kind === "ephemeral"), [tasks]);
-  const quickLive = quick.filter((t) => t.status === "running" || t.status === "queued").length;
-  const quickBlocked = quick.filter((t) => t.status === "blocked").length;
-  const blockers = durable.filter((t) => t.status === "blocked").length + quickBlocked;
+  const q = query.trim().toLowerCase();
+  const matches = (t: Task) =>
+    (!q || `${t.id} ${t.goal} ${t.cwd ?? ""}`.toLowerCase().includes(q)) && (host === "all" || t.kind === "ephemeral" || t.host === host);
+  const all = tasks ?? [];
+  const durable = all.filter((t) => t.kind === "durable" && matches(t));
+  const quick = all.filter((t) => t.kind === "ephemeral" && matches(t));
+  const count = (pred: (t: Task) => boolean) => all.filter(pred).length;
+  const dayAgo = Date.now() - 86_400_000;
+  const stats = {
+    blocked: count((t) => t.status === "blocked"),
+    running: count((t) => t.status === "running"),
+    queued: count((t) => t.status === "queued"),
+    doneToday: count((t) => t.status === "done" && !!t.finished_at && Date.parse(t.finished_at) > dayAgo),
+  };
+  const quickLive = count((t) => t.kind === "ephemeral" && (t.status === "running" || t.status === "queued" || t.status === "blocked"));
   useEffect(() => {
-    document.title = blockers ? `(${blockers}) agents` : "agents";
-  }, [blockers]);
-  const current = tasks?.find((t) => t.id === open) ?? null;
+    document.title = stats.blocked ? `(${stats.blocked}) Agents` : "Agents";
+  }, [stats.blocked]);
+  const current = all.find((t) => t.id === open) ?? null;
 
   return (
-    <div className="app">
-      <header className="top">
-        <a className="brand" href="/" aria-label="agents">
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="workspace">
           <img src={mark} alt="" className="mark" />
-          <span>agents</span>
-        </a>
-        <UsageStrip usage={usage} />
-        <div className="top-actions">
-          <Button
-            className={`quick-toggle ${tray ? "on" : ""} ${quickBlocked ? "alert" : ""}`}
-            onClick={() => setTray(!tray)}
-            title="quick jobs (q)"
+          <div>
+            <div className="workspace-name">Agents</div>
+            <div className="workspace-sub">neo · hanzpo.com</div>
+          </div>
+        </div>
+        <nav className="nav">
+          <NavItem
+            icon={<Kanban size={18} />}
+            label="Board"
+            active={view === "board"}
+            onClick={() => setView("board")}
+            badge={stats.blocked || undefined}
+            badgeTone="warn"
+          />
+          <NavItem
+            icon={<Lightning size={18} />}
+            label="Quick jobs"
+            active={view === "quick"}
+            onClick={() => setView("quick")}
+            badge={quickLive || undefined}
+          />
+        </nav>
+        <div className="sidebar-foot">
+          <UsageCard usage={usage} />
+          <button
+            className="nav-item"
+            onClick={() => {
+              auth?.signOut();
+              location.reload();
+            }}
           >
-            <Lightning size={16} weight={quickLive ? "fill" : "regular"} />
-            quick jobs
-            {quickLive + quickBlocked > 0 && <span className="pill">{quickBlocked ? `${quickBlocked} need you` : quickLive}</span>}
-          </Button>
-          <Button variant="solid" onClick={() => setCreating(true)} title="new task (n)">
-            <Plus size={16} weight="bold" />
-            new task
-          </Button>
+            <SignOut size={18} />
+            Sign out
+          </button>
+        </div>
+      </aside>
+
+      <div className="main">
+        <header className="toolbar">
+          <div className="mobile-nav segmented">
+            <button className={view === "board" ? "on" : ""} onClick={() => setView("board")}>
+              Board
+            </button>
+            <button className={view === "quick" ? "on" : ""} onClick={() => setView("quick")}>
+              Quick jobs{quickLive ? ` · ${quickLive}` : ""}
+            </button>
+          </div>
+          <h1 className="page-title">{view === "board" ? "Board" : "Quick jobs"}</h1>
+          <label className="search">
+            <MagnifyingGlass size={16} />
+            <input
+              ref={search}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter tasks"
+              onKeyDown={(e) => e.key === "Escape" && (setQuery(""), e.currentTarget.blur())}
+            />
+            {query ? (
+              <IconButton label="Clear filter" className="small" onClick={() => setQuery("")}>
+                <X size={14} />
+              </IconButton>
+            ) : (
+              <kbd>/</kbd>
+            )}
+          </label>
+          {view === "board" && (
+            <div className="segmented host-filter" role="group" aria-label="Host">
+              {(["all", "ec2", "mac"] as const).map((h) => (
+                <button key={h} className={host === h ? "on" : ""} onClick={() => setHost(h)}>
+                  {h === "all" ? "All hosts" : h === "ec2" ? "EC2" : "Mac"}
+                </button>
+              ))}
+            </div>
+          )}
           <IconButton
-            label="sign out"
+            label="Sign out"
+            className="mobile-only"
             onClick={() => {
               auth?.signOut();
               location.reload();
@@ -130,38 +208,53 @@ function Board({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
           >
             <SignOut size={18} />
           </IconButton>
-        </div>
-      </header>
+          <Button variant="primary" className="toolbar-new" onClick={() => setCreating(true)} title="New task (C)">
+            <Plus size={16} weight="bold" />
+            New task
+          </Button>
+        </header>
 
-      {error && error !== "auth" && <div className="banner">{error}</div>}
+        {error && error !== "auth" && <div className="banner">{error}</div>}
 
-      <main className="kanban">
-        {COLUMNS.map((c, ci) => {
-          const items = durable.filter((t) => c.match(t.status)).slice(0, c.key === "done" ? 24 : 200);
-          return (
-            <section key={c.key} className={`column col-${c.key} rise`} style={{ animationDelay: `${ci * 0.08}s` }}>
-              <h2 className="column-head">
-                {c.title}
-                <span className="count">{tasks ? items.length : ""}</span>
-              </h2>
-              <div className="cards">
-                {!tasks && !error && <div className="card skeleton" />}
-                {tasks && items.length === 0 && <p className="quiet">{c.empty}</p>}
-                {items.map((t) => (
-                  <Card key={t.id} t={t} active={t.id === open} onOpen={() => (setOpen(t.id), setTray(false))} />
-                ))}
+        <div className="content">
+          {view === "board" ? (
+            <>
+              <section className="stats">
+                <Stat label="Needs you" value={stats.blocked} tone={stats.blocked ? "warn" : undefined} hint="Asked you something" />
+                <Stat label="Working" value={stats.running} hint="Claude and quick jobs" />
+                <Stat label="Queued" value={stats.queued} hint="Waiting for a host" />
+                <Stat label="Done today" value={stats.doneToday} hint="Last 24 hours" />
+              </section>
+              <div className="mobile-only">
+                <UsageCard usage={usage} />
               </div>
-            </section>
-          );
-        })}
-      </main>
+              <section className="kanban">
+                {COLUMNS.map((c) => {
+                  const items = durable.filter((t) => c.match(t.status)).slice(0, c.key === "done" ? 30 : 200);
+                  return (
+                    <div key={c.key} className={`column col-${c.key}`}>
+                      <div className="column-head">
+                        <span className="column-title">{c.title}</span>
+                        <span className="count">{tasks ? items.length : "–"}</span>
+                      </div>
+                      <div className="cards">
+                        {!tasks && !error && <div className="card skeleton" />}
+                        {tasks && items.length === 0 && <p className="column-empty">{q ? "No matches." : c.empty}</p>}
+                        {items.map((t) => (
+                          <Card key={t.id} t={t} active={t.id === open} onOpen={() => setOpen(t.id)} />
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+            </>
+          ) : (
+            <QuickTable tasks={quick} loaded={!!tasks} filtered={!!q} onOpen={setOpen} active={open} />
+          )}
+        </div>
+      </div>
 
-      {tray && (
-        <>
-          <div className="scrim light" onClick={() => setTray(false)} />
-          <QuickTray tasks={quick} onOpen={(id) => (setOpen(id), setTray(false))} onClose={() => setTray(false)} />
-        </>
-      )}
       {current && (
         <>
           <div className="scrim" onClick={() => setOpen(null)} />
@@ -183,97 +276,141 @@ function Board({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
   );
 }
 
+function NavItem(p: { icon: ReactNode; label: string; active: boolean; onClick: () => void; badge?: number; badgeTone?: "warn" }) {
+  return (
+    <button className={`nav-item ${p.active ? "on" : ""}`} onClick={p.onClick} aria-current={p.active ? "page" : undefined}>
+      {p.icon}
+      {p.label}
+      {p.badge !== undefined && <span className={`nav-badge ${p.badgeTone ?? ""}`}>{p.badge}</span>}
+    </button>
+  );
+}
+
+function Stat({ label, value, hint, tone }: { label: string; value: number; hint: string; tone?: "warn" }) {
+  return (
+    <div className={`stat ${tone ?? ""}`}>
+      <div className="stat-label">{label}</div>
+      <div className="stat-value">{value}</div>
+      <div className="stat-hint">{hint}</div>
+    </div>
+  );
+}
+
 function Card({ t, active, onOpen }: { t: Task; active: boolean; onOpen: () => void }) {
   const where = t.cwd?.replace(/^\/home\/ubuntu\/work\/?/, "").replace(/^~\/projects\/?/, "") || null;
   return (
-    <button className={`card status-${t.status} ${active ? "active" : ""}`} onClick={onOpen}>
-      <p className="card-goal">{t.goal}</p>
-      {t.status === "blocked" && t.progress && <p className="card-ask">{t.progress.replace(/^waiting on Hanz: /, "")}</p>}
-      {t.status === "running" && t.progress && <p className="card-progress">{t.progress}</p>}
-      {t.status === "failed" && t.error && <p className="card-progress bad">{t.error}</p>}
-      <div className="card-foot">
-        <span className="card-id">#{t.id}</span>
-        <span className="host" title={t.host === "mac" ? "on the mac" : "on ec2"}>
-          {t.host === "mac" ? <Laptop size={13} /> : <Cloud size={13} />}
-        </span>
-        {where && <span className="card-where mono">{where}</span>}
-        {(t.status === "failed" || t.status === "stopped") && <span className="tag">{t.status}</span>}
-        {t.status === "done" && t.tmux && <span className="tag">open</span>}
+    <button className={`card ${active ? "active" : ""} card-${t.status}`} onClick={onOpen}>
+      <div className="card-top">
+        <span className="card-key">#{t.id}</span>
+        {(t.status === "failed" || t.status === "stopped") && <Lozenge status={t.status} />}
+        {t.status === "done" && t.tmux && <span className="chip">Window open</span>}
         <span className="card-time">{ago(t.finished_at ?? t.started_at ?? t.created_at)}</span>
+      </div>
+      <p className="card-title">{t.goal}</p>
+      {t.status === "blocked" && t.progress && (
+        <div className="card-ask">
+          <span>{t.progress.replace(/^waiting on Hanz: /, "")}</span>
+        </div>
+      )}
+      {t.status === "running" && t.progress && <p className="card-sub">{t.progress}</p>}
+      {t.status === "failed" && t.error && <p className="card-sub bad">{t.error}</p>}
+      <div className="card-meta">
+        <span className="chip">
+          {t.host === "mac" ? <Laptop size={13} /> : <Cloud size={13} />}
+          {t.host === "mac" ? "Mac" : "EC2"}
+        </span>
+        {where && <span className="chip mono">{where}</span>}
       </div>
     </button>
   );
 }
 
-function QuickTray({ tasks, onOpen, onClose }: { tasks: Task[]; onOpen: (id: number) => void; onClose: () => void }) {
-  const live = tasks.filter((t) => t.status === "running" || t.status === "queued" || t.status === "blocked");
-  const past = tasks.filter((t) => !live.includes(t)).slice(0, 30);
-  const row = (t: Task) => (
-    <li key={t.id}>
-      <button className="quick-row" onClick={() => onOpen(t.id)}>
-        <Dot status={t.status} />
-        <span className="quick-goal">{t.goal}</span>
-        <span className="quick-meta">
-          {t.status === "blocked" ? "needs you" : t.status === "running" ? (t.progress ?? "working") : ago(t.finished_at ?? t.created_at)}
-        </span>
-      </button>
-    </li>
-  );
-  return (
-    <aside className="tray glass" aria-label="quick jobs">
-      <header className="tray-head">
-        <div>
-          <h2>quick jobs</h2>
-          <p>small lookups on the cheap model. they come and go.</p>
-        </div>
-        <IconButton label="close" onClick={onClose}>
-          <X size={18} />
-        </IconButton>
-      </header>
-      <div className="tray-body">
-        <h3>now</h3>
-        {live.length ? <ul className="quick-list">{live.map(row)}</ul> : <p className="quiet">nothing running.</p>}
-        <h3>earlier</h3>
-        {past.length ? <ul className="quick-list">{past.map(row)}</ul> : <p className="quiet">nothing yet.</p>}
+function QuickTable(p: { tasks: Task[]; loaded: boolean; filtered: boolean; onOpen: (id: number) => void; active: number | null }) {
+  if (!p.loaded) return <div className="table-wrap skeleton" style={{ height: 240 }} />;
+  if (!p.tasks.length)
+    return (
+      <div className="empty-state">
+        <List size={28} />
+        <p>{p.filtered ? "No quick jobs match." : "No quick jobs yet. neo starts these for small lookups."}</p>
       </div>
-    </aside>
+    );
+  return (
+    <div className="table-wrap">
+      <table className="table">
+        <thead>
+          <tr>
+            <th style={{ width: 130 }}>Status</th>
+            <th>Job</th>
+            <th className="hide-sm">Latest</th>
+            <th style={{ width: 110 }} className="hide-sm">
+              Started
+            </th>
+            <th style={{ width: 80 }} className="num hide-sm">
+              Took
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {p.tasks.map((t) => (
+            <tr
+              key={t.id}
+              className={t.id === p.active ? "active" : ""}
+              onClick={() => p.onOpen(t.id)}
+              tabIndex={0}
+              onKeyDown={(e) => e.key === "Enter" && p.onOpen(t.id)}
+            >
+              <td>
+                <Lozenge status={t.status} />
+              </td>
+              <td className="cell-title">
+                <span className="cell-key">#{t.id}</span> {t.goal}
+              </td>
+              <td className="cell-muted hide-sm">
+                <span className="clamp">{t.status === "running" ? (t.progress ?? "") : (t.result ?? t.error ?? "")}</span>
+              </td>
+              <td className="cell-muted hide-sm">{ago(t.started_at ?? t.created_at)}</td>
+              <td className="num cell-muted hide-sm">{duration(t.started_at, t.finished_at)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
-function UsageStrip({ usage }: { usage: Usage | null }) {
-  if (!usage || (!usage.claude && !usage.go)) return <div className="usage" />;
+function UsageCard({ usage }: { usage: Usage | null }) {
   const meter = (label: string, w?: { used_percentage: number; resets_at: number }) =>
     w && (
-      <span
+      <div
         className="meter"
-        title={`resets ${new Date(w.resets_at * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`}
+        title={`Resets ${new Date(w.resets_at * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`}
       >
-        <span className="meter-label">{label}</span>
-        <span className="meter-track">
-          <span
-            className={`meter-fill ${w.used_percentage >= 80 ? "hot" : ""}`}
-            style={{ width: `${Math.min(100, w.used_percentage)}%` }}
-          />
-        </span>
-        <span className="meter-num">{Math.round(w.used_percentage)}%</span>
-      </span>
+        <div className="meter-row">
+          <span>{label}</span>
+          <span className="meter-num">{Math.round(w.used_percentage)}%</span>
+        </div>
+        <div className="meter-track">
+          <div className={`meter-fill ${w.used_percentage >= 80 ? "hot" : ""}`} style={{ width: `${Math.min(100, w.used_percentage)}%` }} />
+        </div>
+      </div>
     );
-  const go = usage.go?.models.reduce((a, m) => a + m.cost, 0) ?? 0;
+  const go = usage?.go?.models.reduce((a, m) => a + m.cost, 0);
   return (
-    <div className="usage">
-      {usage.claude && (
-        <span className="usage-group" title={usage.claude.at ? `as of ${ago(usage.claude.at)}` : undefined}>
-          <span className="usage-name">claude</span>
-          {meter("5h", usage.claude.five_hour)}
-          {meter("week", usage.claude.seven_day)}
-        </span>
+    <div className="usage-card">
+      <div className="usage-title">Usage</div>
+      {usage?.claude ? (
+        <>
+          {meter("Claude · 5 hours", usage.claude.five_hour)}
+          {meter("Claude · week", usage.claude.seven_day)}
+        </>
+      ) : (
+        <div className="usage-none">Claude usage shows up once a session reports it.</div>
       )}
-      {usage.go && (
-        <span className="usage-group" title={usage.go.models.map((m) => `${m.model}: $${m.cost.toFixed(2)}`).join("\n") || undefined}>
-          <span className="usage-name">go</span>
+      {go !== undefined && (
+        <div className="meter-row" title={usage!.go!.models.map((m) => `${m.model}: $${m.cost.toFixed(2)}`).join("\n")}>
+          <span>OpenCode Go · month</span>
           <span className="meter-num">${go.toFixed(2)}</span>
-          <span className="meter-label">this month</span>
-        </span>
+        </div>
       )}
     </div>
   );
@@ -305,67 +442,75 @@ function NewTask({ api, onClose, onCreated }: { api: Api; onClose: () => void; o
   return (
     <>
       <div className="scrim" onClick={onClose} />
-      <form className="modal glass rise-pop" onSubmit={submit}>
+      <form className="modal" onSubmit={submit} role="dialog" aria-label="New task">
         <header className="modal-head">
-          <h2>new task</h2>
-          <IconButton label="close" onClick={onClose}>
+          <h2>New task</h2>
+          <IconButton label="Close" onClick={onClose}>
             <X size={18} />
           </IconButton>
         </header>
-        <textarea
-          className="goal-input"
-          autoFocus
-          rows={4}
-          value={goal}
-          onChange={(e) => setGoal(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && (e.preventDefault(), void submit())}
-          placeholder="what should get done, and what does done look like?"
-        />
-        <div className="choice">
-          <span className="choice-label">who</span>
-          <div className="segmented">
-            {(
-              [
-                ["auto", "let jev pick"],
-                ["ephemeral", "quick job"],
-                ["durable", "claude"],
-              ] as const
-            ).map(([k, l]) => (
-              <button type="button" key={k} className={kind === k ? "on" : ""} onClick={() => setKind(k)}>
-                {l}
-              </button>
-            ))}
-          </div>
-        </div>
-        {kind !== "ephemeral" && (
-          <>
-            <div className="choice">
-              <span className="choice-label">where</span>
-              <div className="segmented">
-                <button type="button" className={host === "ec2" ? "on" : ""} onClick={() => setHost("ec2")}>
-                  <Cloud size={14} /> ec2
+        <div className="modal-body">
+          <label className="form-field">
+            <span className="form-label">What should get done?</span>
+            <textarea
+              autoFocus
+              rows={4}
+              value={goal}
+              onChange={(e) => setGoal(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && (e.preventDefault(), void submit())}
+              placeholder="Describe the outcome and what done looks like."
+            />
+          </label>
+          <div className="form-field">
+            <span className="form-label">Run as</span>
+            <div className="options">
+              {(
+                [
+                  ["auto", "Let Jev decide", "Picks from the goal"],
+                  ["ephemeral", "Quick job", "Cheap model, minutes"],
+                  ["durable", "Claude", "Claude Code in tmux"],
+                ] as const
+              ).map(([k, l, d]) => (
+                <button type="button" key={k} className={`option ${kind === k ? "on" : ""}`} onClick={() => setKind(k)}>
+                  <span className="option-title">{l}</span>
+                  <span className="option-desc">{d}</span>
                 </button>
-                <button type="button" className={host === "mac" ? "on" : ""} onClick={() => setHost("mac")}>
-                  <Laptop size={14} /> mac
-                </button>
-              </div>
+              ))}
             </div>
-            <label className="choice">
-              <span className="choice-label">folder</span>
-              <input
-                className="mono"
-                value={cwd}
-                onChange={(e) => setCwd(e.target.value)}
-                placeholder={host === "mac" ? "~/projects/…" : "/home/ubuntu/work/…"}
-              />
-            </label>
-          </>
-        )}
-        {err && <p className="bad">{err}</p>}
+          </div>
+          {kind !== "ephemeral" && (
+            <div className="form-row">
+              <div className="form-field">
+                <span className="form-label">Host</span>
+                <div className="segmented">
+                  <button type="button" className={host === "ec2" ? "on" : ""} onClick={() => setHost("ec2")}>
+                    <Cloud size={14} /> EC2
+                  </button>
+                  <button type="button" className={host === "mac" ? "on" : ""} onClick={() => setHost("mac")}>
+                    <Laptop size={14} /> Mac
+                  </button>
+                </div>
+              </div>
+              <label className="form-field grow">
+                <span className="form-label">Folder (optional)</span>
+                <input
+                  className="mono"
+                  value={cwd}
+                  onChange={(e) => setCwd(e.target.value)}
+                  placeholder={host === "mac" ? "~/projects/…" : "/home/ubuntu/work/…"}
+                />
+              </label>
+            </div>
+          )}
+          {err && <p className="form-error">{err}</p>}
+        </div>
         <footer className="modal-foot">
-          <span className="quiet">enter starts it · shift+enter for a new line</span>
-          <Button variant="solid" type="submit" disabled={busy || !goal.trim()}>
-            start
+          <span className="hint">
+            <kbd>Enter</kbd> to start · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line
+          </span>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" type="submit" disabled={busy || !goal.trim()}>
+            Start task
           </Button>
         </footer>
       </form>

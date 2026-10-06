@@ -1,5 +1,5 @@
 // The board's view of the daemon. Everything goes to the daemon over the tailnet
-// with the Google ID token; nothing passes through Cloudflare.
+// with this browser's device token (or a Google ID token); nothing passes through Cloudflare.
 export const CLIENT_ID =
   import.meta.env.VITE_GOOGLE_CLIENT_ID ?? "108010140874-eq3vc8tnjp06csv2d7gf7dmlssmrum07.apps.googleusercontent.com";
 export const API = import.meta.env.VITE_API_URL ?? "https://neopoke.taila023d5.ts.net";

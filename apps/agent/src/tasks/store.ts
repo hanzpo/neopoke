@@ -130,6 +130,11 @@ export class TaskStore {
     return this.db.prepare(sql).all(...args) as unknown as Task[];
   }
 
+  /** Newest first, every room and status: the board's view. */
+  recent(limit = 150): Task[] {
+    return this.db.prepare("select * from tasks order by id desc limit ?").all(limit) as unknown as Task[];
+  }
+
   nextQueued(kind: TaskKind = "ephemeral"): Task | undefined {
     return this.db.prepare("select * from tasks where status = 'queued' and kind = ? order by id asc limit 1").get(kind) as unknown as
       Task | undefined;

@@ -8,3 +8,5 @@ allowBuilds:
   "@google/genai": false
   esbuild: false
   protobufjs: false
+  # wrangler's local runtime; the board only uses wrangler to deploy static assets.
+  workerd: false

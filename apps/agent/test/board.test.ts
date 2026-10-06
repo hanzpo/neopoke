@@ -1,0 +1,111 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createSign, generateKeyPairSync } from "node:crypto";
+import { GoogleIdVerifier } from "../src/daemon/google-id.ts";
+import { startBoard } from "../src/daemon/board.ts";
+import { parseTranscript, type DurableTasks } from "../src/tasks/durable.ts";
+import { TaskStore } from "../src/tasks/store.ts";
+import type { TaskRunner } from "../src/tasks/runner.ts";
+
+const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const jwk = { ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256", use: "sig" };
+const certs = (async () => new Response(JSON.stringify({ keys: [jwk] }))) as typeof fetch;
+const NOW = 1_800_000_000_000;
+
+function jwt(claims: Record<string, unknown>, kid = "k1") {
+  const b = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const head = `${b({ alg: "RS256", kid })}.${b(claims)}`;
+  return `${head}.${createSign("RSA-SHA256").update(head).sign(privateKey).toString("base64url")}`;
+}
+const good = { iss: "https://accounts.google.com", aud: "cid", exp: NOW / 1000 + 600, email: "Hanz@Example.com", email_verified: true };
+
+test("google id tokens: signature, audience, expiry, email allowlist", async () => {
+  const v = new GoogleIdVerifier("cid", ["hanz@example.com"], certs, () => NOW);
+  assert.equal((await v.verify(jwt(good)))?.email, "Hanz@Example.com");
+  assert.equal(await v.verify(jwt({ ...good, aud: "other" })), null);
+  assert.equal(await v.verify(jwt({ ...good, exp: NOW / 1000 - 3600 })), null);
+  assert.equal(await v.verify(jwt({ ...good, email: "someone@else.com" })), null);
+  assert.equal(await v.verify(jwt({ ...good, email_verified: false })), null);
+  const t = jwt(good);
+  assert.equal(await v.verify(t.slice(0, -4) + "AAAA"), null, "tampered signature");
+});
+
+test("transcript: messages, tool calls and results, skipping meta lines", () => {
+  const lines = [
+    { type: "user", timestamp: "t1", message: { role: "user", content: "fix it" } },
+    {
+      type: "assistant",
+      timestamp: "t2",
+      message: {
+        content: [
+          { type: "text", text: "On it." },
+          { type: "tool_use", name: "Bash", input: { command: "ls" } },
+        ],
+      },
+    },
+    { type: "user", timestamp: "t3", message: { content: [{ type: "tool_result", content: [{ type: "text", text: "a.ts" }] }] } },
+    { type: "user", isMeta: true, message: { content: "<system>" } },
+    { type: "summary", summary: "x" },
+  ];
+  const out = parseTranscript(lines.map((l) => JSON.stringify(l)).join("\n") + "\nnot json\n");
+  assert.deepEqual(
+    out.map((e) => [e.role, e.kind, e.text]),
+    [
+      ["user", "text", "fix it"],
+      ["assistant", "text", "On it."],
+      ["assistant", "tool", 'Bash {"command":"ls"}'],
+      ["user", "result", "a.ts"],
+    ],
+  );
+});
+
+test("board api: needs a valid sign-in, lists tasks without hook tokens, answers CORS", async () => {
+  const store = new TaskStore(":memory:");
+  const t = store.create("!r", "g", undefined, { kind: "durable" });
+  store.setDurable(t.id, { hook_token: "secret", tmux: "@1" });
+  const hooks: number[] = [];
+  const durable = {
+    hook: async (id: number, tok: string) => (hooks.push(id), tok === "secret"),
+    message: async () => "sent",
+  } as unknown as DurableTasks;
+  const { port, close } = await startBoard(
+    {
+      store,
+      runner: {} as TaskRunner,
+      durable,
+      verifier: new GoogleIdVerifier("cid", ["hanz@example.com"], certs, () => NOW),
+      chooseKind: async () => "ephemeral",
+      defaultRoom: () => "!r",
+      audit: () => {},
+      origins: ["https://agents.hanzpo.com"],
+    },
+    0,
+  );
+  const base = `http://127.0.0.1:${port}`;
+  assert.equal((await fetch(`${base}/api/tasks`)).status, 401);
+  const auth = { authorization: `Bearer ${jwt(good)}`, origin: "https://agents.hanzpo.com" };
+  const res = await fetch(`${base}/api/tasks`, { headers: auth });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("access-control-allow-origin"), "https://agents.hanzpo.com");
+  const list = (await res.json()) as any[];
+  assert.equal(list[0].id, t.id);
+  assert.equal("hook_token" in list[0], false);
+  assert.match(list[0].attach, /tmux attach/);
+  const pre = await fetch(`${base}/api/tasks`, { method: "OPTIONS", headers: { origin: "https://agents.hanzpo.com" } });
+  assert.equal(pre.headers.get("access-control-allow-private-network"), "true");
+  assert.equal(
+    (await fetch(`${base}/api/tasks`, { method: "OPTIONS", headers: { origin: "https://evil.example" } })).headers.get(
+      "access-control-allow-origin",
+    ),
+    null,
+  );
+  const msg = await fetch(`${base}/api/tasks/${t.id}/message`, {
+    method: "POST",
+    headers: { ...auth, "content-type": "application/json" },
+    body: JSON.stringify({ text: "hi" }),
+  });
+  assert.deepEqual(await msg.json(), { message: "sent" });
+  const hook = await fetch(`${base}/durable/${t.id}/hook`, { method: "POST", headers: { "x-neopoke-hook": "secret" }, body: "{}" });
+  assert.equal(hook.status, 200, "Mac hooks come in without a Google token");
+  close();
+});

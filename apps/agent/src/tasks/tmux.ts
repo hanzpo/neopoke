@@ -19,37 +19,41 @@ export interface Tmux {
   run(args: string[], input?: string): Promise<string>;
 }
 
+/** Reads a file on the host as the durable-task user (Claude's transcript lives in its home). */
+export type ReadFile = (path: string) => Promise<string>;
+
 /** POSIX single-quote a word for a remote shell. */
 export function shq(s: string): string {
   return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
+/** Run a program on the host as the durable-task user (sudo on EC2, SSH to the Mac). */
+export function hostRun(cfg: HostConfig, bin: string, args: string[], input?: string, timeoutMs = 15_000): Promise<string> {
+  // SSH joins argv into one remote command line, so quote it ourselves.
+  const remote = cfg.prefix[0] === "ssh";
+  const argv = remote ? [...cfg.prefix, [bin, ...args].map(shq).join(" ")] : [...cfg.prefix, bin, ...args];
+  return new Promise((resolve, reject) => {
+    const child = spawn(argv[0]!, argv.slice(1), { stdio: ["pipe", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(out);
+      else reject(new Error(`${bin.split("/").pop()} ${args[0] ?? ""} on ${remote ? "mac" : "ec2"}: ${err.trim() || `exit ${code}`}`));
+    });
+    child.stdin.end(input ?? "");
+  });
+}
+
 export function hostTmux(cfg: HostConfig, timeoutMs = 15_000): Tmux {
-  return {
-    run(args, input) {
-      // SSH joins argv into one remote command line, so quote it ourselves.
-      const remote = cfg.prefix[0] === "ssh";
-      const argv = remote ? [...cfg.prefix, [cfg.tmux, ...args].map(shq).join(" ")] : [...cfg.prefix, cfg.tmux, ...args];
-      return new Promise((resolve, reject) => {
-        const child = spawn(argv[0]!, argv.slice(1), { stdio: ["pipe", "pipe", "pipe"] });
-        let out = "";
-        let err = "";
-        child.stdout.on("data", (d) => (out += d));
-        child.stderr.on("data", (d) => (err += d));
-        const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
-        child.on("error", (e) => {
-          clearTimeout(timer);
-          reject(e);
-        });
-        child.on("close", (code) => {
-          clearTimeout(timer);
-          if (code === 0) resolve(out);
-          else reject(new Error(`tmux ${args[0]} on ${argv[0] === "ssh" ? "mac" : "ec2"}: ${err.trim() || `exit ${code}`}`));
-        });
-        child.stdin.end(input ?? "");
-      });
-    },
-  };
+  return { run: (args, input) => hostRun(cfg, cfg.tmux, args, input, timeoutMs) };
 }
 
 /** Host settings from the environment, with defaults for Hanz's two machines. */

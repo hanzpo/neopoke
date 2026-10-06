@@ -1,3 +1,11 @@
+/** Where the board lives, for links back into it from chat. */
+export const BOARD_URL = process.env.NEOPOKE_BOARD_URL ?? "https://agents.hanzpo.com";
+
+/** A markdown link that opens a task on the board (or in the iOS app, which catches it). */
+export function taskLink(id: number, base = BOARD_URL): string {
+  return `[Open task →](${base}/?task=${id})`;
+}
+
 // The agents board's API (agents.hanzpo.com). Listens on loopback; `tailscale serve`
 // publishes it to the tailnet only, at https://neopoke.<tailnet>.ts.net. Every /api
 // request carries a Google ID token for an allowed email. It also takes durable-task

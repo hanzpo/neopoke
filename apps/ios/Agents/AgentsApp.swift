@@ -1,0 +1,81 @@
+import SwiftUI
+
+@main
+struct AgentsApp: App {
+    @State private var model = AppModel()
+
+    var body: some Scene {
+        WindowGroup {
+            Root()
+                .environment(model)
+                .preferredColorScheme(.dark)
+                .tint(.gOrange)
+        }
+    }
+}
+
+struct Root: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        Group {
+            if model.token == nil {
+                SignInView()
+            } else {
+                Tabs()
+            }
+        }
+        // Poll while the app is open; the board does the same.
+        .task(id: "\(phase == .active)-\(model.token ?? "")") {
+            guard phase == .active, model.token != nil else { return }
+            while !Task.isCancelled {
+                await model.refresh()
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+}
+
+struct Tabs: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        TabView {
+            Tab("Board", systemImage: "rectangle.split.3x1") { BoardView() }
+                .badge(model.blockedCount)
+            Tab("Quick jobs", systemImage: "bolt") { QuickJobsView() }
+                .badge(model.quickLive)
+            Tab("Chat", systemImage: "bubble.left.and.bubble.right") { ChatView() }
+        }
+    }
+}
+
+struct SignInView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Spacer()
+            Text("hp").font(.system(size: 26, weight: .semibold, design: .serif)).foregroundStyle(Color.fgStrong)
+                .frame(width: 56, height: 56)
+                .background(Color.bgSidebar, in: RoundedRectangle(cornerRadius: 13))
+                .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color.line))
+            Text("Sign in to agents").font(.title2.weight(.semibold)).foregroundStyle(Color.fgStrong)
+            Text("Everything neo and Claude are working on. Sign in with the Google account neo knows. The phone needs Tailscale on to reach neo.")
+                .foregroundStyle(Color.fg2)
+            Button {
+                model.signIn()
+            } label: {
+                Text("Sign in with Google").fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 12)
+            }
+            .buttonStyle(.borderedProminent)
+            .foregroundStyle(Color.bg)
+            if let e = model.error { Text(e).font(.footnote).foregroundStyle(Color.gRed) }
+            Spacer()
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.bg)
+    }
+}

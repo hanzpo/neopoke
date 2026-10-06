@@ -193,6 +193,7 @@ struct ConversationView: View {
     private var who: String { task.durable ? "Claude" : "Worker" }
 
     var body: some View {
+        VStack(spacing: 0) {
         ScrollView {
                 // Not lazy: animating to the bottom of a lazy stack lands on rows it hasn't
                 // built yet and shows blank until the next scroll. The transcript is capped.
@@ -232,7 +233,9 @@ struct ConversationView: View {
                 }
             }
             .animation(.snappy(duration: 0.2), value: atBottom)
-        .safeAreaInset(edge: .bottom) {
+            // Stacked under the scroll view rather than floating over it in a safe-area inset: the
+            // scroll view then ends exactly at the composer, so its bottom is always reachable
+            // however the keyboard, tab bar and composer height change around it.
             if canSend {
                 Composer(placeholder: task.status == .blocked ? "Answer \(who)…" : task.status == .awaiting ? "Tell Claude what to do next…" : task.durable ? "Message Claude…" : "Steer the worker…", text: $draft) { text in
                     pending.append(text)
@@ -421,6 +424,14 @@ struct Composer: View {
                     .font(mono ? .system(.subheadline, design: .monospaced) : .subheadline)
                     .lineLimit(1...6)
                     .focused($focused)
+                    #if DEBUG
+                    // Simulator testing: `-focusComposer YES` brings the keyboard up after launch.
+                    .task {
+                        guard UserDefaults.standard.bool(forKey: "focusComposer") else { return }
+                        try? await Task.sleep(for: .seconds(3))
+                        focused = true
+                    }
+                    #endif
                     .autocorrectionDisabled(mono)
                     .textInputAutocapitalization(mono ? .never : .sentences)
                     .padding(.horizontal, 16).padding(.vertical, 11)

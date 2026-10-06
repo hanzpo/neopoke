@@ -6,7 +6,7 @@ import { TaskStore, type Task } from "../src/tasks/store.ts";
 import type { HostConfig, Tmux } from "../src/tasks/tmux.ts";
 
 const READY = "❯ \n  ⏵⏵ bypass permissions on (shift+tab to cycle)";
-const host: HostConfig = { prefix: [], tmux: "tmux", workRoot: "/home/ubuntu/work", hookUrl: "http://127.0.0.1:7331" };
+const host: HostConfig = { prefix: [], tmux: "tmux", workRoot: "/home/ubuntu/projects", hookUrl: "http://127.0.0.1:7331" };
 
 function fakeTmux(screens: string[] = [READY], windows = ["@5"]) {
   const calls: { args: string[]; input?: string }[] = [];
@@ -73,7 +73,7 @@ test("starts Claude in a window, answers the trust prompt, pastes the goal", asy
   const live = store.get(t.id)!;
   assert.equal(live.status, "running");
   assert.equal(live.tmux, "@5");
-  assert.equal(live.cwd, "/home/ubuntu/work");
+  assert.equal(live.cwd, "/home/ubuntu/projects");
   const claude = calls.find((c) => c.args.includes("-l") && c.args.at(-1)!.includes("claude --dangerously-skip-permissions"));
   assert.ok(claude!.args.at(-1)!.includes(`/durable/${t.id}/hook`), "hooks point at this task");
   assert.ok(

@@ -62,7 +62,7 @@ export function hostConfigs(env: NodeJS.ProcessEnv, apiPort: () => number): Reco
     ec2: {
       prefix: (env.NEOPOKE_DURABLE_EC2_PREFIX ?? "sudo -n -u ubuntu -H").split(" ").filter(Boolean),
       tmux: env.NEOPOKE_DURABLE_EC2_TMUX ?? "/usr/bin/tmux",
-      workRoot: env.NEOPOKE_DURABLE_EC2_ROOT ?? "/home/ubuntu/work",
+      workRoot: env.NEOPOKE_DURABLE_EC2_ROOT ?? "/home/ubuntu/projects",
       get hookUrl() {
         return `http://127.0.0.1:${apiPort()}`;
       },

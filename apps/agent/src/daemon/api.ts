@@ -7,8 +7,9 @@ function safeEqual(a: string, b: string): boolean {
     y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 }
-import { TaskStore } from "../tasks/store.ts";
+import { TaskStore, type TaskHost, type TaskKind } from "../tasks/store.ts";
 import { TaskRunner } from "../tasks/runner.ts";
+import { attachCommand, type DurableTasks } from "../tasks/durable.ts";
 import type { MemoryService } from "../memory/service.ts";
 import type { HistoryService } from "../history/service.ts";
 import type { SettingsStore } from "../settings/store.ts";
@@ -25,6 +26,9 @@ export interface ApiDeps {
   audit: (entry: Record<string, unknown>) => void;
   store: TaskStore;
   runner: TaskRunner;
+  durable: DurableTasks;
+  /** Jev's pick when the caller does not say which kind a task is */
+  chooseKind: (goal: string, context?: string) => Promise<TaskKind>;
   memory: MemoryService;
   history: HistoryService;
   settings: SettingsStore;
@@ -53,6 +57,12 @@ async function readJson(req: IncomingMessage): Promise<any> {
   return raw ? JSON.parse(raw) : {};
 }
 
+/** A task as the manager may see it: never the hook token. */
+function pub<T extends { hook_token?: string | null }>(t: T): Omit<T, "hook_token"> {
+  const { hook_token: _secret, ...rest } = t;
+  return rest;
+}
+
 function json(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
@@ -63,6 +73,15 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
   const parts = url.pathname.split("/").filter(Boolean);
   try {
     if (req.method === "GET" && url.pathname === "/health") return json(res, 200, { ok: true });
+    // Claude Code hooks of a durable task. They hold only that task's token, never the API token.
+    if (req.method === "POST" && parts[0] === "durable" && parts[2] === "hook") {
+      const ok = await deps.durable.hook(
+        Number(parts[1]),
+        String(req.headers["x-neopoke-hook"] ?? ""),
+        await readJson(req).catch(() => ({})),
+      );
+      return json(res, ok ? 200 : 401, ok ? { ok: true } : { error: "unauthorized" });
+    }
     const auth = req.headers.authorization ?? "";
     if (!auth.startsWith("Bearer ") || !safeEqual(auth.slice(7), deps.token)) return json(res, 401, { error: "unauthorized" });
     if (req.method !== "GET")
@@ -77,26 +96,56 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse) 
       if (req.method === "POST" && parts.length === 1) {
         const b = await readJson(req);
         if (!b.roomId || !b.goal) return json(res, 400, { error: "roomId and goal required" });
-        const t = deps.store.create(String(b.roomId), String(b.goal), b.context ? String(b.context) : undefined);
-        deps.runner.pump();
-        return json(res, 201, deps.store.get(t.id));
+        const context = b.context ? String(b.context) : undefined;
+        const kind: TaskKind = b.kind === "durable" || b.kind === "ephemeral" ? b.kind : await deps.chooseKind(String(b.goal), context);
+        const host: TaskHost | undefined = b.host === "mac" || b.host === "ec2" ? b.host : undefined;
+        const t = deps.store.create(String(b.roomId), String(b.goal), context, { kind, host, cwd: b.cwd ? String(b.cwd) : undefined });
+        if (kind === "durable") deps.durable.pump();
+        else deps.runner.pump();
+        const created = deps.store.get(t.id)!;
+        return json(res, 201, kind === "durable" ? { ...pub(created), attach: attachCommand(created) } : pub(created));
       }
       if (req.method === "GET" && parts.length === 1) {
         const roomId = url.searchParams.get("roomId") ?? undefined;
         const active = url.searchParams.get("active") === "1";
-        return json(res, 200, deps.store.list(roomId, active));
+        return json(res, 200, deps.store.list(roomId, active).map(pub));
       }
       const id = Number(parts[1]);
       if (!Number.isInteger(id)) return json(res, 404, { error: "not found" });
       if (req.method === "GET" && parts.length === 2) {
         const t = deps.store.get(id);
-        return t ? json(res, 200, { ...t, events: deps.store.events(id, 15) }) : json(res, 404, { error: "not found" });
+        if (!t) return json(res, 404, { error: "not found" });
+        return json(res, 200, {
+          ...pub(t),
+          events: deps.store.events(id, 15),
+          ...(t.kind === "durable" ? { attach: attachCommand(t) } : {}),
+        });
       }
-      if (req.method === "POST" && parts[2] === "stop") return json(res, 200, { message: deps.runner.stop(id) });
+      const durable = deps.store.get(id)?.kind === "durable";
+      if (req.method === "POST" && parts[2] === "stop")
+        return json(res, 200, { message: durable ? await deps.durable.stop(id) : deps.runner.stop(id) });
       if (req.method === "POST" && parts[2] === "message") {
         const b = await readJson(req);
         if (!b.text) return json(res, 400, { error: "text required" });
-        return json(res, 200, { message: await deps.runner.message(id, String(b.text)) });
+        return json(res, 200, {
+          message: durable ? await deps.durable.message(id, String(b.text)) : await deps.runner.message(id, String(b.text)),
+        });
+      }
+      if (durable) {
+        if (req.method === "POST" && parts[2] === "shell") {
+          const b = await readJson(req);
+          if (!b.command) return json(res, 400, { error: "command required" });
+          return json(res, 200, { message: await deps.durable.shell(id, String(b.command)) });
+        }
+        if (req.method === "POST" && parts[2] === "dev") {
+          const b = await readJson(req);
+          return json(res, 200, { message: await deps.durable.dev(id, b.command ? String(b.command) : null) });
+        }
+        if (req.method === "POST" && parts[2] === "close") return json(res, 200, { message: await deps.durable.close(id) });
+        if (req.method === "GET" && parts[2] === "screen") {
+          const pane = Number(url.searchParams.get("pane") ?? 0);
+          return json(res, 200, { screen: await deps.durable.capture(id, pane === 1 || pane === 2 ? pane : 0) });
+        }
       }
     }
     if (parts[0] === "memory") {

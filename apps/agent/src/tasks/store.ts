@@ -3,6 +3,9 @@ import type { DatabaseSync } from "node:sqlite";
 import { openDb } from "../lib/db.ts";
 
 export type TaskStatus = "queued" | "running" | "blocked" | "done" | "failed" | "stopped";
+/** ephemeral: a headless pi worker on a cheap model. durable: Claude Code in a tmux window. */
+export type TaskKind = "ephemeral" | "durable";
+export type TaskHost = "ec2" | "mac";
 
 export interface Task {
   id: number;
@@ -17,7 +20,39 @@ export interface Task {
   error: string | null;
   /** last progress line, for status queries */
   progress: string | null;
+  kind: TaskKind;
+  /** durable only: where the tmux window lives */
+  host: TaskHost | null;
+  /** durable only: tmux target of the task's window, e.g. "neo:task-42" */
+  tmux: string | null;
+  /** durable only: working directory Claude runs in */
+  cwd: string | null;
+  /** durable only: Claude Code's session id and transcript, from its SessionStart hook */
+  claude_session: string | null;
+  transcript: string | null;
+  /** durable only: per-task secret the task's hooks present to the API */
+  hook_token: string | null;
+  /** durable only: when a hook last reported in */
+  last_hook_at: string | null;
 }
+
+export interface CreateOptions {
+  kind?: TaskKind;
+  host?: TaskHost;
+  cwd?: string;
+}
+
+/** Columns added after the table first shipped; added in place on open. */
+const LATER_COLUMNS: Record<string, string> = {
+  kind: "text not null default 'ephemeral'",
+  host: "text",
+  tmux: "text",
+  cwd: "text",
+  claude_session: "text",
+  transcript: "text",
+  hook_token: "text",
+  last_hook_at: "text",
+};
 
 export interface TaskEvent {
   id: number;
@@ -57,14 +92,26 @@ export class TaskStore {
       );
       create index if not exists tasks_room_status on tasks(room_id, status);
     `);
+    const cols = (this.db.prepare("pragma table_info(tasks)").all() as { name: string }[]).map((c) => c.name);
+    for (const [c, def] of Object.entries(LATER_COLUMNS)) if (!cols.includes(c)) this.db.exec(`alter table tasks add column ${c} ${def}`);
   }
 
-  create(roomId: string, goal: string, context?: string): Task {
+  create(roomId: string, goal: string, context?: string, opts: CreateOptions = {}): Task {
+    const kind = opts.kind ?? "ephemeral";
     const r = this.db
-      .prepare("insert into tasks (room_id, goal, context) values (?, ?, ?) returning *")
-      .get(roomId, goal, context ?? null) as unknown as Task;
-    this.event(r.id, "status", "queued");
+      .prepare("insert into tasks (room_id, goal, context, kind, host, cwd) values (?, ?, ?, ?, ?, ?) returning *")
+      .get(roomId, goal, context ?? null, kind, kind === "durable" ? (opts.host ?? "ec2") : null, opts.cwd ?? null) as unknown as Task;
+    this.event(r.id, "status", kind === "durable" ? `queued (durable, ${r.host})` : "queued");
     return r;
+  }
+
+  /** Durable-task bookkeeping: tmux target, Claude session, hook token, last hook time. */
+  setDurable(id: number, fields: Partial<Pick<Task, "tmux" | "claude_session" | "transcript" | "hook_token" | "last_hook_at" | "cwd">>) {
+    const keys = Object.keys(fields) as (keyof typeof fields)[];
+    if (!keys.length) return;
+    this.db
+      .prepare(`update tasks set ${keys.map((k) => `${k} = ?`).join(", ")} where id = ?`)
+      .run(...keys.map((k) => fields[k] ?? null), id);
   }
 
   get(id: number): Task | undefined {
@@ -83,12 +130,25 @@ export class TaskStore {
     return this.db.prepare(sql).all(...args) as unknown as Task[];
   }
 
-  nextQueued(): Task | undefined {
-    return this.db.prepare("select * from tasks where status = 'queued' order by id asc limit 1").get() as unknown as Task | undefined;
+  nextQueued(kind: TaskKind = "ephemeral"): Task | undefined {
+    return this.db.prepare("select * from tasks where status = 'queued' and kind = ? order by id asc limit 1").get(kind) as unknown as
+      Task | undefined;
   }
 
-  countRunning(): number {
-    return (this.db.prepare("select count(*) as c from tasks where status = 'running'").get() as { c: number }).c;
+  /** All queued tasks of a kind, oldest first. */
+  queued(kind: TaskKind): Task[] {
+    return this.db.prepare("select * from tasks where status = 'queued' and kind = ? order by id asc").all(kind) as unknown as Task[];
+  }
+
+  /** Durable tasks with a live window (running or blocked, or done but not closed). */
+  liveDurable(): Task[] {
+    return this.db
+      .prepare("select * from tasks where kind = 'durable' and tmux is not null and status in ('running','blocked','done') order by id")
+      .all() as unknown as Task[];
+  }
+
+  countRunning(kind: TaskKind = "ephemeral"): number {
+    return (this.db.prepare("select count(*) as c from tasks where status = 'running' and kind = ?").get(kind) as { c: number }).c;
   }
 
   setStatus(id: number, status: TaskStatus, fields: Partial<Pick<Task, "result" | "error" | "progress">> = {}) {
@@ -122,11 +182,12 @@ export class TaskStore {
       .reverse() as unknown as TaskEvent[];
   }
 
-  /** On daemon restart, anything that was running is orphaned. */
+  /** On daemon restart, any ephemeral worker that was running is orphaned. Durable tasks
+   *  live in tmux and outlive the daemon; the durable controller re-adopts them. */
   failOrphans(reason: string): number {
     const r = this.db
       .prepare(
-        "update tasks set status = 'failed', error = ?, finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') where status in ('running','blocked')",
+        "update tasks set status = 'failed', error = ?, finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') where status in ('running','blocked') and kind = 'ephemeral'",
       )
       .run(reason);
     return Number(r.changes);

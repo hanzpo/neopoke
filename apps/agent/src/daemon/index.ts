@@ -22,7 +22,10 @@ import {
 import { JevClient, DecisionLog } from "../../../../packages/jev/src/index.ts";
 import { loadNeopokeEnv } from "../../../../packages/router/src/env.ts";
 import { modelFor } from "../../../../packages/router/src/models.ts";
-import { TaskStore, type Task } from "../tasks/store.ts";
+import { DurableTasks } from "../tasks/durable.ts";
+import { hostConfigs } from "../tasks/tmux.ts";
+import { KIND_QUESTIONS, kindDecision } from "../tasks/judge.ts";
+import { TaskStore, type Task, type TaskKind } from "../tasks/store.ts";
 import { TaskRunner } from "../tasks/runner.ts";
 import { startApi } from "./api.ts";
 import { GoogleAuth } from "../google/auth.ts";
@@ -60,6 +63,8 @@ class Daemon {
   private jev = new JevClient();
   private store: TaskStore;
   private runner: TaskRunner;
+  private durable: DurableTasks;
+  private apiPort = 0;
   private memory: MemoryService;
   private history: HistoryService;
   private settings: SettingsStore;
@@ -157,6 +162,28 @@ class Daemon {
       process.env.NEOPOKE_SCRIPTS_DIR ?? join(dirname(cfg.workspace), "scripts"),
       (j, e) => this.relayToManager(j.room_id, `[system] Scheduled job "${j.name}" failed: ${e}`),
     );
+    this.durable = new DurableTasks({
+      store: this.store,
+      hosts: hostConfigs(process.env, () => this.apiPort),
+      jev: this.jev,
+      log: this.decisions,
+      onFinished: (t) => this.onTaskFinished(t),
+      onBlocked: (t, q) => this.onTaskBlocked(t, q),
+    });
+  }
+
+  /** Jev picks ephemeral (cheap worker) or durable (Claude Code in tmux) when the manager does not say. */
+  private async chooseKind(goal: string, context?: string): Promise<TaskKind> {
+    if (!this.jev.configured) return "ephemeral";
+    const state = { goal, message: context ?? "" };
+    try {
+      const res = await this.jev.evaluate(state, KIND_QUESTIONS);
+      const kind = kindDecision(res.answers);
+      this.decisions.record("tasks.kind", state, KIND_QUESTIONS, res, { kind });
+      return kind;
+    } catch {
+      return "ephemeral";
+    }
   }
 
   private room(roomId: string): Room {
@@ -183,6 +210,8 @@ class Daemon {
         audit: (e) => this.audit(e),
         store: this.store,
         runner: this.runner,
+        durable: this.durable,
+        chooseKind: (goal, context) => this.chooseKind(goal, context),
         memory: this.memory,
         history: this.history,
         scheduler: this.scheduler,
@@ -197,8 +226,13 @@ class Daemon {
       Number(process.env.NEOPOKE_API_PORT ?? 7331),
     );
     this.apiUrl = `http://127.0.0.1:${port}`;
+    this.apiPort = port;
     console.log(`[neopoke] task api on ${this.apiUrl}`);
     this.runner.pump();
+    // Durable tasks live in tmux and survive restarts: re-adopt, then keep a watchdog going.
+    await this.durable.adopt().catch((err) => console.error("[durable] adopt failed:", (err as Error).message));
+    setInterval(() => void this.durable.tick().catch((err) => console.error("[durable] tick:", (err as Error).message)), 60_000).unref();
+    this.durable.pump();
     this.scheduler.start();
     const who = await this.mx.whoami();
     console.log(`[neopoke] logged in as ${who}; owners=${this.cfg.owners.join(", ")}`);

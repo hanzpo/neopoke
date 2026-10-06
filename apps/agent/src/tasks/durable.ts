@@ -183,7 +183,12 @@ export class DurableTasks {
     const cwd = t.cwd ?? cfg.workRoot;
     let windowId: string;
     try {
-      await tm.run(["has-session", "-t", SESSION]).catch(() => tm.run(["new-session", "-d", "-s", SESSION, "-n", "home"]));
+      await tm
+        .run(["has-session", "-t", SESSION])
+        .catch(() => tm.run(["new-session", "-d", "-s", SESSION, "-n", "home", "-x", "200", "-y", "50"]));
+      // Detached windows default to 80x24, which cramps Claude's UI and the board's screen view.
+      // default-size applies while nobody is attached; an attached terminal still resizes it.
+      await tm.run(["set-option", "-t", SESSION, "default-size", "200x50"]);
       windowId = (await tm.run(["new-window", "-d", "-P", "-F", "#{window_id}", "-t", `${SESSION}:`, "-n", `task-${t.id}`])).trim();
     } catch (err) {
       // Usually the Mac is asleep or offline: stay queued and try again on the next tick.
@@ -193,7 +198,7 @@ export class DurableTasks {
     }
     const token = randomBytes(16).toString("hex");
     this.d.store.setDurable(t.id, { tmux: windowId, hook_token: token, cwd });
-    this.d.store.setStatus(t.id, "running", { progress: `starting Claude in ${cwd} on ${host}` });
+    this.d.store.setStatus(t.id, "running", { progress: `starting claude in ${cwd} on ${host}` });
     try {
       await tm.run(["split-window", "-d", "-v", "-l", "30%", "-t", windowId]);
       const cd = cdCommand(cwd);
@@ -204,7 +209,7 @@ export class DurableTasks {
       await tm.run(["send-keys", "-t", `${windowId}.0`, "Enter"]);
       await this.waitReady(tm, `${windowId}.0`);
       await this.paste(tm, `${windowId}.0`, firstPrompt(t));
-      this.d.store.progress(t.id, "Claude is working");
+      this.d.store.progress(t.id, "claude is working");
     } catch (err) {
       this.d.store.setStatus(t.id, "failed", { error: `could not start Claude: ${(err as Error).message}` });
       await this.d.onFinished(this.d.store.get(t.id)!);
@@ -251,7 +256,7 @@ export class DurableTasks {
     if (t.status === "failed") return true;
     if (ev === "UserPromptSubmit") {
       // Also revives a stopped or finished task when Hanz types into the window himself.
-      if (t.status !== "running") this.d.store.setStatus(id, "running", { progress: "Claude is working" });
+      if (t.status !== "running") this.d.store.setStatus(id, "running", { progress: "claude is working" });
       return true;
     }
     if (t.status === "stopped") return true;
@@ -281,7 +286,7 @@ export class DurableTasks {
       verdict = /\?\s*$/.test(last.trim()) ? "needs_hanz" : "finished";
     }
     if (verdict === "needs_hanz") return this.block(t, last);
-    this.d.store.setStatus(t.id, "done", { result: last || "(Claude stopped without a message)", progress: "done; window kept open" });
+    this.d.store.setStatus(t.id, "done", { result: last || "(claude stopped without a message)", progress: "done; window still open" });
     await this.d.onFinished(this.d.store.get(t.id)!);
   }
 
@@ -298,7 +303,7 @@ export class DurableTasks {
     if (t.status === "queued") return `task #${id} has not started yet`;
     await this.paste(this.tmux(this.host(t)), this.pane(t, 0), text);
     this.d.store.event(id, "steer", text);
-    if (t.status !== "running") this.d.store.setStatus(id, "running", { progress: "Claude is working" });
+    if (t.status !== "running") this.d.store.setStatus(id, "running", { progress: "claude is working" });
     return `sent to Claude in task #${id}`;
   }
 
@@ -344,7 +349,7 @@ export class DurableTasks {
       return `task #${id} removed from queue`;
     }
     if (t.tmux) await this.tmux(this.host(t)).run(["send-keys", "-t", this.pane(t, 0), "Escape"]);
-    this.d.store.setStatus(id, "stopped", { progress: "interrupted; window kept open" });
+    this.d.store.setStatus(id, "stopped", { progress: "interrupted; window still open" });
     return `interrupted Claude in task #${id}; the window is still open (close_task to remove it)`;
   }
 

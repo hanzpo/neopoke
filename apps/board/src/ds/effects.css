@@ -1,0 +1,43 @@
+/* Effects — radii, borders, shadows, blur, motion.
+   The brand's surfaces are defined by hairline white-alpha borders and glass blur,
+   not by drop shadows. Motion is a gentle rise-and-fade with staggered delays. */
+:root {
+  /* Corner radii */
+  --radius-sm: 0.375rem; /* 6px  — buttons, small chips, close button */
+  --radius-md: 0.5rem; /* 8px  — logo chips */
+  --radius-lg: 0.75rem; /* 12px — cards */
+  --radius-xl: 1rem; /* 16px — modal / large panels */
+  --radius-mark: 50px; /* the hp monogram's rounded-square (on a 200px box) */
+
+  /* Borders */
+  --border-width: 1px;
+  --border-hairline: 1px solid var(--border-subtle);
+
+  /* Shadows — used sparingly, only on lifted glass */
+  --shadow-modal: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+
+  /* Blur — the two glass levels */
+  --blur-card: 1px; /* barely-there wash behind cards */
+  --blur-glass: 24px; /* modal / panel glass */
+
+  /* Blueprint grid overlay (page background texture) */
+  --grid-size: 20px;
+  --grid-line: var(--color-white-a02);
+
+  /* Motion */
+  --ease-standard: ease-out; /* @kind other */
+  --ease-bounce: cubic-bezier(0.8, 0, 1, 1); /* @kind other */
+  --duration-fast: 0.2s; /* @kind other */
+  --duration-rise: 0.5s; /* @kind other */
+  --rise-distance: 16px; /* enter translateY */
+  --hover-lift: 1.02; /* @kind other */
+}
+
+/* Reusable page background: warm base + faint blueprint grid.
+   Apply the class to a full-bleed container (as the source does on <body>). */
+.hp-background {
+  background-color: var(--color-bg);
+  background-image: linear-gradient(var(--grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: var(--grid-size) var(--grid-size);
+  background-attachment: fixed;
+}

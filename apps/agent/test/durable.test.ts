@@ -69,7 +69,7 @@ test("starts Claude in a window, answers the trust prompt, pastes the goal", asy
   const t = store.create("!r", "fix the flaky test", "it's in packages/router", { kind: "durable" });
   assert.equal(store.nextQueued()?.id, undefined, "durable tasks are not in the worker queue");
   d.pump();
-  await wait(() => store.get(t.id)!.progress === "Claude is working");
+  await wait(() => store.get(t.id)!.progress === "claude is working");
   const live = store.get(t.id)!;
   assert.equal(live.status, "running");
   assert.equal(live.tmux, "@5");
@@ -88,7 +88,7 @@ test("hooks need the task's token; Stop goes through Jev to done or blocked", as
   const done = setup("finished");
   const t = done.store.create("!r", "g", undefined, { kind: "durable" });
   done.d.pump();
-  await wait(() => done.store.get(t.id)!.progress === "Claude is working");
+  await wait(() => done.store.get(t.id)!.progress === "claude is working");
   const token = done.store.get(t.id)!.hook_token!;
   assert.equal(await done.d.hook(t.id, "wrong", { hook_event_name: "Stop" }), false);
   assert.equal(await done.d.hook(t.id, token, { hook_event_name: "SessionStart", session_id: "s1", transcript_path: "/x.jsonl" }), true);
@@ -103,7 +103,7 @@ test("hooks need the task's token; Stop goes through Jev to done or blocked", as
   const ask = setup("needs_hanz");
   const u = ask.store.create("!r", "g", undefined, { kind: "durable" });
   ask.d.pump();
-  await wait(() => ask.store.get(u.id)!.progress === "Claude is working");
+  await wait(() => ask.store.get(u.id)!.progress === "claude is working");
   await ask.d.hook(u.id, ask.store.get(u.id)!.hook_token!, {
     hook_event_name: "Stop",
     last_assistant_message: "Which branch should I use?",
@@ -118,7 +118,7 @@ test("close kills the window; adopt fails tasks whose window is gone", async () 
   const { store, d, calls } = setup();
   const t = store.create("!r", "g", undefined, { kind: "durable" });
   d.pump();
-  await wait(() => store.get(t.id)!.progress === "Claude is working");
+  await wait(() => store.get(t.id)!.progress === "claude is working");
   await d.close(t.id);
   assert.ok(calls.some((c) => c.args[0] === "kill-window"));
   assert.equal(store.get(t.id)!.tmux, null);

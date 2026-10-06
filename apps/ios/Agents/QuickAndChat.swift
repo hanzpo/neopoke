@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 struct QuickJobsView: View {
@@ -62,12 +63,20 @@ struct ChatView: View {
     @State private var unseen = 0
     /// Set once the first fetch has landed, so only messages that arrive afterwards pop in.
     @State private var settled = false
+    @State private var picks: [PhotosPickerItem] = []
+    /// Photos attached in the composer, waiting to go with the next message.
+    @State private var photos: [Photo] = []
+    @State private var viewing: Viewed?
+    @State private var toast: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Outgoing: Identifiable {
         let id = UUID()
         let text: String
+        var photos: [Photo] = []
         var failed = false
+        /// how many identical messages the conversation already held when this one was sent
+        var seen = 0
     }
 
     private struct Line: Identifiable {
@@ -75,15 +84,24 @@ struct ChatView: View {
         let mine: Bool
         let text: String
         let date: Date?
+        var images: [String] = []
         var outgoing: Outgoing?
+
+        var hasPictures: Bool { !images.isEmpty || !(outgoing?.photos.isEmpty ?? true) }
+    }
+
+    private struct Viewed: Identifiable {
+        let id = UUID()
+        let image: UIImage
     }
 
     /// Bursts further apart than this get their own timestamp, as in Messages.
     private static let gap: TimeInterval = 15 * 60
 
     private var lines: [Line] {
-        (chat?.turns ?? []).map { Line(id: "t\($0.id)", mine: $0.role == "user", text: $0.text, date: $0.ts.date) }
-            + pending.map { Line(id: $0.id.uuidString, mine: true, text: $0.text, date: nil, outgoing: $0) }
+        let sent: [Line] = (chat?.turns ?? []).map { Line(id: "t\($0.id)", mine: $0.role == "user", text: $0.text, date: $0.ts.date, images: $0.images ?? []) }
+        let sending: [Line] = pending.map { Line(id: $0.id.uuidString, mine: true, text: $0.text, date: nil, outgoing: $0) }
+        return sent + sending
     }
 
     var body: some View {
@@ -113,8 +131,32 @@ struct ChatView: View {
             // Stacked under the scroll view rather than floating over it in a safe-area inset: the
             // scroll view then ends exactly at the composer, so its bottom is always reachable
             // however the keyboard, tab bar and composer height change around it.
-            Composer(placeholder: channel.main ? "Message neo…" : "Message \(channel.name)…", text: $draft) { send(Outgoing(text: $0)) }
+            Composer(
+                placeholder: channel.main ? "Message neo…" : "Message \(channel.name)…",
+                text: $draft,
+                tray: photos.isEmpty ? nil : AnyView(PhotoTray(photos: $photos)),
+                leading: AnyView(attachButton),
+                ready: !photos.isEmpty
+            ) {
+                send(Outgoing(text: $0, photos: photos))
+                photos = []
+            }
         }
+        .onChange(of: picks) { _, items in
+            guard !items.isEmpty else { return }
+            picks = []
+            Task { await attach(items) }
+        }
+        .overlay(alignment: .top) {
+            if let toast {
+                Text(toast).font(.footnote).padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Color.surface3, in: Capsule()).padding(.top, 4)
+                    .task { try? await Task.sleep(for: .seconds(3)); self.toast = nil }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy, value: toast)
+        .fullScreenCover(item: $viewing) { PictureViewer(image: $0.image) }
         .background { Color.bg.ignoresSafeArea() }
         .navigationBarTitleDisplayMode(.inline)
         // A conversation gets the whole screen, like a task page; this also keeps the tab
@@ -147,8 +189,7 @@ struct ChatView: View {
             while !Task.isCancelled {
                 if let api = model.api, let c = try? await api.chat(room: channel.id) {
                     chat = c
-                    let mine = c.turns.filter { $0.role == "user" }.map(\.text)
-                    pending.removeAll { !$0.failed && mine.contains($0.text) }
+                    pending.removeAll { !$0.failed && Self.matches($0, in: c.turns) > $0.seen }
                     if !settled {
                         try? await Task.sleep(for: .milliseconds(400))
                         settled = true
@@ -205,10 +246,13 @@ struct ChatView: View {
     }
 
     private func send(_ out: Outgoing) {
+        var out = out
+        out.seen = Self.matches(out, in: chat?.turns ?? [])
         pending.append(out)
+        let sent = out
         Task {
-            if await model.run({ try await $0.say(out.text, room: channel.id) }) != nil,
-               let i = pending.firstIndex(where: { $0.id == out.id }) {
+            if await model.run({ try await $0.say(sent.text, room: channel.id, images: sent.photos.map(\.data)) }) != nil,
+               let i = pending.firstIndex(where: { $0.id == sent.id }) {
                 pending[i].failed = true
             }
         }
@@ -216,7 +260,36 @@ struct ChatView: View {
 
     private func retry(_ out: Outgoing) {
         pending.removeAll { $0.id == out.id }
-        send(Outgoing(text: out.text))
+        send(Outgoing(text: out.text, photos: out.photos))
+    }
+
+    /// Your turns that look like `out`: same words, same number of pictures.
+    private static func matches(_ out: Outgoing, in turns: [ChatTurn]) -> Int {
+        turns.filter { $0.role == "user" && $0.text == out.text && ($0.images?.count ?? 0) == out.photos.count }.count
+    }
+
+    private var attachButton: some View {
+        PhotosPicker(selection: $picks, maxSelectionCount: max(1, Photo.max - photos.count), matching: .images) {
+            Image(systemName: "photo.on.rectangle.angled").font(.system(size: 17, weight: .medium)).frame(width: 30, height: 30)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .disabled(photos.count >= Photo.max)
+        .accessibilityLabel("Attach photos")
+    }
+
+    private func attach(_ items: [PhotosPickerItem]) async {
+        for item in items {
+            guard photos.count < Photo.max else {
+                toast = "Up to \(Photo.max) photos per message"
+                break
+            }
+            if let data = try? await item.loadTransferable(type: Data.self), let photo = Photo(data) {
+                photos.append(photo)
+            } else {
+                toast = "Couldn't load that photo"
+            }
+        }
     }
 
     private func stampAbove(_ line: Line, after prev: Line?) -> String? {
@@ -251,7 +324,40 @@ struct ChatView: View {
         }
     }
 
+    /// A message: its pictures, then its words in a bubble.
     private func bubble(_ line: Line, tail: Bool) -> some View {
+        VStack(alignment: line.mine ? .trailing : .leading, spacing: 2) {
+            if line.hasPictures { pictures(line) }
+            if !line.text.isEmpty || !line.hasPictures { textBubble(line, tail: tail) }
+        }
+        .opacity(line.outgoing?.failed == false ? 0.7 : 1)
+        // Your sends and neo's replies spring out of their own side, as in Messages. A sent
+        // message swapping from pending to confirmed keeps still; it already popped.
+        .modifier(PopIn(active: settled && (line.outgoing != nil || !line.mine), anchor: line.mine ? .bottomTrailing : .bottomLeading))
+        .containerRelativeFrame(.horizontal, alignment: line.mine ? .trailing : .leading) { w, _ in w * 0.78 }
+        .frame(maxWidth: .infinity, alignment: line.mine ? .trailing : .leading)
+    }
+
+    /// One picture on its own at its own shape; several as a grid of squares, two a row.
+    @ViewBuilder
+    private func pictures(_ line: Line) -> some View {
+        let sources: [ChatPicture.Source] = line.outgoing.map { out in out.photos.map { .local($0.image) } } ?? line.images.map { .remote($0) }
+        if sources.count == 1 {
+            ChatPicture(source: sources[0], single: true) { viewing = Viewed(image: $0) }
+        } else {
+            VStack(alignment: line.mine ? .trailing : .leading, spacing: 4) {
+                ForEach(0..<(sources.count + 1) / 2, id: \.self) { row in
+                    HStack(spacing: 4) {
+                        ForEach(row * 2..<min(row * 2 + 2, sources.count), id: \.self) { i in
+                            ChatPicture(source: sources[i], single: false) { viewing = Viewed(image: $0) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func textBubble(_ line: Line, tail: Bool) -> some View {
         let shape = Bubble(mine: line.mine, tail: tail)
         return Text(line.mine ? AttributedString(line.text) : markdown(line.text))
             .font(.body)
@@ -268,12 +374,176 @@ struct ChatView: View {
                     Text(d.formatted(date: .abbreviated, time: .shortened))
                 }
             }
-            .opacity(line.outgoing?.failed == false ? 0.7 : 1)
-            // Your sends and neo's replies spring out of their own side, as in Messages. A sent
-            // message swapping from pending to confirmed keeps still; it already popped.
-            .modifier(PopIn(active: settled && (line.outgoing != nil || !line.mine), anchor: line.mine ? .bottomTrailing : .bottomLeading))
-            .containerRelativeFrame(.horizontal, alignment: line.mine ? .trailing : .leading) { w, _ in w * 0.78 }
-            .frame(maxWidth: .infinity, alignment: line.mine ? .trailing : .leading)
+    }
+}
+
+/// A photo picked for the next message: re-encoded so every model can read it (no HEIC, no
+/// EXIF rotation) and shrunk to 2048 px, past which models downscale anyway.
+struct Photo: Identifiable, Equatable {
+    static let max = 4
+    private static let maxSide: CGFloat = 2048
+    private static let keepBytes = 2_000_000
+
+    let id = UUID()
+    let data: Data
+    let image: UIImage
+
+    init?(_ raw: Data) {
+        guard let src = UIImage(data: raw) else { return nil }
+        let scale = min(1, Self.maxSide / Swift.max(src.size.width, src.size.height))
+        let png = raw.starts(with: [0x89, 0x50, 0x4E, 0x47])
+        // A screenshot that's already small enough goes as it is, sharp.
+        if png && scale == 1 && raw.count <= Self.keepBytes {
+            data = raw
+            image = src
+            return
+        }
+        let size = CGSize(width: (src.size.width * scale).rounded(), height: (src.size.height * scale).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let out = UIGraphicsImageRenderer(size: size, format: format).image { _ in src.draw(in: CGRect(origin: .zero, size: size)) }
+        if png, let p = out.pngData(), p.count <= Self.keepBytes {
+            data = p
+        } else if let j = out.jpegData(compressionQuality: 0.85) {
+            data = j
+        } else {
+            return nil
+        }
+        image = out
+    }
+}
+
+/// The photos waiting in the composer, each with a remove button.
+private struct PhotoTray: View {
+    @Binding var photos: [Photo]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(photos) { p in
+                    Image(uiImage: p.image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 64, height: 64)
+                        .clipShape(.rect(cornerRadius: 12))
+                        .overlay(alignment: .topTrailing) {
+                            Button { withAnimation(.snappy) { photos.removeAll { $0.id == p.id } } } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 20))
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(Color.bg, Color.fgStrong)
+                            }
+                            .buttonStyle(.plain)
+                            .offset(x: 6, y: -6)
+                            .accessibilityLabel("Remove photo")
+                        }
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+            }
+            .padding(.top, 6)
+            .padding(.trailing, 6)
+            .padding(.leading, 4)
+        }
+    }
+}
+
+/// Fetched pictures for the app's lifetime; their bytes never change.
+@MainActor enum PictureCache {
+    static var images: [String: UIImage] = [:]
+}
+
+/// A picture in the conversation: one you just sent (still local) or one stored by the daemon.
+struct ChatPicture: View {
+    enum Source: Hashable {
+        case remote(String)
+        case local(UIImage)
+    }
+
+    let source: Source
+    /// on its own, at its own shape; otherwise a square in a grid
+    let single: Bool
+    let open: (UIImage) -> Void
+    @Environment(AppModel.self) private var model
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Button { open(image) } label: {
+                    if single {
+                        Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: 240, maxHeight: 300)
+                    } else {
+                        Image(uiImage: image).resizable().scaledToFill().frame(width: 116, height: 116)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Picture")
+            } else {
+                Rectangle()
+                    .fill(Color.surface3)
+                    .frame(width: single ? 200 : 116, height: single ? 150 : 116)
+                    .overlay {
+                        if failed {
+                            Image(systemName: "photo").foregroundStyle(Color.fg3)
+                        } else {
+                            ProgressView()
+                        }
+                    }
+                    .accessibilityLabel(failed ? "Picture unavailable" : "Loading picture")
+            }
+        }
+        .clipShape(.rect(cornerRadius: 16))
+        .task(id: source) { await load() }
+    }
+
+    private func load() async {
+        switch source {
+        case .local(let i):
+            image = i
+        case .remote(let id):
+            if let cached = PictureCache.images[id] {
+                image = cached
+                return
+            }
+            guard let api = model.api, let data = try? await api.media(id), let i = UIImage(data: data) else {
+                failed = true
+                return
+            }
+            PictureCache.images[id] = i
+            image = i
+        }
+    }
+}
+
+/// A picture full screen: pinch to look closer, share or save it from the toolbar.
+struct PictureViewer: View {
+    let image: UIImage
+    @Environment(\.dismiss) private var dismiss
+    @State private var zoom: CGFloat = 1
+
+    var body: some View {
+        NavigationStack {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .scaleEffect(zoom)
+                .gesture(
+                    MagnifyGesture()
+                        .onChanged { zoom = Swift.max(1, $0.magnification) }
+                        .onEnded { _ in withAnimation(.snappy) { zoom = 1 } }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background { Color.black.ignoresSafeArea() }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        ShareLink(item: Image(uiImage: image), preview: SharePreview("Picture", image: Image(uiImage: image)))
+                    }
+                }
+        }
     }
 }
 

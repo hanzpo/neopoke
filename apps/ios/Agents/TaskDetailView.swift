@@ -411,51 +411,61 @@ struct Composer: View {
     let placeholder: String
     @Binding var text: String
     var mono = false
+    /// a row above the text field, e.g. attached pictures
+    var tray: AnyView? = nil
+    /// before the text field, e.g. an attach button
+    var leading: AnyView? = nil
+    /// something besides text is ready to send
+    var ready = false
     let send: (String) -> Void
     @FocusState private var focused: Bool
     @State private var sent = 0
 
-    private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !ready }
 
     var body: some View {
         GlassEffectContainer(spacing: 8) {
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField(placeholder, text: $text, axis: .vertical)
-                    .font(mono ? .system(.subheadline, design: .monospaced) : .subheadline)
-                    .lineLimit(1...6)
-                    .focused($focused)
-                    #if DEBUG
-                    // Simulator testing: `-focusComposer YES` brings the keyboard up after launch.
-                    .task {
-                        guard UserDefaults.standard.bool(forKey: "focusComposer") else { return }
-                        try? await Task.sleep(for: .seconds(3))
-                        focused = true
+            VStack(alignment: .leading, spacing: 8) {
+                if let tray { tray }
+                HStack(alignment: .bottom, spacing: 8) {
+                    if let leading { leading }
+                    TextField(placeholder, text: $text, axis: .vertical)
+                        .font(mono ? .system(.subheadline, design: .monospaced) : .subheadline)
+                        .lineLimit(1...6)
+                        .focused($focused)
+                        #if DEBUG
+                        // Simulator testing: `-focusComposer YES` brings the keyboard up after launch.
+                        .task {
+                            guard UserDefaults.standard.bool(forKey: "focusComposer") else { return }
+                            try? await Task.sleep(for: .seconds(3))
+                            focused = true
+                        }
+                        #endif
+                        .autocorrectionDisabled(mono)
+                        .textInputAutocapitalization(mono ? .never : .sentences)
+                        .padding(.horizontal, 16).padding(.vertical, 11)
+                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+                    Button {
+                        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !t.isEmpty || ready else { return }
+                        text = ""
+                        sent += 1
+                        send(t)
+                    } label: {
+                        Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).frame(width: 30, height: 30)
+                            // The arrow kicks upward as the message goes.
+                            .symbolEffect(.bounce.up, value: sent)
                     }
-                    #endif
-                    .autocorrectionDisabled(mono)
-                    .textInputAutocapitalization(mono ? .never : .sentences)
-                    .padding(.horizontal, 16).padding(.vertical, 11)
-                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
-                Button {
-                    let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !t.isEmpty else { return }
-                    text = ""
-                    sent += 1
-                    send(t)
-                } label: {
-                    Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).frame(width: 30, height: 30)
-                        // The arrow kicks upward as the message goes.
-                        .symbolEffect(.bounce.up, value: sent)
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.circle)
+                    .tint(.gOrange)
+                    .disabled(empty)
+                    // No scale effect here: the glass circle is drawn by the GlassEffectContainer,
+                    // which doesn't follow it, so the arrow drifted off-centre.
+                    .animation(.smooth(duration: 0.2), value: empty)
+                    .sensoryFeedback(.impact(weight: .light), trigger: sent)
+                    .accessibilityLabel("Send")
                 }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.circle)
-                .tint(.gOrange)
-                .disabled(empty)
-                // No scale effect here: the glass circle is drawn by the GlassEffectContainer,
-                // which doesn't follow it, so the arrow drifted off-centre.
-                .animation(.smooth(duration: 0.2), value: empty)
-                .sensoryFeedback(.impact(weight: .light), trigger: sent)
-                .accessibilityLabel("Send")
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)

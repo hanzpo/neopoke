@@ -95,6 +95,8 @@ struct ChatTurn: Codable, Identifiable, Hashable {
     let role: String
     let text: String
     let ts: String
+    /// ids of pictures sent with the turn; fetch each with `API.media`
+    let images: [String]?
 }
 
 struct ChatState: Codable {
@@ -156,10 +158,10 @@ struct API {
         return d
     }()
 
-    private func call<T: Decodable>(_ method: String, _ path: String, _ body: [String: Any?]? = nil) async throws -> T {
+    private func call<T: Decodable>(_ method: String, _ path: String, _ body: [String: Any?]? = nil, timeout: TimeInterval = 20) async throws -> T {
         var req = URLRequest(url: URL(string: path, relativeTo: Config.api)!)
         req.httpMethod = method
-        req.timeoutInterval = 20
+        req.timeoutInterval = timeout
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -190,8 +192,21 @@ struct API {
     }
     func channels() async throws -> [Channel] { try await call("GET", "api/channels") }
     func chat(room: String) async throws -> ChatState { try await call("GET", "api/chat?room=\(Self.escape(room))") }
-    func say(_ text: String, room: String) async throws {
-        let _: [String: Bool] = try await call("POST", "api/chat", ["text": text, "room": room])
+    /// `images` are JPEG, PNG, GIF or WebP bytes, at most four.
+    func say(_ text: String, room: String, images: [Data] = []) async throws {
+        let pictures: [String]? = images.isEmpty ? nil : images.map { $0.base64EncodedString() }
+        let _: [String: Bool] = try await call("POST", "api/chat", ["text": text, "room": room, "images": pictures], timeout: images.isEmpty ? 20 : 120)
+    }
+    /// A stored chat picture's bytes.
+    func media(_ id: String) async throws -> Data {
+        var req = URLRequest(url: URL(string: "api/chat/media/\(Self.escape(id))", relativeTo: Config.api)!)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let data: Data, res: URLResponse
+        do { (data, res) = try await URLSession.shared.data(for: req) } catch { throw APIError.unreachable }
+        let code = (res as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 { throw APIError.signedOut }
+        guard (200..<300).contains(code) else { throw APIError.server("Error \(code)") }
+        return data
     }
     func mute(_ room: String, _ muted: Bool) async throws {
         let _: [String: Bool] = try await call("POST", "api/channels/\(Self.escape(room))/mute", ["muted": muted])

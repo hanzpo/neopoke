@@ -41,3 +41,21 @@ test("failOrphans marks running/blocked as failed", () => {
   assert.equal(s.get(c.id)!.status, "queued");
   s.close();
 });
+
+test("worker transcript log: append and read back in order", () => {
+  const s = new TaskStore(":memory:");
+  const t = s.create("!room", "find the due date");
+  s.appendLog(t.id, { role: "user", kind: "text", text: "find the due date" });
+  s.appendLog(t.id, { role: "assistant", kind: "tool", text: 'fetch_as_hanz {"url":"x"}' });
+  s.appendLog(t.id, { role: "assistant", kind: "text", text: "Friday." });
+  assert.deepEqual(
+    s.log(t.id).map((e) => [e.role, e.kind]),
+    [
+      ["user", "text"],
+      ["assistant", "tool"],
+      ["assistant", "text"],
+    ],
+  );
+  assert.equal(s.log(t.id, 1)[0]!.text, "Friday.", "limit keeps the newest");
+  s.close();
+});

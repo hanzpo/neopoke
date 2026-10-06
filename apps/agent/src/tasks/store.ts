@@ -38,6 +38,13 @@ export interface Task {
   last_hook_at: string | null;
 }
 
+export interface LogEntry {
+  ts: string;
+  role: "user" | "assistant";
+  kind: "text" | "tool" | "result" | "thinking";
+  text: string;
+}
+
 export interface CreateOptions {
   kind?: TaskKind;
   host?: TaskHost;
@@ -93,6 +100,15 @@ export class TaskStore {
         text text not null
       );
       create index if not exists tasks_room_status on tasks(room_id, status);
+      create table if not exists task_log (
+        id integer primary key autoincrement,
+        task_id integer not null references tasks(id),
+        ts text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        role text not null,
+        kind text not null,
+        text text not null
+      );
+      create index if not exists task_log_task on task_log(task_id, id);
     `);
     const cols = (this.db.prepare("pragma table_info(tasks)").all() as { name: string }[]).map((c) => c.name);
     for (const [c, def] of Object.entries(LATER_COLUMNS)) if (!cols.includes(c)) this.db.exec(`alter table tasks add column ${c} ${def}`);
@@ -182,6 +198,21 @@ export class TaskStore {
 
   event(taskId: number, kind: TaskEvent["kind"], text: string) {
     this.db.prepare("insert into task_events (task_id, kind, text) values (?, ?, ?)").run(taskId, kind, text.slice(0, 2000));
+  }
+
+  /** A worker's conversation, entry by entry (durable tasks read Claude's transcript instead). */
+  appendLog(taskId: number, e: Omit<LogEntry, "ts">) {
+    this.db
+      .prepare("insert into task_log (task_id, role, kind, text) values (?, ?, ?, ?)")
+      .run(taskId, e.role, e.kind, e.text.slice(0, 20_000));
+  }
+
+  log(taskId: number, limit = 400): LogEntry[] {
+    return (
+      this.db
+        .prepare("select ts, role, kind, text from task_log where task_id = ? order by id desc limit ?")
+        .all(taskId, limit) as unknown as LogEntry[]
+    ).reverse();
   }
 
   events(taskId: number, limit = 30): TaskEvent[] {

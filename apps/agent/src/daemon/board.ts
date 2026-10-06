@@ -106,7 +106,7 @@ async function handle(deps: BoardDeps, req: IncomingMessage, res: ServerResponse
     const action = parts[3];
 
     if (req.method === "GET" && !action) return send(200, { ...pub(t), events: deps.store.events(id, 200) });
-    if (req.method === "GET" && action === "transcript") return send(200, durable ? await deps.durable.transcript(id) : []);
+    if (req.method === "GET" && action === "transcript") return send(200, durable ? await deps.durable.transcript(id) : deps.store.log(id));
     if (req.method === "GET" && action === "screen") {
       const pane = Number(url.searchParams.get("pane") ?? 0);
       return send(200, { screen: durable ? await deps.durable.capture(id, pane === 1 || pane === 2 ? pane : 0, 200) : "" });

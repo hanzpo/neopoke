@@ -1579,6 +1579,22 @@ textarea:focus {
   padding-top: 8px;
 }
 
+.tabbar,
+.mobile-only-inline {
+  display: none;
+}
+.usage-details > summary {
+  cursor: pointer;
+  color: var(--fg-2);
+  font-weight: 600;
+  font-size: 13px;
+  padding: 8px 0;
+  list-style: none;
+}
+.usage-details > summary::-webkit-details-marker {
+  display: none;
+}
+
 /* responsive */
 .only-narrow,
 .mobile-only {
@@ -1606,56 +1622,196 @@ textarea:focus {
   }
 }
 @media (max-width: 860px) {
+  /* Phone: a compact top bar, content, and an iOS-style tab bar at the bottom. */
   .shell {
     grid-template-columns: 1fr;
   }
   .sidebar,
-  .page-title {
+  .host-filter,
+  .hide-sm,
+  .hint {
     display: none;
   }
   .mobile-only {
     display: block !important;
   }
-  .icon-btn.mobile-only {
+  .icon-btn.mobile-only,
+  .mobile-only-inline {
     display: inline-flex !important;
-  }
-  .mobile-nav {
-    display: inline-flex;
-    margin-right: auto;
   }
   .toolbar {
     flex-wrap: wrap;
-    padding: 10px 16px;
+    gap: 10px;
+    padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
+  }
+  .page-title {
+    display: block;
+    font-size: 17px;
+  }
+  .mark.mobile-only-inline {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+  }
+  .toolbar-new {
+    width: 34px;
+    padding: 0;
+  }
+  .toolbar-new .btn-label {
+    display: none;
+  }
+  .signout-mobile {
+    order: 2;
   }
   .search {
     order: 3;
     width: 100%;
   }
-  .host-filter {
+  .search kbd {
     display: none;
   }
   .content {
-    padding: 16px 16px 40px;
-    gap: 16px;
+    padding: 14px 16px calc(84px + env(safe-area-inset-bottom));
+    gap: 14px;
   }
   .banner {
     margin: 12px 16px 0;
   }
+
   .stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
   }
-  .kanban {
-    grid-template-columns: 1fr;
+  .stat {
+    padding: 8px 10px;
   }
-  .hide-sm {
+  .stat-label {
+    font-size: 11px;
+    line-height: 1.25;
+  }
+  .stat-value {
+    font-size: 20px;
+  }
+  .stat-hint {
     display: none;
   }
+
+  .kanban {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  /* what needs you first */
+  .col-blocked {
+    order: -3;
+  }
+  .col-awaiting {
+    order: -2;
+  }
+  .col-running {
+    order: -1;
+  }
+  .column {
+    min-height: 0;
+  }
+
+  .tabbar {
+    position: fixed;
+    z-index: 15;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--bg-sidebar) 92%, transparent);
+    backdrop-filter: blur(12px);
+    border-top: 1px solid var(--line);
+  }
+  .tabbar button {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: 2px;
+    padding: 4px 0;
+    border: 0;
+    background: none;
+    color: var(--fg-3);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .tabbar button.on {
+    color: var(--accent);
+  }
+  .tab-badge {
+    position: absolute;
+    top: 0;
+    left: calc(50% + 6px);
+    min-width: 17px;
+    height: 17px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: var(--surface-3);
+    color: var(--fg-strong);
+    font-size: 10.5px;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+  }
+  .tab-badge.warn {
+    background: var(--yellow);
+    color: var(--accent-ink);
+  }
+
+  .chat {
+    height: calc(100dvh - 60px - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+  .bubble {
+    max-width: 92%;
+  }
+
   .panel {
     width: 100%;
     border-left: 0;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .panel-head {
+    padding: 10px 8px 10px 16px;
+    gap: 8px;
+  }
+  .panel-actions {
+    gap: 4px;
+  }
+  .panel-actions .btn {
+    width: 34px;
+    padding: 0;
+  }
+  .panel-actions .btn-label {
+    display: none;
   }
   .panel-main {
-    padding: 16px 16px 0;
+    padding: 14px 16px 0;
+  }
+  .panel-title {
+    font-size: 17px;
+  }
+  .tabs {
+    gap: 16px;
+  }
+
+  .modal {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    transform: none;
+    width: 100%;
+    max-height: 92dvh;
+    overflow-y: auto;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    animation: sheet 0.2s ease-out;
   }
   .options {
     grid-template-columns: 1fr;
@@ -1664,13 +1820,15 @@ textarea:focus {
     flex-direction: column;
     align-items: stretch;
   }
-  .hint {
-    display: none;
+  /* 16px inputs stop iOS Safari zooming in on focus */
+  input,
+  textarea {
+    font-size: 16px;
   }
-  .chat {
-    height: calc(100vh - 110px - 40px);
-  }
-  .bubble {
-    max-width: 92%;
+}
+@keyframes sheet {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
   }
 }

@@ -62,7 +62,7 @@ export function Chat({ api }: { api: Api }) {
       <div className="chat-compose">
         <ChatInput
           autoFocus
-          placeholder="Message neo… (also posted in your Matrix room)"
+          placeholder="Message neo…"
           onSend={async (text) => {
             setPending((p) => [...p, { text, after: mine }]);
             await api.say(text).catch(() => setPending((p) => p.filter((x) => x.text !== text)));

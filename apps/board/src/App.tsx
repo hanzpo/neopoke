@@ -200,17 +200,7 @@ function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
 
       <div className="main">
         <header className="toolbar">
-          <div className="mobile-nav segmented">
-            <button className={view === "board" ? "on" : ""} onClick={() => setView("board")}>
-              Board
-            </button>
-            <button className={view === "quick" ? "on" : ""} onClick={() => setView("quick")}>
-              Quick jobs{quickLive ? ` · ${quickLive}` : ""}
-            </button>
-            <button className={view === "chat" ? "on" : ""} onClick={() => setView("chat")}>
-              Chat
-            </button>
-          </div>
+          <img src={mark} alt="" className="mark mobile-only-inline" />
           <h1 className="page-title">{TITLES[view]}</h1>
           {view !== "chat" && (
             <label className="search">
@@ -242,7 +232,7 @@ function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
           )}
           <IconButton
             label="Sign out"
-            className="mobile-only"
+            className="mobile-only signout-mobile"
             onClick={() => {
               auth?.signOut();
               location.reload();
@@ -250,9 +240,9 @@ function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
           >
             <SignOut size={18} />
           </IconButton>
-          <Button variant="primary" className="toolbar-new" onClick={() => setCreating(true)} title="New task (C)">
+          <Button variant="primary" className="toolbar-new" onClick={() => setCreating(true)} title="New task (C)" aria-label="New task">
             <Plus size={16} weight="bold" />
-            New task
+            <span className="btn-label">New task</span>
           </Button>
         </header>
 
@@ -267,9 +257,6 @@ function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
                 <Stat label="Awaiting instructions" value={stats.awaiting} hint="Finished a turn, window open" />
                 <Stat label="Done today" value={stats.doneToday} hint="Last 24 hours" />
               </section>
-              <div className="mobile-only">
-                <UsageCard usage={usage} />
-              </div>
               <section className="kanban">
                 {COLUMNS.map((c) => {
                   const items = durable.filter((t) => c.match(t.status)).slice(0, c.key === "done" ? 30 : 200);
@@ -309,6 +296,10 @@ function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
                   );
                 })}
               </section>
+              <details className="mobile-only usage-details">
+                <summary>Usage</summary>
+                <UsageCard usage={usage} />
+              </details>
             </>
           ) : view === "quick" ? (
             <>
@@ -333,6 +324,31 @@ function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
           )}
         </div>
       </div>
+
+      <nav className="tabbar" aria-label="Sections">
+        <button
+          className={view === "board" ? "on" : ""}
+          onClick={() => setView("board")}
+          aria-current={view === "board" ? "page" : undefined}
+        >
+          <Kanban size={22} weight={view === "board" ? "fill" : "regular"} />
+          Board
+          {stats.blocked > 0 && <span className="tab-badge warn">{stats.blocked}</span>}
+        </button>
+        <button
+          className={view === "quick" ? "on" : ""}
+          onClick={() => setView("quick")}
+          aria-current={view === "quick" ? "page" : undefined}
+        >
+          <Lightning size={22} weight={view === "quick" ? "fill" : "regular"} />
+          Quick jobs
+          {quickLive > 0 && <span className="tab-badge">{quickLive}</span>}
+        </button>
+        <button className={view === "chat" ? "on" : ""} onClick={() => setView("chat")} aria-current={view === "chat" ? "page" : undefined}>
+          <ChatsCircle size={22} weight={view === "chat" ? "fill" : "regular"} />
+          Chat
+        </button>
+      </nav>
 
       {current && (
         <>

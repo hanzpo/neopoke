@@ -55,9 +55,7 @@ struct ChatView: View {
     @State private var pending: [Outgoing] = []
     @State private var draft = ""
     @State private var atBottom = true
-    /// Hidden until the first fetch has been laid out at the bottom, so opening the chat
-    /// lands on the newest message instead of scrolling down to it from the top.
-    @State private var ready = false
+    @State private var position = ScrollPosition(edge: .bottom)
     /// neo's messages that arrived while you were scrolled up, shown on the jump button.
     @State private var unseen = 0
 
@@ -85,100 +83,25 @@ struct ChatView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    let lines = lines
-                    let typing = chat?.busy == true || pending.contains { !$0.failed }
-                    let lastMine = lines.lastIndex { $0.mine }
-                    // Not lazy: with only the recent messages fetched, exact heights are cheap
-                    // and let the jump to the bottom land precisely.
-                    VStack(spacing: 0) {
-                        ForEach(Array(lines.enumerated()), id: \.element.id) { i, line in
-                            let prev = i > 0 ? lines[i - 1] : nil
-                            let next = i + 1 < lines.count ? lines[i + 1] : nil
-                            let stamp = stampAbove(line, after: prev)
-                            let startsGroup = stamp != nil || prev?.mine != line.mine
-                            let endsGroup = next == nil || next?.mine != line.mine || stampAbove(next!, after: line) != nil
-                            if let stamp {
-                                Text(stamp)
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(Color.fg3)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.top, i == 0 ? 4 : 18)
-                                    .padding(.bottom, 6)
-                            }
-                            bubble(line, tail: endsGroup && !(line.mine == false && typing && next == nil))
-                                .padding(.top, startsGroup && stamp == nil ? 10 : 2)
-                            if i == lastMine, let status = delivery(line) {
-                                status
-                                    .frame(maxWidth: .infinity, alignment: .trailing)
-                                    .padding(.trailing, 6)
-                                    .padding(.top, 3)
-                            }
-                        }
-                        if typing {
-                            TypingBubble()
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.top, lines.last?.mine == false ? 2 : 10)
-                                .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .bottomLeading)))
-                        }
-                        Color.clear.frame(height: 1).id("end")
-                            // "At the bottom" means the end of the conversation is on screen.
-                            // A sentinel reaching 60pt back up gives a little slack; measuring
-                            // scroll offsets instead broke whenever the keyboard changed the insets.
-                            .background(alignment: .bottom) {
-                                Color.clear.frame(height: 60)
-                                    .onScrollVisibilityChange(threshold: 0.01) { visible in
-                                        atBottom = visible
-                                        if visible { unseen = 0 }
-                                    }
-                            }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .animation(.snappy, value: typing)
-                    .opacity(ready ? 1 : 0)
-                }
-                // Follow new messages only when already at the bottom, so reading
-                // back through history isn't yanked away by a reply.
-                .onChange(of: chat?.turns.count) { old, new in
-                    if !ready {
-                        Task { @MainActor in
-                            await Task.yield()
-                            proxy.scrollTo("end", anchor: .bottom)
-                            ready = true
-                            // Once more after the reveal, in case layout settled late.
-                            try? await Task.sleep(for: .milliseconds(50))
-                            proxy.scrollTo("end", anchor: .bottom)
-                        }
-                        return
-                    }
-                    if atBottom { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
-                    else { unseen += max(0, (new ?? 0) - (old ?? 0)) }
-                }
-                .onChange(of: pending.count) { old, new in
-                    if new > old { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
-                }
-                .onChange(of: chat?.busy) { if atBottom { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
-                .scrollDismissesKeyboard(.interactively)
-                .defaultScrollAnchor(.bottom)
-                .keepsBottomWithKeyboard(proxy)
-                // The visible area changes under us: the keyboard comes and goes, and the tab
-                // bar hides and returns with it. Stay pinned to the newest message through all
-                // of that if we were there, or it ends up tucked under the composer.
-                .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height - $0.contentInsets.bottom } action: { _, _ in
-                    if atBottom && ready { proxy.scrollTo("end", anchor: .bottom) }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if !atBottom {
-                        JumpToLatest(unseen: unseen) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
-                            .padding(.trailing, 14)
-                            .padding(.bottom, 8)
-                            .transition(.scale(scale: 0.6).combined(with: .opacity))
-                    }
-                }
-                .animation(.snappy(duration: 0.2), value: atBottom)
+            messages
+            .pinnedToBottom($position, atBottom: $atBottom)
+            .onChange(of: chat?.turns.count) { old, new in
+                if !atBottom { unseen += max(0, (new ?? 0) - (old ?? 0)) }
             }
+            .onChange(of: atBottom) { if atBottom { unseen = 0 } }
+            .onChange(of: pending.count) { old, new in
+                if new > old { withAnimation { position.scrollTo(edge: .bottom) } }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .overlay(alignment: .bottomTrailing) {
+                if !atBottom {
+                    JumpToLatest(unseen: unseen) { withAnimation { position.scrollTo(edge: .bottom) } }
+                        .padding(.trailing, 14)
+                        .padding(.bottom, 8)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy(duration: 0.2), value: atBottom)
             .background { Color.bg.ignoresSafeArea() }
             .safeAreaInset(edge: .bottom) {
                 Composer(placeholder: "Message neo…", text: $draft) { send(Outgoing(text: $0)) }
@@ -205,12 +128,55 @@ struct ChatView: View {
                         chat = c
                         let mine = c.turns.filter { $0.role == "user" }.map(\.text)
                         pending.removeAll { !$0.failed && mine.contains($0.text) }
-                    } else if chat == nil {
-                        ready = true // nothing to land on; don't leave the chat blank
                     }
                     try? await Task.sleep(for: .seconds(2.5))
                 }
             }
+        }
+    }
+
+    /// The conversation itself, split out of `body` to keep it type-checkable.
+    private var messages: some View {
+    ScrollView {
+            let lines = lines
+            let typing = chat?.busy == true || pending.contains { !$0.failed }
+            let lastMine = lines.lastIndex { $0.mine }
+            // Not lazy: only the recent messages are fetched, and exact heights keep
+            // the bottom anchor precise.
+            VStack(spacing: 0) {
+                ForEach(Array(lines.enumerated()), id: \.element.id) { i, line in
+                    let prev = i > 0 ? lines[i - 1] : nil
+                    let next = i + 1 < lines.count ? lines[i + 1] : nil
+                    let stamp = stampAbove(line, after: prev)
+                    let startsGroup = stamp != nil || prev?.mine != line.mine
+                    let endsGroup = next == nil || next?.mine != line.mine || stampAbove(next!, after: line) != nil
+                    if let stamp {
+                        Text(stamp)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(Color.fg3)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, i == 0 ? 4 : 18)
+                            .padding(.bottom, 6)
+                    }
+                    bubble(line, tail: endsGroup && !(line.mine == false && typing && next == nil))
+                        .padding(.top, startsGroup && stamp == nil ? 10 : 2)
+                    if i == lastMine, let status = delivery(line) {
+                        status
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            .padding(.trailing, 6)
+                            .padding(.top, 3)
+                    }
+                }
+                if typing {
+                    TypingBubble()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, lines.last?.mine == false ? 2 : 10)
+                        .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .bottomLeading)))
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .animation(.snappy, value: typing)
         }
     }
 
@@ -376,15 +342,46 @@ private struct HidesTabBarWithKeyboard: ViewModifier {
 extension View {
     func hidesTabBarWithKeyboard() -> some View { modifier(HidesTabBarWithKeyboard()) }
 
-    /// Keep the newest message in view when the keyboard comes up. The bottom scroll
-    /// anchor doesn't always hold while the composer is pushed up, so scroll explicitly
-    /// as the keyboard starts to show and again once it has settled.
-    func keepsBottomWithKeyboard(_ proxy: ScrollViewProxy) -> some View {
-        onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            withAnimation { proxy.scrollTo("end", anchor: .bottom) }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-            proxy.scrollTo("end", anchor: .bottom)
-        }
+    /// Chat-style scrolling, see `PinnedToBottom`.
+    func pinnedToBottom(_ position: Binding<ScrollPosition>, atBottom: Binding<Bool>) -> some View {
+        modifier(PinnedToBottom(position: position, atBottom: atBottom))
+    }
+}
+
+/// Chat-style scrolling: open on the newest message and stay there while messages arrive and
+/// the keyboard, composer and tab bar change the visible area; leave the reader alone once
+/// they've scrolled up. The system's bottom anchor does most of it. The rest goes through
+/// ScrollPosition's edge scrolling, which lands at the true end of the content, above the
+/// composer; ScrollViewReader.scrollTo lined the last message up behind it.
+struct PinnedToBottom: ViewModifier {
+    @Binding var position: ScrollPosition
+    @Binding var atBottom: Bool
+
+    private struct Metrics: Equatable {
+        var visible: CGFloat
+        var content: CGFloat
+        /// how far the true bottom is below what's on screen
+        var gap: CGFloat
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .defaultScrollAnchor(.bottom)
+            .onScrollGeometryChange(for: Metrics.self) { g in
+                // containerSize is already the area between the insets (bars, composer,
+                // keyboard); contentOffset is measured from the top of the whole frame.
+                let visible = g.containerSize.height
+                return Metrics(visible: visible, content: g.contentSize.height, gap: g.contentSize.height - g.contentOffset.y - g.contentInsets.top - visible)
+            } action: { old, new in
+                // Judge "pinned" by where we were before this change: a resize or a new
+                // message moves the bottom away for a moment without the reader scrolling.
+                let resized = old.visible != new.visible || old.content != new.content
+                if resized && old.gap < 40 {
+                    position.scrollTo(edge: .bottom)
+                } else {
+                    atBottom = new.gap < 40
+                }
+            }
     }
 }

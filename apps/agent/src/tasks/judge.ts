@@ -19,16 +19,22 @@ export const KIND_QUESTIONS = {
   } satisfies ChoiceQuestion<TaskKind>,
 };
 
+export type StopVerdict = "finished" | "needs_hanz" | "continuing";
+
 export const STOP_QUESTIONS = {
   state: {
     type: "choice",
-    instructions: "Claude Code was given `goal` and has just stopped. `last_message` is what it said last. What does Claude's stop mean?",
+    instructions:
+      "Claude Code was given `goal` and has just ended a turn. `last_message` is what it said last. What does the end of this turn mean?",
     criteria: {
-      finished: "It reports the goal done (or done as far as it can go) and is not waiting on anything from Hanz.",
+      finished:
+        "It reports the goal done, or done as far as it can go, and nothing is still running. Offering optional extras ('want me to also...?', 'I can next...') still counts as finished.",
       needs_hanz:
-        "It asks Hanz a question, needs a decision, a credential, access or something only he can do, or says it is stuck and cannot continue alone.",
+        "It cannot go on without Hanz: it asks a question it needs answered, needs a decision, a credential or access, or says it is stuck.",
+      continuing:
+        "Work is still going on without Hanz: it is waiting for background agents, subagents, a build, tests or a long command, or says a result is still being produced, and it will carry on by itself.",
     },
-  } satisfies ChoiceQuestion<"finished" | "needs_hanz">,
+  } satisfies ChoiceQuestion<StopVerdict>,
 };
 
 export const STUCK_QUESTIONS = {
@@ -46,9 +52,12 @@ export const STUCK_QUESTIONS = {
 export type KindAnswers = Answers<typeof KIND_QUESTIONS>;
 export type StopAnswers = Answers<typeof STOP_QUESTIONS>;
 
-/** Only call a stop "finished" when Jev is confident; when in doubt, ask Hanz. */
-export function stopDecision(a: StopAnswers, minConfidence = 0.6): "finished" | "needs_hanz" {
-  return a.state.choice === "finished" && a.state.probabilities.finished >= minConfidence ? "finished" : "needs_hanz";
+/** Still working wins when Jev leans that way (a false "continuing" only delays a ping; the
+ *  watchdog catches a session that then goes quiet). "Finished" needs confidence; otherwise ask. */
+export function stopDecision(a: StopAnswers, minFinished = 0.6, minContinuing = 0.5): StopVerdict {
+  const p = a.state.probabilities;
+  if ((p.continuing ?? 0) >= minContinuing) return "continuing";
+  return a.state.choice === "finished" && p.finished >= minFinished ? "finished" : "needs_hanz";
 }
 
 /** Durable only when Jev leans that way clearly; otherwise the cheap path. */

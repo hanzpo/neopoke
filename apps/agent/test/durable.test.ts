@@ -30,7 +30,7 @@ function fakeTmux(screens: string[] = [READY], windows = ["@5"]) {
   return { tmux, calls };
 }
 
-function setup(answer: "finished" | "needs_hanz" = "finished", screens?: string[]) {
+function setup(answer: "finished" | "needs_hanz" | "continuing" = "finished", screens?: string[]) {
   const store = new TaskStore(":memory:");
   const fake = fakeTmux(screens);
   const finished: Task[] = [];
@@ -45,7 +45,11 @@ function setup(answer: "finished" | "needs_hanz" = "finished", screens?: string[
           state: {
             type: "choice",
             choice: answer,
-            probabilities: { finished: answer === "finished" ? 0.9 : 0.1, needs_hanz: 0 },
+            probabilities: {
+              finished: answer === "finished" ? 0.9 : 0.05,
+              needs_hanz: answer === "needs_hanz" ? 0.9 : 0.05,
+              continuing: answer === "continuing" ? 0.9 : 0.05,
+            },
             confidence: 0.9,
           },
         },
@@ -59,6 +63,7 @@ function setup(answer: "finished" | "needs_hanz" = "finished", screens?: string[
     tmux: () => fake.tmux,
     pollMs: 1,
     readyTimeoutMs: 500,
+    settleMs: 5,
   };
   return { store, d: new DurableTasks(deps), calls: fake.calls, finished, blocked };
 }
@@ -102,6 +107,7 @@ test("hooks need the task's token; Stop goes through Jev to done or blocked", as
   assert.equal(await done.d.hook(t.id, token, { hook_event_name: "SessionStart", session_id: "s1", transcript_path: "/x.jsonl" }), true);
   assert.equal(done.store.get(t.id)!.claude_session, "s1");
   await done.d.hook(t.id, token, { hook_event_name: "Stop", last_assistant_message: "All tests pass." });
+  await wait(() => done.store.get(t.id)!.status === "awaiting");
   assert.equal(done.store.get(t.id)!.status, "awaiting", "finishing a turn waits for Hanz, it is not done");
   assert.equal(done.finished.length, 1);
   // Hanz types a follow-up in the window: back to running.
@@ -116,6 +122,7 @@ test("hooks need the task's token; Stop goes through Jev to done or blocked", as
     hook_event_name: "Stop",
     last_assistant_message: "Which branch should I use?",
   });
+  await wait(() => ask.store.get(u.id)!.status === "blocked");
   assert.equal(ask.store.get(u.id)!.status, "blocked");
   assert.equal(ask.blocked[0]![1], "Which branch should I use?");
   assert.match(await ask.d.message(u.id, "use main"), /sent to Claude/);
@@ -130,6 +137,7 @@ test("an awaiting task left for a day is raised once, never closed", async () =>
   d.pump();
   await wait(() => store.get(t.id)!.progress === "Claude is working");
   await d.hook(t.id, store.get(t.id)!.hook_token!, { hook_event_name: "Stop", last_assistant_message: "Done." });
+  await wait(() => store.get(t.id)!.status === "awaiting");
   const later = Date.now() + 25 * 3_600_000;
   await d.tick(later);
   await d.tick(later + 60_000);
@@ -138,12 +146,49 @@ test("an awaiting task left for a day is raised once, never closed", async () =>
   assert.notEqual(store.get(t.id)!.tmux, null);
 });
 
+test("background work: subagents, 'continuing' and an auto-resume never announce a stop", async () => {
+  const { store, d, finished, blocked } = setup("finished");
+  const t = store.create("!r", "research", undefined, { kind: "durable" });
+  d.pump();
+  await wait(() => store.get(t.id)!.progress === "Claude is working");
+  const tok = store.get(t.id)!.hook_token!;
+  await d.hook(t.id, tok, { hook_event_name: "SubagentStart", agent_id: "a1" });
+  await d.hook(t.id, tok, { hook_event_name: "Stop", last_assistant_message: "Research agents are running." });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(store.get(t.id)!.status, "running");
+  assert.match(store.get(t.id)!.progress!, /1 background agent/);
+  await d.hook(t.id, tok, { hook_event_name: "SubagentStop", agent_id: "a1" });
+  // Claude stops, then resumes on its own before the stop settles: nothing is announced.
+  await d.hook(t.id, tok, { hook_event_name: "Stop", last_assistant_message: "The research is done." });
+  await d.hook(t.id, tok, { hook_event_name: "UserPromptSubmit" });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(store.get(t.id)!.status, "running");
+  assert.equal(finished.length + blocked.length, 0);
+  // The real stop settles and is announced once.
+  await d.hook(t.id, tok, { hook_event_name: "Stop", last_assistant_message: "Report written." });
+  await wait(() => store.get(t.id)!.status === "awaiting");
+  assert.equal(finished.length, 1);
+
+  const c = setup("continuing");
+  const u = c.store.create("!r", "build", undefined, { kind: "durable" });
+  c.d.pump();
+  await wait(() => c.store.get(u.id)!.progress === "Claude is working");
+  await c.d.hook(u.id, c.store.get(u.id)!.hook_token!, {
+    hook_event_name: "Stop",
+    last_assistant_message: "The report is being written now.",
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(c.store.get(u.id)!.status, "running");
+  assert.equal(c.store.get(u.id)!.progress, "Continuing in the background");
+});
+
 test("close kills the window; adopt fails tasks whose window is gone", async () => {
   const { store, d, calls } = setup();
   const t = store.create("!r", "g", undefined, { kind: "durable" });
   d.pump();
   await wait(() => store.get(t.id)!.progress === "Claude is working");
   await d.hook(t.id, store.get(t.id)!.hook_token!, { hook_event_name: "Stop", last_assistant_message: "Done." });
+  await wait(() => store.get(t.id)!.status === "awaiting");
   assert.equal(store.get(t.id)!.status, "awaiting");
   await d.close(t.id);
   assert.ok(calls.some((c) => c.args[0] === "kill-window"));

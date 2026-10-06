@@ -152,7 +152,7 @@ async function handle(deps: BoardDeps, req: IncomingMessage, res: ServerResponse
     }
     if (parts[1] === "chat" && deps.chat) {
       if (req.method === "GET" && parts[2] === "media") {
-        const m = parts[3] ? deps.chat.media(parts[3]) : undefined;
+        const m = parts[3] ? deps.chat.media(decodeURIComponent(parts[3])) : undefined;
         if (!m) return send(404, { error: "not found" });
         res.writeHead(200, {
           "content-type": m.mime,

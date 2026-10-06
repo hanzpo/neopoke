@@ -80,7 +80,7 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
           {live && (
             <Button onClick={() => void act(api.stop(task.id))}>
               <Stop size={16} />
-              {durable ? "Interrupt" : "Stop"}
+              <span className="btn-label">{durable ? "Interrupt" : "Stop"}</span>
             </Button>
           )}
           {(task.status === "done" || task.status === "failed" || task.status === "stopped") && (
@@ -98,7 +98,7 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
               }
             >
               {task.hidden ? <Eye size={16} /> : <EyeSlash size={16} />}
-              {task.hidden ? "Unhide" : "Hide"}
+              <span className="btn-label">{task.hidden ? "Unhide" : "Hide"}</span>
             </Button>
           )}
           {durable && task.tmux && (
@@ -107,7 +107,7 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
               onClick={() => confirm(`Mark task #${task.id} done and close its window?`) && void act(api.close(task.id))}
             >
               <CheckCircle size={16} />
-              {task.status === "done" ? "Close window" : "Mark done"}
+              <span className="btn-label">{task.status === "done" ? "Close window" : "Mark done"}</span>
             </Button>
           )}
           {task.attach && (

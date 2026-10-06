@@ -198,14 +198,43 @@ class Daemon {
         durable: this.durable,
         verifier: new GoogleIdVerifier(clientId, emails),
         usage: this.usage,
+        chat: {
+          turns: () => {
+            const roomId = this.boardRoom();
+            const room = roomId ? this.rooms.get(roomId) : undefined;
+            return {
+              room: roomId ?? null,
+              busy: !!room && (room.busy || room.queue.length > 0),
+              turns: roomId
+                ? this.history.store.roomTurns(roomId, 120).map((t) => ({ id: t.id, role: t.role, text: t.text, ts: t.ts }))
+                : [],
+            };
+          },
+          send: (text) => this.boardMessage(text),
+        },
         chooseKind: (goal, context) => this.chooseKind(goal, context),
-        defaultRoom: () => process.env.NEOPOKE_BOARD_ROOM || this.history.store.latestUserRoom(),
+        defaultRoom: () => this.boardRoom(),
         audit: (e) => this.audit(e),
         origins: (process.env.NEOPOKE_BOARD_ORIGINS ?? "https://agents.hanzpo.com,http://localhost:5173").split(","),
       },
       Number(process.env.NEOPOKE_BOARD_PORT ?? 7340),
     );
     console.log(`[board] api on 127.0.0.1:${port}`);
+  }
+
+  private boardRoom(): string | undefined {
+    return process.env.NEOPOKE_BOARD_ROOM || this.history.store.latestUserRoom();
+  }
+
+  /** A message typed on the board: same room, thread, memory and queue as Matrix. It is
+   *  mirrored into Matrix first so the room stays the complete record. */
+  private async boardMessage(text: string) {
+    const roomId = this.boardRoom();
+    if (!roomId) throw new Error("no chat room yet");
+    await this.mx.sendText(roomId, `[from the board] ${text}`).catch(() => {});
+    const room = this.room(roomId);
+    room.queue.push({ roomId, eventId: "", sender: this.cfg.owners[0] ?? "", body: text, ts: Date.now(), encrypted: false });
+    if (!room.busy) void this.drain(roomId);
   }
 
   /** Jev picks ephemeral (cheap worker) or durable (Claude Code in tmux) when the manager does not say. */
@@ -322,7 +351,7 @@ class Daemon {
     try {
       while (room.queue.length > 0) {
         const m = room.queue.shift()!;
-        await this.mx.markRead(roomId, m.eventId).catch(() => {});
+        if (m.eventId) await this.mx.markRead(roomId, m.eventId).catch(() => {});
         await this.handle(roomId, room, m);
       }
     } finally {

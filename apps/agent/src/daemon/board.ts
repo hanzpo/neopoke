@@ -22,6 +22,13 @@ export interface BoardDeps {
   origins: string[];
   /** usage readings for the home page */
   usage?: UsageService;
+  /** talking to neo (the gatekeeper) from the board, in the same room as Matrix */
+  chat?: BoardChat;
+}
+
+export interface BoardChat {
+  turns(): { room: string | null; busy: boolean; turns: { id: number; role: string; text: string; ts: string }[] };
+  send(text: string): Promise<void>;
 }
 
 const pub = ({ hook_token: _secret, ...t }: Task) => ({ ...t, attach: t.kind === "durable" ? attachCommand(t) : null });
@@ -83,7 +90,21 @@ async function handle(deps: BoardDeps, req: IncomingMessage, res: ServerResponse
 
     if (parts[1] === "me") return send(200, who);
     if (parts[1] === "usage") return send(200, deps.usage ? await deps.usage.snapshot() : {});
+    if (parts[1] === "chat" && deps.chat) {
+      if (req.method === "GET") return send(200, deps.chat.turns());
+      if (req.method === "POST") {
+        const b = await body(req);
+        if (!b.text || !String(b.text).trim()) return send(400, { error: "text required" });
+        if (!deps.defaultRoom()) return send(409, { error: "no chat room yet; message neo in Matrix once first" });
+        await deps.chat.send(String(b.text).trim());
+        return send(202, { ok: true });
+      }
+    }
     if (parts[1] !== "tasks") return send(404, { error: "not found" });
+    if (parts[2] === "hide-finished" && req.method === "POST") {
+      const b = await body(req);
+      return send(200, { hidden: deps.store.hideFinished(b.kind === "durable" || b.kind === "ephemeral" ? b.kind : undefined) });
+    }
 
     if (parts.length === 2 && req.method === "GET") return send(200, deps.store.recent(150).map(pub));
     if (parts.length === 2 && req.method === "POST") {
@@ -119,6 +140,7 @@ async function handle(deps: BoardDeps, req: IncomingMessage, res: ServerResponse
         message: durable ? await deps.durable.message(id, String(b.text)) : await deps.runner.message(id, String(b.text)),
       });
     }
+    if (action === "hide") return send(200, { ok: deps.store.setHidden(id, b.hidden !== false) });
     if (action === "stop") return send(200, { message: durable ? await deps.durable.stop(id) : deps.runner.stop(id) });
     if (!durable) return send(400, { error: "only durable tasks have a terminal" });
     if (action === "shell")

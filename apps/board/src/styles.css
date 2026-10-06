@@ -2429,3 +2429,145 @@ textarea:focus {
     opacity: 0;
   }
 }
+
+/* Pictures in the chat */
+.chat-input {
+  flex-wrap: wrap;
+}
+.chat-input:has(> .attach) {
+  padding-left: 4px;
+}
+.chat-input > textarea {
+  flex: 1;
+  min-width: 0;
+}
+.chat-input-above {
+  flex: 1 0 100%;
+  padding: 4px 0 2px 4px;
+}
+.chat-input .attach:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.pic-tray {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pic-chip {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  animation: pop 0.16s var(--ease-out);
+}
+.pic-chip img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+.chat-input .pic-remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--fg-strong);
+  color: var(--bg);
+}
+.chat-input .pic-remove:hover {
+  background: var(--fg);
+  color: var(--bg);
+}
+.compose-problem {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--red);
+}
+.pics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bubble.from-you .pics {
+  justify-content: flex-end;
+}
+.pic {
+  display: block;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.pic img {
+  display: block;
+  max-width: min(320px, 64vw);
+  max-height: 320px;
+  object-fit: contain;
+}
+.bubble.from-you > .say-text {
+  justify-self: end;
+}
+.bubble.from-neo > .say-text {
+  justify-self: start;
+}
+.pics:has(> :nth-child(2)) .pic img {
+  width: min(152px, 30vw);
+  height: min(152px, 30vw);
+  object-fit: cover;
+}
+.pic-loading,
+.pic-missing {
+  width: 152px;
+  height: 112px;
+  cursor: default;
+}
+.pic-loading {
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.pic-missing {
+  display: grid;
+  place-items: center;
+  color: var(--fg-3);
+}
+.conversation.dragging .chat-input {
+  border-color: var(--accent);
+  border-style: dashed;
+}
+.conversation > .lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  max-width: none;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+  background: rgb(0 0 0 / 0.82);
+  cursor: zoom-out;
+  outline: none;
+  animation: fade 0.14s var(--ease-out);
+}
+.lightbox img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius);
+  cursor: default;
+}
+.lightbox .lightbox-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  color: #fff;
+}
+.lightbox .lightbox-close:hover {
+  background: rgb(255 255 255 / 0.12);
+  color: #fff;
+}

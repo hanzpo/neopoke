@@ -33,6 +33,8 @@ export interface ChatTurn {
   role: "user" | "assistant" | "system";
   text: string;
   ts: string;
+  /** ids of pictures sent with the turn; fetch each with `media` */
+  images?: string[];
 }
 
 /** A conversation the apps show: neo itself, or a room a recipe posts into, where neo
@@ -94,7 +96,14 @@ export function client(token: string) {
     pairDevice: (name: string) => call<{ id: number; token: string }>("POST", "/api/devices", { name }),
     chat: (room?: string) =>
       call<{ room: string | null; busy: boolean; turns: ChatTurn[] }>("GET", `/api/chat${room ? `?room=${encodeURIComponent(room)}` : ""}`),
-    say: (text: string, room?: string) => call<{ ok: boolean }>("POST", "/api/chat", { text, room }),
+    /** `images` are base64 strings, at most four */
+    say: (text: string, room?: string, images?: string[]) => call<{ ok: boolean }>("POST", "/api/chat", { text, room, images }),
+    media: async (id: string): Promise<Blob> => {
+      const res = await fetch(`${API}/api/chat/media/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${token}` } });
+      if (res.status === 401) throw new AuthError("signed out");
+      if (!res.ok) throw new Error(`${res.status}`);
+      return res.blob();
+    },
     channels: () => call<Channel[]>("GET", "/api/channels"),
     mute: (room: string, muted: boolean) => call<{ ok: boolean }>("POST", `/api/channels/${encodeURIComponent(room)}/mute`, { muted }),
     hide: (id: number, hidden: boolean) => call<{ ok: boolean }>("POST", `/api/tasks/${id}/hide`, { hidden }),

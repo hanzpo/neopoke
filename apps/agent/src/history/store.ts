@@ -60,6 +60,19 @@ export class HistoryStore {
     ).reverse();
   }
 
+  /** What the apps show for a room: the conversation plus what recipes and the daemon
+   *  posted into it (stored as system turns tagged with their source, e.g.
+   *  "[recipe:swejobs] ..."), tag stripped. The manager's own "[system]" prompts stay out:
+   *  they were never posted. */
+  chatTurns(roomId: string, limit = 50): StoredTurn[] {
+    const rows = this.db
+      .prepare(
+        "select * from turns where room_id = ? and (role in ('user','assistant') or (role = 'system' and (text like '[recipe:%' or text like '[daemon] %' or text like '[notice] %'))) order by id desc limit ?",
+      )
+      .all(roomId, limit) as unknown as StoredTurn[];
+    return rows.reverse().map((t) => (t.role === "system" ? { ...t, text: t.text.replace(/^\[[^\]]+\] /, "") } : t));
+  }
+
   /** The room Hanz last wrote in, for things that need a room to report to. */
   latestUserRoom(): string | undefined {
     return (

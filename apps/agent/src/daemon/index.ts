@@ -101,7 +101,7 @@ class Daemon {
   }
 
   /** Post a notice into a room and record it: Matrix, history, and the manager's next turn. */
-  async postNotice(roomId: string, text: string, source = "system"): Promise<void> {
+  async postNotice(roomId: string, text: string, source = "notice"): Promise<void> {
     await this.mx.sendText(roomId, text);
     this.pushChat(roomId, text);
     const room = this.rooms.get(roomId);
@@ -225,14 +225,14 @@ class Daemon {
               room: roomId ?? null,
               busy: this.busy(roomId),
               turns: roomId
-                ? this.history.store.roomTurns(roomId, 50).map((t) => ({ id: t.id, role: t.role, text: t.text, ts: t.ts }))
+                ? this.history.store.chatTurns(roomId, 50).map((t) => ({ id: t.id, role: t.role, text: t.text, ts: t.ts }))
                 : [],
             };
           },
           send: (text, room) => this.boardMessage(text, this.channelRoom(room)),
           channels: () =>
             this.channels.list().map((c) => {
-              const last = this.history.store.roomTurns(c.room_id, 1)[0];
+              const last = this.history.store.chatTurns(c.room_id, 1)[0];
               return {
                 id: c.room_id,
                 name: c.name,

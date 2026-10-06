@@ -16,6 +16,7 @@ import type { Task, TaskHost, TaskStore } from "./store.ts";
 import { hostRun, hostTmux, shq, type HostConfig, type ReadFile, type Tmux } from "./tmux.ts";
 
 export const SESSION = "neo";
+const STALE_NOTE = "Waiting a day for instructions";
 const HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "Notification"] as const;
 
 export interface DurableDeps {
@@ -25,6 +26,9 @@ export interface DurableDeps {
   log?: DecisionLog;
   onFinished: (task: Task) => void | Promise<void>;
   onBlocked: (task: Task, question: string) => void | Promise<void>;
+  /** A task has sat in awaiting for `staleMs`: ask Hanz (once) whether to close it. */
+  onStale?: (task: Task) => void | Promise<void>;
+  staleMs?: number;
   /** for tests: replace the real tmux runner and file reader */
   tmux?: (host: TaskHost) => Tmux;
   readFile?: (host: TaskHost) => ReadFile;
@@ -410,7 +414,18 @@ export class DurableTasks {
   async tick(now = Date.now()) {
     this.pump();
     const quiet = this.d.quietMs ?? 15 * 60_000;
+    const stale = this.d.staleMs ?? 24 * 3_600_000;
     for (const t of this.d.store.liveDurable()) {
+      // Open windows pile up otherwise. Never closed for him: he is asked once, and the
+      // progress line records that he was.
+      if (t.status === "awaiting" && this.d.onStale && !t.progress?.startsWith(STALE_NOTE)) {
+        const since = Date.parse(t.last_hook_at ?? t.started_at ?? "");
+        if (Number.isFinite(since) && now - since >= stale) {
+          this.d.store.progress(t.id, `${STALE_NOTE}; asked whether to close it`);
+          await this.d.onStale(this.d.store.get(t.id)!);
+        }
+        continue;
+      }
       if (t.status !== "running" || !this.d.jev.configured) continue;
       const last = Date.parse(t.last_hook_at ?? t.started_at ?? "");
       if (!Number.isFinite(last) || now - last < quiet) continue;

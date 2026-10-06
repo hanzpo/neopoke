@@ -174,6 +174,11 @@ class Daemon {
       log: this.decisions,
       onFinished: (t) => this.onTaskFinished(t),
       onBlocked: (t, q) => this.onTaskBlocked(t, q),
+      onStale: (t) =>
+        this.relayToManager(
+          t.room_id,
+          `[system] Durable task #${t.id} ("${t.goal.slice(0, 120)}") has been awaiting instructions for a day with its window open. Ask Hanz once whether he wants more done or to close it (close_task). Don't close it unless he says so.`,
+        ),
     });
   }
 

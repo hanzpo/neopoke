@@ -8,7 +8,7 @@ import mark from "./logo-mark.svg";
 import { NewTask } from "./NewTask.tsx";
 import { QuickJobsView } from "./QuickJobs.tsx";
 import { TaskPanel } from "./TaskPanel.tsx";
-import { Button, IconButton, usePoll, type HiddenControls } from "./ui.tsx";
+import { Button, IconButton, useIndicator, usePoll, usePresence, type HiddenControls } from "./ui.tsx";
 import { UsageCard } from "./UsageCard.tsx";
 
 type View = "board" | "quick" | "chat";
@@ -129,6 +129,12 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
     document.title = stats.blocked ? `(${stats.blocked}) Agents` : "Agents";
   }, [stats.blocked]);
   const current = all.find((t) => t.id === open) ?? null;
+  // Overlays stay mounted for a beat after closing so they can animate out.
+  const panel = usePresence(current);
+  const modal = usePresence(creating);
+  const navRef = useIndicator<HTMLElement>(view);
+  const tabbarRef = useIndicator<HTMLElement>(view);
+  const hostRef = useIndicator<HTMLDivElement>(`${host}-${view}`);
 
   return (
     <div className="shell">
@@ -140,7 +146,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             <div className="workspace-sub">neo · hanzpo.com</div>
           </div>
         </div>
-        <nav className="nav">
+        <nav className="nav has-ind" ref={navRef}>
           <NavItem
             icon={<Kanban size={18} />}
             label="Board"
@@ -197,7 +203,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             </label>
           )}
           {view === "board" && (
-            <div className="segmented host-filter" role="group" aria-label="Host">
+            <div className="segmented host-filter has-ind" role="group" aria-label="Host" ref={hostRef}>
               {(["all", "ec2", "mac"] as const).map((h) => (
                 <button key={h} className={host === h ? "on" : ""} onClick={() => setHost(h)}>
                   {h === "all" ? "All hosts" : h === "ec2" ? "EC2" : "Mac"}
@@ -223,7 +229,8 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
 
         {error && error !== "auth" && <div className="banner">{error}</div>}
 
-        <div className="content">
+        {/* Keyed by view so each switch replays the content's fade-up. */}
+        <div className="content" key={view}>
           {view === "board" ? (
             <BoardView
               tasks={durable}
@@ -251,7 +258,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
         </div>
       </div>
 
-      <nav className="tabbar" aria-label="Sections">
+      <nav className="tabbar has-ind" aria-label="Sections" ref={tabbarRef}>
         <button
           className={view === "board" ? "on" : ""}
           onClick={() => setView("board")}
@@ -276,14 +283,15 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
         </button>
       </nav>
 
-      {current && (
+      {panel.value && (
         <>
-          <div className="scrim" onClick={closeTask} />
-          <TaskPanel api={api} task={current} onClose={closeTask} onChanged={refresh} />
+          <div className={`scrim ${panel.leaving ? "leaving" : ""}`} onClick={closeTask} />
+          <TaskPanel api={api} task={panel.value} leaving={panel.leaving} onClose={closeTask} onChanged={refresh} />
         </>
       )}
-      {creating && (
+      {modal.value && (
         <NewTask
+          leaving={modal.leaving}
           api={api}
           onClose={() => setCreating(false)}
           onCreated={(t) => {

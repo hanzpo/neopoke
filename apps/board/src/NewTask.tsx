@@ -3,7 +3,18 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { Api, Task } from "./api.ts";
 import { Button, IconButton } from "./ui.tsx";
 
-export function NewTask({ api, onClose, onCreated }: { api: Api; onClose: () => void; onCreated: (t: Task) => void }) {
+export function NewTask({
+  api,
+  onClose,
+  onCreated,
+  leaving = false,
+}: {
+  api: Api;
+  onClose: () => void;
+  onCreated: (t: Task) => void;
+  /** closing: play the exit animation */
+  leaving?: boolean;
+}) {
   const [goal, setGoal] = useState("");
   const [kind, setKind] = useState<"auto" | "ephemeral" | "durable">("auto");
   const [host, setHost] = useState<"ec2" | "mac">("ec2");
@@ -28,8 +39,8 @@ export function NewTask({ api, onClose, onCreated }: { api: Api; onClose: () => 
   }, [onClose]);
   return (
     <>
-      <div className="scrim" onClick={onClose} />
-      <form className="modal" onSubmit={submit} role="dialog" aria-label="New task">
+      <div className={`scrim ${leaving ? "leaving" : ""}`} onClick={onClose} />
+      <form className={`modal ${leaving ? "leaving" : ""}`} onSubmit={submit} role="dialog" aria-label="New task">
         <header className="modal-head">
           <h2>New task</h2>
           <IconButton label="Close" onClick={onClose}>

@@ -1,0 +1,106 @@
+import { Cloud, Laptop, X } from "@phosphor-icons/react";
+import { useEffect, useState, type FormEvent } from "react";
+import type { Api, Task } from "./api.ts";
+import { Button, IconButton } from "./ui.tsx";
+
+export function NewTask({ api, onClose, onCreated }: { api: Api; onClose: () => void; onCreated: (t: Task) => void }) {
+  const [goal, setGoal] = useState("");
+  const [kind, setKind] = useState<"auto" | "ephemeral" | "durable">("auto");
+  const [host, setHost] = useState<"ec2" | "mac">("ec2");
+  const [cwd, setCwd] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!goal.trim() || busy) return;
+    setBusy(true);
+    try {
+      onCreated(await api.create({ goal: goal.trim(), kind: kind === "auto" ? undefined : kind, host, cwd: cwd.trim() || undefined }));
+    } catch (e2) {
+      setErr((e2 as Error).message);
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    addEventListener("keydown", k);
+    return () => removeEventListener("keydown", k);
+  }, [onClose]);
+  return (
+    <>
+      <div className="scrim" onClick={onClose} />
+      <form className="modal" onSubmit={submit} role="dialog" aria-label="New task">
+        <header className="modal-head">
+          <h2>New task</h2>
+          <IconButton label="Close" onClick={onClose}>
+            <X size={18} />
+          </IconButton>
+        </header>
+        <div className="modal-body">
+          <label className="form-field">
+            <span className="form-label">What should get done?</span>
+            <textarea
+              autoFocus
+              rows={4}
+              value={goal}
+              onChange={(e) => setGoal(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && (e.preventDefault(), void submit())}
+              placeholder="Describe the outcome and what done looks like."
+            />
+          </label>
+          <div className="form-field">
+            <span className="form-label">Run as</span>
+            <div className="options">
+              {(
+                [
+                  ["auto", "Let Jev decide", "Picks from the goal"],
+                  ["ephemeral", "Quick job", "Cheap model, minutes"],
+                  ["durable", "Claude", "Claude Code in tmux"],
+                ] as const
+              ).map(([k, l, d]) => (
+                <button type="button" key={k} className={`option ${kind === k ? "on" : ""}`} onClick={() => setKind(k)}>
+                  <span className="option-title">{l}</span>
+                  <span className="option-desc">{d}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          {kind !== "ephemeral" && (
+            <div className="form-row">
+              <div className="form-field">
+                <span className="form-label">Host</span>
+                <div className="segmented">
+                  <button type="button" className={host === "ec2" ? "on" : ""} onClick={() => setHost("ec2")}>
+                    <Cloud size={14} /> EC2
+                  </button>
+                  <button type="button" className={host === "mac" ? "on" : ""} onClick={() => setHost("mac")}>
+                    <Laptop size={14} /> Mac
+                  </button>
+                </div>
+              </div>
+              <label className="form-field grow">
+                <span className="form-label">Folder (optional)</span>
+                <input
+                  className="mono"
+                  value={cwd}
+                  onChange={(e) => setCwd(e.target.value)}
+                  placeholder={host === "mac" ? "~/projects/…" : "/home/ubuntu/projects/…"}
+                />
+              </label>
+            </div>
+          )}
+          {err && <p className="form-error">{err}</p>}
+        </div>
+        <footer className="modal-foot">
+          <span className="hint">
+            <kbd>Enter</kbd> to start · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line
+          </span>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" type="submit" disabled={busy || !goal.trim()}>
+            Start task
+          </Button>
+        </footer>
+      </form>
+    </>
+  );
+}

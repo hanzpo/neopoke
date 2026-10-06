@@ -106,6 +106,16 @@ export function Lozenge({ status }: { status: Status }) {
   );
 }
 
+export const isFinished = (s: Status) => s === "done" || s === "failed" || s === "stopped";
+
+/** Show/hide state for finished tasks, shared by the board and quick jobs. */
+export interface HiddenControls {
+  showHidden: boolean;
+  toggle: () => void;
+  count: number;
+  hideAll: () => void;
+}
+
 /** Wall-clock duration between two timestamps (or until now). */
 export function duration(from: string | null | undefined, to?: string | null): string {
   if (!from) return "";

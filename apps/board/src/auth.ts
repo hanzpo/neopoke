@@ -56,3 +56,5 @@ export async function initAuth(onToken: (t: string) => void) {
     },
   };
 }
+
+export type Auth = Awaited<ReturnType<typeof initAuth>>;

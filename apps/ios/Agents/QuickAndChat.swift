@@ -175,6 +175,7 @@ struct ChatView: View {
                 Composer(placeholder: "Message neo…", text: $draft) { send(Outgoing(text: $0)) }
             }
             .navigationBarTitleDisplayMode(.inline)
+            .hidesTabBarWithKeyboard()
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 2) {
@@ -351,7 +352,21 @@ struct JumpToLatest: View {
     }
 }
 
+/// The tab bar sits under the translucent keyboard and shows through it; hide it while typing.
+private struct HidesTabBarWithKeyboard: ViewModifier {
+    @State private var typing = false
+
+    func body(content: Content) -> some View {
+        content
+            .toolbarVisibility(typing ? .hidden : .visible, for: .tabBar)
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
+    }
+}
+
 extension View {
+    func hidesTabBarWithKeyboard() -> some View { modifier(HidesTabBarWithKeyboard()) }
+
     /// Keep the newest message in view when the keyboard comes up. The bottom scroll
     /// anchor doesn't always hold while the composer is pushed up, so scroll explicitly
     /// as the keyboard starts to show and again once it has settled.

@@ -36,6 +36,8 @@ export interface Task {
   hook_token: string | null;
   /** durable only: when a hook last reported in */
   last_hook_at: string | null;
+  /** 1 when Hanz hid it from the board (finished tasks only) */
+  hidden: number;
 }
 
 export interface LogEntry {
@@ -61,6 +63,7 @@ const LATER_COLUMNS: Record<string, string> = {
   transcript: "text",
   hook_token: "text",
   last_hook_at: "text",
+  hidden: "integer not null default 0",
 };
 
 export interface TaskEvent {
@@ -146,6 +149,20 @@ export class TaskStore {
     if (activeOnly) where.push(`status in (${ACTIVE.map((s) => `'${s}'`).join(",")})`);
     const sql = `select * from tasks ${where.length ? "where " + where.join(" and ") : ""} order by id desc limit 50`;
     return this.db.prepare(sql).all(...args) as unknown as Task[];
+  }
+
+  /** Hide or show a finished task on the board. Live tasks are never hidden. */
+  setHidden(id: number, hidden: boolean): boolean {
+    const r = this.db.prepare("update tasks set hidden = ? where id = ? and status in ('done','failed','stopped')").run(hidden ? 1 : 0, id);
+    return Number(r.changes) > 0;
+  }
+
+  /** Hide every finished task (optionally of one kind). Returns how many were hidden. */
+  hideFinished(kind?: TaskKind): number {
+    const r = this.db
+      .prepare(`update tasks set hidden = 1 where hidden = 0 and status in ('done','failed','stopped')${kind ? " and kind = ?" : ""}`)
+      .run(...(kind ? [kind] : []));
+    return Number(r.changes);
   }
 
   /** Newest first, every room and status: the board's view. */

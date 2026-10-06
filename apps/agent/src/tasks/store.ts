@@ -2,7 +2,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import { openDb } from "../lib/db.ts";
 
-export type TaskStatus = "queued" | "running" | "blocked" | "done" | "failed" | "stopped";
+/** awaiting: a durable task whose Claude finished its turn; the window waits for more
+ *  instructions until Hanz marks it done. */
+export type TaskStatus = "queued" | "running" | "blocked" | "awaiting" | "done" | "failed" | "stopped";
 /** ephemeral: a headless pi worker on a cheap model. durable: Claude Code in a tmux window. */
 export type TaskKind = "ephemeral" | "durable";
 export type TaskHost = "ec2" | "mac";
@@ -62,7 +64,7 @@ export interface TaskEvent {
   text: string;
 }
 
-const ACTIVE: TaskStatus[] = ["queued", "running", "blocked"];
+const ACTIVE: TaskStatus[] = ["queued", "running", "blocked", "awaiting"];
 
 export class TaskStore {
   private db: DatabaseSync;
@@ -148,7 +150,9 @@ export class TaskStore {
   /** Durable tasks with a live window (running or blocked, or done but not closed). */
   liveDurable(): Task[] {
     return this.db
-      .prepare("select * from tasks where kind = 'durable' and tmux is not null and status in ('running','blocked','done') order by id")
+      .prepare(
+        "select * from tasks where kind = 'durable' and tmux is not null and status in ('running','blocked','awaiting','done') order by id",
+      )
       .all() as unknown as Task[];
   }
 

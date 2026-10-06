@@ -286,7 +286,11 @@ export class DurableTasks {
       verdict = /\?\s*$/.test(last.trim()) ? "needs_hanz" : "finished";
     }
     if (verdict === "needs_hanz") return this.block(t, last);
-    this.d.store.setStatus(t.id, "done", { result: last || "(Claude stopped without a message)", progress: "Done; window still open" });
+    // Claude finished its turn. Not done: the window waits for more instructions until Hanz marks it done.
+    this.d.store.setStatus(t.id, "awaiting", {
+      result: last || "(Claude stopped without a message)",
+      progress: "Finished its turn; awaiting instructions",
+    });
     await this.d.onFinished(this.d.store.get(t.id)!);
   }
 
@@ -353,7 +357,7 @@ export class DurableTasks {
     return `interrupted Claude in task #${id}; the window is still open (close_task to remove it)`;
   }
 
-  /** Done with it: kill the window. */
+  /** Done with it (Hanz's call): kill the window and mark the task done. */
   async close(id: number): Promise<string> {
     const t = this.d.store.get(id);
     if (!t) return `no task #${id}`;
@@ -362,7 +366,7 @@ export class DurableTasks {
         .run(["kill-window", "-t", t.tmux])
         .catch(() => {});
     this.d.store.setDurable(id, { tmux: null });
-    if (t.status === "queued" || t.status === "running" || t.status === "blocked")
+    if (t.status === "queued" || t.status === "running" || t.status === "blocked" || t.status === "awaiting")
       this.d.store.setStatus(id, "done", { progress: "closed" });
     return `closed task #${id}`;
   }
@@ -384,7 +388,9 @@ export class DurableTasks {
       for (const t of mine) {
         if (windows.has(t.tmux!)) continue;
         this.d.store.setDurable(t.id, { tmux: null });
-        if (t.status !== "done") this.d.store.setStatus(t.id, "failed", { error: "its tmux window is gone" });
+        // A task that was only waiting for instructions has nothing left to lose.
+        if (t.status === "awaiting") this.d.store.setStatus(t.id, "done", { progress: "window gone" });
+        else if (t.status !== "done") this.d.store.setStatus(t.id, "failed", { error: "its tmux window is gone" });
       }
     }
   }

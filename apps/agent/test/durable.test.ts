@@ -94,7 +94,7 @@ test("hooks need the task's token; Stop goes through Jev to done or blocked", as
   assert.equal(await done.d.hook(t.id, token, { hook_event_name: "SessionStart", session_id: "s1", transcript_path: "/x.jsonl" }), true);
   assert.equal(done.store.get(t.id)!.claude_session, "s1");
   await done.d.hook(t.id, token, { hook_event_name: "Stop", last_assistant_message: "All tests pass." });
-  assert.equal(done.store.get(t.id)!.status, "done");
+  assert.equal(done.store.get(t.id)!.status, "awaiting", "finishing a turn waits for Hanz, it is not done");
   assert.equal(done.finished.length, 1);
   // Hanz types a follow-up in the window: back to running.
   await done.d.hook(t.id, token, { hook_event_name: "UserPromptSubmit" });
@@ -119,6 +119,8 @@ test("close kills the window; adopt fails tasks whose window is gone", async () 
   const t = store.create("!r", "g", undefined, { kind: "durable" });
   d.pump();
   await wait(() => store.get(t.id)!.progress === "Claude is working");
+  await d.hook(t.id, store.get(t.id)!.hook_token!, { hook_event_name: "Stop", last_assistant_message: "Done." });
+  assert.equal(store.get(t.id)!.status, "awaiting");
   await d.close(t.id);
   assert.ok(calls.some((c) => c.args[0] === "kill-window"));
   assert.equal(store.get(t.id)!.tmux, null);

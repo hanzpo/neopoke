@@ -175,7 +175,7 @@ export default function managerTools(pi: ExtensionAPI) {
   pi.registerTool({
     name: "close_task",
     label: "Close task",
-    description: "Close a durable task: kill its tmux window. Use when Hanz is done with it.",
+    description: "Mark a durable task done and kill its tmux window. Only when Hanz says he is done with it.",
     promptSnippet: "Close a durable task's window",
     parameters: Type.Object({ id: Type.Number() }),
     async execute(_id, p) {

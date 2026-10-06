@@ -216,7 +216,7 @@ class Daemon {
               room: roomId ?? null,
               busy: !!room && (room.busy || room.queue.length > 0),
               turns: roomId
-                ? this.history.store.roomTurns(roomId, 120).map((t) => ({ id: t.id, role: t.role, text: t.text, ts: t.ts }))
+                ? this.history.store.roomTurns(roomId, 50).map((t) => ({ id: t.id, role: t.role, text: t.text, ts: t.ts }))
                 : [],
             };
           },

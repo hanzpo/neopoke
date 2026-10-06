@@ -12,6 +12,7 @@
 import { randomBytes } from "node:crypto";
 import type { DecisionLog, JevClient } from "../../../../packages/jev/src/index.ts";
 import { STOP_QUESTIONS, STUCK_QUESTIONS, stopDecision, type StopVerdict } from "./judge.ts";
+import { aiTitle } from "./titles.ts";
 import type { Task, TaskHost, TaskStore } from "./store.ts";
 import { hostRun, hostTmux, shq, type HostConfig, type ReadFile, type Tmux } from "./tmux.ts";
 
@@ -187,7 +188,22 @@ export class DurableTasks {
     const t = this.d.store.get(id);
     if (!t?.transcript) return [];
     const host = this.host(t);
-    return parseTranscript(await this.reader(host)(t.transcript)).slice(-limit);
+    const raw = await this.reader(host)(t.transcript);
+    this.takeTitle(t, raw);
+    return parseTranscript(raw).slice(-limit);
+  }
+
+  /** Claude Code titles its own session; prefer that over any generated title. */
+  private takeTitle(t: Task, transcript: string) {
+    const title = aiTitle(transcript);
+    if (title && title !== t.title) this.d.store.setTitle(t.id, title);
+  }
+
+  /** Pick up Claude's title after a turn (cheap: one read of the transcript). */
+  async refreshTitle(id: number) {
+    const t = this.d.store.get(id);
+    if (!t?.transcript) return;
+    this.takeTitle(t, await this.reader(this.host(t))(t.transcript).catch(() => ""));
   }
 
   private host(t: Task): TaskHost {
@@ -338,6 +354,7 @@ export class DurableTasks {
 
   private async onStop(t: Task, last: string, at: string) {
     this.cancelSettle(t.id);
+    void this.refreshTitle(t.id);
     // Claude ends its turn while subagents keep running and resumes when they report back;
     // that is still working, not a stop to announce.
     const agents = this.agents.get(t.id)?.size ?? 0;

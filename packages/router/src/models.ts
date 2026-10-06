@@ -6,7 +6,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 
-export const ROLES = ["gatekeeper", "ephemeral", "extract", "text_shim"] as const;
+export const ROLES = ["gatekeeper", "ephemeral", "extract", "text_shim", "title"] as const;
 export type Role = (typeof ROLES)[number];
 
 export interface Models {

@@ -1,4 +1,6 @@
 import {
+  ArrowsInSimple,
+  ArrowsOutSimple,
   Brain,
   CaretRight,
   ChatCircleText,
@@ -17,15 +19,31 @@ import {
 } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Api, Task, TranscriptEntry } from "./api.ts";
-import { Button, ChatInput, duration, IconButton, Lozenge, Md, StatusIcon, StickyScroll, usePoll } from "./ui.tsx";
+import { Button, ChatInput, duration, IconButton, Lozenge, Md, StickyScroll, usePoll } from "./ui.tsx";
 
 type Tab = "conversation" | "terminal" | "activity";
+
+const FULL = "neo-panel-full";
+function readFull() {
+  try {
+    return localStorage.getItem(FULL) === "1";
+  } catch {
+    return false;
+  }
+}
 
 export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: Task; onClose: () => void; onChanged: () => void }) {
   const durable = task.kind === "durable";
   const [tab, setTab] = useState<Tab>("conversation");
   const [note, setNote] = useState<string | null>(null);
   const [goalOpen, setGoalOpen] = useState(false);
+  // Full screen gives the conversation and terminal the whole window; remembered per browser.
+  const [full, setFull] = useState(readFull);
+  useEffect(() => {
+    try {
+      localStorage.setItem(FULL, full ? "1" : "0");
+    } catch {}
+  }, [full]);
   useEffect(() => {
     setTab("conversation");
     setNote(null);
@@ -37,14 +55,16 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
     return () => clearTimeout(t);
   }, [note]);
   useEffect(() => {
-    // Escape closes the panel, but never while typing.
+    // Escape leaves full screen, then closes the panel; F toggles full screen. Never while typing.
     const k = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName);
-      if (e.key === "Escape" && !typing) onClose();
+      if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "Escape") full ? setFull(false) : onClose();
+      if (e.key === "f") setFull(!full);
     };
     addEventListener("keydown", k);
     return () => removeEventListener("keydown", k);
-  }, [onClose]);
+  }, [onClose, full]);
 
   const act = async (p: Promise<{ message: string }>) => {
     try {
@@ -70,11 +90,12 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
     iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
 
   return (
-    <aside className="panel" aria-label={`Task ${task.id}`}>
+    <aside className={`panel ${full ? "full" : ""}`} aria-label={`Task ${task.id}`}>
       <header className="panel-head">
         <span className="panel-key">
           {durable ? "Claude" : "Quick job"} · #{task.id}
         </span>
+        {full && <span className="panel-head-title">{task.title ?? task.goal}</span>}
         <Lozenge status={task.status} />
         <div className="panel-actions">
           {live && (
@@ -115,6 +136,9 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
               <Copy size={18} />
             </IconButton>
           )}
+          <IconButton label={full ? "Exit full screen (F)" : "Full screen (F)"} onClick={() => setFull(!full)}>
+            {full ? <ArrowsInSimple size={18} /> : <ArrowsOutSimple size={18} />}
+          </IconButton>
           <IconButton label="Close (Esc)" onClick={onClose}>
             <X size={18} />
           </IconButton>
@@ -128,7 +152,7 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
 
       <div className="panel-grid">
         <div className="panel-main">
-          {task.title ? (
+          {full ? null : task.title ? (
             <>
               <h2 className="panel-title">{task.title}</h2>
               <button
@@ -148,22 +172,12 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
               {task.goal}
             </button>
           )}
-          {task.status === "blocked" && (
-            <div className="callout warn">
-              <Question size={18} weight="fill" />
-              <div>
-                <div className="callout-title">{durable ? "Claude" : "The worker"} is waiting on you</div>
-                <div className="callout-body">{task.progress?.replace(/^waiting on Hanz: /, "")}</div>
-              </div>
-            </div>
-          )}
-          {task.status === "awaiting" && (
-            <div className="callout info">
-              <StatusIcon status="awaiting" size={18} />
-              <div>
-                <div className="callout-title">Claude finished its turn</div>
-                <div className="callout-body">Tell it what to do next below, or mark the task done to close its window.</div>
-              </div>
+          {/* The status, the composer and the actions already say what to do; only a
+              blocked task's question is worth the space. */}
+          {task.status === "blocked" && task.progress && (
+            <div className="callout warn compact" title={`${durable ? "Claude" : "The worker"} is waiting on you`}>
+              <Question size={16} weight="fill" />
+              <div className="callout-body">{task.progress.replace(/^waiting on Hanz: /, "")}</div>
             </div>
           )}
           {tabs.length > 1 && (

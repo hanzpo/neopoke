@@ -17,7 +17,7 @@ struct QuickJobsView: View {
                                 Spacer()
                                 Text((t.startedAt ?? t.createdAt).ago).font(.caption).foregroundStyle(Color.fg3)
                             }
-                            Text(t.goal).font(.subheadline.weight(.medium)).foregroundStyle(Color.fgStrong).lineLimit(2)
+                            Text(t.heading).font(.subheadline.weight(.medium)).foregroundStyle(Color.fgStrong).lineLimit(2)
                             if let line = t.status == .running ? t.progress : (t.result ?? t.error) {
                                 Text(line).font(.footnote).foregroundStyle(Color.fg2).lineLimit(2)
                             }

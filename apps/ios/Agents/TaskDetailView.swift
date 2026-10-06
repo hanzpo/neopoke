@@ -7,6 +7,7 @@ struct TaskDetailView: View {
     @State private var tab = "Conversation"
     @State private var toast: String?
     @State private var confirmClose = false
+    @State private var promptOpen = false
 
     private var task: AgentTask? { model.tasks.first { $0.id == id } }
 
@@ -19,7 +20,11 @@ struct TaskDetailView: View {
                         Lozenge(status: t.status)
                         Spacer()
                     }
-                    Text(t.goal).font(.headline).foregroundStyle(Color.fgStrong).lineLimit(4)
+                    Text(t.heading).font(.headline).foregroundStyle(Color.fgStrong).lineLimit(3)
+                    if t.title != nil {
+                        Text(t.goal).font(.footnote).foregroundStyle(Color.fg2).lineLimit(promptOpen ? nil : 2)
+                            .onTapGesture { withAnimation(.snappy) { promptOpen.toggle() } }
+                    }
                     if t.status == .blocked, let q = t.question {
                         callout(icon: "questionmark.circle.fill", title: "\(t.durable ? "Claude" : "The worker") is waiting on you", body: q, color: .gYellow)
                     } else if t.status == .awaiting {

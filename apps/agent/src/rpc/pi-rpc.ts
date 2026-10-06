@@ -25,6 +25,8 @@ export interface PiRpcOptions {
   onDelta?: (delta: string) => void;
   /** Called when a tool starts, for progress reporting. */
   onTool?: (name: string) => void;
+  /** Called with each finished message, tool call and tool result, for the task's transcript. */
+  onEntry?: (entry: { role: "user" | "assistant"; kind: "text" | "tool" | "result" | "thinking"; text: string }) => void;
 }
 
 interface Pending {
@@ -114,6 +116,7 @@ export class PiRpc {
       }
       case "message_end": {
         const msg = ev.message;
+        if (this.opts.onEntry) this.entries(msg);
         if (msg?.role === "assistant" && Array.isArray(msg.content)) {
           const text = msg.content
             .filter((c: any) => c.type === "text")
@@ -129,6 +132,24 @@ export class PiRpc {
       case "extension_error":
         this.opts.onNotice?.(`extension error: ${ev.error ?? ev.message ?? "unknown"}`);
         break;
+    }
+  }
+
+  private entries(msg: any) {
+    const emit = this.opts.onEntry!;
+    const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+    if (msg?.role === "assistant" && Array.isArray(msg.content)) {
+      for (const c of msg.content) {
+        if (c.type === "text" && c.text?.trim()) emit({ role: "assistant", kind: "text", text: c.text });
+        else if (c.type === "thinking" && c.thinking?.trim()) emit({ role: "assistant", kind: "thinking", text: clip(c.thinking, 2000) });
+        else if (c.type === "toolCall")
+          emit({ role: "assistant", kind: "tool", text: `${c.name} ${clip(JSON.stringify(c.arguments ?? {}), 600)}` });
+      }
+    } else if (msg?.role === "toolResult") {
+      const text = (Array.isArray(msg.content) ? msg.content : [])
+        .map((c: any) => (c.type === "text" ? c.text : c.type === "image" ? "[image]" : ""))
+        .join("");
+      emit({ role: "user", kind: "result", text: clip(text, 1500) });
     }
   }
 

@@ -64,8 +64,10 @@ export class TaskRunner {
         this.opts.audit?.({ actor: "worker", task: task.id, tool: name });
       },
       onNotice: (t) => this.store.event(task.id, "message", t),
+      onEntry: (e) => this.store.appendLog(task.id, e),
     });
     this.workers.set(task.id, worker);
+    this.store.appendLog(task.id, { role: "user", kind: "text", text: task.context ? `${task.goal}\n\n${task.context}` : task.goal });
     try {
       const reply = await worker.prompt(
         `Do the task. When finished, give your final report. If you cannot proceed without an answer from Hanz, reply with a single line starting with "BLOCKED:" followed by the question.`,
@@ -106,6 +108,7 @@ export class TaskRunner {
     const worker = this.workers.get(id);
     if (!task || !worker) return `task #${id} has no live worker`;
     this.store.event(id, "steer", text);
+    this.store.appendLog(id, { role: "user", kind: "text", text });
     if (task.status === "blocked") {
       this.store.setStatus(id, "running");
       worker

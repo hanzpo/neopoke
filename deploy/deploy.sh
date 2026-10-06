@@ -43,6 +43,9 @@ sudo cp "$REPO_DIR/deploy/logrotate.conf" /etc/logrotate.d/neopoke
 # only restarted when its unit file actually changed.
 CHROME_CHANGED=0
 if ! cmp -s "$REPO_DIR/deploy/systemd/neopoke-chrome.service" /etc/systemd/system/neopoke-chrome.service; then CHROME_CHANGED=1; fi
+# Same for tmux: restarting it would kill every durable task's Claude session.
+TMUX_CHANGED=0
+if ! cmp -s "$REPO_DIR/deploy/systemd/neopoke-tmux.service" /etc/systemd/system/neopoke-tmux.service; then TMUX_CHANGED=1; fi
 sudo cp "$REPO_DIR"/deploy/systemd/*.service "$REPO_DIR"/deploy/systemd/*.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now neopoke-watch.timer >/dev/null 2>&1 || true
@@ -52,15 +55,22 @@ if [ "$CHROME_CHANGED" = "1" ] || [ "$(systemctl is-active neopoke-chrome)" != "
 else
   echo "neopoke-chrome left running (sessions preserved)"
 fi
+sudo systemctl enable neopoke-tmux >/dev/null 2>&1 || true
+if [ "$TMUX_CHANGED" = "1" ] || [ "$(systemctl is-active neopoke-tmux)" != "active" ]; then
+  sudo systemctl restart neopoke-tmux && echo "restarted neopoke-tmux (unit changed or was down)"
+else
+  echo "neopoke-tmux left running (durable tasks preserved)"
+fi
 for u in neopoke-textshim neopoke-browser; do
   sudo systemctl enable "$u" >/dev/null 2>&1 || true
   sudo systemctl restart "$u" && echo "restarted $u"
 done
 
-# Drain: only genuinely running workers hold a deploy (queued haven't started, blocked wait on Hanz).
+# Drain: only genuinely running ephemeral workers hold a deploy (queued haven't started, blocked
+# wait on Hanz, durable tasks live in tmux and survive the restart).
 for i in $(seq 1 90); do
   TOKEN=$(sudo -u neo cat "$STATE_DIR/.api-token" 2>/dev/null || true)
-  ACTIVE=$(curl -fsS -m 3 -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:7331/tasks?active=1" 2>/dev/null | python3 -c "import json,sys; print(sum(1 for t in json.load(sys.stdin) if t['status']=='running'))" 2>/dev/null || echo 0)
+  ACTIVE=$(curl -fsS -m 3 -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:7331/tasks?active=1" 2>/dev/null | python3 -c "import json,sys; print(sum(1 for t in json.load(sys.stdin) if t['status']=='running' and t.get('kind','ephemeral')=='ephemeral'))" 2>/dev/null || echo 0)
   [ "$ACTIVE" = "0" ] && break
   [ "$i" -eq 1 ] && echo "waiting for $ACTIVE active task(s) before restarting the daemon..."
   sleep 10

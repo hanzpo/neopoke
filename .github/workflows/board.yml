@@ -1,0 +1,37 @@
+name: board
+
+# Publishes the agents board (apps/board) to agents.hanzpo.com on Cloudflare.
+on:
+  push:
+    branches: [main]
+    paths: ["apps/board/**", "pnpm-lock.yaml", ".github/workflows/board.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: board
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @neopoke/board typecheck
+      - run: pnpm --filter @neopoke/board build
+      - name: Deploy
+        working-directory: apps/board
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::warning::CLOUDFLARE_API_TOKEN is not set, so the board was built but not deployed. Create a token with the 'Edit Cloudflare Workers' template and run: gh secret set CLOUDFLARE_API_TOKEN -R hanzpo/neopoke"
+            exit 0
+          fi
+          npx wrangler deploy

@@ -77,7 +77,7 @@ function QuickTable(p: { tasks: Task[]; loaded: boolean; filtered: boolean; onOp
                 <Lozenge status={t.status} />
               </td>
               <td className="cell-title">
-                <span className="cell-key">#{t.id}</span> {t.goal}
+                <span className="cell-key">#{t.id}</span> {t.title ?? t.goal}
               </td>
               <td className="cell-muted hide-sm">
                 <span className="clamp">{t.status === "running" ? (t.progress ?? "") : (t.result ?? t.error ?? "")}</span>

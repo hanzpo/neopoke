@@ -110,7 +110,9 @@ function Card({ t, active, onOpen }: { t: Task; active: boolean; onOpen: () => v
         {t.status === "done" && t.tmux && <span className="chip">Window open</span>}
         <span className="card-time">{ago(t.finished_at ?? t.started_at ?? t.created_at)}</span>
       </div>
-      <p className="card-title">{t.goal}</p>
+      <p className="card-title" title={t.goal}>
+        {t.title ?? t.goal}
+      </p>
       {t.status === "blocked" && t.progress && (
         <div className="card-ask">
           <span>{t.progress.replace(/^waiting on Hanz: /, "")}</span>

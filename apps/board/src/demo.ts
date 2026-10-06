@@ -6,6 +6,7 @@ const now = Date.now();
 const iso = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
 const base = {
   hidden: 0,
+  title: null,
   context: null,
   result: null,
   error: null,
@@ -20,6 +21,7 @@ const tasks: Task[] = [
   {
     ...base,
     id: 71,
+    title: "Usage panel for the agents board",
     kind: "durable",
     host: "ec2",
     status: "running",
@@ -32,6 +34,7 @@ const tasks: Task[] = [
   {
     ...base,
     id: 70,
+    title: "Deterministic swejobs retry backoff",
     kind: "durable",
     host: "mac",
     status: "blocked",
@@ -45,6 +48,7 @@ const tasks: Task[] = [
   {
     ...base,
     id: 73,
+    title: "React basics showcase app",
     kind: "durable",
     host: "ec2",
     status: "awaiting",
@@ -95,6 +99,7 @@ const tasks: Task[] = [
   {
     ...base,
     id: 72,
+    title: "STAT 231 midterm date and coverage",
     kind: "ephemeral",
     host: null,
     status: "running",

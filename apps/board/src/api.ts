@@ -23,6 +23,8 @@ export interface Task {
   finished_at: string | null;
   attach: string | null;
   hidden: number;
+  /** short title: Claude's own for Claude tasks, else from the cheap model; null until made */
+  title: string | null;
 }
 
 export interface ChatTurn {

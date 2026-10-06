@@ -189,3 +189,42 @@ test("devices: paired with a Google sign-in, then sign in with their own token, 
   assert.equal((await fetch(`${base}/api/tasks`, { headers: { authorization: "Bearer dev_made_up" } })).status, 401);
   close();
 });
+
+test("push: only a paired device registers its APNs token; dead tokens are dropped", async () => {
+  const { DeviceStore } = await import("../src/daemon/devices.ts");
+  const { Pusher } = await import("../src/daemon/push.ts");
+  const devices = new DeviceStore(":memory:");
+  const { port, close } = await startBoard(
+    {
+      store: new TaskStore(":memory:"),
+      runner: {} as TaskRunner,
+      durable: {} as DurableTasks,
+      verifier: new GoogleIdVerifier("cid", ["hanz@example.com"], certs, () => NOW),
+      chooseKind: async () => "ephemeral",
+      defaultRoom: () => "!r",
+      audit: () => {},
+      origins: [],
+      devices,
+    },
+    0,
+  );
+  const base = `http://127.0.0.1:${port}`;
+  const phone = devices.pair("iPhone");
+  const old = devices.pair("old iPhone");
+  const register = (bearer: string, b: unknown) =>
+    fetch(`${base}/api/devices/push`, { method: "POST", headers: { authorization: `Bearer ${bearer}` }, body: JSON.stringify(b) });
+  const tok = "ab".repeat(32);
+  assert.equal((await register(jwt(good), { token: tok })).status, 403, "a Google sign-in has no device to push to");
+  assert.equal((await register(phone.token, { token: "not hex" })).status, 400);
+  assert.equal((await register(old.token, { token: tok, sandbox: true })).status, 200);
+  assert.equal((await register(phone.token, { token: tok.toUpperCase(), sandbox: true })).status, 200);
+  assert.deepEqual(devices.pushTargets(), [{ id: phone.id, token: tok, sandbox: true }], "a reused token moves to the new device");
+  close();
+
+  const sent: string[] = [];
+  const pusher = new Pusher({ send: async (to) => (sent.push(to.token), { status: 410, reason: "Unregistered" }) }, () => devices);
+  await pusher.notify({ title: "neo", body: "x".repeat(500) });
+  assert.deepEqual(sent, [tok]);
+  assert.deepEqual(devices.pushTargets(), [], "unregistered token cleared");
+  await new Pusher(null, () => devices).notify({ title: "neo", body: "off" }); // no config: a no-op
+});

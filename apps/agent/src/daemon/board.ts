@@ -94,6 +94,15 @@ async function handle(deps: BoardDeps, req: IncomingMessage, res: ServerResponse
     if (req.method === "POST") deps.audit({ actor: `board:${who.email}`, method: req.method, path: url.pathname });
 
     if (parts[1] === "me") return send(200, who);
+    if (parts[1] === "devices" && parts[2] === "push" && req.method === "POST" && deps.devices) {
+      // The app registers its own APNs token, so it is tied to the device that sent it.
+      if (!device) return send(403, { error: "only a paired device registers for push" });
+      const b = await body(req);
+      const token = String(b.token ?? "");
+      if (!/^[0-9a-f]{32,200}$/i.test(token)) return send(400, { error: "token must be the hex APNs device token" });
+      deps.devices.setPush(device.id, token.toLowerCase(), b.sandbox === true);
+      return send(200, { ok: true });
+    }
     if (parts[1] === "devices" && deps.devices) {
       // Pairing and revoking need a real Google sign-in, never another device token.
       if (device) return send(403, { error: "manage devices from the web board" });

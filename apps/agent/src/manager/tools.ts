@@ -32,6 +32,10 @@ export default function managerTools(pi: ExtensionAPI) {
     "tasks",
     "stop_task",
     "message_task",
+    "task_shell",
+    "task_dev",
+    "task_screen",
+    "close_task",
     "schedules",
     "remember",
     "recall",
@@ -51,7 +55,8 @@ export default function managerTools(pi: ExtensionAPI) {
     const have = new Set(pi.getAllTools().map((t) => t.name));
     pi.setActiveTools(MANAGER_TOOLS.filter((n) => have.has(n)));
   });
-  const fmt = (t: any) => `#${t.id} [${t.status}] ${t.goal}${t.progress ? ` — ${t.progress}` : ""}`;
+  const fmt = (t: any) =>
+    `#${t.id} [${t.status}]${t.kind === "durable" ? ` (durable, ${t.host})` : ""} ${t.goal}${t.progress ? ` — ${t.progress}` : ""}`;
 
   pi.registerTool({
     name: "delegate",
@@ -66,9 +71,20 @@ export default function managerTools(pi: ExtensionAPI) {
     parameters: Type.Object({
       goal: Type.String({ description: "What to accomplish, self-contained, with the definition of done" }),
       context: Type.Optional(Type.String({ description: "Relevant details from the conversation, file paths, constraints" })),
+      kind: Type.Optional(
+        StringEnum(["ephemeral", "durable"] as const, {
+          description: "ephemeral: quick cheap worker. durable: Claude Code in tmux for hard/long work. Omit to let the system pick.",
+        }),
+      ),
+      host: Type.Optional(StringEnum(["ec2", "mac"] as const, { description: "durable only: where to run. Default ec2 (the server)." })),
+      cwd: Type.Optional(Type.String({ description: "durable only: directory to work in, e.g. a repo path" })),
     }),
     async execute(_id, p) {
-      const t = await api("POST", "/tasks", { roomId, goal: p.goal, context: p.context });
+      const t = await api("POST", "/tasks", { roomId, goal: p.goal, context: p.context, kind: p.kind, host: p.host, cwd: p.cwd });
+      if (t.kind === "durable")
+        return text(
+          `started durable task #${t.id} (Claude Code on ${t.host}${t.cwd ? ` in ${t.cwd}` : ""}). Attach: ${t.attach}\nTell Hanz it's running; you'll be told when Claude finishes or needs him.`,
+        );
       return text(`started task #${t.id}. Tell Hanz it's running; you'll be told when it finishes.`);
     },
   });
@@ -118,6 +134,52 @@ export default function managerTools(pi: ExtensionAPI) {
     async execute(_id, p) {
       const r = await api("POST", `/tasks/${p.id}/message`, { text: p.text });
       return text(r.message);
+    },
+  });
+
+  pi.registerTool({
+    name: "task_shell",
+    label: "Task shell",
+    description: "Run a shell command in a durable task's terminal pane (next to Claude, same directory).",
+    promptSnippet: "Run a command in a durable task's shell",
+    parameters: Type.Object({ id: Type.Number(), command: Type.String() }),
+    async execute(_id, p) {
+      return text((await api("POST", `/tasks/${p.id}/shell`, { command: p.command })).message);
+    },
+  });
+
+  pi.registerTool({
+    name: "task_dev",
+    label: "Task dev server",
+    description:
+      "Start a long-running process (e.g. `npm run dev`) in a durable task's dev pane, replacing any running one; omit command to stop it.",
+    promptSnippet: "Start or stop a durable task's dev server",
+    parameters: Type.Object({ id: Type.Number(), command: Type.Optional(Type.String()) }),
+    async execute(_id, p) {
+      return text((await api("POST", `/tasks/${p.id}/dev`, { command: p.command ?? null })).message);
+    },
+  });
+
+  pi.registerTool({
+    name: "task_screen",
+    label: "Task screen",
+    description: "Show the current screen of a durable task: Claude (pane 0), its shell (1) or the dev server (2).",
+    promptSnippet: "Look at what a durable task is showing",
+    parameters: Type.Object({ id: Type.Number(), pane: Type.Optional(Type.Number({ description: "0 Claude (default), 1 shell, 2 dev" })) }),
+    async execute(_id, p) {
+      const r = await api("GET", `/tasks/${p.id}/screen?pane=${p.pane ?? 0}`);
+      return text(r.screen?.trim() ? r.screen : "(empty screen)");
+    },
+  });
+
+  pi.registerTool({
+    name: "close_task",
+    label: "Close task",
+    description: "Close a durable task: kill its tmux window. Use when Hanz is done with it.",
+    promptSnippet: "Close a durable task's window",
+    parameters: Type.Object({ id: Type.Number() }),
+    async execute(_id, p) {
+      return text((await api("POST", `/tasks/${p.id}/close`)).message);
     },
   });
 

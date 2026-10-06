@@ -1,0 +1,349 @@
+// Durable tasks: Claude Code running interactively in a tmux window, on EC2 or the Mac.
+//
+// Window layout (tmux session "neo", one window per task, named task-<id>):
+//   pane 0  claude --dangerously-skip-permissions, driven by pasting text into it
+//   pane 1  a shell in the task's directory, for commands the gatekeeper forwards
+//   pane 2  optional dev server (npm run dev etc.), created on demand
+//
+// Claude's hooks (SessionStart, UserPromptSubmit, Stop, Notification) POST to
+// /durable/<id>/hook with a per-task token. Hooks say when something happened; Jev
+// says what it means (finished, or needs Hanz). A watchdog asks Jev about sessions that
+// have gone quiet. Hanz can attach to the same window at any time.
+import { randomBytes } from "node:crypto";
+import type { DecisionLog, JevClient } from "../../../../packages/jev/src/index.ts";
+import { STOP_QUESTIONS, STUCK_QUESTIONS, stopDecision } from "./judge.ts";
+import type { Task, TaskHost, TaskStore } from "./store.ts";
+import { hostTmux, shq, type HostConfig, type Tmux } from "./tmux.ts";
+
+export const SESSION = "neo";
+const HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "Notification"] as const;
+
+export interface DurableDeps {
+  store: TaskStore;
+  hosts: Record<TaskHost, HostConfig>;
+  jev: Pick<JevClient, "configured" | "evaluate">;
+  log?: DecisionLog;
+  onFinished: (task: Task) => void | Promise<void>;
+  onBlocked: (task: Task, question: string) => void | Promise<void>;
+  /** for tests: replace the real tmux runner */
+  tmux?: (host: TaskHost) => Tmux;
+  /** for tests: how long to wait for Claude to come up, and between screen polls */
+  readyTimeoutMs?: number;
+  pollMs?: number;
+  /** silence after which the watchdog looks at a running session */
+  quietMs?: number;
+}
+
+export interface HookBody {
+  hook_event_name?: string;
+  session_id?: string;
+  transcript_path?: string;
+  last_assistant_message?: string;
+  message?: string;
+  notification_type?: string;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The --settings JSON that wires a session's hooks to the daemon. No quotes inside the
+ *  command, so the whole JSON can sit in single quotes on a shell line. */
+export function hookSettings(baseUrl: string, taskId: number, token: string): string {
+  const command = `curl -s -m 10 -o /dev/null -X POST -H content-type:application/json -H x-neopoke-hook:${token} --data-binary @- ${baseUrl}/durable/${taskId}/hook`;
+  const hooks = Object.fromEntries(HOOK_EVENTS.map((e) => [e, [{ hooks: [{ type: "command", command, timeout: 15 }] }]]));
+  return JSON.stringify({ hooks });
+}
+
+/** What Claude gets as its first prompt. */
+export function firstPrompt(t: Pick<Task, "id" | "goal" | "context">): string {
+  return [
+    t.goal,
+    t.context ? `\nContext from the conversation:\n${t.context}` : "",
+    `\nYou are durable task #${t.id}, started by neo (Hanz's assistant) from his chat. Hanz may attach to this terminal or send follow-ups through neo.`,
+    "When you are done, say so plainly with a short summary. If you need anything only Hanz can give (a decision, access, a credential), ask him directly and stop.",
+  ].join("\n");
+}
+
+export type ScreenState = "ready" | "trust" | "dialog" | "starting";
+
+/** Classify Claude Code's startup screen. Known, fixed UI strings, so plain matching. */
+export function screenState(screen: string): ScreenState {
+  if (/trust this folder|Yes, I trust/i.test(screen)) return "trust";
+  if (/Enter to confirm/.test(screen)) return "dialog";
+  if (/bypass permissions on/.test(screen)) return "ready";
+  return "starting";
+}
+
+/** Shell-quote a path but keep a leading ~/ expandable. */
+export function shPath(p: string): string {
+  return p === "~" ? "~" : p.startsWith("~/") ? `~/${shq(p.slice(2))}` : shq(p);
+}
+
+export function cdCommand(dir: string): string {
+  return `mkdir -p ${shPath(dir)} && cd ${shPath(dir)}`;
+}
+
+export function attachCommand(t: Pick<Task, "id" | "host">): string {
+  const inside = `tmux attach -t ${SESSION} \\; select-window -t task-${t.id}`;
+  return t.host === "mac" ? inside : `ssh neopoke -t '${inside}'`;
+}
+
+export class DurableTasks {
+  private d: DurableDeps;
+  private starting = new Set<number>();
+
+  constructor(deps: DurableDeps) {
+    this.d = deps;
+  }
+
+  private tmux(host: TaskHost): Tmux {
+    return this.d.tmux ? this.d.tmux(host) : hostTmux(this.d.hosts[host]);
+  }
+
+  private host(t: Task): TaskHost {
+    return t.host ?? "ec2";
+  }
+
+  private pane(t: Task, n: 0 | 1 | 2): string {
+    if (!t.tmux) throw new Error(`task #${t.id} has no tmux window`);
+    return `${t.tmux}.${n}`;
+  }
+
+  /** Start every queued durable task whose host is reachable. Safe to call often. */
+  pump() {
+    for (const t of this.d.store.queued("durable")) {
+      if (this.starting.has(t.id)) continue;
+      this.starting.add(t.id);
+      void this.start(t).finally(() => this.starting.delete(t.id));
+    }
+  }
+
+  private async start(t: Task) {
+    const host = this.host(t);
+    const cfg = this.d.hosts[host];
+    const tm = this.tmux(host);
+    const cwd = t.cwd ?? cfg.workRoot;
+    let windowId: string;
+    try {
+      await tm.run(["has-session", "-t", SESSION]).catch(() => tm.run(["new-session", "-d", "-s", SESSION, "-n", "home"]));
+      windowId = (await tm.run(["new-window", "-d", "-P", "-F", "#{window_id}", "-t", `${SESSION}:`, "-n", `task-${t.id}`])).trim();
+    } catch (err) {
+      // Usually the Mac is asleep or offline: stay queued and try again on the next tick.
+      const note = `waiting for ${host}: ${(err as Error).message.slice(0, 160)}`;
+      if (this.d.store.get(t.id)?.progress !== note) this.d.store.progress(t.id, note);
+      return;
+    }
+    const token = randomBytes(16).toString("hex");
+    this.d.store.setDurable(t.id, { tmux: windowId, hook_token: token, cwd });
+    this.d.store.setStatus(t.id, "running", { progress: `starting Claude in ${cwd} on ${host}` });
+    try {
+      await tm.run(["split-window", "-d", "-v", "-l", "30%", "-t", windowId]);
+      const cd = cdCommand(cwd);
+      await tm.run(["send-keys", "-t", `${windowId}.1`, "-l", cd]);
+      await tm.run(["send-keys", "-t", `${windowId}.1`, "Enter"]);
+      const claude = `${cd} && claude --dangerously-skip-permissions --settings ${shq(hookSettings(cfg.hookUrl, t.id, token))}`;
+      await tm.run(["send-keys", "-t", `${windowId}.0`, "-l", claude]);
+      await tm.run(["send-keys", "-t", `${windowId}.0`, "Enter"]);
+      await this.waitReady(tm, `${windowId}.0`);
+      await this.paste(tm, `${windowId}.0`, firstPrompt(t));
+      this.d.store.progress(t.id, "Claude is working");
+    } catch (err) {
+      this.d.store.setStatus(t.id, "failed", { error: `could not start Claude: ${(err as Error).message}` });
+      await this.d.onFinished(this.d.store.get(t.id)!);
+    }
+  }
+
+  /** Get Claude to its empty prompt: answer the folder-trust question, dismiss popups. */
+  private async waitReady(tm: Tmux, pane: string) {
+    const deadline = Date.now() + (this.d.readyTimeoutMs ?? 90_000);
+    while (Date.now() < deadline) {
+      await sleep(this.d.pollMs ?? 2000);
+      const screen = await tm.run(["capture-pane", "-p", "-t", pane]);
+      const state = screenState(screen);
+      if (state === "ready") return;
+      if (state === "trust") {
+        await tm.run(["send-keys", "-t", pane, "Down"]);
+        await tm.run(["send-keys", "-t", pane, "Enter"]);
+      } else if (state === "dialog") {
+        await tm.run(["send-keys", "-t", pane, "Escape"]);
+      }
+    }
+    throw new Error("Claude did not reach its prompt within the startup timeout");
+  }
+
+  /** Paste text into a pane as one bracketed paste (multi-line safe), then submit it. */
+  private async paste(tm: Tmux, pane: string, text: string) {
+    const buf = `neo-${randomBytes(4).toString("hex")}`;
+    await tm.run(["load-buffer", "-b", buf, "-"], text);
+    await tm.run(["paste-buffer", "-p", "-d", "-b", buf, "-t", pane]);
+    await sleep(300);
+    await tm.run(["send-keys", "-t", pane, "Enter"]);
+  }
+
+  /** A hook report. Returns false if the token does not match (caller answers 401). */
+  async hook(id: number, token: string, body: HookBody): Promise<boolean> {
+    const t = this.d.store.get(id);
+    if (!t || t.kind !== "durable" || !t.hook_token || token !== t.hook_token) return false;
+    this.d.store.setDurable(id, { last_hook_at: new Date().toISOString() });
+    const ev = body.hook_event_name;
+    if (ev === "SessionStart") {
+      this.d.store.setDurable(id, { claude_session: body.session_id ?? null, transcript: body.transcript_path ?? null });
+      return true;
+    }
+    if (t.status === "failed") return true;
+    if (ev === "UserPromptSubmit") {
+      // Also revives a stopped or finished task when Hanz types into the window himself.
+      if (t.status !== "running") this.d.store.setStatus(id, "running", { progress: "Claude is working" });
+      return true;
+    }
+    if (t.status === "stopped") return true;
+    if (ev === "Notification") {
+      // idle_prompt duplicates Stop; permission and elicitation prompts need Hanz.
+      if (body.notification_type && /permission|elicitation|agent_needs_input/.test(body.notification_type)) {
+        await this.block(t, body.message ?? "Claude is waiting for input");
+      }
+      return true;
+    }
+    if (ev === "Stop") await this.onStop(t, body.last_assistant_message ?? "");
+    return true;
+  }
+
+  private async onStop(t: Task, last: string) {
+    let verdict: "finished" | "needs_hanz";
+    if (this.d.jev.configured) {
+      const state = { goal: t.goal, last_message: last.slice(-4000) };
+      try {
+        const res = await this.d.jev.evaluate(state, STOP_QUESTIONS);
+        verdict = stopDecision(res.answers);
+        this.d.log?.record("durable.stop", state, STOP_QUESTIONS, res, { task: t.id, verdict });
+      } catch {
+        verdict = /\?\s*$/.test(last.trim()) ? "needs_hanz" : "finished";
+      }
+    } else {
+      verdict = /\?\s*$/.test(last.trim()) ? "needs_hanz" : "finished";
+    }
+    if (verdict === "needs_hanz") return this.block(t, last);
+    this.d.store.setStatus(t.id, "done", { result: last || "(Claude stopped without a message)", progress: "done; window kept open" });
+    await this.d.onFinished(this.d.store.get(t.id)!);
+  }
+
+  private async block(t: Task, question: string) {
+    if (this.d.store.get(t.id)?.status === "blocked") return;
+    this.d.store.setStatus(t.id, "blocked", { progress: `waiting on Hanz: ${question.slice(0, 200)}` });
+    await this.d.onBlocked(this.d.store.get(t.id)!, question);
+  }
+
+  /** Type a message into Claude (a follow-up, or Hanz's answer to a blocker). */
+  async message(id: number, text: string): Promise<string> {
+    const t = this.d.store.get(id);
+    if (!t?.tmux) return `task #${id} has no live window`;
+    if (t.status === "queued") return `task #${id} has not started yet`;
+    await this.paste(this.tmux(this.host(t)), this.pane(t, 0), text);
+    this.d.store.event(id, "steer", text);
+    if (t.status !== "running") this.d.store.setStatus(id, "running", { progress: "Claude is working" });
+    return `sent to Claude in task #${id}`;
+  }
+
+  /** Run a command in the task's shell pane. */
+  async shell(id: number, command: string): Promise<string> {
+    const t = this.d.store.get(id);
+    if (!t?.tmux) return `task #${id} has no live window`;
+    const tm = this.tmux(this.host(t));
+    await tm.run(["send-keys", "-t", this.pane(t, 1), "-l", command]);
+    await tm.run(["send-keys", "-t", this.pane(t, 1), "Enter"]);
+    this.d.store.event(id, "message", `shell: ${command}`);
+    return `running in task #${id}'s shell`;
+  }
+
+  /** Start (or replace) the dev-server pane with a command, or stop it with null. */
+  async dev(id: number, command: string | null): Promise<string> {
+    const t = this.d.store.get(id);
+    if (!t?.tmux) return `task #${id} has no live window`;
+    const tm = this.tmux(this.host(t));
+    const panes = (await tm.run(["list-panes", "-t", t.tmux, "-F", "#{pane_index}"])).split("\n").filter(Boolean);
+    if (panes.includes("2")) await tm.run(["kill-pane", "-t", this.pane(t, 2)]);
+    if (command === null) return `dev pane stopped for task #${id}`;
+    await tm.run(["split-window", "-d", "-h", "-t", this.pane(t, 1)]);
+    await tm.run(["send-keys", "-t", this.pane(t, 2), "-l", `${cdCommand(t.cwd ?? this.d.hosts[this.host(t)].workRoot)} && ${command}`]);
+    await tm.run(["send-keys", "-t", this.pane(t, 2), "Enter"]);
+    this.d.store.event(id, "message", `dev: ${command}`);
+    return `dev pane running \`${command}\` for task #${id}`;
+  }
+
+  /** The last lines of a pane, for status checks and the board. */
+  async capture(id: number, pane: 0 | 1 | 2 = 0, lines = 80): Promise<string> {
+    const t = this.d.store.get(id);
+    if (!t?.tmux) return "";
+    return this.tmux(this.host(t)).run(["capture-pane", "-p", "-J", "-S", `-${lines}`, "-t", this.pane(t, pane)]);
+  }
+
+  /** Interrupt Claude's current work. The window stays so Hanz or neo can carry on. */
+  async stop(id: number): Promise<string> {
+    const t = this.d.store.get(id);
+    if (!t) return `no task #${id}`;
+    if (t.status === "queued") {
+      this.d.store.setStatus(id, "stopped");
+      return `task #${id} removed from queue`;
+    }
+    if (t.tmux) await this.tmux(this.host(t)).run(["send-keys", "-t", this.pane(t, 0), "Escape"]);
+    this.d.store.setStatus(id, "stopped", { progress: "interrupted; window kept open" });
+    return `interrupted Claude in task #${id}; the window is still open (close_task to remove it)`;
+  }
+
+  /** Done with it: kill the window. */
+  async close(id: number): Promise<string> {
+    const t = this.d.store.get(id);
+    if (!t) return `no task #${id}`;
+    if (t.tmux)
+      await this.tmux(this.host(t))
+        .run(["kill-window", "-t", t.tmux])
+        .catch(() => {});
+    this.d.store.setDurable(id, { tmux: null });
+    if (t.status === "queued" || t.status === "running" || t.status === "blocked")
+      this.d.store.setStatus(id, "done", { progress: "closed" });
+    return `closed task #${id}`;
+  }
+
+  /** After a daemon restart: keep tasks whose window still exists, fail the rest. */
+  async adopt() {
+    const live = this.d.store.liveDurable();
+    for (const host of ["ec2", "mac"] as const) {
+      const mine = live.filter((t) => this.host(t) === host);
+      if (!mine.length) continue;
+      let windows: Set<string>;
+      try {
+        windows = new Set((await this.tmux(host).run(["list-windows", "-t", SESSION, "-F", "#{window_id}"])).split("\n").filter(Boolean));
+      } catch {
+        windows = new Set();
+        // No session at all means every window is gone; an unreachable Mac is not that.
+        if (host === "mac") continue;
+      }
+      for (const t of mine) {
+        if (windows.has(t.tmux!)) continue;
+        this.d.store.setDurable(t.id, { tmux: null });
+        if (t.status !== "done") this.d.store.setStatus(t.id, "failed", { error: "its tmux window is gone" });
+      }
+    }
+  }
+
+  /** Watchdog, every minute: start queued tasks, and look at sessions that went quiet. */
+  async tick(now = Date.now()) {
+    this.pump();
+    const quiet = this.d.quietMs ?? 15 * 60_000;
+    for (const t of this.d.store.liveDurable()) {
+      if (t.status !== "running" || !this.d.jev.configured) continue;
+      const last = Date.parse(t.last_hook_at ?? t.started_at ?? "");
+      if (!Number.isFinite(last) || now - last < quiet) continue;
+      const screen = await this.capture(t.id, 0, 40).catch(() => "");
+      if (!screen) continue;
+      const state = { goal: t.goal, screen: screen.slice(-3000) };
+      try {
+        const res = await this.d.jev.evaluate(state, STUCK_QUESTIONS);
+        this.d.log?.record("durable.stuck", state, STUCK_QUESTIONS, res, { task: t.id });
+        // Either way, don't ask again for another quiet stretch.
+        this.d.store.setDurable(t.id, { last_hook_at: new Date(now).toISOString() });
+        if (res.answers.waiting.noul >= 0.7)
+          await this.block(t, `Claude looks stuck at a prompt:\n${screen.trim().split("\n").slice(-12).join("\n")}`);
+      } catch {}
+    }
+  }
+}

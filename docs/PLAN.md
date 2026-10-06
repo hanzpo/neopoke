@@ -35,14 +35,14 @@ agents.hanzpo.com (React, Cloudflare) ──► board API on the box via `tailsc
   message ("make this durable"). Hanz picks the host; EC2 is the default.
 - **Jev reads durable-task state.** Hooks say *when* something happened, Jev says *what*
   it means. Never parse the pane with regexes.
-- **Access: full capability, minimum reach.** On EC2 durable sessions run as
-  `neo-worker` with `bypassPermissions`, a full shell, their own tool installs and a
-  fine-grained GitHub token for Hanz's repos. No neo secrets, no logged-in Chrome. On the
-  Mac they run as Hanz.
+- **Access: full capability.** On EC2 durable sessions run as `ubuntu` (where Claude Code
+  is installed and logged in) with `bypassPermissions` and a GitHub token for Hanz's
+  repos. On the Mac they run as Hanz. Accepted risk (Hanz, 2026-10-05): `ubuntu` has
+  passwordless sudo, so a session talked into something by injected content (an email,
+  a web page) has root on the box. Ephemeral workers stay `neo-worker`.
 - **Board is tailnet-only**: the static app is public, the API is reachable only through
   `tailscale serve`, and the API also checks a Google ID token for Hanz's email.
-- **No concurrency cap on durable sessions**; the box is being resized (target ~4 vCPU /
-  16 GB). The board's home page shows Claude and Go usage instead.
+- **No concurrency cap on durable sessions**; the box is a t3a.xlarge (4 vCPU / 16 GB). The board's home page shows Claude and Go usage instead.
 - Claude is used only through Claude Code itself. Nothing in pi calls Anthropic with the
   subscription login (`opus` provider removed).
 
@@ -72,7 +72,7 @@ agents.hanzpo.com (React, Cloudflare) ──► board API on the box via `tailsc
   full run: Hanz prefers a sensible default over a long eval. Use it when a choice is
   genuinely in doubt; the seed of a proper eval later.
 
-## Phase 2: durable tasks
+## Phase 2: durable tasks ✅ shipped 2026-10-06 (Mac host waits on phase 3 for its hook URL)
 
 - **Store**: `tasks` gains `kind` (ephemeral | durable), `host` (ec2 | mac), `tmux`
   (session:window), `claude_session_id`, `transcript_path`, `cwd`. Durable statuses on
@@ -82,7 +82,7 @@ agents.hanzpo.com (React, Cloudflare) ──► board API on the box via `tailsc
   shell and optional dev-server panes, start `claude --permission-mode bypassPermissions`
   in the task's cwd with a generated settings file that installs the hooks and the status
   line, then send the goal as the first prompt.
-- **Hosts**: EC2 locally via `sudo -u neo-worker tmux`; the Mac over SSH through
+- **Hosts**: EC2 locally via `sudo -u ubuntu tmux` (one sudoers rule for `neo`); the Mac over SSH through
   Tailscale (`ssh hanzs-macbook-pro tmux ...`). Nothing on the Mac logs into Matrix. Mac
   unreachable: the task stays queued and Hanz is told. Needs Remote Login on the Mac and
   a key from the box.
@@ -98,9 +98,8 @@ agents.hanzpo.com (React, Cloudflare) ──► board API on the box via `tailsc
 - **Gatekeeper tools**: `task_prompt` (type into Claude), `task_shell` (run in the shell
   pane), `task_dev` (start/stop the dev pane), `task_done`. Existing `tasks`, `stop` and
   `message` work for both kinds.
-- **Box setup**: install `claude` (and `opencode`) for `neo-worker`; Hanz runs the
-  one-time interactive `claude` login as `neo-worker`; mise + node 26 for `neo-worker`;
-  GitHub fine-grained token.
+- **Box setup**: done 2026-10-05: t3a.xlarge (4 vCPU / 16 GB), 100 GB disk, `claude`
+  installed and logged in as `ubuntu`. Still needed: GitHub token.
 
 ## Phase 3: board (agents.hanzpo.com)
 
@@ -114,7 +113,7 @@ agents.hanzpo.com (React, Cloudflare) ──► board API on the box via `tailsc
   Google sign-in in the browser. Kanban with four durable columns; ephemeral tasks in
   their own strip with simple indicators (running / done / failed). Task view: full
   transcript, reply box, shell box, copyable attach command
-  (`ssh neopoke -t sudo -u neo-worker tmux attach -t neo:task-42`).
+  (`ssh neopoke -t tmux attach -t neo:task-42`).
 - Needs from Hanz: a Google OAuth web client ID with `https://agents.hanzpo.com` as an
   origin; DNS for `agents.hanzpo.com` on Cloudflare.
 

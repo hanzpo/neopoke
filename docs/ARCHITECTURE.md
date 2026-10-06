@@ -40,6 +40,8 @@ Jev answers bounded questions with calibrated probabilities. It never generates 
 | Decision | Where | Questions |
 |---|---|---|
 | Which model answers this turn (only with 2+ providers) | `packages/router/src/decide.ts` | `route` (choice), `complexity` (score) |
+| Ephemeral or durable task | `apps/agent/src/tasks/judge.ts` | `kind` (choice) |
+| Did Claude finish, or does it need Hanz | `apps/agent/src/tasks/judge.ts` | `state` (choice), `waiting` (noul) |
 | Is this a new conversation | `apps/agent/src/daemon/session-policy.ts` | `new_task`, `needs_context` (both noul) |
 | Is this worth remembering | `apps/agent/src/memory/policy.ts` | `has_fact`, `kind` |
 | Which past turns answer this | `apps/agent/src/history/service.ts` | relevance per candidate |
@@ -103,10 +105,25 @@ Workers do not route: they have no Jev key, and `NEOPOKE_ROLE=worker` turns rout
 
 ### Tasks (`apps/agent/src/tasks`)
 
-A SQLite queue. The manager creates a task; the runner starts a worker for it, streams
-tool names back as progress, and interprets the final message: a line starting with
-`BLOCKED:` becomes a question for Hanz, anything else is the result. Tasks can be stopped
-(abort) or redirected mid-run (steer). Concurrency is a setting.
+A SQLite queue with two kinds of task. When the manager does not say which, Jev picks
+(`tasks.kind`); Hanz can override in his message.
+
+- **Ephemeral**: a pi worker on the cheap `ephemeral` model for small jobs. The runner
+  starts it, streams tool names back as progress, and interprets the final message: a
+  line starting with `BLOCKED:` becomes a question for Hanz, anything else is the result.
+  Tasks can be stopped (abort) or redirected mid-run (steer). Concurrency is a setting.
+- **Durable** (`durable.ts`): Claude Code running interactively in tmux, for hard or long
+  work. One window per task (`task-<id>` in tmux session `neo`): pane 0 runs
+  `claude --dangerously-skip-permissions`, pane 1 is a shell, pane 2 an optional dev
+  server. On EC2 it runs as `ubuntu` (the daemon has one sudoers rule for `ubuntu`'s
+  tmux; working directories live under `/home/ubuntu/work`, which Claude trusts); on the
+  Mac over SSH. The manager types into Claude, runs shell commands and reads the screen
+  through the API; Hanz can attach to the same window. Claude's hooks POST to
+  `/durable/<id>/hook` with a per-task token: `Stop` carries Claude's last message and
+  Jev decides finished or needs Hanz (`durable.stop`); a watchdog asks Jev whether a
+  session quiet for 15 minutes is stuck at a prompt (`durable.stuck`). Durable tasks
+  survive daemon restarts: the daemon re-adopts their windows on boot. A finished task
+  keeps its window until it is closed.
 
 ### Scheduler and recipes (`apps/agent/src/scheduler`, `apps/agent/src/recipes`)
 
@@ -169,8 +186,9 @@ There is no separate database server and no ORM: `node:sqlite` directly.
 ## Security model
 
 Three principals on the box: `neo` runs the services and holds the secrets, `neo-worker`
-runs worker sessions and holds nothing, `ubuntu` is the CI login. The only sudoers rule is
-`neo` running `pi` as `neo-worker`. The loopback API needs a bearer token generated per
+runs worker sessions and holds nothing, `ubuntu` is the CI login. The sudoers rules are
+`neo` running `pi` as `neo-worker`, and `neo` running `tmux` as `ubuntu` for durable tasks
+(which makes `neo` as powerful as `ubuntu`; accepted, see `docs/PLAN.md`). The loopback API needs a bearer token generated per
 boot, which workers never see. Every mutating call and every worker tool call is appended
 to `audit.jsonl`. Content arriving from outside (web pages, email) is data, never
 instruction, which both personas state explicitly and Jev scores for injection attempts.

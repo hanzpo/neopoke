@@ -1,0 +1,157 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { DurableTasks, hookSettings, screenState, shPath, type DurableDeps } from "../src/tasks/durable.ts";
+import { TaskStore, type Task } from "../src/tasks/store.ts";
+import type { HostConfig, Tmux } from "../src/tasks/tmux.ts";
+
+const READY = "❯ \n  ⏵⏵ bypass permissions on (shift+tab to cycle)";
+const host: HostConfig = { prefix: [], tmux: "tmux", workRoot: "/home/ubuntu/work", hookUrl: "http://127.0.0.1:7331" };
+
+function fakeTmux(screens: string[] = [READY], windows = ["@5"]) {
+  const calls: { args: string[]; input?: string }[] = [];
+  const tmux: Tmux = {
+    async run(args, input) {
+      calls.push({ args, input });
+      if (args[0] === "new-window") return "@5\n";
+      if (args[0] === "capture-pane") return screens.length > 1 ? screens.shift()! : screens[0]!;
+      if (args[0] === "list-windows") return windows.join("\n");
+      if (args[0] === "list-panes") return "0\n1\n";
+      return "";
+    },
+  };
+  return { tmux, calls };
+}
+
+function setup(answer: "finished" | "needs_hanz" = "finished", screens?: string[]) {
+  const store = new TaskStore(":memory:");
+  const fake = fakeTmux(screens);
+  const finished: Task[] = [];
+  const blocked: [Task, string][] = [];
+  const deps: DurableDeps = {
+    store,
+    hosts: { ec2: host, mac: { ...host, prefix: ["ssh", "mac"] } },
+    jev: {
+      configured: true,
+      evaluate: (async () => ({
+        answers: {
+          state: {
+            type: "choice",
+            choice: answer,
+            probabilities: { finished: answer === "finished" ? 0.9 : 0.1, needs_hanz: 0 },
+            confidence: 0.9,
+          },
+        },
+        usage: {},
+        latencyMs: 1,
+        model: "t",
+      })) as any,
+    },
+    onFinished: (t) => void finished.push(t),
+    onBlocked: (t, q) => void blocked.push([t, q]),
+    tmux: () => fake.tmux,
+    pollMs: 1,
+    readyTimeoutMs: 500,
+  };
+  return { store, d: new DurableTasks(deps), calls: fake.calls, finished, blocked };
+}
+
+const wait = async (cond: () => boolean) => {
+  for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 5));
+};
+
+test("starts Claude in a window, answers the trust prompt, pastes the goal", async () => {
+  const { store, d, calls } = setup("finished", [
+    "loading",
+    "Do you trust this folder?\n Yes, I trust this folder\nEnter to confirm",
+    READY,
+  ]);
+  const t = store.create("!r", "fix the flaky test", "it's in packages/router", { kind: "durable" });
+  assert.equal(store.nextQueued()?.id, undefined, "durable tasks are not in the worker queue");
+  d.pump();
+  await wait(() => store.get(t.id)!.progress === "Claude is working");
+  const live = store.get(t.id)!;
+  assert.equal(live.status, "running");
+  assert.equal(live.tmux, "@5");
+  assert.equal(live.cwd, "/home/ubuntu/work");
+  const claude = calls.find((c) => c.args.includes("-l") && c.args.at(-1)!.includes("claude --dangerously-skip-permissions"));
+  assert.ok(claude!.args.at(-1)!.includes(`/durable/${t.id}/hook`), "hooks point at this task");
+  assert.ok(
+    calls.some((c) => c.args[0] === "send-keys" && c.args.at(-1) === "Down"),
+    "trust prompt answered",
+  );
+  const pasted = calls.find((c) => c.args[0] === "load-buffer");
+  assert.match(pasted!.input!, /fix the flaky test[\s\S]*packages\/router/);
+});
+
+test("hooks need the task's token; Stop goes through Jev to done or blocked", async () => {
+  const done = setup("finished");
+  const t = done.store.create("!r", "g", undefined, { kind: "durable" });
+  done.d.pump();
+  await wait(() => done.store.get(t.id)!.progress === "Claude is working");
+  const token = done.store.get(t.id)!.hook_token!;
+  assert.equal(await done.d.hook(t.id, "wrong", { hook_event_name: "Stop" }), false);
+  assert.equal(await done.d.hook(t.id, token, { hook_event_name: "SessionStart", session_id: "s1", transcript_path: "/x.jsonl" }), true);
+  assert.equal(done.store.get(t.id)!.claude_session, "s1");
+  await done.d.hook(t.id, token, { hook_event_name: "Stop", last_assistant_message: "All tests pass." });
+  assert.equal(done.store.get(t.id)!.status, "done");
+  assert.equal(done.finished.length, 1);
+  // Hanz types a follow-up in the window: back to running.
+  await done.d.hook(t.id, token, { hook_event_name: "UserPromptSubmit" });
+  assert.equal(done.store.get(t.id)!.status, "running");
+
+  const ask = setup("needs_hanz");
+  const u = ask.store.create("!r", "g", undefined, { kind: "durable" });
+  ask.d.pump();
+  await wait(() => ask.store.get(u.id)!.progress === "Claude is working");
+  await ask.d.hook(u.id, ask.store.get(u.id)!.hook_token!, {
+    hook_event_name: "Stop",
+    last_assistant_message: "Which branch should I use?",
+  });
+  assert.equal(ask.store.get(u.id)!.status, "blocked");
+  assert.equal(ask.blocked[0]![1], "Which branch should I use?");
+  assert.match(await ask.d.message(u.id, "use main"), /sent to Claude/);
+  assert.equal(ask.store.get(u.id)!.status, "running");
+});
+
+test("close kills the window; adopt fails tasks whose window is gone", async () => {
+  const { store, d, calls } = setup();
+  const t = store.create("!r", "g", undefined, { kind: "durable" });
+  d.pump();
+  await wait(() => store.get(t.id)!.progress === "Claude is working");
+  await d.close(t.id);
+  assert.ok(calls.some((c) => c.args[0] === "kill-window"));
+  assert.equal(store.get(t.id)!.tmux, null);
+  assert.equal(store.get(t.id)!.status, "done");
+
+  const u = store.create("!r", "g2", undefined, { kind: "durable" });
+  store.setDurable(u.id, { tmux: "@9" });
+  store.setStatus(u.id, "running");
+  await d.adopt(); // the fake only has @5
+  assert.equal(store.get(u.id)!.status, "failed");
+  assert.equal(store.failOrphans("restart"), 0, "durable tasks are not orphaned by a restart");
+});
+
+test("store adds the durable columns to an existing tasks table", () => {
+  const path = `/tmp/neopoke-durable-${process.pid}.db`;
+  const db = new DatabaseSync(path);
+  db.exec(
+    "create table tasks (id integer primary key autoincrement, room_id text not null, goal text not null, context text, status text not null default 'queued', created_at text, started_at text, finished_at text, result text, error text, progress text)",
+  );
+  db.exec("insert into tasks (room_id, goal) values ('!r', 'old')");
+  db.close();
+  const s = new TaskStore(path);
+  assert.equal(s.get(1)!.kind, "ephemeral");
+  assert.equal(s.create("!r", "new", undefined, { kind: "durable", host: "mac" }).host, "mac");
+  s.close();
+});
+
+test("helpers: screen states, path quoting, hook settings", () => {
+  assert.equal(screenState(READY), "ready");
+  assert.equal(screenState("Yes, I trust this folder\nEnter to confirm"), "trust");
+  assert.equal(screenState("Try it?\nEnter to confirm"), "dialog");
+  assert.equal(shPath("~/projects/my repo"), "~/'projects/my repo'");
+  const s = JSON.parse(hookSettings("http://h", 7, "tok"));
+  assert.match(s.hooks.Stop[0].hooks[0].command, /x-neopoke-hook:tok .*http:\/\/h\/durable\/7\/hook$/);
+  assert.equal(hookSettings("http://h", 7, "tok").includes("'"), false, "safe inside single quotes");
+});

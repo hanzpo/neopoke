@@ -62,7 +62,9 @@ export function hookSettings(baseUrl: string, taskId: number, token: string, rep
   const statusLine = repo
     ? { type: "command", command: `${repo}/apps/agent/scripts/claude-statusline.sh ${baseUrl} ${taskId} ${token}` }
     : undefined;
-  return JSON.stringify({ hooks, ...(statusLine ? { statusLine } : {}) });
+  // disableAllHooks: false because Hanz's Mac sets it to true in his own settings, which
+  // would silence these hooks; settings passed on the command line win over his file.
+  return JSON.stringify({ disableAllHooks: false, hooks, ...(statusLine ? { statusLine } : {}) });
 }
 
 /** What Claude gets as its first prompt. */

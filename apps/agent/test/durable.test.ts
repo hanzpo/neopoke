@@ -178,6 +178,7 @@ test("helpers: screen states, path quoting, hook settings", () => {
   assert.equal(screenState("Try it?\nEnter to confirm"), "dialog");
   assert.equal(shPath("~/projects/my repo"), "~/'projects/my repo'");
   const s = JSON.parse(hookSettings("http://h", 7, "tok"));
+  assert.equal(s.disableAllHooks, false, "a user-level disableAllHooks must not silence task hooks");
   assert.match(s.hooks.Stop[0].hooks[0].command, /x-neopoke-hook:tok .*http:\/\/h\/durable\/7\/hook$/);
   assert.equal(hookSettings("http://h", 7, "tok").includes("'"), false, "safe inside single quotes");
   const withStatus = JSON.parse(hookSettings("http://h", 7, "tok", "/opt/neopoke"));

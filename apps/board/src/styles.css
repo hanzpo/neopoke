@@ -1501,6 +1501,84 @@ textarea:focus {
   margin-top: 1px;
 }
 
+.column-actions {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 2px;
+}
+.card.is-hidden {
+  opacity: 0.55;
+}
+.view-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.view-actions:empty {
+  display: none;
+}
+
+/* chat with neo */
+.chat {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 57px - 72px);
+  max-width: 860px;
+  width: 100%;
+  margin: 0 auto;
+}
+.chat-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 8px 16px 0;
+}
+.chat-row {
+  display: grid;
+  gap: 10px;
+}
+.chat-day {
+  justify-self: center;
+  font-size: 12px;
+  color: var(--fg-3);
+  padding: 2px 10px;
+  border-radius: 10px;
+  background: var(--surface);
+}
+.bubble {
+  display: grid;
+  gap: 4px;
+  max-width: 82%;
+}
+.bubble.from-you {
+  justify-self: end;
+}
+.bubble.from-you .say-who {
+  justify-content: flex-end;
+}
+.bubble.from-you .say-text {
+  white-space: pre-wrap;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  border-radius: var(--radius-lg) var(--radius-lg) 4px var(--radius-lg);
+  padding: 9px 12px;
+  color: var(--fg-strong);
+}
+.bubble.from-neo .say-text {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-lg) 4px;
+  padding: 10px 12px;
+}
+.bubble.pending {
+  opacity: 0.6;
+}
+.chat-compose {
+  padding-top: 8px;
+}
+
 /* responsive */
 .only-narrow,
 .mobile-only {
@@ -1588,5 +1666,11 @@ textarea:focus {
   }
   .hint {
     display: none;
+  }
+  .chat {
+    height: calc(100vh - 110px - 40px);
+  }
+  .bubble {
+    max-width: 92%;
   }
 }

@@ -1,13 +1,29 @@
-import { Cloud, Kanban, Laptop, Lightning, List, MagnifyingGlass, Plus, SignOut, X } from "@phosphor-icons/react";
+import {
+  ChatsCircle,
+  Cloud,
+  Eye,
+  EyeSlash,
+  Kanban,
+  Laptop,
+  Lightning,
+  List,
+  MagnifyingGlass,
+  Plus,
+  SignOut,
+  X,
+} from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { client, type Api, type Status, type Task, type Usage } from "./api.ts";
 import { initAuth, savedToken } from "./auth.ts";
 import mark from "./logo-mark.svg";
+import { Chat } from "./Chat.tsx";
 import { TaskPanel } from "./TaskPanel.tsx";
 import { ago, Button, duration, IconButton, Lozenge, StatusIcon, usePoll } from "./ui.tsx";
 
 type Auth = Awaited<ReturnType<typeof initAuth>>;
-type View = "board" | "quick";
+type View = "board" | "quick" | "chat";
+const VIEWS: View[] = ["board", "quick", "chat"];
+const TITLES: Record<View, string> = { board: "Board", quick: "Quick jobs", chat: "Chat with neo" };
 type HostFilter = "all" | "ec2" | "mac";
 
 export default function App() {
@@ -70,7 +86,19 @@ function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
   const { data: tasks, error, refresh } = usePoll(() => api.tasks(), 3000, "tasks");
   const { data: usage } = usePoll(() => api.usage(), 60_000, "usage");
   const params = new URLSearchParams(location.search);
-  const [view, setView] = useState<View>(params.get("view") === "quick" ? "quick" : "board");
+  const [view, setView] = useState<View>(VIEWS.find((v) => v === params.get("view")) ?? "board");
+  const [showHidden, setShowHidden] = useState(() => {
+    try {
+      return localStorage.getItem("agents-show-hidden") === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("agents-show-hidden", showHidden ? "1" : "0");
+    } catch {}
+  }, [showHidden]);
   const [open, setOpen] = useState<number | null>(Number(params.get("task")) || null);
   const [query, setQuery] = useState("");
   const [host, setHost] = useState<HostFilter>("all");
@@ -84,7 +112,7 @@ function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
     const u = new URL(location.href);
     if (open) u.searchParams.set("task", String(open));
     else u.searchParams.delete("task");
-    if (view === "quick") u.searchParams.set("view", "quick");
+    if (view !== "board") u.searchParams.set("view", view);
     else u.searchParams.delete("view");
     history.replaceState(null, "", u);
   }, [open, view]);
@@ -94,7 +122,7 @@ function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "c") (e.preventDefault(), setCreating(true));
       if (e.key === "/") (e.preventDefault(), search.current?.focus());
-      if (e.key === "g") setView((v) => (v === "board" ? "quick" : "board"));
+      if (e.key === "g") setView((v) => VIEWS[(VIEWS.indexOf(v) + 1) % VIEWS.length]!);
     };
     addEventListener("keydown", k);
     return () => removeEventListener("keydown", k);
@@ -104,8 +132,15 @@ function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
   const matches = (t: Task) =>
     (!q || `${t.id} ${t.goal} ${t.cwd ?? ""}`.toLowerCase().includes(q)) && (host === "all" || t.kind === "ephemeral" || t.host === host);
   const all = tasks ?? [];
-  const durable = all.filter((t) => t.kind === "durable" && matches(t));
-  const quick = all.filter((t) => t.kind === "ephemeral" && matches(t));
+  const visible = (t: Task) => showHidden || !t.hidden;
+  const durable = all.filter((t) => t.kind === "durable" && matches(t) && visible(t));
+  const quick = all.filter((t) => t.kind === "ephemeral" && matches(t) && visible(t));
+  const hiddenCount = (kind: Task["kind"]) => all.filter((t) => t.kind === kind && t.hidden).length;
+  const finished = (s: Status) => s === "done" || s === "failed" || s === "stopped";
+  const hideAll = async (kind: Task["kind"]) => {
+    await api.hideFinished(kind).catch(() => {});
+    refresh();
+  };
   const count = (pred: (t: Task) => boolean) => all.filter(pred).length;
   const dayAgo = Date.now() - 86_400_000;
   const stats = {
@@ -146,6 +181,7 @@ function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
             onClick={() => setView("quick")}
             badge={quickLive || undefined}
           />
+          <NavItem icon={<ChatsCircle size={18} />} label="Chat with neo" active={view === "chat"} onClick={() => setView("chat")} />
         </nav>
         <div className="sidebar-foot">
           <UsageCard usage={usage} />
@@ -171,25 +207,30 @@ function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
             <button className={view === "quick" ? "on" : ""} onClick={() => setView("quick")}>
               Quick jobs{quickLive ? ` · ${quickLive}` : ""}
             </button>
+            <button className={view === "chat" ? "on" : ""} onClick={() => setView("chat")}>
+              Chat
+            </button>
           </div>
-          <h1 className="page-title">{view === "board" ? "Board" : "Quick jobs"}</h1>
-          <label className="search">
-            <MagnifyingGlass size={16} />
-            <input
-              ref={search}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter tasks"
-              onKeyDown={(e) => e.key === "Escape" && (setQuery(""), e.currentTarget.blur())}
-            />
-            {query ? (
-              <IconButton label="Clear filter" className="small" onClick={() => setQuery("")}>
-                <X size={14} />
-              </IconButton>
-            ) : (
-              <kbd>/</kbd>
-            )}
-          </label>
+          <h1 className="page-title">{TITLES[view]}</h1>
+          {view !== "chat" && (
+            <label className="search">
+              <MagnifyingGlass size={16} />
+              <input
+                ref={search}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Filter tasks"
+                onKeyDown={(e) => e.key === "Escape" && (setQuery(""), e.currentTarget.blur())}
+              />
+              {query ? (
+                <IconButton label="Clear filter" className="small" onClick={() => setQuery("")}>
+                  <X size={14} />
+                </IconButton>
+              ) : (
+                <kbd>/</kbd>
+              )}
+            </label>
+          )}
           {view === "board" && (
             <div className="segmented host-filter" role="group" aria-label="Host">
               {(["all", "ec2", "mac"] as const).map((h) => (
@@ -238,6 +279,24 @@ function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
                         <StatusIcon status={c.key} />
                         <span className="column-title">{c.title}</span>
                         <span className="count">{tasks ? items.length : "–"}</span>
+                        {c.key === "done" && tasks && (
+                          <span className="column-actions">
+                            {hiddenCount("durable") > 0 && (
+                              <IconButton
+                                label={showHidden ? "Don't show hidden tasks" : `Show ${hiddenCount("durable")} hidden`}
+                                className="small"
+                                onClick={() => setShowHidden(!showHidden)}
+                              >
+                                {showHidden ? <EyeSlash size={15} /> : <Eye size={15} />}
+                              </IconButton>
+                            )}
+                            {items.some((t) => finished(t.status) && !t.hidden) && (
+                              <IconButton label="Hide all finished" className="small" onClick={() => void hideAll("durable")}>
+                                <EyeSlash size={15} />
+                              </IconButton>
+                            )}
+                          </span>
+                        )}
                       </div>
                       <div className="cards">
                         {!tasks && !error && <div className="card skeleton" />}
@@ -251,8 +310,26 @@ function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpire
                 })}
               </section>
             </>
+          ) : view === "quick" ? (
+            <>
+              <div className="view-actions">
+                {hiddenCount("ephemeral") > 0 && (
+                  <Button variant="subtle" onClick={() => setShowHidden(!showHidden)}>
+                    {showHidden ? <EyeSlash size={16} /> : <Eye size={16} />}
+                    {showHidden ? "Don't show hidden" : `Show ${hiddenCount("ephemeral")} hidden`}
+                  </Button>
+                )}
+                {quick.some((t) => finished(t.status) && !t.hidden) && (
+                  <Button onClick={() => void hideAll("ephemeral")}>
+                    <EyeSlash size={16} />
+                    Hide finished
+                  </Button>
+                )}
+              </div>
+              <QuickTable tasks={quick} loaded={!!tasks} filtered={!!q} onOpen={setOpen} active={open} />
+            </>
           ) : (
-            <QuickTable tasks={quick} loaded={!!tasks} filtered={!!q} onOpen={setOpen} active={open} />
+            <Chat api={api} />
           )}
         </div>
       </div>
@@ -301,7 +378,7 @@ function Stat({ label, value, hint, tone }: { label: string; value: number; hint
 function Card({ t, active, onOpen }: { t: Task; active: boolean; onOpen: () => void }) {
   const where = t.cwd?.replace(/^\/home\/ubuntu\/projects\/?/, "").replace(/^~\/projects\/?/, "") || null;
   return (
-    <button className={`card ${active ? "active" : ""} card-${t.status}`} onClick={onOpen}>
+    <button className={`card ${active ? "active" : ""} card-${t.status} ${t.hidden ? "is-hidden" : ""}`} onClick={onOpen}>
       <div className="card-top">
         <StatusIcon status={t.status} />
         <span className="card-key">#{t.id}</span>

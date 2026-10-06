@@ -45,6 +45,11 @@ struct Root: View {
         }
         // Once signed in, and on each launch, so the daemon always has the current push token.
         .task(id: model.token) {
+            #if DEBUG
+            // Simulator testing signs in with `-deviceToken`; the permission alert would
+            // leave the app inactive, and it only polls while active.
+            if UserDefaults.standard.string(forKey: "deviceToken") != nil { return }
+            #endif
             if model.token != nil { await model.enablePush() }
         }
     }

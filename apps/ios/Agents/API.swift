@@ -78,6 +78,16 @@ struct TranscriptEntry: Codable, Hashable {
     let role: String
     let kind: String
     let text: String
+    /// the model behind a Claude reply, e.g. "claude-opus-5-5"
+    let model: String?
+}
+
+/// "claude-opus-5-5" or "claude-sonnet-4-5-20250929" as "Opus 5.5" / "Sonnet 4.5".
+func prettyModel(_ id: String) -> String {
+    let parts = id.split(separator: "-").map(String.init).filter { $0 != "claude" && !($0.count == 8 && Int($0) != nil) }
+    guard let family = parts.first(where: { Int($0) == nil }) else { return id }
+    let version = parts.filter { Int($0) != nil }.joined(separator: ".")
+    return version.isEmpty ? family.capitalized : "\(family.capitalized) \(version)"
 }
 
 struct ChatTurn: Codable, Identifiable, Hashable {

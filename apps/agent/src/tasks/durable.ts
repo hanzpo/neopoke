@@ -20,6 +20,7 @@ import { hostRun, hostTmux, shq, type HostConfig, type ReadFile, type Tmux } fro
 // shares his tmux server).
 export const SESSION = "neopoke-agent";
 const STALE_NOTE = "Waiting a day for instructions";
+const WRAPPING_UP = "Wrapping up";
 const HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "Notification", "SubagentStart", "SubagentStop"] as const;
 
 export interface DurableDeps {
@@ -43,6 +44,9 @@ export interface DurableDeps {
   /** how long a stop must stand (no new turn, no subagent) before it is announced */
   settleMs?: number;
 }
+
+/** Notification types that mean Claude is waiting on Hanz. */
+const NEEDS_HANZ = new Set(["permission_prompt", "worker_permission_prompt", "elicitation_dialog", "agent_needs_input"]);
 
 export interface HookBody {
   hook_event_name?: string;
@@ -325,8 +329,9 @@ export class DurableTasks {
     const at = new Date().toISOString();
     this.d.store.setDurable(id, { last_hook_at: at });
     const ev = body.hook_event_name;
-    // Any sign of new work cancels a stop that has not been announced yet.
-    if (ev && ev !== "Stop" && ev !== "Notification") this.cancelSettle(id);
+    // Only new work cancels a stop that has not been announced yet. Claude Code's own helper
+    // agents send a SubagentStop (with no SubagentStart) right after a turn that used tools.
+    if (ev === "UserPromptSubmit" || ev === "SubagentStart") this.cancelSettle(id);
     if (ev === "SessionStart") {
       this.d.store.setDurable(id, { claude_session: body.session_id ?? null, transcript: body.transcript_path ?? null });
       return true;
@@ -348,16 +353,16 @@ export class DurableTasks {
     if (t.status === "stopped") return true;
     if (ev === "Notification") {
       // idle_prompt duplicates Stop; permission and elicitation prompts need Hanz.
-      if (body.notification_type && /permission|elicitation|agent_needs_input/.test(body.notification_type)) {
+      if (body.notification_type && NEEDS_HANZ.has(body.notification_type)) {
         await this.block(t, body.message ?? "Claude is waiting for input");
       }
       return true;
     }
-    if (ev === "Stop") await this.onStop(t, body.last_assistant_message ?? "", at);
+    if (ev === "Stop") await this.onStop(t, body.last_assistant_message ?? "");
     return true;
   }
 
-  private async onStop(t: Task, last: string, at: string) {
+  private async onStop(t: Task, last: string) {
     this.cancelSettle(t.id);
     void this.refreshTitle(t.id);
     // Claude ends its turn while subagents keep running and resumes when they report back;
@@ -380,11 +385,11 @@ export class DurableTasks {
     if (verdict === "continuing") return this.running(t.id, "Continuing in the background");
     // Announce only if the stop stands: background work that finishes makes Claude resume
     // (UserPromptSubmit) within seconds, and that cancels this.
-    this.running(t.id, "Wrapping up");
+    this.running(t.id, WRAPPING_UP);
     const settle = () => {
       this.settling.delete(t.id);
       const now = this.d.store.get(t.id);
-      if (!now || now.status !== "running" || now.last_hook_at !== at || (this.agents.get(t.id)?.size ?? 0) > 0) return;
+      if (!now || now.status !== "running" || (this.agents.get(t.id)?.size ?? 0) > 0) return;
       void this.settleStop(now, last, verdict as Exclude<StopVerdict, "continuing">);
     };
     this.settling.set(t.id, setTimeout(settle, this.d.settleMs ?? 20_000));
@@ -515,6 +520,13 @@ export class DurableTasks {
     const quiet = this.d.quietMs ?? 60 * 60_000;
     const stale = this.d.staleMs ?? 24 * 3_600_000;
     for (const t of this.d.store.liveDurable()) {
+      // A daemon restart (a deploy) loses the settle timer of a stop it had not announced yet.
+      const heard = Date.parse(t.last_hook_at ?? "");
+      if (t.status === "running" && t.progress === WRAPPING_UP && !this.settling.has(t.id) && now - heard >= 60_000) {
+        const said = (await this.transcript(t.id).catch(() => [])).filter((e) => e.role === "assistant" && e.kind === "text");
+        await this.onStop(t, said.at(-1)?.text ?? "");
+        continue;
+      }
       // Open windows pile up otherwise. Never closed for him: he is asked once, and the
       // progress line records that he was.
       if (t.status === "awaiting" && !t.progress?.startsWith(STALE_NOTE)) {

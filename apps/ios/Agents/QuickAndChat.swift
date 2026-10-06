@@ -118,6 +118,16 @@ struct ChatView: View {
                                 .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .bottomLeading)))
                         }
                         Color.clear.frame(height: 1).id("end")
+                            // "At the bottom" means the end of the conversation is on screen.
+                            // A sentinel reaching 60pt back up gives a little slack; measuring
+                            // scroll offsets instead broke whenever the keyboard changed the insets.
+                            .background(alignment: .bottom) {
+                                Color.clear.frame(height: 60)
+                                    .onScrollVisibilityChange(threshold: 0.01) { visible in
+                                        atBottom = visible
+                                        if visible { unseen = 0 }
+                                    }
+                            }
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
@@ -133,12 +143,6 @@ struct ChatView: View {
                     if new > old { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
                 }
                 .onChange(of: chat?.busy) { if atBottom { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
-                .onScrollGeometryChange(for: Bool.self) { g in
-                    g.contentSize.height - (g.contentOffset.y + g.containerSize.height - g.contentInsets.bottom) < 80
-                } action: { _, bottom in
-                    atBottom = bottom
-                    if bottom { unseen = 0 }
-                }
                 .scrollDismissesKeyboard(.interactively)
                 .defaultScrollAnchor(.bottom)
                 .keepsBottomWithKeyboard(proxy)

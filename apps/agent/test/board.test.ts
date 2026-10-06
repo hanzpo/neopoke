@@ -162,6 +162,8 @@ test("board api: needs a valid sign-in, lists tasks without hook tokens, answers
   assert.equal(img.headers.get("content-type"), "image/png");
   assert.deepEqual(Buffer.from(await img.arrayBuffer()), PNG);
   assert.equal((await fetch(`${base}/api/chat/media/${pics[0]}`)).status, 401, "pictures need a sign-in too");
+  const escaped = pics[0]!.replace(/[^a-z0-9]/gi, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  assert.equal((await fetch(`${base}/api/chat/media/${escaped}`, { headers: auth })).status, 200, "the iOS app escapes every non-alphanumeric");
   assert.equal((await fetch(`${base}/api/chat/media/..%2F..%2Fneopoke.db`, { headers: auth })).status, 404);
   const svg = await say({ images: [Buffer.from("<svg onload=alert(1)></svg>").toString("base64")] });
   assert.equal(svg.status, 400, "no SVG: it could run script in the board");

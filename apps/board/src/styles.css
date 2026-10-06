@@ -454,7 +454,6 @@ textarea:focus {
 .nav-item.on {
   background: var(--surface-2);
   color: var(--fg-strong);
-  box-shadow: inset 2px 0 0 var(--accent);
 }
 .nav-badge {
   margin-left: auto;

@@ -152,6 +152,14 @@ export function ChatInput(props: {
   allowEmpty?: boolean;
   autoFocus?: boolean;
   trailing?: ReactNode;
+  /** before the text box, e.g. an attach button */
+  leading?: ReactNode;
+  /** a full-width row above the text box, e.g. attached pictures */
+  above?: ReactNode;
+  /** something besides text is ready to send */
+  ready?: boolean;
+  /** files pasted into the text box */
+  onPasteFiles?: (files: File[]) => void;
 }) {
   const [v, setV] = useState("");
   const [busy, setBusy] = useState(false);
@@ -164,7 +172,7 @@ export function ChatInput(props: {
   }, [v]);
   const send = async () => {
     const text = v.trim();
-    if ((!text && !props.allowEmpty) || busy) return;
+    if ((!text && !props.allowEmpty && !props.ready) || busy) return;
     setBusy(true);
     setV("");
     try {
@@ -176,6 +184,8 @@ export function ChatInput(props: {
   };
   return (
     <div className={`chat-input ${props.mono ? "mono" : ""}`}>
+      {props.above && <div className="chat-input-above">{props.above}</div>}
+      {props.leading}
       <textarea
         ref={ref}
         rows={1}
@@ -183,6 +193,12 @@ export function ChatInput(props: {
         autoFocus={props.autoFocus}
         placeholder={props.placeholder}
         onChange={(e) => setV(e.target.value)}
+        onPaste={(e) => {
+          const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+          if (!files.length || !props.onPasteFiles) return;
+          e.preventDefault();
+          props.onPasteFiles(files);
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
@@ -191,7 +207,7 @@ export function ChatInput(props: {
         }}
       />
       {props.trailing}
-      <IconButton label="Send (Enter)" className="send" disabled={busy || (!v.trim() && !props.allowEmpty)} onClick={() => void send()}>
+      <IconButton label="Send (Enter)" className="send" disabled={busy || (!v.trim() && !props.allowEmpty && !props.ready)} onClick={() => void send()}>
         <PaperPlaneRight size={18} weight="fill" />
       </IconButton>
     </div>

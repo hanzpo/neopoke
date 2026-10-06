@@ -247,7 +247,7 @@ export function demoClient(): Api {
       turns: [
         { id: 1, role: "user", text: "can you check on the CI pipeline for neopoke", ts: iso(20) },
         { id: 2, role: "assistant", text: "Started a Claude task on the Mac for it (#64). I'll tell you what it finds.", ts: iso(20) },
-        { id: 3, role: "user", text: "whats running right now?", ts: iso(2) },
+        { id: 3, role: "user", text: "whats running right now?", ts: iso(2), images: ["demo.svg"] },
         {
           id: 4,
           role: "assistant",
@@ -257,6 +257,11 @@ export function demoClient(): Api {
       ],
     },
     say: async () => ({ ok: true }),
+    media: async () =>
+      new Blob(
+        ['<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300"><rect width="480" height="300" fill="#45403a"/><circle cx="360" cy="90" r="40" fill="#d8a657"/><path d="M0 300 L160 140 L280 260 L360 190 L480 300Z" fill="#7daea3"/></svg>'],
+        { type: "image/svg+xml" },
+      ),
     pairDevice: async () => ({ id: 1, token: "dev_demo" }),
     hide: async () => ({ ok: true }),
     hideFinished: async () => ({ hidden: 2 }),

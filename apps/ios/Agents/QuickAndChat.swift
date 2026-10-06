@@ -55,6 +55,9 @@ struct ChatView: View {
     @State private var pending: [Outgoing] = []
     @State private var draft = ""
     @State private var atBottom = true
+    /// Hidden until the first fetch has been laid out at the bottom, so opening the chat
+    /// lands on the newest message instead of scrolling down to it from the top.
+    @State private var ready = false
     /// neo's messages that arrived while you were scrolled up, shown on the jump button.
     @State private var unseen = 0
 
@@ -87,7 +90,9 @@ struct ChatView: View {
                     let lines = lines
                     let typing = chat?.busy == true || pending.contains { !$0.failed }
                     let lastMine = lines.lastIndex { $0.mine }
-                    LazyVStack(spacing: 0) {
+                    // Not lazy: with only the recent messages fetched, exact heights are cheap
+                    // and let the jump to the bottom land precisely.
+                    VStack(spacing: 0) {
                         ForEach(Array(lines.enumerated()), id: \.element.id) { i, line in
                             let prev = i > 0 ? lines[i - 1] : nil
                             let next = i + 1 < lines.count ? lines[i + 1] : nil
@@ -132,10 +137,19 @@ struct ChatView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .animation(.snappy, value: typing)
+                    .opacity(ready ? 1 : 0)
                 }
                 // Follow new messages only when already at the bottom, so reading
                 // back through history isn't yanked away by a reply.
                 .onChange(of: chat?.turns.count) { old, new in
+                    if !ready {
+                        Task { @MainActor in
+                            await Task.yield()
+                            proxy.scrollTo("end", anchor: .bottom)
+                            ready = true
+                        }
+                        return
+                    }
                     if atBottom { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
                     else { unseen += max(0, (new ?? 0) - (old ?? 0)) }
                 }
@@ -181,6 +195,8 @@ struct ChatView: View {
                         chat = c
                         let mine = c.turns.filter { $0.role == "user" }.map(\.text)
                         pending.removeAll { !$0.failed && mine.contains($0.text) }
+                    } else if chat == nil {
+                        ready = true // nothing to land on; don't leave the chat blank
                     }
                     try? await Task.sleep(for: .seconds(2.5))
                 }

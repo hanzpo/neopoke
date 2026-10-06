@@ -77,6 +77,7 @@ export function client(token: string) {
     stop: (id: number) => call<{ message: string }>("POST", `/api/tasks/${id}/stop`),
     close: (id: number) => call<{ message: string }>("POST", `/api/tasks/${id}/close`),
     usage: () => call<Usage>("GET", "/api/usage"),
+    pairDevice: (name: string) => call<{ id: number; token: string }>("POST", "/api/devices", { name }),
     chat: () => call<{ room: string | null; busy: boolean; turns: ChatTurn[] }>("GET", "/api/chat"),
     say: (text: string) => call<{ ok: boolean }>("POST", "/api/chat", { text }),
     hide: (id: number, hidden: boolean) => call<{ ok: boolean }>("POST", `/api/tasks/${id}/hide`, { hidden }),

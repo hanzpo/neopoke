@@ -229,6 +229,7 @@ export function demoClient(): Api {
       ],
     }),
     say: async () => ({ ok: true }),
+    pairDevice: async () => ({ id: 1, token: "dev_demo" }),
     hide: async () => ({ ok: true }),
     hideFinished: async () => ({ hidden: 2 }),
     usage: async () => ({

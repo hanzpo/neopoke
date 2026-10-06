@@ -51,6 +51,15 @@ export class HistoryStore {
       .get(roomId, thread, role, text.slice(0, 8000), taskId ?? null) as unknown as StoredTurn;
   }
 
+  /** The conversation in a room as Hanz saw it (his messages and neo's), oldest first. */
+  roomTurns(roomId: string, limit = 100): StoredTurn[] {
+    return (
+      this.db
+        .prepare("select * from turns where room_id = ? and role in ('user','assistant') order by id desc limit ?")
+        .all(roomId, limit) as unknown as StoredTurn[]
+    ).reverse();
+  }
+
   /** The room Hanz last wrote in, for things that need a room to report to. */
   latestUserRoom(): string | undefined {
     return (

@@ -64,6 +64,7 @@ test("board api: needs a valid sign-in, lists tasks without hook tokens, answers
   const t = store.create("!r", "g", undefined, { kind: "durable" });
   store.setDurable(t.id, { hook_token: "secret", tmux: "@1" });
   const hooks: number[] = [];
+  const sent: string[] = [];
   const durable = {
     hook: async (id: number, tok: string) => (hooks.push(id), tok === "secret"),
     message: async () => "sent",
@@ -78,6 +79,10 @@ test("board api: needs a valid sign-in, lists tasks without hook tokens, answers
       defaultRoom: () => "!r",
       audit: () => {},
       origins: ["https://agents.hanzpo.com"],
+      chat: {
+        turns: () => ({ room: "!r", busy: sent.length > 0, turns: sent.map((text, i) => ({ id: i, role: "user", text, ts: "t" })) }),
+        send: async (text) => void sent.push(text),
+      },
     },
     0,
   );
@@ -107,6 +112,16 @@ test("board api: needs a valid sign-in, lists tasks without hook tokens, answers
   assert.deepEqual(await msg.json(), { message: "sent" });
   const hook = await fetch(`${base}/durable/${t.id}/hook`, { method: "POST", headers: { "x-neopoke-hook": "secret" }, body: "{}" });
   assert.equal(hook.status, 200, "Mac hooks come in without a Google token");
+  const post = await fetch(`${base}/api/chat`, {
+    method: "POST",
+    headers: { ...auth, "content-type": "application/json" },
+    body: JSON.stringify({ text: "  what's running?  " }),
+  });
+  assert.equal(post.status, 202);
+  assert.deepEqual(sent, ["what's running?"]);
+  const chat = (await (await fetch(`${base}/api/chat`, { headers: auth })).json()) as any;
+  assert.equal(chat.busy, true);
+  assert.equal(chat.turns[0].text, "what's running?");
   close();
 });
 

@@ -27,3 +27,18 @@ test("turns: add, search with neighbours, thread isolation", () => {
 test("history query drops chatter words", () => {
   assert.equal(toFtsQuery("what did we say about litestream last week"), '"litestream"');
 });
+
+test("roomTurns: Hanz's and neo's messages in one room, oldest first", () => {
+  const s = new HistoryStore(":memory:");
+  s.add("!a", "t", "user", "hi");
+  s.add("!a", "t", "system", "[system] internal");
+  s.add("!b", "t", "user", "other room");
+  s.add("!a", "t", "assistant", "hello");
+  assert.deepEqual(
+    s.roomTurns("!a").map((t) => [t.role, t.text]),
+    [
+      ["user", "hi"],
+      ["assistant", "hello"],
+    ],
+  );
+});

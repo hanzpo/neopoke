@@ -1,6 +1,6 @@
 // Durable tasks: Claude Code running interactively in a tmux window, on EC2 or the Mac.
 //
-// Window layout (tmux session "neo", one window per task, named task-<id>):
+// Window layout (tmux session "neopoke-agent", one window per task, named task-<id>):
 //   pane 0  claude --dangerously-skip-permissions, driven by pasting text into it
 //   pane 1  a shell in the task's directory, for commands the gatekeeper forwards
 //   pane 2  optional dev server (npm run dev etc.), created on demand
@@ -15,7 +15,9 @@ import { STOP_QUESTIONS, STUCK_QUESTIONS, stopDecision } from "./judge.ts";
 import type { Task, TaskHost, TaskStore } from "./store.ts";
 import { hostRun, hostTmux, shq, type HostConfig, type ReadFile, type Tmux } from "./tmux.ts";
 
-export const SESSION = "neo";
+// Its own name, so neo's windows never mix with Hanz's tmux sessions (on the Mac it
+// shares his tmux server).
+export const SESSION = "neopoke-agent";
 const STALE_NOTE = "Waiting a day for instructions";
 const HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "Notification"] as const;
 
@@ -171,9 +173,23 @@ export class DurableTasks {
     return t.host ?? "ec2";
   }
 
-  private pane(t: Task, n: 0 | 1 | 2): string {
+  /** The nth pane of a window (0 Claude, 1 shell, 2 dev) as a pane id. Panes are found by
+   *  position, never by index: a tmux config with pane-base-index 1 (Hanz's Mac) numbers
+   *  them from 1. Returns null when the window has fewer panes. */
+  private async paneAt(tm: Tmux, windowId: string, n: 0 | 1 | 2): Promise<string | null> {
+    const panes = (await tm.run(["list-panes", "-t", windowId, "-F", "#{pane_index} #{pane_id}"]))
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => l.split(" ") as [string, string])
+      .sort((a, b) => Number(a[0]) - Number(b[0]));
+    return panes[n]?.[1] ?? null;
+  }
+
+  private async pane(t: Task, n: 0 | 1 | 2): Promise<string> {
     if (!t.tmux) throw new Error(`task #${t.id} has no tmux window`);
-    return `${t.tmux}.${n}`;
+    const id = await this.paneAt(this.tmux(this.host(t)), t.tmux, n);
+    if (!id) throw new Error(`task #${t.id} has no pane ${n}`);
+    return id;
   }
 
   /** Start every queued durable task whose host is reachable. Safe to call often. */
@@ -211,13 +227,15 @@ export class DurableTasks {
     try {
       await tm.run(["split-window", "-d", "-v", "-l", "30%", "-t", windowId]);
       const cd = cdCommand(cwd);
-      await tm.run(["send-keys", "-t", `${windowId}.1`, "-l", cd]);
-      await tm.run(["send-keys", "-t", `${windowId}.1`, "Enter"]);
+      const claudePane = (await this.paneAt(tm, windowId, 0))!;
+      const shellPane = (await this.paneAt(tm, windowId, 1))!;
+      await tm.run(["send-keys", "-t", shellPane, "-l", cd]);
+      await tm.run(["send-keys", "-t", shellPane, "Enter"]);
       const claude = `${cd} && claude --dangerously-skip-permissions --settings ${shq(hookSettings(cfg.hookUrl, t.id, token, cfg.repo))}`;
-      await tm.run(["send-keys", "-t", `${windowId}.0`, "-l", claude]);
-      await tm.run(["send-keys", "-t", `${windowId}.0`, "Enter"]);
-      await this.waitReady(tm, `${windowId}.0`);
-      await this.paste(tm, `${windowId}.0`, firstPrompt(t));
+      await tm.run(["send-keys", "-t", claudePane, "-l", claude]);
+      await tm.run(["send-keys", "-t", claudePane, "Enter"]);
+      await this.waitReady(tm, claudePane);
+      await this.paste(tm, claudePane, firstPrompt(t));
       this.d.store.progress(t.id, "Claude is working");
     } catch (err) {
       this.d.store.setStatus(t.id, "failed", { error: `could not start Claude: ${(err as Error).message}` });
@@ -320,7 +338,7 @@ export class DurableTasks {
     const t = this.d.store.get(id);
     if (!t?.tmux) return `task #${id} has no live window`;
     if (t.status === "queued") return `task #${id} has not started yet`;
-    await this.paste(this.tmux(this.host(t)), this.pane(t, 0), text);
+    await this.paste(this.tmux(this.host(t)), await this.pane(t, 0), text);
     this.d.store.event(id, "steer", text);
     if (t.status !== "running") this.d.store.setStatus(id, "running", { progress: "Claude is working" });
     return `sent to Claude in task #${id}`;
@@ -331,8 +349,9 @@ export class DurableTasks {
     const t = this.d.store.get(id);
     if (!t?.tmux) return `task #${id} has no live window`;
     const tm = this.tmux(this.host(t));
-    await tm.run(["send-keys", "-t", this.pane(t, 1), "-l", command]);
-    await tm.run(["send-keys", "-t", this.pane(t, 1), "Enter"]);
+    const shellPane = await this.pane(t, 1);
+    await tm.run(["send-keys", "-t", shellPane, "-l", command]);
+    await tm.run(["send-keys", "-t", shellPane, "Enter"]);
     this.d.store.event(id, "message", `shell: ${command}`);
     return `running in task #${id}'s shell`;
   }
@@ -342,12 +361,13 @@ export class DurableTasks {
     const t = this.d.store.get(id);
     if (!t?.tmux) return `task #${id} has no live window`;
     const tm = this.tmux(this.host(t));
-    const panes = (await tm.run(["list-panes", "-t", t.tmux, "-F", "#{pane_index}"])).split("\n").filter(Boolean);
-    if (panes.includes("2")) await tm.run(["kill-pane", "-t", this.pane(t, 2)]);
+    const old = await this.paneAt(tm, t.tmux, 2);
+    if (old) await tm.run(["kill-pane", "-t", old]);
     if (command === null) return `dev pane stopped for task #${id}`;
-    await tm.run(["split-window", "-d", "-h", "-t", this.pane(t, 1)]);
-    await tm.run(["send-keys", "-t", this.pane(t, 2), "-l", `${cdCommand(t.cwd ?? this.d.hosts[this.host(t)].workRoot)} && ${command}`]);
-    await tm.run(["send-keys", "-t", this.pane(t, 2), "Enter"]);
+    await tm.run(["split-window", "-d", "-h", "-t", await this.pane(t, 1)]);
+    const devPane = await this.pane(t, 2);
+    await tm.run(["send-keys", "-t", devPane, "-l", `${cdCommand(t.cwd ?? this.d.hosts[this.host(t)].workRoot)} && ${command}`]);
+    await tm.run(["send-keys", "-t", devPane, "Enter"]);
     this.d.store.event(id, "message", `dev: ${command}`);
     return `dev pane running \`${command}\` for task #${id}`;
   }
@@ -356,7 +376,9 @@ export class DurableTasks {
   async capture(id: number, pane: 0 | 1 | 2 = 0, lines = 80): Promise<string> {
     const t = this.d.store.get(id);
     if (!t?.tmux) return "";
-    return this.tmux(this.host(t)).run(["capture-pane", "-p", "-J", "-S", `-${lines}`, "-t", this.pane(t, pane)]);
+    const target = await this.paneAt(this.tmux(this.host(t)), t.tmux, pane);
+    if (!target) return "";
+    return this.tmux(this.host(t)).run(["capture-pane", "-p", "-J", "-S", `-${lines}`, "-t", target]);
   }
 
   /** Interrupt Claude's current work. The window stays so Hanz or neo can carry on. */
@@ -367,7 +389,7 @@ export class DurableTasks {
       this.d.store.setStatus(id, "stopped");
       return `task #${id} removed from queue`;
     }
-    if (t.tmux) await this.tmux(this.host(t)).run(["send-keys", "-t", this.pane(t, 0), "Escape"]);
+    if (t.tmux) await this.tmux(this.host(t)).run(["send-keys", "-t", await this.pane(t, 0), "Escape"]);
     this.d.store.setStatus(id, "stopped", { progress: "Interrupted; window still open" });
     return `interrupted Claude in task #${id}; the window is still open (close_task to remove it)`;
   }

@@ -113,7 +113,7 @@ agents.hanzpo.com (React, Cloudflare) ──► board API on the box via `tailsc
   Google sign-in in the browser. Kanban with four durable columns; ephemeral tasks in
   their own strip with simple indicators (running / done / failed). Task view: full
   transcript, reply box, shell box, copyable attach command
-  (`ssh neopoke -t tmux attach -t neo:task-42`).
+  (`ssh neopoke -t tmux attach -t neopoke-agent:task-42`).
 - Needs from Hanz: a Google OAuth web client ID with `https://agents.hanzpo.com` as an
   origin; DNS for `agents.hanzpo.com` on Cloudflare.
 

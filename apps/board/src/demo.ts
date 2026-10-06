@@ -12,7 +12,7 @@ const base = {
   tmux: "@3",
   cwd: null,
   progress: null,
-  attach: "ssh neopoke -t 'tmux attach -t neo \\; select-window -t task-1'",
+  attach: "ssh neopoke -t 'tmux attach -t neopoke-agent \\; select-window -t task-1'",
 };
 
 const tasks: Task[] = [

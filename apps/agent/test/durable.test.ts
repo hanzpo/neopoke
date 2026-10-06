@@ -22,7 +22,8 @@ function fakeTmux(screens: string[] = [READY], windows = ["@5"]) {
       if (args[0] === "new-window") return "@5\n";
       if (args[0] === "capture-pane") return screens.length > 1 ? screens.shift()! : screens[0]!;
       if (args[0] === "list-windows") return windows.join("\n");
-      if (args[0] === "list-panes") return "0\n1\n";
+      // Panes numbered from 1, as with pane-base-index 1: found by position, not index.
+      if (args[0] === "list-panes") return "2 %12\n1 %11\n";
       return "";
     },
   };
@@ -81,6 +82,7 @@ test("starts Claude in a window, answers the trust prompt, pastes the goal", asy
   assert.equal(live.tmux, "@5");
   assert.equal(live.cwd, "/home/ubuntu/projects");
   const claude = calls.find((c) => c.args.includes("-l") && c.args.at(-1)!.includes("claude --dangerously-skip-permissions"));
+  assert.equal(claude!.args[2], "%11", "Claude goes in the first pane by position");
   assert.ok(claude!.args.at(-1)!.includes(`/durable/${t.id}/hook`), "hooks point at this task");
   assert.ok(
     calls.some((c) => c.args[0] === "send-keys" && c.args.at(-1) === "Down"),

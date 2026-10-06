@@ -65,7 +65,8 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
 
   const q = query.trim().toLowerCase();
   const matches = (t: Task) =>
-    (!q || `${t.id} ${t.goal} ${t.cwd ?? ""}`.toLowerCase().includes(q)) && (host === "all" || t.kind === "ephemeral" || t.host === host);
+    (!q || `${t.id} ${t.title ?? ""} ${t.goal} ${t.cwd ?? ""}`.toLowerCase().includes(q)) &&
+    (host === "all" || t.kind === "ephemeral" || t.host === host);
   const all = tasks ?? [];
   const visible = (t: Task) => showHidden || !t.hidden;
   const durable = all.filter((t) => t.kind === "durable" && matches(t) && visible(t));

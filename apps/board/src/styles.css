@@ -1595,6 +1595,28 @@ textarea:focus {
   display: none;
 }
 
+.panel-prompt {
+  margin-top: 6px;
+  padding: 0;
+  background: none;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+  color: var(--fg-2);
+  font-size: 13.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.panel-prompt.open {
+  -webkit-line-clamp: unset;
+  max-height: 30vh;
+  overflow-y: auto;
+}
+
 /* responsive */
 .only-narrow,
 .mobile-only {

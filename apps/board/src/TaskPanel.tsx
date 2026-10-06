@@ -128,13 +128,26 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
 
       <div className="panel-grid">
         <div className="panel-main">
-          <button
-            className={`panel-title ${goalOpen ? "open" : ""}`}
-            onClick={() => setGoalOpen(!goalOpen)}
-            title={goalOpen ? "Collapse" : "Show the whole goal"}
-          >
-            {task.goal}
-          </button>
+          {task.title ? (
+            <>
+              <h2 className="panel-title">{task.title}</h2>
+              <button
+                className={`panel-prompt ${goalOpen ? "open" : ""}`}
+                onClick={() => setGoalOpen(!goalOpen)}
+                title={goalOpen ? "Collapse" : "Show the whole prompt"}
+              >
+                {task.goal}
+              </button>
+            </>
+          ) : (
+            <button
+              className={`panel-title ${goalOpen ? "open" : ""}`}
+              onClick={() => setGoalOpen(!goalOpen)}
+              title={goalOpen ? "Collapse" : "Show the whole goal"}
+            >
+              {task.goal}
+            </button>
+          )}
           {task.status === "blocked" && (
             <div className="callout warn">
               <Question size={18} weight="fill" />

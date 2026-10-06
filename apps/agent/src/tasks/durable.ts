@@ -43,6 +43,9 @@ export interface DurableDeps {
   quietMs?: number;
   /** how long a stop must stand (no new turn, no subagent) before it is announced */
   settleMs?: number;
+  /** a queued durable task hit a host problem that retrying will not fix (an unauthorised
+   *  key, a moved tmux); called once per distinct cause, and the task stays queued meanwhile */
+  onHostLost?: (task: Task, note: string) => void | Promise<void>;
 }
 
 /** Notification types that mean Claude is waiting on Hanz. */
@@ -59,6 +62,25 @@ export interface HookBody {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** A host error that retrying cannot fix: the machine is up but refuses neopoke (its sshd
+ *  rejected our key, the host key changed, the remote tmux binary is gone). A Mac that is
+ *  merely asleep or offline times out instead, which stays transient. */
+export function permanentHostError(err: unknown): boolean {
+  const s = String((err as Error)?.message ?? err);
+  return /permission denied|host key verification failed|remote host identification has changed|command not found|no such file or directory/i.test(
+    s,
+  );
+}
+
+/** What a permanent host error means for Hanz, as a short clause (empty if unknown). */
+export function hostLostHint(err: unknown): string {
+  const s = String((err as Error)?.message ?? err);
+  if (/permission denied/i.test(s)) return "the host rejected the server's SSH key";
+  if (/host key/i.test(s)) return "the host's SSH host key changed";
+  if (/command not found|no such file or directory/i.test(s)) return "neopoke's remote command is missing there";
+  return "";
+}
 
 /** The --settings JSON that wires a session's hooks to the daemon. No quotes inside the
  *  command, so the whole JSON can sit in single quotes on a shell line. */
@@ -118,7 +140,8 @@ export function parseTranscript(jsonl: string): TranscriptEntry[] {
     const ts = e.timestamp ?? null;
     const content = e.message.content;
     // Claude Code marks its own canned replies "<synthetic>"; only real models are worth showing.
-    const m = e.type === "assistant" && typeof e.message.model === "string" && !e.message.model.startsWith("<") ? e.message.model : undefined;
+    const m =
+      e.type === "assistant" && typeof e.message.model === "string" && !e.message.model.startsWith("<") ? e.message.model : undefined;
     const model = m ? { model: m } : {};
     if (typeof content === "string") {
       if (content.trim()) out.push({ ts, role: e.type, kind: "text", text: content, ...model });
@@ -167,6 +190,8 @@ export class DurableTasks {
   private agents = new Map<number, Set<string>>();
   /** stops waiting out the settle period before they are announced */
   private settling = new Map<number, NodeJS.Timeout>();
+  /** the last host-lost note announced per task, so Hanz is not told repeatedly */
+  private lostNotes = new Map<number, string>();
 
   private cancelSettle(id: number) {
     const t = this.settling.get(id);
@@ -265,6 +290,12 @@ export class DurableTasks {
       // Usually the Mac is asleep or offline: stay queued and try again on the next tick.
       const note = `waiting for ${host}: ${(err as Error).message.slice(0, 160)}`;
       if (this.d.store.get(t.id)?.progress !== note) this.d.store.progress(t.id, note);
+      // But a host that refuses neopoke (bad key, missing tmux) does not start working by
+      // itself: say so once, and keep retrying so the task can start unattended once fixed.
+      if (permanentHostError(err) && this.d.onHostLost && this.lostNotes.get(t.id) !== note) {
+        this.lostNotes.set(t.id, note);
+        await this.d.onHostLost(t, note);
+      }
       return;
     }
     const token = randomBytes(16).toString("hex");

@@ -133,7 +133,10 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   hears about a task when Claude needs him (blocked). An awaiting task left for a day is
   marked as such on its card.
   The tmux server runs as its own unit (`neopoke-tmux`, as `ubuntu`), so windows outlive
-  daemon restarts and deploys; on boot the daemon re-adopts them. Each session's status
+  daemon restarts and deploys; on boot the daemon re-adopts them. A queued task whose host
+  cannot be reached (a Mac asleep) stays quietly queued and retries each tick; a host that
+  refuses neopoke (an unauthorised key, a moved tmux) is reported to Hanz right away, since
+  retrying will not fix it. Each session's status
   line (`apps/agent/scripts/claude-statusline.sh`) reports Claude's rate limits to the
   daemon for the board.
 

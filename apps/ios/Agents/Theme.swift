@@ -45,16 +45,34 @@ extension Status {
 struct StatusIcon: View {
     let status: Status
     var size: CGFloat = 14
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let c = status.color
+        ZStack {
+            glyph(status.color)
+                .id(status)
+                // A state change morphs: the old glyph shrinks away as the new one pops in.
+                .transition(.scale(scale: 0.4).combined(with: .opacity))
+        }
+        .animation(reduceMotion ? nil : .bouncy(duration: 0.35), value: status)
+        .frame(width: size, height: size)
+        .accessibilityLabel(status.word)
+    }
+
+    @ViewBuilder private func glyph(_ c: Color) -> some View {
         ZStack {
             switch status {
             case .queued:
                 Circle().strokeBorder(c, style: StrokeStyle(lineWidth: size * 0.11, dash: [size * 0.16, size * 0.13]))
             case .running:
                 Circle().strokeBorder(c, lineWidth: size * 0.11)
+                // The half-fill turns slowly, so work in progress reads as alive.
                 HalfCircle().fill(c).padding(size * 0.25)
+                    .phaseAnimator(reduceMotion ? [0.0] : [0.0, 360.0]) { v, angle in
+                        v.rotationEffect(.degrees(angle))
+                    } animation: { angle in
+                        angle == 0 ? nil : .linear(duration: 2.4)
+                    }
             case .awaiting:
                 Circle().strokeBorder(c, lineWidth: size * 0.11)
                 Circle().fill(c).padding(size * 0.31)
@@ -69,8 +87,6 @@ struct StatusIcon: View {
                 Image(systemName: "xmark").font(.system(size: size * 0.45, weight: .heavy)).foregroundStyle(Color.bg)
             }
         }
-        .frame(width: size, height: size)
-        .accessibilityLabel(status.word)
     }
 }
 
@@ -92,9 +108,11 @@ struct Lozenge: View {
             Text(status.word).font(.caption.weight(.semibold))
         }
         .foregroundStyle(status.color)
+        .contentTransition(.interpolate)
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
         .background(status.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
+        .animation(.smooth(duration: 0.3), value: status)
     }
 }
 

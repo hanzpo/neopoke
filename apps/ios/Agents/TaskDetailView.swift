@@ -10,10 +10,16 @@ struct TaskDetailView: View {
     @State private var showPrompt = false
     /// The model Claude is answering with, read off its transcript.
     @State private var modelName: String?
+    /// Hidden on appear inside an animation, so the tab bar slides away instead of vanishing.
+    @State private var barHidden = false
 
     private var task: AgentTask? { model.tasks.first { $0.id == id } }
 
     var body: some View {
+        page.animation(.smooth(duration: 0.3), value: task == nil)
+    }
+
+    @ViewBuilder private var page: some View {
         if let t = task {
             VStack(spacing: 0) {
                 // Title, status and model live in the navigation bar; the screen goes to the
@@ -31,27 +37,40 @@ struct TaskDetailView: View {
                         Text("Activity").tag("Activity")
                     }
                     .pickerStyle(.segmented)
+                    .sensoryFeedback(.selection, trigger: tab)
                 }
                 .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
 
-                switch tab {
-                case "Terminal": TerminalView(task: t, toast: $toast)
-                case "Activity": ActivityView(task: t)
-                default: ConversationView(task: t, modelName: $modelName)
+                // Cross-fade between the panes rather than cutting.
+                Group {
+                    switch tab {
+                    case "Terminal": TerminalView(task: t, toast: $toast)
+                    case "Activity": ActivityView(task: t)
+                    default: ConversationView(task: t, modelName: $modelName)
+                    }
                 }
+                .transition(.opacity)
+                .animation(.smooth(duration: 0.22), value: tab)
             }
             .background(Color.bg)
             .navigationBarTitleDisplayMode(.inline)
             // A task page is a place to read and reply; give it the whole screen.
-            .toolbarVisibility(.hidden, for: .tabBar)
+            .toolbarVisibility(barHidden ? .hidden : .visible, for: .tabBar)
+            .onAppear { withAnimation(.smooth(duration: 0.3)) { barHidden = true } }
             .toolbar { actions(t) }
+            // Feel it when Claude finishes or gets stuck while you're watching.
+            .sensoryFeedback(trigger: t.status) { _, new in
+                new == .done ? .success : new == .blocked ? .warning : nil
+            }
             .overlay(alignment: .top) {
                 if let toast {
                     Text(toast).font(.footnote).padding(.horizontal, 12).padding(.vertical, 8)
                         .background(Color.surface3, in: Capsule()).padding(.top, 4)
                         .task { try? await Task.sleep(for: .seconds(3)); self.toast = nil }
+                        .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
+            .animation(.snappy, value: toast)
             .sheet(isPresented: $showPrompt) {
                 NavigationStack {
                     ScrollView {
@@ -77,12 +96,15 @@ struct TaskDetailView: View {
         ToolbarItem(placement: .principal) {
             VStack(spacing: 1) {
                 Text(t.heading).font(.subheadline.weight(.semibold)).foregroundStyle(Color.fgStrong).lineLimit(1)
+                    .contentTransition(.opacity)
                 HStack(spacing: 4) {
                     StatusIcon(status: t.status, size: 9)
                     Text([t.status.word, modelName ?? (t.durable ? nil : "Quick job"), t.folder].compactMap { $0 }.joined(separator: " · "))
                         .font(.caption2).foregroundStyle(Color.fg2).lineLimit(1)
+                        .contentTransition(.interpolate)
                 }
             }
+            .animation(.smooth(duration: 0.3), value: "\(t.heading)\(t.status.rawValue)\(modelName ?? "")")
             .frame(maxWidth: 230)
             .accessibilityElement(children: .combine)
         }
@@ -409,11 +431,16 @@ struct Composer: View {
                     send(t)
                 } label: {
                     Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).frame(width: 30, height: 30)
+                        // The arrow kicks upward as the message goes.
+                        .symbolEffect(.bounce.up, value: sent)
                 }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.circle)
                 .tint(.gOrange)
                 .disabled(empty)
+                // Lights up with a little spring once there's something to send.
+                .scaleEffect(empty ? 0.92 : 1)
+                .animation(.bouncy(duration: 0.3), value: empty)
                 .sensoryFeedback(.impact(weight: .light), trigger: sent)
                 .accessibilityLabel("Send")
             }

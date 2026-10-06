@@ -30,11 +30,12 @@ struct Root: View {
     var body: some View {
         Group {
             if model.token == nil {
-                SignInView()
+                SignInView().transition(.opacity)
             } else {
-                Tabs()
+                Tabs().transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
         }
+        .animation(.smooth(duration: 0.35), value: model.token == nil)
         // Poll while the app is open; the board does the same.
         .task(id: "\(phase == .active)-\(model.token ?? "")") {
             guard phase == .active, model.token != nil else { return }
@@ -67,6 +68,7 @@ struct Tabs: View {
                 .badge(model.quickLive)
             Tab("Chat", systemImage: "bubble.left.and.bubble.right", value: "chat") { ChatView() }
         }
+        .sensoryFeedback(.selection, trigger: model.tab)
         // neo's relays end with a board link to the task; open it here rather than in Safari.
         .environment(\.openURL, OpenURLAction { url in
             guard url.host() == "agents.hanzpo.com",
@@ -81,10 +83,13 @@ struct Tabs: View {
 
 struct SignInView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Spacer()
+            VStack(alignment: .leading, spacing: 14) {
             Text("hp").font(.system(size: 26, weight: .semibold, design: .serif)).foregroundStyle(Color.fgStrong)
                 .frame(width: 56, height: 56)
                 .background(Color.bgSidebar, in: RoundedRectangle(cornerRadius: 13))
@@ -99,9 +104,15 @@ struct SignInView: View {
             }
             .buttonStyle(.borderedProminent)
             .foregroundStyle(Color.bg)
-            if let e = model.error { Text(e).font(.footnote).foregroundStyle(Color.gRed) }
+            if let e = model.error { Text(e).font(.footnote).foregroundStyle(Color.gRed).transition(.opacity) }
+            }
+            // Rise in on first show rather than appearing all at once.
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown || reduceMotion ? 0 : 14)
             Spacer()
         }
+        .onAppear { withAnimation(.smooth(duration: 0.6).delay(0.05)) { shown = true } }
+        .animation(.smooth, value: model.error)
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.bg)

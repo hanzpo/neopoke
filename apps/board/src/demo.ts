@@ -5,6 +5,7 @@ import type { Api, Task, TranscriptEntry } from "./api.ts";
 const now = Date.now();
 const iso = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
 const base = {
+  hidden: 0,
   context: null,
   result: null,
   error: null,
@@ -212,6 +213,24 @@ export function demoClient(): Api {
     dev: () => ok("dev server started."),
     stop: () => ok("interrupted."),
     close: () => ok("closed."),
+    chat: async () => ({
+      room: "!demo",
+      busy: false,
+      turns: [
+        { id: 1, role: "user", text: "can you check on the CI pipeline for neopoke", ts: iso(20) },
+        { id: 2, role: "assistant", text: "Started a Claude task on the Mac for it (#64). I'll tell you what it finds.", ts: iso(20) },
+        { id: 3, role: "user", text: "whats running right now?", ts: iso(2) },
+        {
+          id: 4,
+          role: "assistant",
+          text: "Two things:\n\n- **#71** Claude is adding the usage panel to the board.\n- **#72** a quick job is looking up the STAT 231 midterm.\n\n#70 is waiting on you about the swejobs backoff.",
+          ts: iso(2),
+        },
+      ],
+    }),
+    say: async () => ({ ok: true }),
+    hide: async () => ({ ok: true }),
+    hideFinished: async () => ({ hidden: 2 }),
     usage: async () => ({
       claude: {
         five_hour: { used_percentage: 34, resets_at: now / 1000 + 7200 },

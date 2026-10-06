@@ -22,6 +22,14 @@ export interface Task {
   started_at: string | null;
   finished_at: string | null;
   attach: string | null;
+  hidden: number;
+}
+
+export interface ChatTurn {
+  id: number;
+  role: "user" | "assistant";
+  text: string;
+  ts: string;
 }
 
 export interface TaskEvent {
@@ -69,6 +77,10 @@ export function client(token: string) {
     stop: (id: number) => call<{ message: string }>("POST", `/api/tasks/${id}/stop`),
     close: (id: number) => call<{ message: string }>("POST", `/api/tasks/${id}/close`),
     usage: () => call<Usage>("GET", "/api/usage"),
+    chat: () => call<{ room: string | null; busy: boolean; turns: ChatTurn[] }>("GET", "/api/chat"),
+    say: (text: string) => call<{ ok: boolean }>("POST", "/api/chat", { text }),
+    hide: (id: number, hidden: boolean) => call<{ ok: boolean }>("POST", `/api/tasks/${id}/hide`, { hidden }),
+    hideFinished: (kind?: "durable" | "ephemeral") => call<{ hidden: number }>("POST", "/api/tasks/hide-finished", { kind }),
   };
 }
 

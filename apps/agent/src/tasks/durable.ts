@@ -510,7 +510,9 @@ export class DurableTasks {
   /** Watchdog, every minute: start queued tasks, and look at sessions that went quiet. */
   async tick(now = Date.now()) {
     this.pump();
-    const quiet = this.d.quietMs ?? 15 * 60_000;
+    // Hooks catch nearly every stop; this screen read is the rare fallback, so it only looks
+    // after an hour of silence (each look is a Jev call).
+    const quiet = this.d.quietMs ?? 60 * 60_000;
     const stale = this.d.staleMs ?? 24 * 3_600_000;
     for (const t of this.d.store.liveDurable()) {
       // Open windows pile up otherwise. Never closed for him: he is asked once, and the

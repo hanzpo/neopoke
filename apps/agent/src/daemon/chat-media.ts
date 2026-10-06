@@ -29,9 +29,9 @@ export class ChatMedia {
   }
 
   /** Raster images only, checked by their bytes: an SVG could carry script into the board. */
-  save(data: Buffer): ChatImage {
+  save(data: Buffer, maxBytes = MAX_IMAGE_BYTES): ChatImage {
     if (!data.length) throw new BadImage("empty image");
-    if (data.length > MAX_IMAGE_BYTES) throw new BadImage(`image over ${MAX_IMAGE_BYTES / 1024 / 1024} MB`);
+    if (data.length > maxBytes) throw new BadImage(`image over ${maxBytes / 1024 / 1024} MB`);
     const mime = sniffMime(data);
     const ext = mime && EXT[mime];
     if (!ext) throw new BadImage("only PNG, JPEG, GIF and WebP images");

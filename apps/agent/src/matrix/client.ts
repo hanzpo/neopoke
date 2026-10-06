@@ -18,8 +18,10 @@ export interface RoomMessage {
   body: string;
   ts: number;
   encrypted: boolean;
-  /** pictures sent with it from the apps, already stored in the workspace */
+  /** pictures sent with it, already stored in the workspace */
   images?: { id: string; mime: string; data: Buffer }[];
+  /** an m.image event's picture, still on the homeserver; the daemon fetches it */
+  image?: { url: string; mime: string; size?: number };
 }
 
 type MessageHandler = (m: RoomMessage) => void | Promise<void>;
@@ -151,6 +153,21 @@ export class MatrixClient {
     return r.event_id;
   }
 
+  /** Fetch an mxc:// upload, refusing anything over `maxBytes`. Tries the authenticated
+   *  media API first; older homeservers only have the legacy one. */
+  async download(mxc: string, maxBytes: number): Promise<Buffer> {
+    const m = /^mxc:\/\/([^/]+)\/([^/?#]+)$/.exec(mxc);
+    if (!m) throw new Error(`not an mxc url: ${mxc}`);
+    const path = `${encodeURIComponent(m[1]!)}/${encodeURIComponent(m[2]!)}`;
+    let res = await fetch(`${this.hs}/_matrix/client/v1/media/download/${path}`, { headers: { authorization: `Bearer ${this.token}` } });
+    if (res.status === 404 || res.status === 400) res = await fetch(`${this.hs}/_matrix/media/v3/download/${path}`);
+    if (!res.ok) throw new Error(`matrix media download -> ${res.status}`);
+    if (Number(res.headers.get("content-length")) > maxBytes) throw new Error("picture too large");
+    const data = Buffer.from(await res.arrayBuffer());
+    if (data.length > maxBytes) throw new Error("picture too large");
+    return data;
+  }
+
   async setTyping(roomId: string, typing: boolean, timeoutMs = 30_000): Promise<void> {
     try {
       await this.api(
@@ -239,19 +256,30 @@ export class MatrixClient {
       for (const e of events) {
         if (e.type !== "m.room.message") continue;
         if (e.sender === this.userId) continue;
-        if (e.content?.msgtype !== "m.text" && e.content?.msgtype !== "m.notice") continue;
+        const type = e.content?.msgtype;
+        if (type !== "m.text" && type !== "m.notice" && type !== "m.image") continue;
+        const image = type === "m.image" && typeof e.content?.url === "string" ? e.content.url : undefined;
+        if (type === "m.image" && !image) continue;
         const msg: RoomMessage = {
           roomId,
           eventId: e.event_id,
           sender: e.sender,
-          body: String(e.content?.body ?? ""),
+          body: type === "m.image" ? imageCaption(e.content) : String(e.content?.body ?? ""),
           ts: e.origin_server_ts ?? Date.now(),
           encrypted,
+          ...(image ? { image: { url: image, mime: String(e.content?.info?.mimetype ?? ""), size: Number(e.content?.info?.size) || undefined } } : {}),
         };
         for (const h of this.handlers) await h(msg);
       }
     }
   }
+}
+
+/** An image's `body` is its caption only when a separate `filename` says what the file is
+ *  called (MSC2530); otherwise it is just the file name. */
+export function imageCaption(content: any): string {
+  const body = String(content?.body ?? "");
+  return content?.filename && content.filename !== body ? body : "";
 }
 
 // Only sync room messages/members; skip presence, typing, account data noise.

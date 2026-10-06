@@ -49,8 +49,8 @@ import { HistoryService } from "../history/service.ts";
 import { SettingsStore } from "../settings/store.ts";
 import { ScheduleStore } from "../scheduler/store.ts";
 import { Scheduler } from "../scheduler/service.ts";
-import { cleanupArtifacts, loadArtifacts } from "../artifacts/service.ts";
-import { ChatMedia } from "./chat-media.ts";
+import { cleanupArtifacts, loadArtifacts, MAX_ARTIFACT_BYTES } from "../artifacts/service.ts";
+import { BadImage, ChatMedia, MAX_IMAGE_BYTES } from "./chat-media.ts";
 
 interface Room {
   pi?: PiRpc;
@@ -433,6 +433,15 @@ class Daemon {
       }
       return;
     }
+    if (m.image) {
+      try {
+        if ((m.image.size ?? 0) > MAX_IMAGE_BYTES) throw new BadImage(`image over ${MAX_IMAGE_BYTES / 1024 / 1024} MB`);
+        m.images = [this.media.save(await this.mx.download(m.image.url, MAX_IMAGE_BYTES))];
+      } catch (err) {
+        await this.mx.sendText(m.roomId, `I couldn't open that picture (${(err as Error).message}).`).catch(() => {});
+        return;
+      }
+    }
     room.queue.push(m);
     if (!room.busy) void this.drain(m.roomId);
   }
@@ -519,6 +528,17 @@ class Daemon {
       await this.mx.setTyping(roomId, false).catch(() => {});
     }
   }
+  /** Put what a worker delivered into the chat history too, so the apps show it beside
+   *  neo's messages. Pictures are kept to show; other files are only named. */
+  private recordArtifact(roomId: string, data: Uint8Array, name: string, caption?: string) {
+    const thread = this.rooms.get(roomId)?.thread ?? "system";
+    let id: string | undefined;
+    try {
+      id = this.media.save(Buffer.from(data), MAX_ARTIFACT_BYTES).id;
+    } catch {}
+    this.history.store.add(roomId, thread, "assistant", id ? (caption ?? "") : [`Sent ${name}`, caption].filter(Boolean).join("\n\n"), undefined, id ? [id] : undefined);
+  }
+
   private spawnManager(roomId: string): PiRpc {
     return new PiRpc({
       cwd: this.cfg.workspace,
@@ -594,6 +614,7 @@ class Daemon {
                 .join("\n");
           await this.mx.sendMedia(t.room_id, artifact.data, { name: artifact.name, mime: artifact.mime, caption: provenance });
           delivered++;
+          this.recordArtifact(t.room_id, artifact.data, artifact.name, provenance);
         } catch (err) {
           artifactErrors.push((err as Error).message);
         }

@@ -115,7 +115,7 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   line starting with `BLOCKED:` becomes a question for Hanz, anything else is the result.
   Tasks can be stopped (abort) or redirected mid-run (steer). Concurrency is a setting.
 - **Durable** (`durable.ts`): Claude Code running interactively in tmux, for hard or long
-  work. One window per task (`task-<id>` in tmux session `neo`): pane 0 runs
+  work. One window per task (`task-<id>` in tmux session `neopoke-agent`): pane 0 runs
   `claude --dangerously-skip-permissions`, pane 1 is a shell, pane 2 an optional dev
   server. On EC2 it runs as `ubuntu` (the daemon has one sudoers rule for `ubuntu`'s
   tmux; working directories live under `/home/ubuntu/projects`, which Claude trusts); on the

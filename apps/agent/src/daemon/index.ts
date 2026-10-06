@@ -23,7 +23,7 @@ import { JevClient, DecisionLog } from "../../../../packages/jev/src/index.ts";
 import { loadNeopokeEnv } from "../../../../packages/router/src/env.ts";
 import { modelFor } from "../../../../packages/router/src/models.ts";
 import { DurableTasks } from "../tasks/durable.ts";
-import { startBoard } from "./board.ts";
+import { startBoard, taskLink } from "./board.ts";
 import { UsageService } from "./usage.ts";
 import { DeviceStore } from "./devices.ts";
 import { Apns, Pusher, type PushMessage } from "./push.ts";
@@ -61,6 +61,10 @@ interface Room {
   /** id of the current pi session, for the history store */
   thread: string;
 }
+
+/** How neo should relay a finished task: the gist, with the full report one tap away. */
+const RELAY_BRIEFLY =
+  "Relay this to Hanz in your own words, briefly: one or two short sentences (under 40 words) on the outcome and anything he must decide. No lists, headings or details; a link to the full report is added after your message, so don't repeat it. If Claude is awaiting instructions, end by asking what's next.";
 
 class Daemon {
   private cfg: DaemonConfig;
@@ -473,22 +477,24 @@ class Daemon {
   }
 
   /** Tell the manager something happened; it phrases the update for Hanz. `push` turns
-   *  the reply into a more specific notification than the plain chat one. */
-  private async relayToManager(roomId: string, notice: string, push?: (reply: string) => PushMessage) {
+   *  the reply into a more specific notification than the plain chat one; `task` appends a
+   *  link to it, added here rather than left to the model so it's always there and right. */
+  private async relayToManager(roomId: string, notice: string, push?: (reply: string) => PushMessage, task?: number) {
     const room = this.room(roomId);
     if (!room.pi) room.pi = this.spawnManager(roomId);
     room.lastActivity = Date.now();
     await this.mx.setTyping(roomId, true).catch(() => {});
     try {
       const reply = await room.pi.prompt(notice);
+      const posted = task !== undefined && isRealReply(reply) ? `${reply}\n\n${taskLink(task)}` : reply;
       if (isRealReply(reply)) {
-        await this.mx.sendText(roomId, reply);
+        await this.mx.sendText(roomId, posted);
         if (push) void this.pusher.notify(push(reply));
         else this.pushChat(roomId, reply);
       } else console.log(`[neopoke:${roomId}] manager relayed nothing for a system notice; nothing posted`);
       room.recent = pushTurn(pushTurn(room.recent, { role: "user", text: notice }), { role: "assistant", text: reply });
       this.history.store.add(roomId, room.thread, "system", notice);
-      this.history.store.add(roomId, room.thread, "assistant", reply);
+      this.history.store.add(roomId, room.thread, "assistant", posted);
     } catch (err) {
       console.error(`[neopoke:${roomId}] relay error:`, (err as Error).message);
       await this.mx.sendText(roomId, notice).catch(() => {}); // fall back to raw
@@ -552,7 +558,7 @@ class Daemon {
         : "";
     const outcome =
       t.status === "awaiting"
-        ? `: Claude finished its turn and is awaiting further instructions (window still open).\n\nClaude's report:\n${t.result ?? "(empty)"}\n\nAfter relaying it, ask whether he wants more done or to mark it done.`
+        ? `: Claude finished its turn and is awaiting further instructions (window still open).\n\nClaude's report:\n${t.result ?? "(empty)"}`
         : t.status === "done"
           ? `finished.\n\nWorker report:\n${t.result ?? "(empty)"}`
           : t.status === "stopped"
@@ -560,14 +566,16 @@ class Daemon {
             : `failed: ${t.error ?? "unknown error"}`;
     await this.relayToManager(
       t.room_id,
-      `[system] Task #${t.id} ("${t.goal.slice(0, 120)}") ${outcome}${artifactNote}\n\nRelay this to Hanz in your own words.`,
+      `[system] Task #${t.id} ("${t.goal.slice(0, 120)}") ${outcome}${artifactNote}\n\n${RELAY_BRIEFLY}`,
+      undefined,
+      t.id,
     );
   }
 
   private async onTaskBlocked(t: Task, question: string) {
     await this.relayToManager(
       t.room_id,
-      `[system] Task #${t.id} ("${t.goal.slice(0, 120)}") is blocked and asks: ${question}\n\nPut the question to Hanz. When he answers, pass it back with message_task(${t.id}, ...).`,
+      `[system] Task #${t.id} ("${t.goal.slice(0, 120)}") is blocked and asks: ${question}\n\nPut the question to Hanz in a sentence or two, keeping only what he needs to answer; a link to the task is added after your message. When he answers, pass it back with message_task(${t.id}, ...).`,
       // One notification that opens the task, in place of the chat one for neo's relay.
       (reply) => ({
         title: `Needs you: ${t.title ?? t.goal.slice(0, 60)}`,
@@ -575,6 +583,7 @@ class Daemon {
         thread: `task-${t.id}`,
         data: { task: t.id },
       }),
+      t.id,
     );
   }
 

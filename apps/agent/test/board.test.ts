@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSign, generateKeyPairSync } from "node:crypto";
 import { GoogleIdVerifier } from "../src/daemon/google-id.ts";
-import { startBoard } from "../src/daemon/board.ts";
+import { startBoard, taskLink } from "../src/daemon/board.ts";
 import { parseTranscript, type DurableTasks } from "../src/tasks/durable.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import type { TaskRunner } from "../src/tasks/runner.ts";
@@ -235,4 +235,8 @@ test("push: only a paired device registers its APNs token; dead tokens are dropp
   assert.deepEqual(sent, [tok]);
   assert.deepEqual(devices.pushTargets(), [], "unregistered token cleared");
   await new Pusher(null, () => devices).notify({ title: "neo", body: "off" }); // no config: a no-op
+});
+
+test("task links open the task on the board", () => {
+  assert.equal(taskLink(66, "https://agents.example"), "[Open task →](https://agents.example/?task=66)");
 });

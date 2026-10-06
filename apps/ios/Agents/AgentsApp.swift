@@ -60,8 +60,11 @@ struct Tabs: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
-        TabView(selection: $model.tab) {
+        // Spot a tap on the tab that's already showing; the chat answers it by jumping to the bottom.
+        TabView(selection: Binding(get: { model.tab }, set: { tab in
+            if tab == model.tab && tab == "chat" { model.chatReselect += 1 }
+            model.tab = tab
+        })) {
             Tab("Board", systemImage: "rectangle.split.3x1", value: "board") { BoardView() }
                 .badge(model.blockedCount)
             Tab("Quick jobs", systemImage: "bolt", value: "quick") { QuickJobsView() }

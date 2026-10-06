@@ -58,6 +58,8 @@ final class AppModel {
         #endif
         return "board"
     }()
+    /// bumped when the Chat tab is tapped while already showing, to jump to the newest message
+    var chatReselect = 0
     /// a task to open on the board, from a tapped notification
     var openTask: Int? = {
         #if DEBUG

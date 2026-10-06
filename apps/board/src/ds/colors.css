@@ -1,0 +1,48 @@
+/* Colors — a warm, low-contrast dark palette.
+   The page rides on a warm near-black (#221F18) with a faint blueprint grid;
+   text is a stone/warm-gray ramp from bright headings down to muted captions. */
+:root {
+  /* Warm dark base */
+  --color-bg: #221f18; /* page background — warm near-black */
+  --color-ink-900: #1c1917; /* stone-900 — modal/base surface */
+  --color-ink-800: #292524; /* stone-800 */
+
+  /* Warm-gray text ramp */
+  --color-fg-100: #f5f5f4; /* stone-100 — brightest */
+  --color-fg-200: #e7e5e4; /* stone-200 — headings / strong text */
+  --color-fg-gray: #e5e7eb; /* gray-200 — default body text on page */
+  --color-fg-300: #d6d3d1; /* stone-300 — secondary body */
+  --color-fg-400: #a8a29e; /* stone-400 — muted / captions / links-at-rest */
+  --color-fg-500: #78716c; /* stone-500 — faint */
+
+  /* White-alpha (borders, logo chips, glass) */
+  --color-white-90: rgba(255, 255, 255, 0.9); /* logo chip background */
+  --color-white-a02: rgba(255, 255, 255, 0.02); /* grid lines */
+  --color-white-a05: rgba(255, 255, 255, 0.05); /* hover wash */
+  --color-white-a10: rgba(255, 255, 255, 0.1); /* border at rest */
+  --color-white-a20: rgba(255, 255, 255, 0.2); /* border hover */
+  --color-white-a30: rgba(255, 255, 255, 0.3); /* border focus */
+
+  --color-black-a60: rgba(0, 0, 0, 0.6); /* modal backdrop */
+
+  /* ---- Semantic aliases ---- */
+  --surface-page: var(--color-bg);
+  --surface-card: transparent; /* cards are borders over the page */
+  --surface-glass: rgba(28, 25, 23, 0.8); /* modal / glass panels */
+  --surface-chip: var(--color-white-90); /* white chip behind mono logos */
+
+  --text-heading: var(--color-fg-200);
+  --text-body: var(--color-fg-gray);
+  --text-secondary: var(--color-fg-300);
+  --text-muted: var(--color-fg-400);
+  --text-on-chip: var(--color-bg);
+
+  --border-subtle: var(--color-white-a10);
+  --border-strong: var(--color-white-a20);
+  --border-focus: var(--color-white-a30);
+
+  --backdrop: var(--color-black-a60);
+
+  /* Focus ring color */
+  --focus-ring: var(--color-fg-gray);
+}

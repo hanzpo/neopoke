@@ -1,0 +1,197 @@
+// Development only (`vite` with ?demo): a fake API with sample tasks, so the board can
+// be looked at without signing in or reaching the tailnet. Never bundled in production.
+import type { Api, Task, TranscriptEntry } from "./api.ts";
+
+const now = Date.now();
+const iso = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
+const base = {
+  context: null,
+  result: null,
+  error: null,
+  finished_at: null,
+  tmux: "@3",
+  cwd: null,
+  progress: null,
+  attach: "ssh neopoke -t 'tmux attach -t neo \\; select-window -t task-1'",
+};
+
+const tasks: Task[] = [
+  {
+    ...base,
+    id: 71,
+    kind: "durable",
+    host: "ec2",
+    status: "running",
+    goal: "add a usage panel to the agents board: claude 5-hour and weekly limits from the status line, go spend from pi's usage",
+    cwd: "/home/ubuntu/work/neopoke",
+    progress: "Claude is working",
+    created_at: iso(14),
+    started_at: iso(13),
+  },
+  {
+    ...base,
+    id: 70,
+    kind: "durable",
+    host: "mac",
+    status: "blocked",
+    goal: "fix the flaky swejobs etag test and make the retry backoff deterministic",
+    cwd: "~/projects/neopoke",
+    progress:
+      "waiting on Hanz: should the 429 backoff reset after a success, or only after an hour of quiet? the current test assumes the first.",
+    created_at: iso(52),
+    started_at: iso(50),
+  },
+  {
+    ...base,
+    id: 69,
+    kind: "durable",
+    host: "ec2",
+    status: "queued",
+    goal: "port the econ371 study site's practice sets to the stat 231 site",
+    tmux: null,
+    created_at: iso(2),
+    started_at: null,
+  },
+  {
+    ...base,
+    id: 66,
+    kind: "durable",
+    host: "ec2",
+    status: "done",
+    goal: "upgrade every repo's node pin to 26 and fix whatever breaks",
+    cwd: "/home/ubuntu/work/repos",
+    result: "all four repos are on node 26; ci is green.",
+    created_at: iso(300),
+    started_at: iso(298),
+    finished_at: iso(240),
+  },
+  {
+    ...base,
+    id: 62,
+    kind: "durable",
+    host: "ec2",
+    status: "failed",
+    goal: "migrate the browser sidecar to playwright",
+    tmux: null,
+    error: "its tmux window is gone",
+    created_at: iso(900),
+    started_at: iso(890),
+    finished_at: iso(600),
+  },
+  {
+    ...base,
+    id: 72,
+    kind: "ephemeral",
+    host: null,
+    status: "running",
+    goal: "when is the stat 231 midterm and what does it cover",
+    tmux: null,
+    attach: null,
+    progress: "using fetch_as_hanz",
+    created_at: iso(1),
+    started_at: iso(1),
+  },
+  {
+    ...base,
+    id: 68,
+    kind: "ephemeral",
+    host: null,
+    status: "done",
+    goal: "summarise the email from the co-op office about interview scheduling",
+    tmux: null,
+    attach: null,
+    result: "interviews open monday at 9; you have two slots to book by friday.",
+    created_at: iso(80),
+    started_at: iso(80),
+    finished_at: iso(78),
+  },
+  {
+    ...base,
+    id: 67,
+    kind: "ephemeral",
+    host: null,
+    status: "done",
+    goal: "find the due date for econ 371 assignment 3",
+    tmux: null,
+    attach: null,
+    result: "friday oct 10, 11:59pm on learn.",
+    created_at: iso(130),
+    started_at: iso(130),
+    finished_at: iso(129),
+  },
+];
+
+const transcript: TranscriptEntry[] = [
+  {
+    ts: iso(13),
+    role: "user",
+    kind: "text",
+    text: tasks[0]!.goal + "\n\nYou are durable task #71, started by neo (Hanz's assistant) from his chat.",
+  },
+  {
+    ts: iso(13),
+    role: "assistant",
+    kind: "text",
+    text: "I'll start by looking at how the board gets its data and where usage could come from.",
+  },
+  { ts: iso(12), role: "assistant", kind: "tool", text: 'Read {"file_path":"apps/agent/src/daemon/board.ts"}' },
+  { ts: iso(12), role: "user", kind: "result", text: "// The agents board's API (agents.hanzpo.com)…" },
+  { ts: iso(12), role: "assistant", kind: "tool", text: 'Grep {"pattern":"rate_limits","path":"apps"}' },
+  { ts: iso(12), role: "user", kind: "result", text: "No matches found" },
+  {
+    ts: iso(11),
+    role: "assistant",
+    kind: "text",
+    text: "Two sources:\n\n- **Claude**: the status line receives `rate_limits.five_hour` and `seven_day` on every refresh.\n- **Go**: pi records `usage` per message; summing cost by model gives the month so far.\n\nI'll add a `/usage` endpoint that reads both.",
+  },
+  { ts: iso(10), role: "assistant", kind: "tool", text: 'Edit {"file_path":"apps/agent/src/daemon/board.ts"}' },
+  { ts: iso(10), role: "user", kind: "result", text: "ok" },
+  { ts: iso(9), role: "assistant", kind: "tool", text: 'Bash {"command":"pnpm test"}' },
+];
+
+const screen = `╭───────────────────────────────────────────────╮
+│ ✻ Welcome to Claude Code                      │
+╰───────────────────────────────────────────────╯
+
+> add a usage panel to the agents board
+
+● Bash(pnpm test)
+  ⎿  apps/agent test: ℹ pass 94
+     apps/agent test: ℹ fail 0
+
+● Update(apps/agent/src/daemon/board.ts)
+
+✶ Working… (esc to interrupt)
+
+  ⏵⏵ bypass permissions on (shift+tab to cycle)`;
+
+const ok = async (message: string) => ({ message });
+
+export function demoClient(): Api {
+  return {
+    tasks: async () => tasks,
+    task: async (id) => ({
+      ...tasks.find((t) => t.id === id)!,
+      events: [
+        { id: 1, ts: iso(13), kind: "status", text: "running" },
+        { id: 2, ts: iso(12), kind: "progress", text: "Claude is working" },
+      ],
+    }),
+    transcript: async (id) => (id === 71 ? transcript : []),
+    screen: async (_id, pane) => ({ screen: pane === 0 ? screen : pane === 1 ? "ubuntu@neopoke:~/work/neopoke$ " : "" }),
+    create: async (b) => ({ ...tasks[2]!, id: 99, goal: b.goal }),
+    message: () => ok("sent to claude."),
+    shell: () => ok("running in the shell."),
+    dev: () => ok("dev server started."),
+    stop: () => ok("interrupted."),
+    close: () => ok("closed."),
+    usage: async () => ({
+      claude: {
+        five_hour: { used_percentage: 34, resets_at: now / 1000 + 7200 },
+        seven_day: { used_percentage: 81, resets_at: now / 1000 + 86400 * 3 },
+        at: iso(2),
+      },
+      go: { models: [{ model: "opencode-go/glm-5.3-flash", cost: 1.84, tokens: 2_400_000 }] },
+    }),
+  };
+}

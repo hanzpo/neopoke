@@ -1,0 +1,159 @@
+// Small shared pieces in the hanz po idiom: hairline ghost buttons, muted icon buttons,
+// a chat input (enter sends, shift+enter breaks a line), markdown, and polling.
+import { PaperPlaneRight } from "@phosphor-icons/react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { AuthError, type Status } from "./api.ts";
+
+export function Button({
+  variant = "ghost",
+  className = "",
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "ghost" | "solid" | "text" }) {
+  return <button type="button" className={`btn btn-${variant} ${className}`} {...rest} />;
+}
+
+export function IconButton({ label, children, className = "", ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+  return (
+    <button type="button" className={`icon-btn ${className}`} aria-label={label} title={label} {...rest}>
+      {children}
+    </button>
+  );
+}
+
+export function Dot({ status }: { status: Status }) {
+  return <span className={`dot dot-${status}`} aria-hidden />;
+}
+
+export const STATUS_WORD: Record<Status, string> = {
+  queued: "queued",
+  running: "working",
+  blocked: "needs you",
+  done: "done",
+  failed: "failed",
+  stopped: "stopped",
+};
+
+export function ago(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  if (s < 45) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+  return `${Math.round(s / 86400)}d ago`;
+}
+
+export function Md({ children }: { children: string }) {
+  return (
+    <div className="md">
+      <Markdown remarkPlugins={[remarkGfm]} components={{ a: ({ node: _n, ...p }) => <a {...p} target="_blank" rel="noreferrer" /> }}>
+        {children}
+      </Markdown>
+    </div>
+  );
+}
+
+/** Text box that grows with its content. Enter sends; shift+enter adds a line. */
+export function ChatInput(props: {
+  placeholder: string;
+  onSend: (text: string) => Promise<unknown> | void;
+  mono?: boolean;
+  allowEmpty?: boolean;
+  autoFocus?: boolean;
+  trailing?: ReactNode;
+}) {
+  const [v, setV] = useState("");
+  const [busy, setBusy] = useState(false);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "0px";
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+  }, [v]);
+  const send = async () => {
+    const text = v.trim();
+    if ((!text && !props.allowEmpty) || busy) return;
+    setBusy(true);
+    setV("");
+    try {
+      await props.onSend(text);
+    } finally {
+      setBusy(false);
+      ref.current?.focus();
+    }
+  };
+  return (
+    <div className={`chat-input ${props.mono ? "mono" : ""}`}>
+      <textarea
+        ref={ref}
+        rows={1}
+        value={v}
+        autoFocus={props.autoFocus}
+        placeholder={props.placeholder}
+        onChange={(e) => setV(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            void send();
+          }
+        }}
+      />
+      {props.trailing}
+      <IconButton label="send" className="send" disabled={busy || (!v.trim() && !props.allowEmpty)} onClick={() => void send()}>
+        <PaperPlaneRight size={18} weight="fill" />
+      </IconButton>
+    </div>
+  );
+}
+
+/** Poll `fn` every `ms` while the page is visible. Keeps the last good data across
+ *  refreshes, ignores responses that arrive out of order, and resets when `key` changes. */
+export function usePoll<T>(fn: () => Promise<T>, ms: number, key: string): { data: T | null; error: string | null; refresh: () => void } {
+  const [state, setState] = useState<{ key: string; data: T | null; error: string | null }>({ key, data: null, error: null });
+  const fnRef = useRef(fn);
+  fnRef.current = fn;
+  const seq = useRef(0);
+  const refresh = useCallback(() => {
+    const mine = ++seq.current;
+    fnRef.current().then(
+      (data) => mine === seq.current && setState({ key, data, error: null }),
+      (e: Error) => mine === seq.current && setState((s) => ({ ...s, key, error: e instanceof AuthError ? "auth" : e.message })),
+    );
+  }, [key]);
+  useEffect(() => {
+    refresh();
+    const t = setInterval(() => !document.hidden && refresh(), ms);
+    const vis = () => !document.hidden && refresh();
+    document.addEventListener("visibilitychange", vis);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", vis);
+      seq.current++;
+    };
+  }, [refresh, ms]);
+  const fresh = state.key === key;
+  return { data: fresh ? state.data : null, error: fresh ? state.error : null, refresh };
+}
+
+/** Scroll container that sticks to the bottom unless the reader has scrolled up. */
+export function StickyScroll({ children, watch, className = "" }: { children: ReactNode; watch: unknown; className?: string }) {
+  const el = useRef<HTMLDivElement>(null);
+  const stuck = useRef(true);
+  useLayoutEffect(() => {
+    if (stuck.current && el.current) el.current.scrollTop = el.current.scrollHeight;
+  }, [watch]);
+  return (
+    <div
+      ref={el}
+      className={`sticky-scroll ${className}`}
+      onScroll={(e) => {
+        const t = e.currentTarget;
+        stuck.current = t.scrollHeight - t.scrollTop - t.clientHeight < 48;
+      }}
+    >
+      {children}
+    </div>
+  );
+}

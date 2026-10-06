@@ -1,0 +1,31 @@
+/* Typography — two serifs.
+   Crimson Pro carries display + headings (titles, hero, section heads).
+   Lora carries body copy, cards, links, and UI text.
+   Sizes mirror the responsive ramp in the source (mobile → desktop). */
+:root {
+  --font-display: "Crimson Pro", Georgia, serif;
+  --font-body: "Lora", Georgia, serif;
+
+  /* Weights (both families ship 400/500/600) */
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  /* Type scale (rem) — named by role */
+  --text-hero: 3.75rem; /* hero title, desktop (2.25rem mobile) */
+  --text-hero-mobile: 2.25rem;
+  --text-display: 2.25rem; /* section title, desktop (1.875rem mobile) */
+  --text-h2: 1.5rem; /* "recently:" sub-head (1.25rem mobile) */
+  --text-lead: 1.25rem; /* hero description / social links */
+  --text-body: 1rem; /* default body + card title */
+  --text-sm: 0.875rem; /* captions, roles, dates, meta */
+
+  /* Line heights */
+  --leading-tight: 1;
+  --leading-snug: 1.25;
+  --leading-normal: 1.5;
+  --leading-relaxed: 1.6;
+
+  /* Letter spacing — the brand sets copy in all-lowercase; tracking stays neutral */
+  --tracking-normal: 0;
+}

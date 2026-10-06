@@ -1,0 +1,262 @@
+import { ChatsCircle, Kanban, Lightning, MagnifyingGlass, Plus, SignOut, X } from "@phosphor-icons/react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { Api, Task } from "./api.ts";
+import type { Auth } from "./auth.ts";
+import { BoardView } from "./Board.tsx";
+import { Chat } from "./Chat.tsx";
+import mark from "./logo-mark.svg";
+import { NewTask } from "./NewTask.tsx";
+import { QuickJobsView } from "./QuickJobs.tsx";
+import { TaskPanel } from "./TaskPanel.tsx";
+import { Button, IconButton, usePoll, type HiddenControls } from "./ui.tsx";
+import { UsageCard } from "./UsageCard.tsx";
+
+type View = "board" | "quick" | "chat";
+const VIEWS: View[] = ["board", "quick", "chat"];
+const TITLES: Record<View, string> = { board: "Board", quick: "Quick jobs", chat: "Chat with neo" };
+type HostFilter = "all" | "ec2" | "mac";
+
+/** The signed-in app: sidebar (or the phone tab bar), toolbar, the current view, and overlays. */
+export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpired: () => void }) {
+  const { data: tasks, error, refresh } = usePoll(() => api.tasks(), 3000, "tasks");
+  const { data: usage } = usePoll(() => api.usage(), 60_000, "usage");
+  const params = new URLSearchParams(location.search);
+  const [view, setView] = useState<View>(VIEWS.find((v) => v === params.get("view")) ?? "board");
+  const [showHidden, setShowHidden] = useState(() => {
+    try {
+      return localStorage.getItem("agents-show-hidden") === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("agents-show-hidden", showHidden ? "1" : "0");
+    } catch {}
+  }, [showHidden]);
+  const [open, setOpen] = useState<number | null>(Number(params.get("task")) || null);
+  const [query, setQuery] = useState("");
+  const [host, setHost] = useState<HostFilter>("all");
+  const [creating, setCreating] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (error === "auth") onExpired();
+  }, [error, onExpired]);
+  useEffect(() => {
+    const u = new URL(location.href);
+    if (open) u.searchParams.set("task", String(open));
+    else u.searchParams.delete("task");
+    if (view !== "board") u.searchParams.set("view", view);
+    else u.searchParams.delete("view");
+    history.replaceState(null, "", u);
+  }, [open, view]);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLElement && /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName);
+      if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "c") (e.preventDefault(), setCreating(true));
+      if (e.key === "/") (e.preventDefault(), search.current?.focus());
+      if (e.key === "g") setView((v) => VIEWS[(VIEWS.indexOf(v) + 1) % VIEWS.length]!);
+    };
+    addEventListener("keydown", k);
+    return () => removeEventListener("keydown", k);
+  }, []);
+
+  const q = query.trim().toLowerCase();
+  const matches = (t: Task) =>
+    (!q || `${t.id} ${t.goal} ${t.cwd ?? ""}`.toLowerCase().includes(q)) && (host === "all" || t.kind === "ephemeral" || t.host === host);
+  const all = tasks ?? [];
+  const visible = (t: Task) => showHidden || !t.hidden;
+  const durable = all.filter((t) => t.kind === "durable" && matches(t) && visible(t));
+  const quick = all.filter((t) => t.kind === "ephemeral" && matches(t) && visible(t));
+  const hiddenControls = (kind: Task["kind"]): HiddenControls => ({
+    showHidden,
+    toggle: () => setShowHidden(!showHidden),
+    count: all.filter((t) => t.kind === kind && t.hidden).length,
+    hideAll: () => void api.hideFinished(kind).then(refresh, () => {}),
+  });
+  const count = (pred: (t: Task) => boolean) => all.filter(pred).length;
+  const stats = { blocked: count((t) => t.status === "blocked") };
+  const quickLive = count((t) => t.kind === "ephemeral" && (t.status === "running" || t.status === "queued" || t.status === "blocked"));
+  useEffect(() => {
+    document.title = stats.blocked ? `(${stats.blocked}) Agents` : "Agents";
+  }, [stats.blocked]);
+  const current = all.find((t) => t.id === open) ?? null;
+
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="workspace">
+          <img src={mark} alt="" className="mark" />
+          <div>
+            <div className="workspace-name">Agents</div>
+            <div className="workspace-sub">neo · hanzpo.com</div>
+          </div>
+        </div>
+        <nav className="nav">
+          <NavItem
+            icon={<Kanban size={18} />}
+            label="Board"
+            active={view === "board"}
+            onClick={() => setView("board")}
+            badge={stats.blocked || undefined}
+            badgeTone="warn"
+          />
+          <NavItem
+            icon={<Lightning size={18} />}
+            label="Quick jobs"
+            active={view === "quick"}
+            onClick={() => setView("quick")}
+            badge={quickLive || undefined}
+          />
+          <NavItem icon={<ChatsCircle size={18} />} label="Chat with neo" active={view === "chat"} onClick={() => setView("chat")} />
+        </nav>
+        <div className="sidebar-foot">
+          <UsageCard usage={usage} />
+          <button
+            className="nav-item"
+            onClick={() => {
+              auth?.signOut();
+              location.reload();
+            }}
+          >
+            <SignOut size={18} />
+            Sign out
+          </button>
+        </div>
+      </aside>
+
+      <div className="main">
+        <header className="toolbar">
+          <img src={mark} alt="" className="mark mobile-only-inline" />
+          <h1 className="page-title">{TITLES[view]}</h1>
+          {view !== "chat" && (
+            <label className="search">
+              <MagnifyingGlass size={16} />
+              <input
+                ref={search}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Filter tasks"
+                onKeyDown={(e) => e.key === "Escape" && (setQuery(""), e.currentTarget.blur())}
+              />
+              {query ? (
+                <IconButton label="Clear filter" className="small" onClick={() => setQuery("")}>
+                  <X size={14} />
+                </IconButton>
+              ) : (
+                <kbd>/</kbd>
+              )}
+            </label>
+          )}
+          {view === "board" && (
+            <div className="segmented host-filter" role="group" aria-label="Host">
+              {(["all", "ec2", "mac"] as const).map((h) => (
+                <button key={h} className={host === h ? "on" : ""} onClick={() => setHost(h)}>
+                  {h === "all" ? "All hosts" : h === "ec2" ? "EC2" : "Mac"}
+                </button>
+              ))}
+            </div>
+          )}
+          <IconButton
+            label="Sign out"
+            className="mobile-only signout-mobile"
+            onClick={() => {
+              auth?.signOut();
+              location.reload();
+            }}
+          >
+            <SignOut size={18} />
+          </IconButton>
+          <Button variant="primary" className="toolbar-new" onClick={() => setCreating(true)} title="New task (C)" aria-label="New task">
+            <Plus size={16} weight="bold" />
+            <span className="btn-label">New task</span>
+          </Button>
+        </header>
+
+        {error && error !== "auth" && <div className="banner">{error}</div>}
+
+        <div className="content">
+          {view === "board" ? (
+            <BoardView
+              tasks={durable}
+              all={all}
+              loaded={!!tasks}
+              failed={!!error}
+              filtered={!!q}
+              open={open}
+              onOpen={setOpen}
+              usage={usage}
+              hidden={hiddenControls("durable")}
+            />
+          ) : view === "quick" ? (
+            <QuickJobsView
+              tasks={quick}
+              loaded={!!tasks}
+              filtered={!!q}
+              open={open}
+              onOpen={setOpen}
+              hidden={hiddenControls("ephemeral")}
+            />
+          ) : (
+            <Chat api={api} />
+          )}
+        </div>
+      </div>
+
+      <nav className="tabbar" aria-label="Sections">
+        <button
+          className={view === "board" ? "on" : ""}
+          onClick={() => setView("board")}
+          aria-current={view === "board" ? "page" : undefined}
+        >
+          <Kanban size={22} weight={view === "board" ? "fill" : "regular"} />
+          Board
+          {stats.blocked > 0 && <span className="tab-badge warn">{stats.blocked}</span>}
+        </button>
+        <button
+          className={view === "quick" ? "on" : ""}
+          onClick={() => setView("quick")}
+          aria-current={view === "quick" ? "page" : undefined}
+        >
+          <Lightning size={22} weight={view === "quick" ? "fill" : "regular"} />
+          Quick jobs
+          {quickLive > 0 && <span className="tab-badge">{quickLive}</span>}
+        </button>
+        <button className={view === "chat" ? "on" : ""} onClick={() => setView("chat")} aria-current={view === "chat" ? "page" : undefined}>
+          <ChatsCircle size={22} weight={view === "chat" ? "fill" : "regular"} />
+          Chat
+        </button>
+      </nav>
+
+      {current && (
+        <>
+          <div className="scrim" onClick={() => setOpen(null)} />
+          <TaskPanel api={api} task={current} onClose={() => setOpen(null)} onChanged={refresh} />
+        </>
+      )}
+      {creating && (
+        <NewTask
+          api={api}
+          onClose={() => setCreating(false)}
+          onCreated={(t) => {
+            setCreating(false);
+            refresh();
+            setOpen(t.id);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function NavItem(p: { icon: ReactNode; label: string; active: boolean; onClick: () => void; badge?: number; badgeTone?: "warn" }) {
+  return (
+    <button className={`nav-item ${p.active ? "on" : ""}`} onClick={p.onClick} aria-current={p.active ? "page" : undefined}>
+      {p.icon}
+      {p.label}
+      {p.badge !== undefined && <span className={`nav-badge ${p.badgeTone ?? ""}`}>{p.badge}</span>}
+    </button>
+  );
+}

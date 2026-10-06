@@ -35,3 +35,22 @@ test("channels: register main and existing feeds, create the rest, once", async 
   assert.equal(store.get("!jobs")?.muted, 1);
   assert.equal(store.setMuted("!elsewhere", true), false);
 });
+
+test("chat turns: recipe and daemon posts show, untagged; manager prompts don't", async () => {
+  const { HistoryStore } = await import("../src/history/store.ts");
+  const h = new HistoryStore(":memory:");
+  h.add("!r", "t", "system", "[recipe:swejobs] 🚨 **Cloudflare** intern");
+  h.add("!r", "t", "system", "[system] Task #3 finished. Relay this to Hanz.");
+  h.add("!r", "t", "assistant", "Task 3 is done.");
+  h.add("!r", "t", "system", "[daemon] neo restarted");
+  h.add("!r", "t", "user", "nice");
+  assert.deepEqual(
+    h.chatTurns("!r").map((t) => [t.role, t.text]),
+    [
+      ["system", "🚨 **Cloudflare** intern"],
+      ["assistant", "Task 3 is done."],
+      ["system", "neo restarted"],
+      ["user", "nice"],
+    ],
+  );
+});

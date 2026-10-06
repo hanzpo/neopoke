@@ -13,6 +13,7 @@
 		73CA13A75D3B53FD9616C599 /* TaskDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82F0B744B03B934D58C188D1 /* TaskDetailView.swift */; };
 		8B3C7CF202A47B9B0880979A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F26267A959EE55CB7795FF7A /* Assets.xcassets */; };
 		96E22B10A7475E2BE4DE2067 /* QuickAndChat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90C402FB029411E07DA108B4 /* QuickAndChat.swift */; };
+		B29BAB35213FF7439EDD1565 /* Push.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEEA5FBC15604943564661CA /* Push.swift */; };
 		B57F6E48F1E70653EC8966BB /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DA406D0F61975E09A012D5D /* Theme.swift */; };
 		B81FA03BEEE93487FC0BFCB7 /* AgentsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EF6B092FB2A37751DCC087F /* AgentsApp.swift */; };
 		E3D8B6D28AF7FFA9C5348C05 /* BoardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70900FF45D31BA0FBEA35651 /* BoardView.swift */; };
@@ -21,12 +22,14 @@
 /* Begin PBXFileReference section */
 		2D268B828FC21EEFB98F0272 /* NewTaskView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewTaskView.swift; sourceTree = "<group>"; };
 		3780A3B96484ACA196E6BF06 /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
+		44BF57616966D5FACE727F2C /* Agents.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Agents.entitlements; sourceTree = "<group>"; };
 		6EF6B092FB2A37751DCC087F /* AgentsApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentsApp.swift; sourceTree = "<group>"; };
 		70900FF45D31BA0FBEA35651 /* BoardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardView.swift; sourceTree = "<group>"; };
 		82F0B744B03B934D58C188D1 /* TaskDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskDetailView.swift; sourceTree = "<group>"; };
 		885C14FD3F863FD4B930A635 /* Agents.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Agents.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8DA406D0F61975E09A012D5D /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		90C402FB029411E07DA108B4 /* QuickAndChat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickAndChat.swift; sourceTree = "<group>"; };
+		AEEA5FBC15604943564661CA /* Push.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Push.swift; sourceTree = "<group>"; };
 		D4EAA6CDC24B90D3F909261A /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
 		ED28B8AB68C64FC39758EB5A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		F26267A959EE55CB7795FF7A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -44,12 +47,14 @@
 		55F980026221E29141494438 /* Agents */ = {
 			isa = PBXGroup;
 			children = (
+				44BF57616966D5FACE727F2C /* Agents.entitlements */,
 				6EF6B092FB2A37751DCC087F /* AgentsApp.swift */,
 				3780A3B96484ACA196E6BF06 /* API.swift */,
 				F26267A959EE55CB7795FF7A /* Assets.xcassets */,
 				70900FF45D31BA0FBEA35651 /* BoardView.swift */,
 				ED28B8AB68C64FC39758EB5A /* Info.plist */,
 				2D268B828FC21EEFB98F0272 /* NewTaskView.swift */,
+				AEEA5FBC15604943564661CA /* Push.swift */,
 				90C402FB029411E07DA108B4 /* QuickAndChat.swift */,
 				D4EAA6CDC24B90D3F909261A /* Session.swift */,
 				82F0B744B03B934D58C188D1 /* TaskDetailView.swift */,
@@ -141,6 +146,7 @@
 				B81FA03BEEE93487FC0BFCB7 /* AgentsApp.swift in Sources */,
 				E3D8B6D28AF7FFA9C5348C05 /* BoardView.swift in Sources */,
 				1612BD8018A2B35B80EA3950 /* NewTaskView.swift in Sources */,
+				B29BAB35213FF7439EDD1565 /* Push.swift in Sources */,
 				96E22B10A7475E2BE4DE2067 /* QuickAndChat.swift in Sources */,
 				474E8023F80A1672041AE414 /* Session.swift in Sources */,
 				73CA13A75D3B53FD9616C599 /* TaskDetailView.swift in Sources */,
@@ -215,6 +221,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Agents/Agents.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Agents/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -298,6 +305,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Agents/Agents.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Agents/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (

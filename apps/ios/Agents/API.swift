@@ -153,6 +153,9 @@ struct API {
         return s.screen
     }
     func usage() async throws -> Usage { try await call("GET", "api/usage") }
+    func registerPush(_ token: String, sandbox: Bool) async throws {
+        let _: [String: Bool] = try await call("POST", "api/devices/push", ["token": token, "sandbox": sandbox])
+    }
     func chat() async throws -> ChatState { try await call("GET", "api/chat") }
     func say(_ text: String) async throws { let _: [String: Bool] = try await call("POST", "api/chat", ["text": text]) }
 

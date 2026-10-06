@@ -2,7 +2,8 @@ import SwiftUI
 
 @main
 struct AgentsApp: App {
-    @State private var model = AppModel()
+    @UIApplicationDelegateAdaptor private var delegate: AppDelegate
+    private var model: AppModel { delegate.model }
 
     var body: some Scene {
         WindowGroup {
@@ -42,21 +43,19 @@ struct Root: View {
                 try? await Task.sleep(for: .seconds(3))
             }
         }
+        // Once signed in, and on each launch, so the daemon always has the current push token.
+        .task(id: model.token) {
+            if model.token != nil { await model.enablePush() }
+        }
     }
 }
 
 struct Tabs: View {
     @Environment(AppModel.self) private var model
-    @State private var tab: String = {
-        #if DEBUG
-        // Simulator testing: `-tab chat` opens on that tab.
-        if let t = UserDefaults.standard.string(forKey: "tab") { return t }
-        #endif
-        return "board"
-    }()
 
     var body: some View {
-        TabView(selection: $tab) {
+        @Bindable var model = model
+        TabView(selection: $model.tab) {
             Tab("Board", systemImage: "rectangle.split.3x1", value: "board") { BoardView() }
                 .badge(model.blockedCount)
             Tab("Quick jobs", systemImage: "bolt", value: "quick") { QuickJobsView() }

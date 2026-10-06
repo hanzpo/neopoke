@@ -190,7 +190,21 @@ export function demoClient(): Api {
         { id: 2, ts: iso(12), kind: "progress", text: "Claude is working" },
       ],
     }),
-    transcript: async (id) => (id === 71 ? transcript : []),
+    transcript: async (id) =>
+      id === 71
+        ? transcript
+        : id === 72
+          ? [
+              { ts: iso(1), role: "user", kind: "text", text: "when is the stat 231 midterm and what does it cover" },
+              {
+                ts: iso(1),
+                role: "assistant",
+                kind: "tool",
+                text: 'fetch_as_hanz {"url":"https://learn.uwaterloo.ca/d2l/api/le/1.7/123/content/toc"}',
+              },
+              { ts: iso(1), role: "user", kind: "result", text: '{"Modules":[{"Title":"Course outline"}]}' },
+            ]
+          : [],
     screen: async (_id, pane) => ({ screen: pane === 0 ? screen : pane === 1 ? "ubuntu@neopoke:~/work/neopoke$ " : "" }),
     create: async (b) => ({ ...tasks[2]!, id: 99, goal: b.goal }),
     message: () => ok("sent to claude."),
@@ -204,7 +218,11 @@ export function demoClient(): Api {
         seven_day: { used_percentage: 81, resets_at: now / 1000 + 86400 * 3 },
         at: iso(2),
       },
-      go: { models: [{ model: "opencode-go/glm-5.3-flash", cost: 1.84, tokens: 2_400_000 }] },
+      go: {
+        rolling: { percent: 8, resetsAt: new Date(now + 3 * 3600_000).toISOString() },
+        weekly: { percent: 22, resetsAt: new Date(now + 4 * 86400_000).toISOString() },
+        monthly: { percent: 9, resetsAt: new Date(now + 25 * 86400_000).toISOString() },
+      },
     }),
   };
 }

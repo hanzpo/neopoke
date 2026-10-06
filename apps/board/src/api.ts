@@ -75,8 +75,12 @@ export function client(token: string) {
 export type Api = ReturnType<typeof client>;
 
 export interface Usage {
-  claude?: { five_hour?: Window; seven_day?: Window; at?: string };
-  go?: { models: { model: string; cost: number; tokens: number }[]; since?: string; note?: string };
+  claude?: { five_hour?: Window; seven_day?: Window; at?: string } | null;
+  go?: { rolling?: GoWindow; weekly?: GoWindow; monthly?: GoWindow; at?: string } | null;
+}
+export interface GoWindow {
+  percent: number;
+  resetsAt: string;
 }
 export interface Window {
   used_percentage: number;

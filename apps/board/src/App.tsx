@@ -385,39 +385,40 @@ function QuickTable(p: { tasks: Task[]; loaded: boolean; filtered: boolean; onOp
 }
 
 function UsageCard({ usage }: { usage: Usage | null }) {
-  const meter = (label: string, w?: { used_percentage: number; resets_at: number }) =>
-    w && (
-      <div
-        className="meter"
-        title={`Resets ${new Date(w.resets_at * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`}
-      >
+  const fmt = (ms: number) => new Date(ms).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+  const meter = (label: string, pct?: number, resetsMs?: number) =>
+    pct !== undefined && (
+      <div className="meter" title={resetsMs ? `Resets ${fmt(resetsMs)}` : undefined}>
         <div className="meter-row">
           <span>{label}</span>
-          <span className="meter-num">{Math.round(w.used_percentage)}%</span>
+          <span className="meter-num">{Math.round(pct)}%</span>
         </div>
         <div className="meter-track">
-          <div className={`meter-fill ${w.used_percentage >= 80 ? "hot" : ""}`} style={{ width: `${Math.min(100, w.used_percentage)}%` }} />
+          <div className={`meter-fill ${pct >= 80 ? "hot" : ""}`} style={{ width: `${Math.min(100, pct)}%` }} />
         </div>
       </div>
     );
-  const go = usage?.go?.models.reduce((a, m) => a + m.cost, 0);
+  const c = usage?.claude;
+  const g = usage?.go;
   return (
     <div className="usage-card">
       <div className="usage-title">Usage</div>
-      {usage?.claude ? (
+      {c ? (
         <>
-          {meter("Claude · 5 hours", usage.claude.five_hour)}
-          {meter("Claude · week", usage.claude.seven_day)}
+          {meter("Claude · 5 hours", c.five_hour?.used_percentage, c.five_hour && c.five_hour.resets_at * 1000)}
+          {meter("Claude · week", c.seven_day?.used_percentage, c.seven_day && c.seven_day.resets_at * 1000)}
         </>
       ) : (
         <div className="usage-none">Claude usage shows up once a session reports it.</div>
       )}
-      {go !== undefined && (
-        <div className="meter-row" title={usage!.go!.models.map((m) => `${m.model}: $${m.cost.toFixed(2)}`).join("\n")}>
-          <span>OpenCode Go · month</span>
-          <span className="meter-num">${go.toFixed(2)}</span>
-        </div>
+      {g && (
+        <>
+          {meter("OpenCode Go · 5 hours", g.rolling?.percent, g.rolling && Date.parse(g.rolling.resetsAt))}
+          {meter("OpenCode Go · week", g.weekly?.percent, g.weekly && Date.parse(g.weekly.resetsAt))}
+          {meter("OpenCode Go · month", g.monthly?.percent, g.monthly && Date.parse(g.monthly.resetsAt))}
+        </>
       )}
+      {c?.at && <div className="usage-none">Claude as of {ago(c.at).toLowerCase()}</div>}
     </div>
   );
 }

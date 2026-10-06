@@ -50,6 +50,16 @@ final class AppModel {
     var usage: Usage?
     var error: String?
     var loaded = false
+    /// the selected tab; a notification tap can switch it
+    var tab: String = {
+        #if DEBUG
+        // Simulator testing: `-tab chat` opens on that tab.
+        if let t = UserDefaults.standard.string(forKey: "tab") { return t }
+        #endif
+        return "board"
+    }()
+    /// a task to open on the board, from a tapped notification
+    var openTask: Int?
     private let presenter = AuthPresenter()
     private var authSession: ASWebAuthenticationSession?
 

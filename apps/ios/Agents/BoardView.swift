@@ -5,6 +5,7 @@ struct BoardView: View {
     @Environment(AppModel.self) private var model
     @State private var creating = false
     @State private var showUsage = false
+    @State private var path: [Int] = []
 
     private let sections: [(String, [Status])] = [
         ("Needs you", [.blocked]),
@@ -15,7 +16,7 @@ struct BoardView: View {
     ]
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 if let e = model.error { Text(e).foregroundStyle(Color.gRed).listRowBackground(Color.surface) }
                 // A header rather than a row: rows are clipped to the section's rounded
@@ -61,6 +62,12 @@ struct BoardView: View {
             .background(Color.bg)
             .navigationTitle("Board")
             .navigationDestination(for: Int.self) { TaskDetailView(id: $0) }
+            // A tapped "needs you" notification opens its task.
+            .onChange(of: model.openTask, initial: true) {
+                guard let id = model.openTask else { return }
+                path = [id]
+                model.openTask = nil
+            }
             .refreshable { await model.refresh() }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

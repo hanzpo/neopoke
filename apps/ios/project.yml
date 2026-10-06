@@ -27,6 +27,11 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.hanzpo.agents
             CFBundleURLSchemes: [agents]
+    entitlements:
+      path: Agents/Agents.entitlements
+      properties:
+        # Push from the daemon. Xcode swaps in "production" when archiving for release.
+        aps-environment: development
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.hanzpo.agents

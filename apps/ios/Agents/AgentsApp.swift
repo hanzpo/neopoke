@@ -7,6 +7,14 @@ struct AgentsApp: App {
     var body: some Scene {
         WindowGroup {
             Root()
+                // Paint behind everything, keyboard area included: the floating keyboard's
+                // rounded corners otherwise show the window's black through.
+                .background { Color.bg.ignoresSafeArea() }
+                .onAppear {
+                    for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+                        scene.windows.forEach { $0.backgroundColor = UIColor(Color.bg) }
+                    }
+                }
                 .environment(model)
                 .preferredColorScheme(.dark)
                 .tint(.gOrange)

@@ -176,6 +176,7 @@ struct ConversationView: View {
             .onChange(of: entries.count) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.bottom)
+            .keepsBottomWithKeyboard(proxy)
         }
         .safeAreaInset(edge: .bottom) {
             if canSend {

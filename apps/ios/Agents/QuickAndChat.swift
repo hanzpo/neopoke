@@ -54,6 +54,9 @@ struct ChatView: View {
     @State private var chat: ChatState?
     @State private var pending: [Outgoing] = []
     @State private var draft = ""
+    @State private var atBottom = true
+    /// neo's messages that arrived while you were scrolled up, shown on the jump button.
+    @State private var unseen = 0
 
     private struct Outgoing: Identifiable {
         let id = UUID()
@@ -120,13 +123,36 @@ struct ChatView: View {
                     .padding(.vertical, 8)
                     .animation(.snappy, value: typing)
                 }
-                .onChange(of: chat?.turns.count) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
-                .onChange(of: pending.count) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
-                .onChange(of: chat?.busy) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+                // Follow new messages only when already at the bottom, so reading
+                // back through history isn't yanked away by a reply.
+                .onChange(of: chat?.turns.count) { old, new in
+                    if atBottom { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+                    else { unseen += max(0, (new ?? 0) - (old ?? 0)) }
+                }
+                .onChange(of: pending.count) { old, new in
+                    if new > old { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+                }
+                .onChange(of: chat?.busy) { if atBottom { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
+                .onScrollGeometryChange(for: Bool.self) { g in
+                    g.contentSize.height - (g.contentOffset.y + g.containerSize.height - g.contentInsets.bottom) < 80
+                } action: { _, bottom in
+                    atBottom = bottom
+                    if bottom { unseen = 0 }
+                }
                 .scrollDismissesKeyboard(.interactively)
                 .defaultScrollAnchor(.bottom)
+                .keepsBottomWithKeyboard(proxy)
+                .overlay(alignment: .bottomTrailing) {
+                    if !atBottom {
+                        JumpToLatest(unseen: unseen) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+                            .padding(.trailing, 14)
+                            .padding(.bottom, 8)
+                            .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    }
+                }
+                .animation(.snappy(duration: 0.2), value: atBottom)
             }
-            .background(Color.bg)
+            .background { Color.bg.ignoresSafeArea() }
             .safeAreaInset(edge: .bottom) {
                 Composer(placeholder: "Message neo…", text: $draft) { send(Outgoing(text: $0)) }
             }
@@ -274,5 +300,47 @@ struct TypingBubble: View {
         .padding(.leading, Bubble.tailWidth)
         .background(Color.surface3, in: Bubble(mine: false, tail: true))
         .accessibilityLabel("neo is typing")
+    }
+}
+
+/// The round "jump to latest" button, with a count of messages that arrived out of view.
+struct JumpToLatest: View {
+    let unseen: Int
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.down")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Color.fgStrong)
+                .frame(width: 38, height: 38)
+        }
+        .glassEffect(.regular.interactive(), in: .circle)
+        .overlay(alignment: .topTrailing) {
+            if unseen > 0 {
+                Text("\(unseen)")
+                    .font(.caption2.weight(.bold).monospacedDigit())
+                    .foregroundStyle(Color.bg)
+                    .padding(.horizontal, 5)
+                    .frame(minWidth: 18, minHeight: 18)
+                    .background(Color.gOrange, in: Capsule())
+                    .offset(x: 4, y: -4)
+            }
+        }
+        .accessibilityLabel(unseen > 0 ? "Jump to latest, \(unseen) new" : "Jump to latest")
+    }
+}
+
+extension View {
+    /// Keep the newest message in view when the keyboard comes up. The bottom scroll
+    /// anchor doesn't always hold while the composer is pushed up, so scroll explicitly
+    /// as the keyboard starts to show and again once it has settled.
+    func keepsBottomWithKeyboard(_ proxy: ScrollViewProxy) -> some View {
+        onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            withAnimation { proxy.scrollTo("end", anchor: .bottom) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+            proxy.scrollTo("end", anchor: .bottom)
+        }
     }
 }

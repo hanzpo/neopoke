@@ -67,6 +67,15 @@ struct Tabs: View {
                 .badge(model.quickLive)
             Tab("Chat", systemImage: "bubble.left.and.bubble.right", value: "chat") { ChatView() }
         }
+        // neo's relays end with a board link to the task; open it here rather than in Safari.
+        .environment(\.openURL, OpenURLAction { url in
+            guard url.host() == "agents.hanzpo.com",
+                  let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "task" })?.value.flatMap(Int.init)
+            else { return .systemAction }
+            model.tab = "board"
+            model.openTask = id
+            return .handled
+        })
     }
 }
 

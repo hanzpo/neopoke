@@ -62,6 +62,23 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
     if (history.state?.task) history.back();
     else setOpen(null);
   };
+  // The link handler below is registered once; it reaches the current openTask through this.
+  const openRef = useRef(openTask);
+  openRef.current = openTask;
+  useEffect(() => {
+    // neo's relays in the chat end with a link to the task; open it here, not in a new tab.
+    const click = (e: MouseEvent) => {
+      const a = e.target instanceof Element ? e.target.closest("a") : null;
+      if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      const u = new URL(a.href, location.href);
+      const id = Number(u.searchParams.get("task"));
+      if (!id || (u.origin !== location.origin && u.hostname !== "agents.hanzpo.com")) return;
+      e.preventDefault();
+      openRef.current(id);
+    };
+    addEventListener("click", click, true);
+    return () => removeEventListener("click", click, true);
+  }, []);
   useEffect(() => {
     const pop = (e: PopStateEvent) => setOpen(Number(e.state?.task) || null);
     addEventListener("popstate", pop);

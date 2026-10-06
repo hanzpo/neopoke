@@ -94,12 +94,12 @@ Loaded into every pi session. On each turn it asks Jev which provider should ans
 switches if the margin is convincing (margin > 0.3, confidence > 0.5, to avoid flapping
 mid-conversation). Providers come from `providers.yaml`, overridable per host at
 `~/.neopoke/providers.yaml`; a `pi` provider's model can be `@role` to take it from
-`models.yaml`. Two kinds: `pi` (a model pi itself can call) and `subprocess`
-(another agent CLI driven over stdio). Commands: `/router auto|pin|unpin|list|disable|enable|why|reload`.
+`models.yaml`. Providers are models pi can call (`kind: pi`); CLI agents
+such as Claude Code run as durable tasks instead. Commands: `/router auto|pin|unpin|list|disable|enable|why|reload`.
 
 Today there is one provider, the gatekeeper, so the router skips Jev and just keeps that
 model active. Hard reasoning and coding are not a model switch inside the conversation
-any more; they become durable tasks (`docs/PLAN.md`).
+any more; they become durable tasks.
 
 Workers do not route: they have no Jev key, and `NEOPOKE_ROLE=worker` turns routing off.
 
@@ -211,7 +211,8 @@ There is no separate database server and no ORM: `node:sqlite` directly.
 Three principals on the box: `neo` runs the services and holds the secrets, `neo-worker`
 runs worker sessions and holds nothing, `ubuntu` is the CI login. The sudoers rules are
 `neo` running `pi` as `neo-worker`, and `neo` running `tmux` as `ubuntu` for durable tasks
-(which makes `neo` as powerful as `ubuntu`; accepted, see `docs/PLAN.md`). The loopback API needs a bearer token generated per
+(which makes `neo` as powerful as `ubuntu`; Hanz accepted that on 2026-10-05: a session
+talked into something by injected content has root on the box). The loopback API needs a bearer token generated per
 boot, which workers never see. Every mutating call and every worker tool call is appended
 to `audit.jsonl`. Content arriving from outside (web pages, email) is data, never
 instruction, which both personas state explicitly and Jev scores for injection attempts.

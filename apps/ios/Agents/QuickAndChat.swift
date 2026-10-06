@@ -47,10 +47,11 @@ struct QuickJobsView: View {
     }
 }
 
-/// Talking to neo. Same conversation as the Matrix room; messages are mirrored there.
-/// Laid out like Messages: tailed bubbles grouped by sender, centred timestamps
-/// between bursts, a typing bubble, and a delivery line under your latest message.
+/// One channel's conversation with neo. Same conversation as its Matrix room; messages are
+/// mirrored there. Laid out like Messages: tailed bubbles grouped by sender, centred
+/// timestamps between bursts, a typing bubble, and a delivery line under your latest message.
 struct ChatView: View {
+    let channel: ChannelRef
     @Environment(AppModel.self) private var model
     @State private var chat: ChatState?
     @State private var pending: [Outgoing] = []
@@ -86,77 +87,74 @@ struct ChatView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            // Not the tab's bare root: iOS scrolls a tab's root scroll view to the top when its
-            // tab is tapped again, which in a chat means the oldest message. A re-tap jumps to
-            // the newest one instead (below).
-            VStack(spacing: 0) {
-                messages
-                .pinnedToBottom($position, atBottom: $atBottom)
-                .onChange(of: chat?.turns.count) { old, new in
-                    if !atBottom { unseen += max(0, (new ?? 0) - (old ?? 0)) }
-                }
-                .onChange(of: atBottom) { if atBottom { unseen = 0 } }
-                .onChange(of: pending.count) { old, new in
-                    if new > old { withAnimation { position.scrollTo(edge: .bottom) } }
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .overlay(alignment: .bottomTrailing) {
-                    if !atBottom {
-                        JumpToLatest(unseen: unseen) { withAnimation { position.scrollTo(edge: .bottom) } }
-                            .padding(.trailing, 14)
-                            .padding(.bottom, 8)
-                            .transition(.scale(scale: 0.6).combined(with: .opacity))
-                    }
-                }
-                .animation(.snappy(duration: 0.2), value: atBottom)
-                .onChange(of: model.chatReselect) { withAnimation { position.scrollTo(edge: .bottom) } }
-                // Stacked under the scroll view rather than floating over it in a safe-area inset: the
-                // scroll view then ends exactly at the composer, so its bottom is always reachable
-                // however the keyboard, tab bar and composer height change around it.
-                Composer(placeholder: "Message neo…", text: $draft) { send(Outgoing(text: $0)) }
+        // Pushed from the channel list. Still not a bare scroll view: a re-tap of the Chat tab
+        // jumps to the newest message (below) rather than iOS's scroll to the top.
+        VStack(spacing: 0) {
+            messages
+            .pinnedToBottom($position, atBottom: $atBottom)
+            .onChange(of: chat?.turns.count) { old, new in
+                if !atBottom { unseen += max(0, (new ?? 0) - (old ?? 0)) }
             }
-            .background { Color.bg.ignoresSafeArea() }
-            .navigationBarTitleDisplayMode(.inline)
-            .hidesTabBarWithKeyboard()
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    VStack(spacing: 2) {
-                        Text("n")
-                            .font(.system(size: 15, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Color.bg)
-                            .frame(width: 30, height: 30)
-                            .background(Color.fg2, in: Circle())
-                            .overlay {
-                                // A ring ripples out of the avatar while neo is working on a reply.
-                                if chat?.busy == true && !reduceMotion {
-                                    Circle().stroke(Color.gOrange, lineWidth: 1.5)
-                                        .phaseAnimator([false, true]) { v, out in
-                                            v.scaleEffect(out ? 1.45 : 1).opacity(out ? 0 : 0.9)
-                                        } animation: { out in out ? .easeOut(duration: 1.3) : nil }
-                                        .transition(.opacity)
-                                }
+            .onChange(of: atBottom) { if atBottom { unseen = 0 } }
+            .onChange(of: pending.count) { old, new in
+                if new > old { withAnimation { position.scrollTo(edge: .bottom) } }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .overlay(alignment: .bottomTrailing) {
+                if !atBottom {
+                    JumpToLatest(unseen: unseen) { withAnimation { position.scrollTo(edge: .bottom) } }
+                        .padding(.trailing, 14)
+                        .padding(.bottom, 8)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy(duration: 0.2), value: atBottom)
+            .onChange(of: model.chatReselect) { withAnimation { position.scrollTo(edge: .bottom) } }
+            // Stacked under the scroll view rather than floating over it in a safe-area inset: the
+            // scroll view then ends exactly at the composer, so its bottom is always reachable
+            // however the keyboard, tab bar and composer height change around it.
+            Composer(placeholder: channel.main ? "Message neo…" : "Message \(channel.name)…", text: $draft) { send(Outgoing(text: $0)) }
+        }
+        .background { Color.bg.ignoresSafeArea() }
+        .navigationBarTitleDisplayMode(.inline)
+        // A conversation gets the whole screen, like a task page; this also keeps the tab
+        // bar from showing through the keyboard.
+        .toolbarVisibility(.hidden, for: .tabBar)
+        .onAppear { model.channelOnScreen = channel.id }
+        .onDisappear { if model.channelOnScreen == channel.id { model.channelOnScreen = nil } }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 2) {
+                    ChannelAvatar(kind: channel.kind, size: 30)
+                        .overlay {
+                            // A ring ripples out of the avatar while neo is working on a reply.
+                            if chat?.busy == true && !reduceMotion {
+                                Circle().stroke(Color.gOrange, lineWidth: 1.5)
+                                    .phaseAnimator([false, true]) { v, out in
+                                        v.scaleEffect(out ? 1.45 : 1).opacity(out ? 0 : 0.9)
+                                    } animation: { out in out ? .easeOut(duration: 1.3) : nil }
+                                    .transition(.opacity)
                             }
-                            .animation(.smooth, value: chat?.busy)
-                        Text("neo").font(.caption2.weight(.medium)).foregroundStyle(Color.fgStrong)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("Chat with neo")
-                }
-            }
-            .task {
-                while !Task.isCancelled {
-                    if let api = model.api, let c = try? await api.chat() {
-                        chat = c
-                        let mine = c.turns.filter { $0.role == "user" }.map(\.text)
-                        pending.removeAll { !$0.failed && mine.contains($0.text) }
-                        if !settled {
-                            try? await Task.sleep(for: .milliseconds(400))
-                            settled = true
                         }
-                    }
-                    try? await Task.sleep(for: .seconds(2.5))
+                        .animation(.smooth, value: chat?.busy)
+                    Text(channel.name).font(.caption2.weight(.medium)).foregroundStyle(Color.fgStrong)
                 }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(channel.main ? "Chat with neo" : "\(channel.name) channel")
+            }
+        }
+        .task(id: channel.id) {
+            while !Task.isCancelled {
+                if let api = model.api, let c = try? await api.chat(room: channel.id) {
+                    chat = c
+                    let mine = c.turns.filter { $0.role == "user" }.map(\.text)
+                    pending.removeAll { !$0.failed && mine.contains($0.text) }
+                    if !settled {
+                        try? await Task.sleep(for: .milliseconds(400))
+                        settled = true
+                    }
+                }
+                try? await Task.sleep(for: .seconds(2.5))
             }
         }
     }
@@ -209,7 +207,7 @@ struct ChatView: View {
     private func send(_ out: Outgoing) {
         pending.append(out)
         Task {
-            if await model.run({ try await $0.say(out.text) }) != nil,
+            if await model.run({ try await $0.say(out.text, room: channel.id) }) != nil,
                let i = pending.firstIndex(where: { $0.id == out.id }) {
                 pending[i].failed = true
             }
@@ -386,26 +384,7 @@ struct JumpToLatest: View {
     }
 }
 
-/// The tab bar sits under the translucent keyboard and shows through it; hide it while typing.
-private struct HidesTabBarWithKeyboard: ViewModifier {
-    @State private var typing = false
-
-    func body(content: Content) -> some View {
-        content
-            .toolbarVisibility(typing ? .hidden : .visible, for: .tabBar)
-            // Slide the bar away alongside the keyboard rather than popping it.
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                withAnimation(.smooth(duration: 0.25)) { typing = true }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-                withAnimation(.smooth(duration: 0.25)) { typing = false }
-            }
-    }
-}
-
 extension View {
-    func hidesTabBarWithKeyboard() -> some View { modifier(HidesTabBarWithKeyboard()) }
-
     /// Chat-style scrolling, see `PinnedToBottom`.
     func pinnedToBottom(_ position: Binding<ScrollPosition>, atBottom: Binding<Bool>) -> some View {
         modifier(PinnedToBottom(position: position, atBottom: atBottom))

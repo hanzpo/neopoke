@@ -112,6 +112,28 @@ struct Usage: Codable {
     let go: Go?
 }
 
+/// A conversation the Chat tab lists: main neo, or a room a recipe posts into.
+struct Channel: Codable, Identifiable, Hashable {
+    struct Last: Codable, Hashable { let role: String; let text: String; let ts: String }
+    let id: String
+    let name: String
+    let kind: String
+    let muted: Bool
+    let busy: Bool
+    let last: Last?
+
+    var ref: ChannelRef { ChannelRef(id: id, name: name, kind: kind) }
+}
+
+/// What a channel conversation needs to open; stable while the list's previews change.
+struct ChannelRef: Hashable {
+    let id: String
+    let name: String
+    let kind: String
+
+    var main: Bool { kind == "main" }
+}
+
 struct Message: Codable { let message: String }
 
 enum APIError: LocalizedError {
@@ -166,8 +188,19 @@ struct API {
     func registerPush(_ token: String, sandbox: Bool) async throws {
         let _: [String: Bool] = try await call("POST", "api/devices/push", ["token": token, "sandbox": sandbox])
     }
-    func chat() async throws -> ChatState { try await call("GET", "api/chat") }
-    func say(_ text: String) async throws { let _: [String: Bool] = try await call("POST", "api/chat", ["text": text]) }
+    func channels() async throws -> [Channel] { try await call("GET", "api/channels") }
+    func chat(room: String) async throws -> ChatState { try await call("GET", "api/chat?room=\(Self.escape(room))") }
+    func say(_ text: String, room: String) async throws {
+        let _: [String: Bool] = try await call("POST", "api/chat", ["text": text, "room": room])
+    }
+    func mute(_ room: String, _ muted: Bool) async throws {
+        let _: [String: Bool] = try await call("POST", "api/channels/\(Self.escape(room))/mute", ["muted": muted])
+    }
+
+    /// Matrix room ids ("!abc:hanzpo.com") as one path segment or query value.
+    private static func escape(_ s: String) -> String {
+        s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? s
+    }
 
     func create(goal: String, kind: String?, host: String, cwd: String?) async throws -> AgentTask {
         try await call("POST", "api/tasks", ["goal": goal, "kind": kind, "host": host, "cwd": cwd])

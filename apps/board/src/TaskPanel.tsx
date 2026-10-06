@@ -2,6 +2,7 @@ import {
   ArrowsInSimple,
   ArrowsOutSimple,
   Brain,
+  CaretLeft,
   CaretRight,
   ChatCircleText,
   CheckCircle,
@@ -92,6 +93,9 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
   return (
     <aside className={`panel ${full ? "full" : ""}`} aria-label={`Task ${task.id}`}>
       <header className="panel-head">
+        <IconButton label="Back" className="mobile-only panel-back" onClick={onClose}>
+          <CaretLeft size={20} weight="bold" />
+        </IconButton>
         <span className="panel-key">
           {durable ? "Claude" : "Quick job"} · #{task.id}
         </span>
@@ -139,7 +143,7 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
           <IconButton label={full ? "Exit full screen (F)" : "Full screen (F)"} onClick={() => setFull(!full)}>
             {full ? <ArrowsInSimple size={18} /> : <ArrowsOutSimple size={18} />}
           </IconButton>
-          <IconButton label="Close (Esc)" onClick={onClose}>
+          <IconButton label="Close (Esc)" className="hide-sm" onClick={onClose}>
             <X size={18} />
           </IconButton>
         </div>

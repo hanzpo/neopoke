@@ -49,8 +49,36 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
     else u.searchParams.delete("task");
     if (view !== "board") u.searchParams.set("view", view);
     else u.searchParams.delete("view");
-    history.replaceState(null, "", u);
+    history.replaceState(history.state, "", u);
   }, [open, view]);
+  // Opening a task is a history entry, so the browser's back button and the phone's
+  // swipe-back close it instead of leaving the board.
+  const openTask = (id: number | null) => {
+    if (id === null) return closeTask();
+    if (open === null) history.pushState({ task: id }, "");
+    setOpen(id);
+  };
+  const closeTask = () => {
+    if (history.state?.task) history.back();
+    else setOpen(null);
+  };
+  useEffect(() => {
+    const pop = (e: PopStateEvent) => setOpen(Number(e.state?.task) || null);
+    addEventListener("popstate", pop);
+    return () => removeEventListener("popstate", pop);
+  }, []);
+  useEffect(() => {
+    // On a phone the tab bar would ride up on the keyboard; tuck it away while typing.
+    const field = (t: EventTarget | null) => t instanceof HTMLElement && /^(TEXTAREA|INPUT)$/.test(t.tagName);
+    const on = (e: FocusEvent) => document.body.classList.toggle("typing", field(e.target));
+    const off = () => document.body.classList.remove("typing");
+    addEventListener("focusin", on);
+    addEventListener("focusout", off);
+    return () => {
+      removeEventListener("focusin", on);
+      removeEventListener("focusout", off);
+    };
+  }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName);
@@ -187,7 +215,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
               failed={!!error}
               filtered={!!q}
               open={open}
-              onOpen={setOpen}
+              onOpen={openTask}
               usage={usage}
               hidden={hiddenControls("durable")}
             />
@@ -197,7 +225,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
               loaded={!!tasks}
               filtered={!!q}
               open={open}
-              onOpen={setOpen}
+              onOpen={openTask}
               hidden={hiddenControls("ephemeral")}
             />
           ) : (
@@ -233,8 +261,8 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
 
       {current && (
         <>
-          <div className="scrim" onClick={() => setOpen(null)} />
-          <TaskPanel api={api} task={current} onClose={() => setOpen(null)} onChanged={refresh} />
+          <div className="scrim" onClick={closeTask} />
+          <TaskPanel api={api} task={current} onClose={closeTask} onChanged={refresh} />
         </>
       )}
       {creating && (

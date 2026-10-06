@@ -1817,6 +1817,18 @@ textarea:focus {
   .chat {
     height: calc(100dvh - 60px - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   }
+  body.typing .tabbar {
+    display: none;
+  }
+  body.typing .content {
+    padding-bottom: 14px;
+  }
+  body.typing .chat {
+    height: calc(100dvh - 60px - 28px - env(safe-area-inset-top));
+  }
+  .panel-head .panel-back {
+    margin-left: -8px;
+  }
   .bubble {
     max-width: 92%;
   }

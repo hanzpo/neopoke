@@ -451,9 +451,9 @@ struct Composer: View {
                 .buttonBorderShape(.circle)
                 .tint(.gOrange)
                 .disabled(empty)
-                // Lights up with a little spring once there's something to send.
-                .scaleEffect(empty ? 0.92 : 1)
-                .animation(.bouncy(duration: 0.3), value: empty)
+                // No scale effect here: the glass circle is drawn by the GlassEffectContainer,
+                // which doesn't follow it, so the arrow drifted off-centre.
+                .animation(.smooth(duration: 0.2), value: empty)
                 .sensoryFeedback(.impact(weight: .light), trigger: sent)
                 .accessibilityLabel("Send")
             }

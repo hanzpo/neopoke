@@ -23,6 +23,8 @@ import { JevClient, DecisionLog } from "../../../../packages/jev/src/index.ts";
 import { loadNeopokeEnv } from "../../../../packages/router/src/env.ts";
 import { modelFor } from "../../../../packages/router/src/models.ts";
 import { DurableTasks } from "../tasks/durable.ts";
+import { startBoard } from "./board.ts";
+import { GoogleIdVerifier } from "./google-id.ts";
 import { hostConfigs } from "../tasks/tmux.ts";
 import { KIND_QUESTIONS, kindDecision } from "../tasks/judge.ts";
 import { TaskStore, type Task, type TaskKind } from "../tasks/store.ts";
@@ -172,6 +174,31 @@ class Daemon {
     });
   }
 
+  /** The agents board API (loopback; published to the tailnet by `tailscale serve`).
+   *  Off unless NEOPOKE_BOARD_EMAILS lists who may sign in. */
+  private async startBoard() {
+    const emails = (process.env.NEOPOKE_BOARD_EMAILS ?? "")
+      .split(",")
+      .map((e) => e.trim())
+      .filter(Boolean);
+    if (!emails.length) return console.log("[board] off (NEOPOKE_BOARD_EMAILS not set)");
+    const clientId = process.env.NEOPOKE_BOARD_CLIENT_ID ?? "108010140874-eq3vc8tnjp06csv2d7gf7dmlssmrum07.apps.googleusercontent.com";
+    const { port } = await startBoard(
+      {
+        store: this.store,
+        runner: this.runner,
+        durable: this.durable,
+        verifier: new GoogleIdVerifier(clientId, emails),
+        chooseKind: (goal, context) => this.chooseKind(goal, context),
+        defaultRoom: () => process.env.NEOPOKE_BOARD_ROOM || this.history.store.latestUserRoom(),
+        audit: (e) => this.audit(e),
+        origins: (process.env.NEOPOKE_BOARD_ORIGINS ?? "https://agents.hanzpo.com,http://localhost:5173").split(","),
+      },
+      Number(process.env.NEOPOKE_BOARD_PORT ?? 7340),
+    );
+    console.log(`[board] api on 127.0.0.1:${port}`);
+  }
+
   /** Jev picks ephemeral (cheap worker) or durable (Claude Code in tmux) when the manager does not say. */
   private async chooseKind(goal: string, context?: string): Promise<TaskKind> {
     if (!this.jev.configured) return "ephemeral";
@@ -233,6 +260,7 @@ class Daemon {
     await this.durable.adopt().catch((err) => console.error("[durable] adopt failed:", (err as Error).message));
     setInterval(() => void this.durable.tick().catch((err) => console.error("[durable] tick:", (err as Error).message)), 60_000).unref();
     this.durable.pump();
+    await this.startBoard();
     this.scheduler.start();
     const who = await this.mx.whoami();
     console.log(`[neopoke] logged in as ${who}; owners=${this.cfg.owners.join(", ")}`);

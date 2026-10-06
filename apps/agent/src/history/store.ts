@@ -51,6 +51,13 @@ export class HistoryStore {
       .get(roomId, thread, role, text.slice(0, 8000), taskId ?? null) as unknown as StoredTurn;
   }
 
+  /** The room Hanz last wrote in, for things that need a room to report to. */
+  latestUserRoom(): string | undefined {
+    return (
+      this.db.prepare("select room_id from turns where role = 'user' order by id desc limit 1").get() as { room_id: string } | undefined
+    )?.room_id;
+  }
+
   count(): number {
     return (this.db.prepare("select count(*) as c from turns").get() as { c: number }).c;
   }

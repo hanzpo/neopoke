@@ -28,7 +28,7 @@ echo "== sudoers: daemon may run pi as neo-worker, and drive ubuntu's tmux for d
 # umask_override: workers create group-readable files (artifacts) the daemon can deliver.
 # The tmux rule is effectively ubuntu's shell (durable tasks run Claude Code as ubuntu);
 # accepted by Hanz 2026-10-05, see docs/PLAN.md.
-printf 'Defaults:neo umask_override, umask=0007\nneo ALL=(neo-worker) NOPASSWD:SETENV: /usr/local/bin/pi\nneo ALL=(ubuntu) NOPASSWD: /usr/bin/tmux\n' | sudo tee /etc/sudoers.d/neopoke >/dev/null
+printf 'Defaults:neo umask_override, umask=0007\nneo ALL=(neo-worker) NOPASSWD:SETENV: /usr/local/bin/pi\nneo ALL=(ubuntu) NOPASSWD: /usr/bin/tmux, /usr/bin/cat\n' | sudo tee /etc/sudoers.d/neopoke >/dev/null
 sudo chmod 440 /etc/sudoers.d/neopoke
 sudo visudo -cf /etc/sudoers.d/neopoke >/dev/null
 

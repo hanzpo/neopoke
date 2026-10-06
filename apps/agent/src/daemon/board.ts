@@ -1,0 +1,125 @@
+// The agents board's API (agents.hanzpo.com). Listens on loopback; `tailscale serve`
+// publishes it to the tailnet only, at https://neopoke.<tailnet>.ts.net. Every /api
+// request carries a Google ID token for an allowed email. It also takes durable-task
+// hook reports from the Mac, which has no loopback path to the daemon.
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { attachCommand, type DurableTasks } from "../tasks/durable.ts";
+import type { TaskRunner } from "../tasks/runner.ts";
+import type { Task, TaskHost, TaskKind, TaskStore } from "../tasks/store.ts";
+import type { GoogleIdVerifier } from "./google-id.ts";
+
+export interface BoardDeps {
+  store: TaskStore;
+  runner: TaskRunner;
+  durable: DurableTasks;
+  verifier: GoogleIdVerifier;
+  chooseKind: (goal: string, context?: string) => Promise<TaskKind>;
+  /** Matrix room new board-created tasks report back to */
+  defaultRoom: () => string | undefined;
+  audit: (entry: Record<string, unknown>) => void;
+  /** origins allowed to call the API from a browser */
+  origins: string[];
+  /** usage readings for the home page (phase 4); empty until then */
+  usage?: () => Promise<unknown>;
+}
+
+const pub = ({ hook_token: _secret, ...t }: Task) => ({ ...t, attach: t.kind === "durable" ? attachCommand(t) : null });
+
+async function body(req: IncomingMessage): Promise<any> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  const raw = Buffer.concat(chunks).toString("utf8");
+  return raw ? JSON.parse(raw) : {};
+}
+
+export function startBoard(deps: BoardDeps, port: number): Promise<{ port: number; close: () => void }> {
+  const server = createServer((req, res) => void handle(deps, req, res));
+  return new Promise((resolve) =>
+    server.listen(port, "127.0.0.1", () => resolve({ port: (server.address() as { port: number }).port, close: () => server.close() })),
+  );
+}
+
+async function handle(deps: BoardDeps, req: IncomingMessage, res: ServerResponse) {
+  const origin = String(req.headers.origin ?? "");
+  const cors: Record<string, string> = deps.origins.includes(origin)
+    ? {
+        "access-control-allow-origin": origin,
+        "access-control-allow-headers": "authorization, content-type",
+        "access-control-allow-methods": "GET, POST, OPTIONS",
+        // Chrome asks before a public page talks to a private (tailnet) address.
+        "access-control-allow-private-network": "true",
+        vary: "origin",
+      }
+    : {};
+  const send = (status: number, data: unknown) => {
+    res.writeHead(status, { "content-type": "application/json", ...cors });
+    res.end(JSON.stringify(data));
+  };
+  try {
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, cors);
+      return res.end();
+    }
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const parts = url.pathname.split("/").filter(Boolean);
+
+    if (req.method === "POST" && parts[0] === "durable" && parts[2] === "hook") {
+      const ok = await deps.durable.hook(Number(parts[1]), String(req.headers["x-neopoke-hook"] ?? ""), await body(req).catch(() => ({})));
+      return send(ok ? 200 : 401, ok ? { ok: true } : { error: "unauthorized" });
+    }
+    if (parts[0] !== "api") return send(404, { error: "not found" });
+
+    const auth = String(req.headers.authorization ?? "");
+    const who = auth.startsWith("Bearer ") ? await deps.verifier.verify(auth.slice(7)) : null;
+    if (!who) return send(401, { error: "sign in with an allowed Google account" });
+    if (req.method === "POST") deps.audit({ actor: `board:${who.email}`, method: req.method, path: url.pathname });
+
+    if (parts[1] === "me") return send(200, who);
+    if (parts[1] === "usage") return send(200, deps.usage ? await deps.usage() : {});
+    if (parts[1] !== "tasks") return send(404, { error: "not found" });
+
+    if (parts.length === 2 && req.method === "GET") return send(200, deps.store.recent(150).map(pub));
+    if (parts.length === 2 && req.method === "POST") {
+      const b = await body(req);
+      const room = deps.defaultRoom();
+      if (!b.goal) return send(400, { error: "goal required" });
+      if (!room) return send(409, { error: "no chat room to report to yet; message neo once first" });
+      const kind: TaskKind = b.kind === "durable" || b.kind === "ephemeral" ? b.kind : await deps.chooseKind(String(b.goal));
+      const host: TaskHost | undefined = b.host === "mac" || b.host === "ec2" ? b.host : undefined;
+      const t = deps.store.create(room, String(b.goal), b.context ? String(b.context) : undefined, { kind, host, cwd: b.cwd || undefined });
+      if (kind === "durable") deps.durable.pump();
+      else deps.runner.pump();
+      return send(201, pub(deps.store.get(t.id)!));
+    }
+
+    const id = Number(parts[2]);
+    const t = Number.isInteger(id) ? deps.store.get(id) : undefined;
+    if (!t) return send(404, { error: "not found" });
+    const durable = t.kind === "durable";
+    const action = parts[3];
+
+    if (req.method === "GET" && !action) return send(200, { ...pub(t), events: deps.store.events(id, 200) });
+    if (req.method === "GET" && action === "transcript") return send(200, durable ? await deps.durable.transcript(id) : []);
+    if (req.method === "GET" && action === "screen") {
+      const pane = Number(url.searchParams.get("pane") ?? 0);
+      return send(200, { screen: durable ? await deps.durable.capture(id, pane === 1 || pane === 2 ? pane : 0, 200) : "" });
+    }
+    if (req.method !== "POST") return send(405, { error: "method not allowed" });
+    const b = await body(req);
+    if (action === "message") {
+      if (!b.text) return send(400, { error: "text required" });
+      return send(200, {
+        message: durable ? await deps.durable.message(id, String(b.text)) : await deps.runner.message(id, String(b.text)),
+      });
+    }
+    if (action === "stop") return send(200, { message: durable ? await deps.durable.stop(id) : deps.runner.stop(id) });
+    if (!durable) return send(400, { error: "only durable tasks have a terminal" });
+    if (action === "shell")
+      return b.command ? send(200, { message: await deps.durable.shell(id, String(b.command)) }) : send(400, { error: "command required" });
+    if (action === "dev") return send(200, { message: await deps.durable.dev(id, b.command ? String(b.command) : null) });
+    if (action === "close") return send(200, { message: await deps.durable.close(id) });
+    return send(404, { error: "not found" });
+  } catch (err) {
+    send(500, { error: (err as Error).message });
+  }
+}

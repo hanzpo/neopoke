@@ -13,7 +13,7 @@ import { randomBytes } from "node:crypto";
 import type { DecisionLog, JevClient } from "../../../../packages/jev/src/index.ts";
 import { STOP_QUESTIONS, STUCK_QUESTIONS, stopDecision } from "./judge.ts";
 import type { Task, TaskHost, TaskStore } from "./store.ts";
-import { hostTmux, shq, type HostConfig, type Tmux } from "./tmux.ts";
+import { hostRun, hostTmux, shq, type HostConfig, type ReadFile, type Tmux } from "./tmux.ts";
 
 export const SESSION = "neo";
 const HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "Notification"] as const;
@@ -25,8 +25,9 @@ export interface DurableDeps {
   log?: DecisionLog;
   onFinished: (task: Task) => void | Promise<void>;
   onBlocked: (task: Task, question: string) => void | Promise<void>;
-  /** for tests: replace the real tmux runner */
+  /** for tests: replace the real tmux runner and file reader */
   tmux?: (host: TaskHost) => Tmux;
+  readFile?: (host: TaskHost) => ReadFile;
   /** for tests: how long to wait for Claude to come up, and between screen polls */
   readyTimeoutMs?: number;
   pollMs?: number;
@@ -63,6 +64,52 @@ export function firstPrompt(t: Pick<Task, "id" | "goal" | "context">): string {
   ].join("\n");
 }
 
+/** One readable entry of a Claude Code transcript, for the board. */
+export interface TranscriptEntry {
+  ts: string | null;
+  role: "user" | "assistant";
+  kind: "text" | "tool" | "result" | "thinking";
+  text: string;
+}
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+function contentText(c: unknown): string {
+  if (typeof c === "string") return c;
+  if (Array.isArray(c)) return c.map((x: any) => (x?.type === "text" ? x.text : x?.type === "image" ? "[image]" : "")).join("");
+  return "";
+}
+
+/** Claude Code's session JSONL to a flat list of messages, tool calls and (clipped) results. */
+export function parseTranscript(jsonl: string): TranscriptEntry[] {
+  const out: TranscriptEntry[] = [];
+  for (const line of jsonl.split("\n")) {
+    if (!line.trim()) continue;
+    let e: any;
+    try {
+      e = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if ((e.type !== "user" && e.type !== "assistant") || !e.message || e.isMeta) continue;
+    const ts = e.timestamp ?? null;
+    const content = e.message.content;
+    if (typeof content === "string") {
+      if (content.trim()) out.push({ ts, role: e.type, kind: "text", text: content });
+      continue;
+    }
+    for (const c of Array.isArray(content) ? content : []) {
+      if (c.type === "text" && c.text?.trim()) out.push({ ts, role: e.type, kind: "text", text: c.text });
+      else if (c.type === "thinking" && c.thinking?.trim())
+        out.push({ ts, role: "assistant", kind: "thinking", text: clip(c.thinking, 2000) });
+      else if (c.type === "tool_use")
+        out.push({ ts, role: "assistant", kind: "tool", text: `${c.name} ${clip(JSON.stringify(c.input ?? {}), 600)}` });
+      else if (c.type === "tool_result") out.push({ ts, role: "user", kind: "result", text: clip(contentText(c.content), 1500) });
+    }
+  }
+  return out;
+}
+
 export type ScreenState = "ready" | "trust" | "dialog" | "starting";
 
 /** Classify Claude Code's startup screen. Known, fixed UI strings, so plain matching. */
@@ -97,6 +144,18 @@ export class DurableTasks {
 
   private tmux(host: TaskHost): Tmux {
     return this.d.tmux ? this.d.tmux(host) : hostTmux(this.d.hosts[host]);
+  }
+
+  private reader(host: TaskHost): ReadFile {
+    return this.d.readFile ? this.d.readFile(host) : (path) => hostRun(this.d.hosts[host], "/usr/bin/cat", [path], undefined, 20_000);
+  }
+
+  /** The task's Claude conversation so far (empty until SessionStart has reported). */
+  async transcript(id: number, limit = 400): Promise<TranscriptEntry[]> {
+    const t = this.d.store.get(id);
+    if (!t?.transcript) return [];
+    const host = this.host(t);
+    return parseTranscript(await this.reader(host)(t.transcript)).slice(-limit);
   }
 
   private host(t: Task): TaskHost {

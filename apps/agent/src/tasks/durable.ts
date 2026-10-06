@@ -11,7 +11,7 @@
 // have gone quiet. Hanz can attach to the same window at any time.
 import { randomBytes } from "node:crypto";
 import type { DecisionLog, JevClient } from "../../../../packages/jev/src/index.ts";
-import { STOP_QUESTIONS, STUCK_QUESTIONS, stopDecision } from "./judge.ts";
+import { STOP_QUESTIONS, STUCK_QUESTIONS, stopDecision, type StopVerdict } from "./judge.ts";
 import type { Task, TaskHost, TaskStore } from "./store.ts";
 import { hostRun, hostTmux, shq, type HostConfig, type ReadFile, type Tmux } from "./tmux.ts";
 
@@ -19,7 +19,7 @@ import { hostRun, hostTmux, shq, type HostConfig, type ReadFile, type Tmux } fro
 // shares his tmux server).
 export const SESSION = "neopoke-agent";
 const STALE_NOTE = "Waiting a day for instructions";
-const HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "Notification"] as const;
+const HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "Notification", "SubagentStart", "SubagentStop"] as const;
 
 export interface DurableDeps {
   store: TaskStore;
@@ -39,6 +39,8 @@ export interface DurableDeps {
   pollMs?: number;
   /** silence after which the watchdog looks at a running session */
   quietMs?: number;
+  /** how long a stop must stand (no new turn, no subagent) before it is announced */
+  settleMs?: number;
 }
 
 export interface HookBody {
@@ -46,6 +48,7 @@ export interface HookBody {
   session_id?: string;
   transcript_path?: string;
   last_assistant_message?: string;
+  agent_id?: string;
   message?: string;
   notification_type?: string;
 }
@@ -150,6 +153,22 @@ export function attachCommand(t: Pick<Task, "id" | "host">): string {
 export class DurableTasks {
   private d: DurableDeps;
   private starting = new Set<number>();
+  /** subagents each task's Claude has running, from SubagentStart/SubagentStop */
+  private agents = new Map<number, Set<string>>();
+  /** stops waiting out the settle period before they are announced */
+  private settling = new Map<number, NodeJS.Timeout>();
+
+  private cancelSettle(id: number) {
+    const t = this.settling.get(id);
+    if (t) clearTimeout(t);
+    this.settling.delete(id);
+  }
+
+  private running(id: number, progress: string) {
+    const t = this.d.store.get(id);
+    if (t?.status !== "running") this.d.store.setStatus(id, "running", { progress });
+    else this.d.store.progress(id, progress);
+  }
 
   constructor(deps: DurableDeps) {
     this.d = deps;
@@ -282,16 +301,27 @@ export class DurableTasks {
   async hook(id: number, token: string, body: HookBody): Promise<boolean> {
     const t = this.d.store.get(id);
     if (!t || !this.authorize(id, token)) return false;
-    this.d.store.setDurable(id, { last_hook_at: new Date().toISOString() });
+    const at = new Date().toISOString();
+    this.d.store.setDurable(id, { last_hook_at: at });
     const ev = body.hook_event_name;
+    // Any sign of new work cancels a stop that has not been announced yet.
+    if (ev && ev !== "Stop" && ev !== "Notification") this.cancelSettle(id);
     if (ev === "SessionStart") {
       this.d.store.setDurable(id, { claude_session: body.session_id ?? null, transcript: body.transcript_path ?? null });
       return true;
     }
     if (t.status === "failed") return true;
     if (ev === "UserPromptSubmit") {
-      // Also revives a stopped or finished task when Hanz types into the window himself.
+      // Also revives a stopped or finished task when Hanz types into the window himself, and
+      // fires when Claude resumes on its own after background work finishes.
       if (t.status !== "running") this.d.store.setStatus(id, "running", { progress: "Claude is working" });
+      return true;
+    }
+    if (ev === "SubagentStart" || ev === "SubagentStop") {
+      const set = this.agents.get(id) ?? new Set<string>();
+      if (body.agent_id) ev === "SubagentStart" ? set.add(body.agent_id) : set.delete(body.agent_id);
+      this.agents.set(id, set);
+      if (ev === "SubagentStart" && t.status !== "stopped") this.running(id, "Claude is working");
       return true;
     }
     if (t.status === "stopped") return true;
@@ -302,12 +332,17 @@ export class DurableTasks {
       }
       return true;
     }
-    if (ev === "Stop") await this.onStop(t, body.last_assistant_message ?? "");
+    if (ev === "Stop") await this.onStop(t, body.last_assistant_message ?? "", at);
     return true;
   }
 
-  private async onStop(t: Task, last: string) {
-    let verdict: "finished" | "needs_hanz";
+  private async onStop(t: Task, last: string, at: string) {
+    this.cancelSettle(t.id);
+    // Claude ends its turn while subagents keep running and resumes when they report back;
+    // that is still working, not a stop to announce.
+    const agents = this.agents.get(t.id)?.size ?? 0;
+    if (agents > 0) return this.running(t.id, `Waiting on ${agents} background agent${agents === 1 ? "" : "s"}`);
+    let verdict: StopVerdict;
     if (this.d.jev.configured) {
       const state = { goal: t.goal, last_message: last.slice(-4000) };
       try {
@@ -320,6 +355,20 @@ export class DurableTasks {
     } else {
       verdict = /\?\s*$/.test(last.trim()) ? "needs_hanz" : "finished";
     }
+    if (verdict === "continuing") return this.running(t.id, "Continuing in the background");
+    // Announce only if the stop stands: background work that finishes makes Claude resume
+    // (UserPromptSubmit) within seconds, and that cancels this.
+    this.running(t.id, "Wrapping up");
+    const settle = () => {
+      this.settling.delete(t.id);
+      const now = this.d.store.get(t.id);
+      if (!now || now.status !== "running" || now.last_hook_at !== at || (this.agents.get(t.id)?.size ?? 0) > 0) return;
+      void this.settleStop(now, last, verdict as Exclude<StopVerdict, "continuing">);
+    };
+    this.settling.set(t.id, setTimeout(settle, this.d.settleMs ?? 20_000));
+  }
+
+  private async settleStop(t: Task, last: string, verdict: "finished" | "needs_hanz") {
     if (verdict === "needs_hanz") return this.block(t, last);
     // Claude finished its turn. Not done: the window waits for more instructions until Hanz marks it done.
     this.d.store.setStatus(t.id, "awaiting", {
@@ -385,6 +434,7 @@ export class DurableTasks {
 
   /** Interrupt Claude's current work. The window stays so Hanz or neo can carry on. */
   async stop(id: number): Promise<string> {
+    this.cancelSettle(id);
     const t = this.d.store.get(id);
     if (!t) return `no task #${id}`;
     if (t.status === "queued") {
@@ -398,6 +448,7 @@ export class DurableTasks {
 
   /** Done with it (Hanz's call): kill the window and mark the task done. */
   async close(id: number): Promise<string> {
+    this.cancelSettle(id);
     const t = this.d.store.get(id);
     if (!t) return `no task #${id}`;
     if (t.tmux)

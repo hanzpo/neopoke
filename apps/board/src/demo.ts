@@ -153,6 +153,7 @@ const transcript: TranscriptEntry[] = [
     kind: "text",
     text: "I'll start by looking at how the board gets its data and where usage could come from.",
   },
+  { ts: iso(13), role: "user", kind: "text", text: "the usage card should look like this", images: ["demo.svg"] },
   { ts: iso(12), role: "assistant", kind: "tool", text: 'Read {"file_path":"apps/agent/src/daemon/board.ts"}' },
   { ts: iso(12), role: "user", kind: "result", text: "// The agents board's API (agents.hanzpo.com)…" },
   { ts: iso(12), role: "assistant", kind: "tool", text: 'Grep {"pattern":"rate_limits","path":"apps"}' },

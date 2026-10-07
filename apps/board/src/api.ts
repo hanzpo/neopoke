@@ -60,6 +60,8 @@ export interface TranscriptEntry {
   role: "user" | "assistant";
   kind: "text" | "tool" | "result" | "thinking";
   text: string;
+  /** ids of pictures sent with a message; fetch each with `media` */
+  images?: string[];
 }
 
 export class AuthError extends Error {}
@@ -87,7 +89,8 @@ export function client(token: string) {
     transcript: (id: number) => call<TranscriptEntry[]>("GET", `/api/tasks/${id}/transcript`),
     screen: (id: number, pane: number) => call<{ screen: string }>("GET", `/api/tasks/${id}/screen?pane=${pane}`),
     create: (b: { goal: string; kind?: string; host?: string; cwd?: string }) => call<Task>("POST", "/api/tasks", b),
-    message: (id: number, text: string) => call<{ message: string }>("POST", `/api/tasks/${id}/message`, { text }),
+    /** `images` are base64 strings, at most four */
+    message: (id: number, text: string, images?: string[]) => call<{ message: string }>("POST", `/api/tasks/${id}/message`, { text, images }),
     shell: (id: number, command: string) => call<{ message: string }>("POST", `/api/tasks/${id}/shell`, { command }),
     dev: (id: number, command: string | null) => call<{ message: string }>("POST", `/api/tasks/${id}/dev`, { command }),
     stop: (id: number) => call<{ message: string }>("POST", `/api/tasks/${id}/stop`),

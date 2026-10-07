@@ -19,6 +19,7 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
 	"github.com/hanzpo/neopoke/apps/agent/internal/google"
 	"github.com/hanzpo/neopoke/apps/agent/internal/history"
+	"github.com/hanzpo/neopoke/apps/agent/internal/incidents"
 	"github.com/hanzpo/neopoke/apps/agent/internal/memory"
 	"github.com/hanzpo/neopoke/apps/agent/internal/scheduler"
 	"github.com/hanzpo/neopoke/apps/agent/internal/settings"
@@ -50,6 +51,8 @@ type APIDeps struct {
 	Alert func(text string)
 	// Notify posts a notice into a room and records it for the manager.
 	Notify func(roomID, text, source string) error
+	// Report hands an error to the incident tracker (POST /incidents, for recipes).
+	Report func(incidents.Report)
 }
 
 // API is the loopback API's handler.
@@ -514,6 +517,26 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 				return err
 			}
 			send(200, map[string]string{"removed": id})
+			return nil
+		}
+	case "incidents":
+		if r.Method == http.MethodPost && len(parts) == 1 {
+			// Errors a recipe detects itself (a source down for an hour) rather than by exiting non-zero.
+			b, err := body()
+			if err != nil {
+				return err
+			}
+			if !truthy(b["key"]) || !truthy(b["summary"]) {
+				return errMsg(400, "key and summary required")
+			}
+			threshold := 1
+			if n, ok := b["threshold"].(float64); ok && n >= 1 {
+				threshold = int(n)
+			}
+			if d.Report != nil {
+				d.Report(incidents.Report{Key: str(b["key"]), Summary: str(b["summary"]), Detail: optStr(b, "detail"), Threshold: threshold})
+			}
+			send(202, map[string]bool{"reported": true})
 			return nil
 		}
 	case "notify":

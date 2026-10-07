@@ -13,6 +13,9 @@ COMPOSE="docker compose -f $REPO_DIR/deploy/docker-compose.yml"
 # Update the checkout (as neo), then re-exec this script from the fresh checkout
 # so a changed deploy.sh takes effect now (bash buffers the running script).
 if [ "${1:-}" != "--updated" ]; then
+  # Mark the deploy before the checkout changes: from here until the restart, the running
+  # daemon's scripts may point at files that are gone, and that is not an incident.
+  sudo -u neo mkdir -p "$STATE_DIR" && sudo -u neo touch "$STATE_DIR/.deploying"
   $AS_NEO git -C "$REPO_DIR" fetch --quiet origin "$BRANCH"
   $AS_NEO git -C "$REPO_DIR" reset --hard --quiet "origin/$BRANCH"
   exec "$REPO_DIR/deploy/deploy.sh" --updated

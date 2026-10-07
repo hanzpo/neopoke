@@ -30,6 +30,7 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/google"
 	"github.com/hanzpo/neopoke/apps/agent/internal/googleid"
 	"github.com/hanzpo/neopoke/apps/agent/internal/history"
+	"github.com/hanzpo/neopoke/apps/agent/internal/incidents"
 	"github.com/hanzpo/neopoke/apps/agent/internal/jev"
 	"github.com/hanzpo/neopoke/apps/agent/internal/matrix"
 	"github.com/hanzpo/neopoke/apps/agent/internal/media"
@@ -90,6 +91,10 @@ type Daemon struct {
 	pusher   *push.Pusher
 	// notices the scheduler posted that the manager has not been shown yet.
 	notices *notices.Queue
+	// incidents turns every real error into a fix task.
+	incidents *incidents.Service
+	// crashed is the log tail of a previous run that did not shut down cleanly.
+	crashed string
 
 	mu    sync.Mutex
 	rooms map[string]*room
@@ -230,7 +235,7 @@ func New(cfg *matrix.Config) (*Daemon, error) {
 	}
 	d.sched = scheduler.New(schedStore, d.store, d.runner, getenv("NEOPOKE_SCRIPTS_DIR", filepath.Join(filepath.Dir(cfg.Workspace), "scripts")),
 		func(j *scheduler.Job, e string) {
-			d.relayToManager(j.RoomID, fmt.Sprintf("[system] Scheduled job \"%s\" failed: %s", j.Name, e), nil, 0)
+			d.relayToManager(j.RoomID, fmt.Sprintf("[system] Scheduled job \"%s\" failed: %s\n\nIf it is still failing in 10 minutes, a fix task opens on its own and Hanz is told; don't start one yourself.", j.Name, e), nil, 0)
 		})
 	d.usage = usage.New(cfg.Home)
 	d.durable = tasks.NewDurableTasks(tasks.DurableOptions{
@@ -258,7 +263,80 @@ func New(cfg *matrix.Config) (*Daemon, error) {
 			go d.postNotice(t.RoomID, fmt.Sprintf("(task note) Task #%d is waiting to run on its host: %s%s. The task stays queued and will start on its own once the host lets neopoke in.", t.ID, note, tail), "durable host")
 		},
 	})
+	if d.incidents, err = incidents.New(sqlDB, incidents.Options{
+		Store:   d.store,
+		Open:    d.openFixTask,
+		Message: func(id int64, text string) error { _, err := d.durable.Message(id, text, nil); return err },
+		Notify:  func(text string) { d.notifyRoom(text) },
+		Paused:  d.deploying,
+	}); err != nil {
+		return nil, err
+	}
+	d.crashed = lastRunCrashed(cfg.Home)
 	return d, nil
+}
+
+// report hands an error to the incident tracker.
+func (d *Daemon) report(key, summary, detail string, threshold int, window time.Duration) {
+	d.incidents.Report(incidents.Report{Key: key, Summary: summary, Detail: detail, Threshold: threshold, Window: window})
+}
+
+// openFixTask starts a Claude task on the box to fix an incident, in the room neo
+// reports to.
+func (d *Daemon) openFixTask(goal, title string) (*tasks.Task, error) {
+	room := d.settings.String("notify.room")
+	if room == "" {
+		room = d.boardRoom()
+	}
+	if room == "" {
+		return nil, fmt.Errorf("no room to report to yet")
+	}
+	cwd := getenv("NEOPOKE_AUTOFIX_CWD", filepath.Join(getenv("NEOPOKE_DURABLE_EC2_ROOT", "/home/ubuntu/projects"), "neopoke"))
+	t, err := d.store.Create(room, goal, "", tasks.CreateOptions{Kind: tasks.Durable, Host: tasks.HostEC2, Cwd: cwd})
+	if err != nil {
+		return nil, err
+	}
+	d.store.SetTitle(t.ID, title, false)
+	d.durable.Pump()
+	return d.store.Get(t.ID), nil
+}
+
+// deploying is true while deploy.sh runs (its marker is fresh): errors then are the
+// restart itself, not something to fix.
+func (d *Daemon) deploying() bool {
+	st, err := os.Stat(filepath.Join(d.cfg.Home, ".deploying"))
+	return err == nil && time.Since(st.ModTime()) < 15*time.Minute
+}
+
+// lastRunCrashed checks the run marker: present at boot means the last run never
+// reached Shutdown. Returns that run's log tail, or "" after a clean exit or first boot.
+func lastRunCrashed(home string) string {
+	marker := filepath.Join(home, ".running")
+	_, err := os.Stat(marker)
+	os.WriteFile(marker, []byte(strconv.Itoa(os.Getpid())), 0o600)
+	if err != nil {
+		return ""
+	}
+	tail := logTail(filepath.Join(home, "daemon.log"), 60)
+	if tail == "" {
+		tail = "(daemon.log is empty)"
+	}
+	return tail
+}
+
+func logTail(path string, lines int) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	if len(b) > 64*1024 {
+		b = b[len(b)-64*1024:]
+	}
+	all := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	if len(all) > lines {
+		all = all[len(all)-lines:]
+	}
+	return strings.Join(all, "\n")
 }
 
 // senderOrNil keeps a nil *Apns from becoming a non-nil interface.
@@ -564,6 +642,7 @@ func (d *Daemon) chooseKind(ctx context.Context, goal, context string) string {
 	state := map[string]string{"goal": goal, "message": context}
 	res, err := d.jev.Evaluate(ctx, state, tasks.KindQuestions)
 	if err != nil {
+		d.report("jev", "Jev calls keep failing", err.Error(), 5, time.Hour)
 		return tasks.Ephemeral
 	}
 	kind := tasks.KindDecision(res.Answers)
@@ -621,6 +700,7 @@ func (d *Daemon) Run() error {
 		Sites:      d.sites,
 		Notify:     d.postNotice,
 		Alert:      func(t string) { go d.notifyRoom(t) },
+		Report:     d.incidents.Report,
 	}, apiPort)
 	if err != nil {
 		return err
@@ -648,11 +728,19 @@ func (d *Daemon) Run() error {
 		return d.mx.CreateRoom(d.ctx, matrix.CreateRoomOptions{Name: name, Topic: topic, Invite: d.cfg.Owners})
 	}); err != nil {
 		log.Printf("[channels] %v", err)
+		d.report("daemon:channels", "the app channels could not be set up", err.Error(), 1, 0)
 	}
 	if err := d.startBoard(); err != nil {
 		return err
 	}
 	d.sched.Start()
+	// Nothing is left unhandled: failing schedules and CI runs become incidents too,
+	// and so does a previous run that crashed.
+	d.every(time.Minute, d.checkSchedules)
+	d.every(5*time.Minute, d.checkCI)
+	if d.crashed != "" {
+		d.report("daemon:crash", "the daemon stopped without shutting down cleanly (a crash or a kill)", "Last lines of daemon.log from that run:\n"+d.crashed, 1, 0)
+	}
 	who, err := d.mx.Whoami(d.ctx)
 	if err != nil {
 		return err
@@ -856,6 +944,7 @@ func (d *Daemon) handle(roomID string, r *room, m *matrix.RoomMessage) {
 	}()
 	if err != nil {
 		log.Printf("[neopoke:%s] error: %s", roomID, err)
+		d.report("daemon:manager-turn", "neo failed to answer a message", fmt.Sprintf("Room %s, message %q:\n%v", roomID, tasks.SliceUTF16(words, 200), err), 2, time.Hour)
 		// A broken pi process should not wedge the room; drop it so the next turn respawns.
 		r.mu.Lock()
 		if r.pi != nil {
@@ -882,6 +971,7 @@ func (d *Daemon) handle(roomID string, r *room, m *matrix.RoomMessage) {
 		go func() {
 			if _, err := d.memory.Ingest(d.ctx, body, memTurns(priorRecent), roomID); err != nil {
 				log.Printf("[memory] ingest error: %v", err)
+				d.report("daemon:memory-ingest", "remembering facts from messages keeps failing", err.Error(), 3, time.Hour)
 			}
 		}()
 	}
@@ -978,6 +1068,7 @@ func (d *Daemon) relayToManager(roomID, notice string, pushFn func(reply string)
 	}
 	if err != nil {
 		log.Printf("[neopoke:%s] relay error: %v", roomID, err)
+		d.report("daemon:relay", "neo failed to relay a system notice", fmt.Sprintf("Room %s: %v\n\nNotice:\n%s", roomID, err, tasks.SliceUTF16(notice, 1000)), 2, time.Hour)
 		d.mx.SendText(d.ctx, roomID, notice) // fall back to raw
 		return
 	}
@@ -993,6 +1084,7 @@ func (d *Daemon) onTaskFinished(t *tasks.Task) {
 	if d.stopping.Load() {
 		return
 	}
+	d.reportTaskFailure(t)
 	d.room(t.RoomID)
 	d.history.Store.Add(t.RoomID, d.threadOf(t.RoomID), "worker",
 		jsTrim(fmt.Sprintf("Task #%d (%s): %s\n\n%s", t.ID, t.Status, t.Goal, firstNonNil(t.Result, t.Error))), t.ID, nil)
@@ -1124,6 +1216,7 @@ func (d *Daemon) Shutdown() {
 	d.mx.Stop()
 	d.cancel()
 	d.sqlDB.Close()
+	os.Remove(filepath.Join(d.cfg.Home, ".running"))
 }
 
 func (d *Daemon) resetThread(r *room) {
@@ -1166,6 +1259,7 @@ func (d *Daemon) freshDecision(roomID string, r *room, prompt string) session.De
 	res, err := d.jev.Evaluate(d.ctx, state, session.Questions)
 	if err != nil {
 		log.Printf("[neopoke] session policy jev error: %v", err)
+		d.report("jev", "Jev calls keep failing", err.Error(), 5, time.Hour)
 		return session.Decision{Fresh: false, Reason: session.JevUnavailable}
 	}
 	dec := session.TopicDecision(res.Answers, policy)

@@ -286,6 +286,16 @@ func TestSwejobsSeedsThenPostsWithDedupeBarAndETags(t *testing.T) {
 	if len(n) != 1 || n[0]["text"] != "swejobs: workday:nvidia has failed for an hour (HTTP 429). Its postings are not being watched until it recovers." || n[0]["source"] != swejobsActor {
 		t.Fatalf("%v", n)
 	}
+	// ...and the same outage goes to the daemon's incident tracker, which opens a fix task.
+	var incidents []string
+	for _, r := range te.daemon.requests() {
+		if r.Path == "/incidents" {
+			incidents = append(incidents, r.Body)
+		}
+	}
+	if len(incidents) != 1 || !strings.Contains(incidents[0], `"key":"swejobs:source:workday:nvidia"`) {
+		t.Fatalf("incidents = %v", incidents)
+	}
 	w.runAt(125)
 	if len(te.notices()) != 0 {
 		t.Fatal("alerted twice")

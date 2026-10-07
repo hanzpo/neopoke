@@ -184,10 +184,25 @@ struct ConversationView: View {
     @State private var entries: [TranscriptEntry] = []
     @State private var loaded = false
     @State private var draft = ""
-    @State private var pending: [String] = []
+    @State private var pending: [Sent] = []
+    /// Photos attached in the composer, waiting to go with the next message.
+    @State private var photos: [Photo] = []
+    @State private var viewing: Viewed?
+    @State private var toast: String?
     /// Same scrolling as the neo chat: see `PinnedToBottom`.
     @State private var atBottom = true
     @State private var position = ScrollPosition(edge: .bottom)
+
+    /// A message on its way: shown until the transcript has one more of your messages than
+    /// it had when this was sent.
+    private struct Sent: Identifiable {
+        let id = UUID()
+        let text: String
+        let photos: [Photo]
+        let base: Int
+    }
+
+    private var said: Int { entries.filter { $0.role == "user" && $0.kind == "text" }.count }
 
     private var canSend: Bool { task.durable ? task.tmux != nil : (task.status == .running || task.status == .blocked) }
     private var who: String { task.durable ? "Claude" : "Worker" }
@@ -207,10 +222,18 @@ struct ConversationView: View {
                         case .steps(let items): StepsView(items: items)
                         }
                     }
-                    ForEach(Array(pending.enumerated()), id: \.offset) { _, p in
-                        Text(p).font(.subheadline).foregroundStyle(Color.fgStrong).padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.surface, in: RoundedRectangle(cornerRadius: 8)).opacity(0.6)
+                    ForEach(pending) { p in
+                        VStack(alignment: .leading, spacing: 4) {
+                            if !p.photos.isEmpty {
+                                PictureGrid(sources: p.photos.map { .local($0.image) }) { viewing = Viewed(image: $0) }
+                            }
+                            if !p.text.isEmpty {
+                                Text(p.text).font(.subheadline).foregroundStyle(Color.fgStrong).padding(10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(Color.surface, in: RoundedRectangle(cornerRadius: 8))
+                            }
+                        }
+                        .opacity(0.6)
                     }
                     if task.status == .running {
                         HStack(spacing: 6) {
@@ -237,20 +260,44 @@ struct ConversationView: View {
             // scroll view then ends exactly at the composer, so its bottom is always reachable
             // however the keyboard, tab bar and composer height change around it.
             if canSend {
-                Composer(placeholder: task.status == .blocked ? "Answer \(who)…" : task.status == .awaiting ? "Tell Claude what to do next…" : task.durable ? "Message Claude…" : "Steer the worker…", text: $draft) { text in
-                    pending.append(text)
-                    Task { _ = await model.run { _ = try await $0.message(task.id, text) } }
+                Composer(
+                    placeholder: task.status == .blocked ? "Answer \(who)…" : task.status == .awaiting ? "Tell Claude what to do next…" : task.durable ? "Message Claude…" : "Steer the worker…",
+                    text: $draft,
+                    tray: photos.isEmpty ? nil : AnyView(PhotoTray(photos: $photos)),
+                    leading: AnyView(AttachPhotos(photos: $photos, toast: $toast)),
+                    ready: !photos.isEmpty
+                ) { text in
+                    let sent = Sent(text: text, photos: photos, base: said)
+                    photos = []
+                    pending.append(sent)
+                    Task {
+                        if let error = await model.run({ _ = try await $0.message(task.id, sent.text, images: sent.photos.map(\.data)) }) {
+                            pending.removeAll { $0.id == sent.id }
+                            if photos.isEmpty { photos = sent.photos }
+                            toast = "Not sent: \(error)"
+                        }
+                    }
                 }
             }
         }
+        .overlay(alignment: .top) {
+            if let toast {
+                Text(toast).font(.footnote).padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Color.surface3, in: Capsule()).padding(.top, 4)
+                    .task { try? await Task.sleep(for: .seconds(3)); self.toast = nil }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy, value: toast)
+        .fullScreenCover(item: $viewing) { PictureViewer(image: $0.image) }
         .task(id: task.id) {
             while !Task.isCancelled {
                 if let api = model.api, let e = try? await api.transcript(task.id) {
                     entries = e
                     loaded = true
                     if let m = e.last(where: { $0.model != nil })?.model { modelName = prettyModel(m) }
-                    let said = e.filter { $0.role == "user" && $0.kind == "text" }.map(\.text)
-                    pending.removeAll { p in said.contains { $0.contains(p) } }
+                    let said = e.filter { $0.role == "user" && $0.kind == "text" }.count
+                    pending.removeAll { said > $0.base }
                 }
                 try? await Task.sleep(for: .seconds(2.5))
             }
@@ -265,15 +312,24 @@ struct ConversationView: View {
                 Text(you ? "You / neo" : who).font(.caption.weight(.semibold)).foregroundStyle(Color.fg2)
                 if let d = e.ts?.date { Text(d.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(Color.fg3) }
             }
-            Text(you ? AttributedString(text) : markdown(text))
-                .font(.subheadline)
-                .foregroundStyle(you ? Color.fgStrong : Color.fg)
-                .textSelection(.enabled)
-                .lineLimit(you ? 12 : nil)
-                .padding(you ? 10 : 0)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(you ? Color.surface : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            if let images = e.images, !images.isEmpty {
+                PictureGrid(sources: images.map { .remote($0) }) { viewing = Viewed(image: $0) }
+            }
+            if !text.isEmpty || (e.images ?? []).isEmpty {
+                sayText(text, you: you)
+            }
         }
+    }
+
+    private func sayText(_ text: String, you: Bool) -> some View {
+        Text(you ? AttributedString(text) : markdown(text))
+            .font(.subheadline)
+            .foregroundStyle(you ? Color.fgStrong : Color.fg)
+            .textSelection(.enabled)
+            .lineLimit(you ? 12 : nil)
+            .padding(you ? 10 : 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(you ? Color.surface : Color.clear, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 

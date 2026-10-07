@@ -1,0 +1,141 @@
+package daemon
+
+// The error sources that are not a single call site: scheduled jobs that keep
+// failing, CI runs on main that fail, and tasks that fail. Each becomes an incident
+// (internal/incidents), which opens a fix task.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os/exec"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/hanzpo/neopoke/apps/agent/internal/scheduler"
+	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
+)
+
+// scheduleGrace is how long a job must have been failing, with no success since,
+// before it counts: long enough to ride out a deploy's restart.
+const scheduleGrace = 10 * time.Minute
+
+// checkSchedules reports every enabled job whose latest runs have failed for longer
+// than scheduleGrace.
+func (d *Daemon) checkSchedules() {
+	now := time.Now()
+	for _, j := range d.sched.Store.List() {
+		if j.Enabled == 0 {
+			continue
+		}
+		streak, first, last := failingStreak(d.sched.Store.History(j.ID, 30))
+		if streak == 0 || now.Sub(first) < scheduleGrace {
+			continue
+		}
+		detail := fmt.Sprintf("Job #%d %q (%s, %s %s) has failed %d run(s) in a row since %s.", j.ID, j.Name, j.Kind, j.Expression, j.Timezone, streak, first.UTC().Format(time.RFC3339))
+		detail += fmt.Sprintf("\nPayload: %s\n\nLatest run (#%d): %s", j.Payload, last.ID, scheduler.FormatScheduleHistory([]*scheduler.Run{last}))
+		d.report("schedule:"+j.Name, fmt.Sprintf("the scheduled job %q keeps failing", j.Name), detail, 1, 0)
+	}
+}
+
+// failingStreak counts the failed runs since the last success (runs newest first;
+// running and skipped runs are passed over). first is when the streak began.
+func failingStreak(runs []*scheduler.Run) (n int, first time.Time, latest *scheduler.Run) {
+	for _, r := range runs {
+		switch r.Status {
+		case "failed":
+			n++
+			if latest == nil {
+				latest = r
+			}
+			if t, err := time.Parse(time.RFC3339Nano, r.StartedAt); err == nil {
+				first = t
+			}
+		case "succeeded":
+			return n, first, latest
+		}
+	}
+	return n, first, latest
+}
+
+// ciRun is the part of `gh run list --json` we read.
+type ciRun struct {
+	DatabaseID   int64  `json:"databaseId"`
+	HeadSha      string `json:"headSha"`
+	Status       string `json:"status"`
+	Conclusion   string `json:"conclusion"`
+	DisplayTitle string `json:"displayTitle"`
+	URL          string `json:"url"`
+}
+
+// ghCommand runs gh (swapped in tests).
+var ghCommand = func(ctx context.Context, args ...string) ([]byte, error) {
+	return exec.CommandContext(ctx, "gh", args...).Output()
+}
+
+// checkCI reports the latest deploy run on main when it failed: a failed check means
+// nothing was deployed, and nobody else is watching GitHub.
+func (d *Daemon) checkCI() {
+	repo := getenv("NEOPOKE_GITHUB_REPO", "hanzpo/neopoke")
+	ctx, cancel := context.WithTimeout(d.ctx, time.Minute)
+	defer cancel()
+	out, err := ghCommand(ctx, "run", "list", "--repo", repo, "--branch", "main", "--workflow", "deploy", "--limit", "1",
+		"--json", "databaseId,headSha,status,conclusion,displayTitle,url")
+	if err != nil {
+		log.Printf("[incidents] gh run list: %v", err)
+		return
+	}
+	var runs []ciRun
+	if json.Unmarshal(out, &runs) != nil || len(runs) == 0 {
+		return
+	}
+	r := runs[0]
+	if r.Status != "completed" || (r.Conclusion != "failure" && r.Conclusion != "timed_out") {
+		return
+	}
+	logs, _ := ghCommand(ctx, "run", "view", fmt.Sprint(r.DatabaseID), "--repo", repo, "--log-failed")
+	sha := r.HeadSha
+	if len(sha) > 7 {
+		sha = sha[:7]
+	}
+	detail := fmt.Sprintf("The deploy workflow for %s (%q) ended %s, so it was not deployed.\n%s\n\nFailed steps' log tail:\n%s",
+		sha, r.DisplayTitle, r.Conclusion, r.URL, tailLines(string(logs), 80))
+	d.report("ci:"+sha, fmt.Sprintf("CI failed on main at %s (%s)", sha, r.DisplayTitle), detail, 1, 0)
+}
+
+func tailLines(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+var digits = regexp.MustCompile(`\d+`)
+
+// reportTaskFailure turns a failed task into an incident. Worker failures recur
+// before they count (one can be the job's own fault); a Claude task that fails failed
+// to even start. A fix task that fails goes straight to Hanz, so fixes never loop.
+func (d *Daemon) reportTaskFailure(t *tasks.Task) {
+	if t.Status != tasks.Failed {
+		return
+	}
+	errText := tasks.Str(t.Error)
+	if errText == "daemon restarted" {
+		return
+	}
+	if d.incidents.IsFixTask(t.ID) {
+		d.incidents.Escalate(fmt.Sprintf("⚠️ Fix task #%d failed (%s), so its error is still unhandled and needs you.", t.ID, tasks.SliceUTF16(errText, 300)))
+		return
+	}
+	kind := "worker"
+	threshold, window := 2, 6*time.Hour
+	if t.Kind == tasks.Durable {
+		kind, threshold, window = "claude task", 1, 0
+	}
+	key := "task:" + t.Kind + ":" + tasks.SliceUTF16(digits.ReplaceAllString(errText, "N"), 80)
+	detail := fmt.Sprintf("Task #%d (%s) failed: %s\nGoal: %s", t.ID, t.Kind, errText, tasks.SliceUTF16(t.Goal, 500))
+	d.report(key, fmt.Sprintf("a %s failed: %s", kind, tasks.SliceUTF16(errText, 100)), detail, threshold, window)
+}

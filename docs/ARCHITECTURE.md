@@ -215,6 +215,29 @@ Everything lives under `~neo/.neopoke`:
 
 There is no separate database server and no ORM: `node:sqlite` directly.
 
+### Errors are never left unhandled (`apps/agent/internal/incidents`)
+
+Every error ends with someone working on it. Error sites report to the incident tracker
+under a stable key; once an error is real it opens a durable Claude task on the box
+("Auto-fix: ...", working in `/home/ubuntu/projects/neopoke`) to find the cause, fix it
+with a test and push, and Hanz gets a one-line notice with the task number. Sources:
+
+- a scheduled job that has failed, with no success since, for 10 minutes (so a deploy's
+  restart never counts);
+- the latest deploy run on main failing in CI (polled with `gh` every 5 minutes);
+- the daemon itself: a manager turn or relay failing twice in an hour, memory ingest
+  three times, Jev five times, the channels failing to set up, and a previous run that
+  crashed (the `.running` marker is still there at boot);
+- a worker task failing twice in 6 hours with the same error, or a Claude task that
+  fails to start;
+- recipes, through `POST /incidents` (swejobs: a job board down for an hour).
+
+While a fix task is open, a recurrence is passed to it (at most hourly) instead of
+opening another. At most 6 fix tasks open a day; past that, and when a fix task itself
+fails, Hanz is told directly. Nothing is counted while `.deploying` is fresh. When the
+daemon is down and can't do any of this, the watchdog (`deploy/watch.sh`) starts Claude
+in tmux itself (`deploy/autofix-daemon.sh`, at most once per 6 hours).
+
 ## Security model
 
 Three principals on the box: `neo` runs the services and holds the secrets, `neo-worker`

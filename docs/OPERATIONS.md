@@ -82,6 +82,11 @@ API keys and tokens live in `~/.neopoke/.env` on the box and the laptop, mode
   consecutive bad checks (a lone bad check is usually a restart in progress)
   and stands down while `~/.neopoke/.deploying` exists (deploy.sh sets it). Alert room:
   `NEOPOKE_ALERT_ROOM` in `~/.neopoke/.env`.
+- **Auto-fix:** errors become fix tasks on their own (see "Errors are never left
+  unhandled" in `docs/ARCHITECTURE.md`). A new error source should report to the
+  incident tracker (`d.report(...)` in the daemon, `POST /incidents` from a recipe)
+  rather than only logging. If the daemon is down, the watchdog starts Claude in
+  tmux window `neopoke-agent:autofix-daemon`.
 - **Units live in the repo** (`deploy/systemd/`) and are installed on every
   deploy. Do not hand-edit `/etc/systemd/system/neopoke*`.
 - Not covered: the box itself being down. That needs an external check

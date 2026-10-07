@@ -10,7 +10,7 @@ Environment=HOME=/home/neo
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 Environment=PI_CODING_AGENT_DIR=/home/neo/.pi/agent
 EnvironmentFile=-/home/neo/.neopoke/.env
-ExecStart=/usr/local/bin/node --experimental-strip-types src/browser/text-shim.ts
+ExecStart=/opt/neopoke/bin/neopoke textshim
 Restart=always
 RestartSec=3
 StandardOutput=append:/home/neo/.neopoke/textshim.log

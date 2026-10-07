@@ -27,10 +27,16 @@ trap 'sudo -u neo rm -f "$STATE_DIR/.deploying"' EXIT
 sudo chmod -R o+rX "$REPO_DIR"
 $COMPOSE up -d --build --remove-orphans
 
-# Node deps (host, for the daemon) and the browser sidecar venv, as neo.
+# Node deps (host: pi loads the router and the manager/worker extensions) and the browser sidecar venv, as neo.
 $AS_NEO bash -c "cd $REPO_DIR && pnpm install --frozen-lockfile -s" || { echo "pnpm install failed" >&2; exit 1; }
 $AS_NEO bash -c "cd $REPO_DIR/apps/browser && /usr/local/bin/uv sync --frozen -q" || { echo "browser sidecar uv sync failed" >&2; exit 1; }
 echo "deps synced"
+
+"$REPO_DIR/deploy/install-go.sh"
+# The daemon, text shim and recipes are one Go binary, built here as neo. Built to a temp
+# name and renamed, so the running daemon keeps its binary until the restart below.
+$AS_NEO bash -c "cd $REPO_DIR/apps/agent && mkdir -p $REPO_DIR/bin && /usr/local/go/bin/go build -trimpath -ldflags '-X main.sha=$GIT_SHA' -o $REPO_DIR/bin/neopoke.new ./cmd/neopoke && mv $REPO_DIR/bin/neopoke.new $REPO_DIR/bin/neopoke" || { echo "go build failed" >&2; exit 1; }
+echo "built bin/neopoke"
 
 # Scheduler scripts are versioned in the repo; the scheduler only runs executables under the state scripts dir.
 sudo -u neo mkdir -p "$STATE_DIR/scripts" && sudo cp "$REPO_DIR"/deploy/scripts/* "$STATE_DIR/scripts/" && sudo chown neo:neopoke "$STATE_DIR"/scripts/* && sudo chmod 755 "$STATE_DIR"/scripts/* && echo "scheduler scripts installed"

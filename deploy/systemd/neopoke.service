@@ -1,5 +1,5 @@
 [Unit]
-Description=neopoke daemon (Matrix <-> pi with router)
+Description=neopoke daemon (Matrix <-> pi with router, Go)
 After=network-online.target
 Wants=network-online.target
 
@@ -16,7 +16,7 @@ Environment=NEOPOKE_WORKER_USER=neo-worker
 Environment=NEOPOKE_WORKER_HOME=/home/neo-worker
 Environment=PI_CODING_AGENT_DIR=/home/neo/.pi/agent
 EnvironmentFile=-/home/neo/.neopoke/.env
-ExecStart=/usr/local/bin/node --experimental-strip-types src/daemon/index.ts
+ExecStart=/opt/neopoke/bin/neopoke daemon
 Restart=always
 RestartSec=5
 UMask=0007

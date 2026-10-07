@@ -1,7 +1,7 @@
-import { Bell, BellSlash, Briefcase, CaretLeft, ChatCircleDots, ChatsCircle, GraduationCap, Hash, ImageSquare, Tray } from "@phosphor-icons/react";
+import { Bell, BellSlash, Briefcase, CaretLeft, ChatCircleDots, ChatsCircle, GraduationCap, Hash, Tray } from "@phosphor-icons/react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Api, Channel } from "./api.ts";
-import { ChatPicture, imageFiles, Lightbox, MAX_PICTURES, prepare, Tray as PictureTray, type Picture } from "./pictures.tsx";
+import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
 import { ChatInput, IconButton, Md, StickyScroll, useIndicator, usePoll } from "./ui.tsx";
 
 const ICONS: Record<string, (size: number) => ReactNode> = {
@@ -152,21 +152,9 @@ function Conversation({
 }) {
   const { data, error, refresh } = usePoll(() => api.chat(room), 2500, `chat-${room ?? "main"}`);
   const [pending, setPending] = useState<{ text: string; after: number; pictures: Picture[] }[]>([]);
-  const [pictures, setPictures] = useState<Picture[]>([]);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [dragging, setDragging] = useState(false);
+  const pics = usePictures();
   const [viewing, setViewing] = useState<string | null>(null);
   const closeViewer = useCallback(() => setViewing(null), []);
-  const picker = useRef<HTMLInputElement>(null);
-  const attach = async (files: File[]) => {
-    setProblem(null);
-    const room = MAX_PICTURES - pictures.length;
-    if (files.length > room) setProblem(`Up to ${MAX_PICTURES} pictures per message.`);
-    const ready = await Promise.allSettled(files.slice(0, Math.max(0, room)).map(prepare));
-    const bad = ready.find((r) => r.status === "rejected");
-    if (bad) setProblem((bad as PromiseRejectedResult).reason.message);
-    setPictures((p) => [...p, ...ready.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []))].slice(0, MAX_PICTURES));
-  };
   const turns = data?.turns ?? [];
   const lastId = turns.at(-1)?.id ?? 0;
   const mine = turns.filter((t) => t.role === "user").length;
@@ -185,21 +173,7 @@ function Conversation({
     new Date(iso.endsWith("Z") ? iso : `${iso}Z`).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
   return (
-    <div
-      className={`conversation ${dragging ? "dragging" : ""}`}
-      onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes("Files")) return;
-        e.preventDefault();
-        setDragging(true);
-      }}
-      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDragging(false)}
-      onDrop={(e) => {
-        if (!e.dataTransfer.types.includes("Files")) return;
-        e.preventDefault();
-        setDragging(false);
-        void attach(imageFiles(e.dataTransfer.files));
-      }}
-    >
+    <div className={`conversation ${pics.dragging ? "dragging" : ""}`} {...pics.drop}>
       {onBack && (
         <header className="conversation-head">
           <IconButton label="Channels" className="mobile-only conversation-back" onClick={onBack}>
@@ -240,13 +214,7 @@ function Conversation({
                   {you ? "You" : t.role === "system" && !main ? name : "neo"}
                   <span className="say-ts">{time(t.ts)}</span>
                 </div>
-                {!!t.images?.length && (
-                  <div className="pics">
-                    {t.images.map((id) => (
-                      <ChatPicture key={id} api={api} id={id} onOpen={setViewing} />
-                    ))}
-                  </div>
-                )}
+                <Pictures api={api} ids={t.images} onOpen={setViewing} />
                 {(t.text || !t.images?.length) && (
                   <div className="say-text">
                     {/* Recipe posts break lines with single newlines, which markdown would join. */}
@@ -261,15 +229,7 @@ function Conversation({
           <div key={`p${i}`} className="chat-row">
             <div className="bubble from-you pending enter">
               <div className="say-who">You</div>
-              {!!p.pictures.length && (
-                <div className="pics">
-                  {p.pictures.map((x) => (
-                    <span key={x.preview} className="pic">
-                      <img src={x.preview} alt="" />
-                    </span>
-                  ))}
-                </div>
-              )}
+              <Pictures api={api} local={p.pictures} onOpen={setViewing} />
               {p.text && <div className="say-text">{p.text}</div>}
             </div>
           </div>
@@ -287,43 +247,22 @@ function Conversation({
         )}
       </StickyScroll>
       <div className="chat-compose">
-        {problem && (
-          <p className="compose-problem" role="alert">
-            {problem}
-          </p>
-        )}
-        <input
-          ref={picker}
-          type="file"
-          accept="image/*"
-          multiple
-          hidden
-          onChange={(e) => {
-            void attach(imageFiles(e.target.files));
-            e.target.value = "";
-          }}
-        />
+        {pics.problemLine}
+        {pics.input}
         <ChatInput
           autoFocus
           placeholder={main ? "Message neo…" : `Message neo in ${name}…`}
-          ready={pictures.length > 0}
-          onPasteFiles={(files) => void attach(files)}
-          above={pictures.length ? <PictureTray pictures={pictures} onRemove={(i) => setPictures((p) => p.filter((_, j) => j !== i))} /> : undefined}
-          leading={
-            <IconButton label="Attach pictures" className="attach" disabled={pictures.length >= MAX_PICTURES} onClick={() => picker.current?.click()}>
-              <ImageSquare size={18} />
-            </IconButton>
-          }
+          ready={pics.pictures.length > 0}
+          onPasteFiles={(files) => void pics.attach(files)}
+          above={pics.tray}
+          leading={pics.button}
           onSend={async (text) => {
-            const sending = pictures;
+            const sending = pics.take();
             const entry = { text, after: mine, pictures: sending };
-            setPictures([]);
-            setProblem(null);
             setPending((p) => [...p, entry]);
             await api.say(text, room, sending.length ? sending.map((x) => x.data) : undefined).catch((e: Error) => {
               setPending((p) => p.filter((x) => x !== entry));
-              setPictures(sending);
-              setProblem(`Not sent: ${e.message}`);
+              pics.restore(sending, `Not sent: ${e.message}`);
             });
             refresh();
           }}

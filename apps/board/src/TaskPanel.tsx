@@ -18,8 +18,9 @@ import {
   Wrench,
   X,
 } from "@phosphor-icons/react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Api, Task, TranscriptEntry } from "./api.ts";
+import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
 import { Button, ChatInput, duration, IconButton, Lozenge, Md, StickyScroll, useIndicator, usePoll, usePresence } from "./ui.tsx";
 
 type Tab = "conversation" | "terminal" | "activity";
@@ -281,7 +282,10 @@ function toBlocks(entries: TranscriptEntry[]): Block[] {
 
 function Conversation({ api, task, onChanged }: { api: Api; task: Task; onChanged: () => void }) {
   const { data, error } = usePoll(() => api.transcript(task.id), 2500, `t${task.id}`);
-  const [pending, setPending] = useState<{ text: string; base: number }[]>([]);
+  const [pending, setPending] = useState<{ text: string; base: number; pictures: Picture[] }[]>([]);
+  const pics = usePictures();
+  const [viewing, setViewing] = useState<string | null>(null);
+  const closeViewer = useCallback(() => setViewing(null), []);
   const said = data?.filter((e) => e.role === "user" && e.kind === "text").length ?? 0;
   // A sent message shows at once, and drops out when the transcript has caught up with it.
   const shown = pending.filter((p) => said <= p.base);
@@ -293,7 +297,7 @@ function Conversation({ api, task, onChanged }: { api: Api; task: Task; onChange
   const canSend = durable ? !!task.tmux : task.status === "running" || task.status === "blocked";
 
   return (
-    <div className="convo">
+    <div className={`convo ${pics.dragging ? "dragging" : ""}`} {...(canSend ? pics.drop : {})}>
       <StickyScroll watch={`${data?.length}-${shown.length}`} className="convo-scroll">
         {!data && !error && <p className="quiet">Loading the conversation…</p>}
         {error && error !== "auth" && <p className="quiet">{error}</p>}
@@ -302,7 +306,7 @@ function Conversation({ api, task, onChanged }: { api: Api; task: Task; onChange
         )}
         {blocks.map((b, i) =>
           b.kind === "say" ? (
-            <Say key={i} e={b.e} speaker={durable ? "Claude" : "Worker"} />
+            <Say key={i} e={b.e} speaker={durable ? "Claude" : "Worker"} api={api} onOpen={setViewing} />
           ) : (
             <Steps key={i} items={b.items} live={working && i === blocks.length - 1} />
           ),
@@ -310,13 +314,20 @@ function Conversation({ api, task, onChanged }: { api: Api; task: Task; onChange
         {shown.map((p, i) => (
           <div key={`p${i}`} className="say you pending">
             <div className="say-who">You</div>
-            <div className="say-text">{p.text}</div>
+            <Pictures api={api} local={p.pictures} onOpen={setViewing} />
+            {p.text && <div className="say-text">{p.text}</div>}
           </div>
         ))}
         {working && <div className="thinking-line">{who} is working</div>}
       </StickyScroll>
+      {canSend && pics.problemLine}
+      {canSend && pics.input}
       {canSend ? (
         <ChatInput
+          ready={pics.pictures.length > 0}
+          onPasteFiles={(files) => void pics.attach(files)}
+          above={pics.tray}
+          leading={pics.button}
           placeholder={
             !durable
               ? task.status === "blocked"
@@ -329,19 +340,25 @@ function Conversation({ api, task, onChanged }: { api: Api; task: Task; onChange
                   : "Message Claude…"
           }
           onSend={async (text) => {
-            setPending((p) => [...p, { text, base: said }]);
-            await api.message(task.id, text).catch(() => {});
+            const sending = pics.take();
+            const entry = { text, base: said, pictures: sending };
+            setPending((p) => [...p, entry]);
+            await api.message(task.id, text, sending.length ? sending.map((x) => x.data) : undefined).catch((e: Error) => {
+              setPending((p) => p.filter((x) => x !== entry));
+              pics.restore(sending, `Not sent: ${e.message}`);
+            });
             onChanged();
           }}
         />
       ) : (
         <p className="quiet closed">{durable ? "This task's window is closed." : "This quick job has ended."}</p>
       )}
+      {viewing && <Lightbox url={viewing} onClose={closeViewer} />}
     </div>
   );
 }
 
-function Say({ e, speaker }: { e: TranscriptEntry; speaker: string }) {
+function Say({ e, speaker, api, onOpen }: { e: TranscriptEntry; speaker: string; api: Api; onOpen: (url: string) => void }) {
   const [more, setMore] = useState(false);
   const you = e.role === "user";
   // neo's first prompt ends with standing instructions for Claude; the goal is what matters here.
@@ -353,14 +370,17 @@ function Say({ e, speaker }: { e: TranscriptEntry; speaker: string }) {
         {you ? "You / neo" : speaker}
         {e.ts && <span className="say-ts">{new Date(e.ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>}
       </div>
-      <div className="say-text">
-        {you ? long && !more ? `${text.slice(0, 600)}…` : text : <Md>{text}</Md>}
-        {long && (
-          <button className="link" onClick={() => setMore(!more)}>
-            {more ? "Show less" : "Show all"}
-          </button>
-        )}
-      </div>
+      <Pictures api={api} ids={e.images} onOpen={onOpen} />
+      {(text || !e.images?.length) && (
+        <div className="say-text">
+          {you ? long && !more ? `${text.slice(0, 600)}…` : text : <Md>{text}</Md>}
+          {long && (
+            <button className="link" onClick={() => setMore(!more)}>
+              {more ? "Show less" : "Show all"}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

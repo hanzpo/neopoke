@@ -1,5 +1,6 @@
 import { ImageSquare, X } from "@phosphor-icons/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
+import { createPortal } from "react-dom";
 import type { Api } from "./api.ts";
 import { IconButton } from "./ui.tsx";
 
@@ -97,13 +98,15 @@ export function Lightbox({ url, onClose }: { url: string; onClose: () => void })
     ref.current?.focus();
     return () => removeEventListener("keydown", key);
   }, [onClose]);
-  return (
+  // At the page root, so no transformed panel around the caller can trap the overlay.
+  return createPortal(
     <div className="lightbox" role="dialog" aria-modal="true" aria-label="Picture" tabIndex={-1} ref={ref} onClick={onClose}>
       <img src={url} alt="" onClick={(e) => e.stopPropagation()} />
       <IconButton label="Close (Esc)" className="lightbox-close" onClick={onClose}>
         <X size={20} />
       </IconButton>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -117,6 +120,102 @@ export function Tray({ pictures, onRemove }: { pictures: Picture[]; onRemove: (i
           <IconButton label="Remove picture" className="pic-remove" onClick={() => onRemove(i)}>
             <X size={12} weight="bold" />
           </IconButton>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** Everything a composer needs to take pictures: the attach button and its hidden file input,
+ *  the tray of attached pictures, paste and drop handlers, and a line for what went wrong. */
+export function usePictures() {
+  const [pictures, setPictures] = useState<Picture[]>([]);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+
+  const attach = async (files: File[]) => {
+    setProblem(null);
+    const room = MAX_PICTURES - pictures.length;
+    if (files.length > room) setProblem(`Up to ${MAX_PICTURES} pictures per message.`);
+    const ready = await Promise.allSettled(files.slice(0, Math.max(0, room)).map(prepare));
+    const bad = ready.find((r) => r.status === "rejected");
+    if (bad) setProblem((bad as PromiseRejectedResult).reason.message);
+    setPictures((p) => [...p, ...ready.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []))].slice(0, MAX_PICTURES));
+  };
+
+  const files = (e: DragEvent) => e.dataTransfer.types.includes("Files");
+  const drop = {
+    onDragOver: (e: DragEvent<HTMLElement>) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      setDragging(true);
+    },
+    onDragLeave: (e: DragEvent<HTMLElement>) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDragging(false),
+    onDrop: (e: DragEvent<HTMLElement>) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      setDragging(false);
+      void attach(imageFiles(e.dataTransfer.files));
+    },
+  };
+
+  return {
+    pictures,
+    problem,
+    dragging,
+    drop,
+    attach,
+    /** take the attached pictures for sending, clearing the tray */
+    take: () => {
+      const out = pictures;
+      setPictures([]);
+      setProblem(null);
+      return out;
+    },
+    /** a send failed: put its pictures back and say why */
+    restore: (out: Picture[], why: string) => {
+      setPictures(out);
+      setProblem(why);
+    },
+    problemLine: problem ? (
+      <p className="compose-problem" role="alert">
+        {problem}
+      </p>
+    ) : null,
+    input: (
+      <input
+        ref={picker}
+        type="file"
+        accept="image/*"
+        multiple
+        hidden
+        onChange={(e) => {
+          void attach(imageFiles(e.target.files));
+          e.target.value = "";
+        }}
+      />
+    ),
+    button: (
+      <IconButton label="Attach pictures" className="attach" disabled={pictures.length >= MAX_PICTURES} onClick={() => picker.current?.click()}>
+        <ImageSquare size={18} />
+      </IconButton>
+    ),
+    tray: pictures.length ? <Tray pictures={pictures} onRemove={(i) => setPictures((p) => p.filter((_, j) => j !== i))} /> : undefined,
+  };
+}
+
+/** Pictures in a message: stored ones by id, or local previews of ones still sending. */
+export function Pictures({ api, ids = [], local = [], onOpen }: { api: Api; ids?: string[]; local?: Picture[]; onOpen: (url: string) => void }) {
+  if (!ids.length && !local.length) return null;
+  return (
+    <div className="pics">
+      {ids.map((id) => (
+        <ChatPicture key={id} api={api} id={id} onOpen={onOpen} />
+      ))}
+      {local.map((x) => (
+        <span key={x.preview} className="pic">
+          <img src={x.preview} alt="" />
         </span>
       ))}
     </div>

@@ -12,8 +12,9 @@ directly on the box is silently thrown away on the next push, and until then
 the box is running code that exists nowhere else.
 
 Self-improvement and every other change therefore go: edit in a clone of the
-repo, run `pnpm typecheck && pnpm test`, commit, push. CI (`.github/workflows/
-deploy.yml`) typechecks and tests, then reaches the box over Tailscale and runs
+repo, run `pnpm typecheck && pnpm test` and, in `apps/agent`, `go vet ./... &&
+go test ./...`, commit, push. CI (`.github/workflows/deploy.yml`) typechecks
+and tests both, then reaches the box over Tailscale and runs
 `deploy/deploy.sh`, which pulls main, rebuilds, and restarts the daemon. That
 is the only path code takes to the server.
 
@@ -48,14 +49,20 @@ line of `~/.neopoke/daemon.log` should be the login line. A service stuck in
 `activating` with a climbing restart counter is crash-looping; read the log,
 fix the code in the repo, push.
 
-## 3. Code must run under Node's type stripper
+## 3. Go must build; TypeScript must run under Node's type stripper
 
-The daemon runs TypeScript directly with `node --experimental-strip-types`.
-That rejects parameter properties (`constructor(private x: T)`), enums,
-namespaces, and `import x = require()`. `tsconfig.base.json` sets
-`erasableSyntaxOnly` so `pnpm typecheck` fails on these; a green typecheck is
-required before pushing. (A scheduler commit once took the daemon down for 19
-hours of crash-looping over one parameter property.)
+The daemon, the text shim and the recipes are one Go binary (`apps/agent/cmd/neopoke`,
+code in `apps/agent/internal`), built on the box by `deploy.sh`. A package that does not
+build fails the deploy before anything restarts; `gofmt -l`, `go vet ./...` and
+`go test -race ./...` must be clean before pushing.
+
+What stays TypeScript is what pi loads: the router (`packages/router`) and the manager
+and worker extensions (`apps/agent/src`). pi runs it without a build step, which rejects
+parameter properties (`constructor(private x: T)`), enums, namespaces, and
+`import x = require()`. `tsconfig.base.json` sets `erasableSyntaxOnly` so
+`pnpm typecheck` fails on these; a green typecheck is required before pushing. (A
+scheduler commit once took the daemon down for 19 hours of crash-looping over one
+parameter property.)
 
 ## 4. Secrets stay out of the repo
 
@@ -85,8 +92,8 @@ API keys and tokens live in `~/.neopoke/.env` on the box and the laptop, mode
 Three tiers, cheapest first. A **setting** (numbers, lists, switches) changes
 through neo's `settings` tool or the daemon API and applies immediately. A
 **prompt** change (`apps/agent/prompts/*.md`, provider criteria) is a push;
-workers may do these without review. **Code** is a push with green typecheck
-and tests. Don't solve a settings problem with code.
+workers may do these without review. **Code** is a push with green typecheck,
+vet and tests. Don't solve a settings problem with code.
 
 ## 7. Privilege split
 

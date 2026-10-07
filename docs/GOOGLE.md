@@ -14,7 +14,7 @@ Scopes: `gmail.readonly`, `gmail.compose`, `calendar.events`. neo never sends ma
    `~/.neopoke/google-client.json` on the laptop.
 4. From the repo root:
    ```
-   node --experimental-strip-types apps/agent/src/google/consent.ts
+   cd apps/agent && go run ./cmd/neopoke google-consent
    ```
    It opens the consent page, receives the code on a loopback port (PKCE), writes
    `~/.neopoke/google-token.json`, installs both files into `/home/neo/.neopoke/secrets/` on
@@ -31,7 +31,7 @@ Scopes: `gmail.readonly`, `gmail.compose`, `calendar.events`. neo never sends ma
 |---|---|---|
 | client id/secret | `/home/neo/.neopoke/secrets/google-client.json` | `neo` only |
 | refresh token (+ cached access token) | `/home/neo/.neopoke/secrets/google-token.json` | `neo` only |
-| code | `apps/agent/src/google/{auth,gmail,calendar,consent}.ts` | |
+| code | `apps/agent/internal/google/{auth,gmail,calendar,consent}.go` | |
 | calendar API | `GET /calendar/events?from=&to=&q=`, `GET/PATCH/DELETE /calendar/events/:id`, `POST /calendar/events` (with `neoKey` → idempotent upsert) | manager, recipes |
 | email API | `GET /email/status`, `GET /email/search?q=`, `GET /email/messages/:id`, `GET /email/threads/:id`, `POST /email/drafts` (bearer token; drafts are audited) | manager only |
 

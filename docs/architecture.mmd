@@ -7,7 +7,7 @@ flowchart TB
 
     subgraph box["EC2 box, reachable only over Tailscale"]
         subgraph neo_user["user: neo — holds the secrets"]
-            daemon["<b>daemon</b><br/>apps/agent/src/daemon<br/>Matrix bridge · loopback API :7331"]
+            daemon["<b>daemon</b><br/>apps/agent/internal/daemon (Go)<br/>Matrix bridge · loopback API :7331"]
             manager["<b>manager</b> pi session, one per room<br/>no file or shell tools<br/>delegate · tasks · memory · settings<br/>email · calendar · site_login"]
             sched["<b>scheduler</b><br/>cron in SQLite, 15s tick"]
             recipes["<b>recipes</b> (deterministic, no model)<br/>d2l-deadlines · proactive brief/triage/remind"]

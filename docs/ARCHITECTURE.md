@@ -18,7 +18,7 @@ cheap and calibrated, not creative.
 ## The shape
 
 ```
-Matrix room ──► daemon (apps/agent/src/daemon) ──► manager pi session (one per room)
+Matrix room ──► daemon (apps/agent, Go) ──► manager pi session (one per room)
                    │                                    │ delegate / tasks / stop / message
                    │                                    ▼
                    │                              worker pi sessions (user: neo-worker)
@@ -40,24 +40,28 @@ Jev answers bounded questions with calibrated probabilities. It never generates 
 | Decision | Where | Questions |
 |---|---|---|
 | Which model answers this turn (only with 2+ providers) | `packages/router/src/decide.ts` | `route` (choice), `complexity` (score) |
-| Ephemeral or durable task | `apps/agent/src/tasks/judge.ts` | `kind` (choice) |
-| Did Claude finish, or does it need Hanz | `apps/agent/src/tasks/judge.ts` | `state` (choice), `waiting` (noul) |
-| Is this a new conversation | `apps/agent/src/daemon/session-policy.ts` | `new_task`, `needs_context` (both noul) |
-| Is this worth remembering | `apps/agent/src/memory/policy.ts` | `has_fact`, `kind` |
-| Which past turns answer this | `apps/agent/src/history/service.ts` | relevance per candidate |
-| Does this email need action | `apps/agent/src/recipes/proactive.ts` | `needs_action`, `urgency`, `kind`, `injection` |
-| Is a new company at the internship bar | `apps/agent/src/recipes/swejobs.ts` | `tier` (choice), once per company, cached |
+| Ephemeral or durable task | `apps/agent/internal/tasks/judge.go` | `kind` (choice) |
+| Did Claude finish, or does it need Hanz | `apps/agent/internal/tasks/judge.go` | `state` (choice), `waiting` (noul) |
+| Is this a new conversation | `apps/agent/internal/session/policy.go` | `new_task`, `needs_context` (both noul) |
+| Is this worth remembering | `apps/agent/internal/memory/policy.go` | `has_fact`, `kind` |
+| Which past turns answer this | `apps/agent/internal/history/service.go` | relevance per candidate |
+| Does this email need action | `apps/agent/internal/recipes/proactive.go` | `needs_action`, `urgency`, `kind`, `injection` |
+| Is a new company at the internship bar | `apps/agent/internal/recipes/swejobs.go` | `tier` (choice), once per company, cached |
 
-It is called directly over HTTPS (`packages/jev/src/client.ts`), with retries on 429 and
+It is called directly over HTTPS (`apps/agent/internal/jev` in the daemon and recipes, `packages/jev` in the router), with retries on 429 and
 529 and a JSONL decision log at `~/.neopoke/decisions.jsonl` for later evaluation.
 
 ## Components
 
-### Daemon (`apps/agent/src/daemon`)
+### Daemon (`apps/agent/internal/daemon`)
+
+Go, one binary (`apps/agent/cmd/neopoke`) that is also the text shim (`neopoke textshim`)
+and the recipes (`neopoke recipe <name>`); `deploy/deploy.sh` builds it on the box. What pi
+loads stays TypeScript: the router and the manager and worker extensions.
 
 Owns the Matrix connection, the manager sessions, the task queue, the scheduler, memory,
 history, settings, the Google clients and the site-login service. One `pi --mode rpc`
-subprocess per room, wrapped by `apps/agent/src/rpc/pi-rpc.ts`.
+subprocess per room, wrapped by `apps/agent/internal/pirpc`.
 
 Each incoming message gets: a freshness decision (reset the thread or continue), a memory
 recall block, and any notices posted since the manager last spoke. The reply goes back to
@@ -103,7 +107,7 @@ any more; they become durable tasks.
 
 Workers do not route: they have no Jev key, and `NEOPOKE_ROLE=worker` turns routing off.
 
-### Tasks (`apps/agent/src/tasks`)
+### Tasks (`apps/agent/internal/tasks`)
 
 A SQLite queue with two kinds of task. When the manager does not say which, Jev picks
 (`tasks.kind`); Hanz can override in his message.
@@ -114,7 +118,7 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   the final message: a
   line starting with `BLOCKED:` becomes a question for Hanz, anything else is the result.
   Tasks can be stopped (abort) or redirected mid-run (steer). Concurrency is a setting.
-- **Durable** (`durable.ts`): Claude Code running interactively in tmux, for hard or long
+- **Durable** (`durable.go`): Claude Code running interactively in tmux, for hard or long
   work. One window per task (`task-<id>` in tmux session `neopoke-agent`): pane 0 runs
   `claude --dangerously-skip-permissions`, pane 1 is a shell, pane 2 an optional dev
   server. On EC2 it runs as `ubuntu` (the daemon has one sudoers rule for `ubuntu`'s
@@ -140,7 +144,7 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   line (`apps/agent/scripts/claude-statusline.sh`) reports Claude's rate limits to the
   daemon for the board.
 
-### Agents board (`apps/board`, `apps/agent/src/daemon/board.ts`)
+### Agents board (`apps/board`, `apps/agent/internal/daemon/board.go`)
 
 A React app at agents.hanzpo.com (Cloudflare static assets; deployed by the `board`
 workflow, or `pnpm --filter @neopoke/board deploy`). It talks straight to the daemon,
@@ -152,7 +156,7 @@ live tmux panes and activity, and Claude and OpenCode Go usage; Hanz can message
 run commands, start a dev server, interrupt or close tasks from it. The same listener
 takes hook reports from the Mac, which has no loopback path to the daemon.
 
-### Scheduler and recipes (`apps/agent/src/scheduler`, `apps/agent/src/recipes`)
+### Scheduler and recipes (`apps/agent/internal/scheduler`, `apps/agent/internal/recipes`)
 
 Cron jobs in SQLite, ticking every 15s. Two kinds of job: run an approved script from
 `~/.neopoke/scripts`, or start a worker with a goal. Recipes are the scripts, and they are
@@ -170,7 +174,7 @@ are debuggable.
   not seen). A board seen for the first time is recorded silently.
 
 Recipes are separate processes, so they reach the daemon through its API
-(`apps/agent/src/recipes/shared.ts`) rather than sharing objects with it.
+(`apps/agent/internal/recipes/shared.go`) rather than sharing objects with it.
 
 ### Browser sidecar (`apps/browser`, Python)
 
@@ -183,13 +187,13 @@ Pure page logic lives in `pagelogic.py` and is unit-tested without a browser.
 Sessions expire fast (D2L drops an idle one in about five minutes), so a keepalive touches
 them every 180s and any 401/403 triggers a re-login and one retry.
 
-### Memory and history (`apps/agent/src/memory`, `apps/agent/src/history`)
+### Memory and history (`apps/agent/internal/memory`, `apps/agent/internal/history`)
 
 Two different things. Memory is lossy and semantic: durable facts about Hanz, gated by Jev
 on the way in and reranked by Jev on the way out. History is exact and dated: every turn,
 searchable with FTS5, for when he refers to something specific from weeks ago.
 
-### Google (`apps/agent/src/google`)
+### Google (`apps/agent/internal/google`)
 
 One OAuth client, refresh token in the secrets directory, used only by the daemon. Gmail
 is read plus drafts, never send. Calendar is full read/write on his main calendar, with an

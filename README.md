@@ -25,7 +25,7 @@ docs/           architecture, operations, scheduling, Google setup, backlog
 
 ```
 pnpm install
-pnpm dev          # runs apps/agent with --watch
+pnpm dev          # go run the daemon (apps/agent/cmd/neopoke)
 pnpm typecheck
 ```
 

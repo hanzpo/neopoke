@@ -30,7 +30,7 @@ export function shq(s: string): string {
 }
 
 /** Run a program on the host as the durable-task user (sudo on EC2, SSH to the Mac). */
-export function hostRun(cfg: HostConfig, bin: string, args: string[], input?: string, timeoutMs = 15_000): Promise<string> {
+export function hostRun(cfg: HostConfig, bin: string, args: string[], input?: string | Buffer, timeoutMs = 15_000): Promise<string> {
   // SSH joins argv into one remote command line, so quote it ourselves.
   const remote = cfg.prefix[0] === "ssh";
   const argv = remote ? [...cfg.prefix, [bin, ...args].map(shq).join(" ")] : [...cfg.prefix, bin, ...args];

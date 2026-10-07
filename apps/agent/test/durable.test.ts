@@ -6,6 +6,7 @@ import {
   hostLostHint,
   permanentHostError,
   hookSettings,
+  parseTranscript,
   screenState,
   shPath,
   type DurableDeps,
@@ -38,7 +39,7 @@ function fakeTmux(screens: string[] = [READY], windows = ["@5"]) {
   return { tmux, calls };
 }
 
-function setup(answer: "finished" | "needs_hanz" | "continuing" = "finished", screens?: string[]) {
+function setup(answer: "finished" | "needs_hanz" | "continuing" = "finished", screens?: string[], extra: Partial<DurableDeps> = {}) {
   const store = new TaskStore(":memory:");
   const fake = fakeTmux(screens);
   const finished: Task[] = [];
@@ -73,6 +74,7 @@ function setup(answer: "finished" | "needs_hanz" | "continuing" = "finished", sc
     pollMs: 1,
     readyTimeoutMs: 500,
     settleMs: 5,
+    ...extra,
   };
   return { store, d: new DurableTasks(deps), calls: fake.calls, finished, blocked };
 }
@@ -352,4 +354,41 @@ test("permanentHostError and its Hanz-facing hint", () => {
     assert.ok(!permanentHostError({ message: transient }), transient);
     assert.equal(hostLostHint({ message: transient }), "");
   }
+});
+
+test("pictures: EC2 Claude opens the daemon's copy; the Mac gets its own over SSH", async () => {
+  const id = "0b7e5c9e-1111-4222-8333-444455556666.png";
+  const local = `/home/neo/.neopoke/workspace/chat-media/${id}`;
+  const uploads: string[] = [];
+  const { store, d, calls } = setup("finished", undefined, {
+    picture: (pid) => (pid === id ? { data: Buffer.from("png"), path: local } : undefined),
+    upload: async (h, name) => (uploads.push(`${h}:${name}`), `/Users/hanz/.cache/neopoke/pictures/${name}`),
+  });
+  const pasted = () => calls.filter((c) => c.args[0] === "load-buffer").at(-1)!.input!;
+  const ec2 = store.create("!r", "g", undefined, { kind: "durable", host: "ec2" });
+  store.setDurable(ec2.id, { tmux: "@5" });
+  store.setStatus(ec2.id, "running");
+  await d.message(ec2.id, "what's wrong here?", [{ path: local }]);
+  assert.equal(pasted(), `what's wrong here?\n[Picture: ${local}]`);
+  assert.deepEqual(uploads, []);
+
+  const mac = store.create("!r", "g", undefined, { kind: "durable", host: "mac" });
+  store.setDurable(mac.id, { tmux: "@5" });
+  store.setStatus(mac.id, "running");
+  await d.message(mac.id, "", [{ path: local }]);
+  assert.equal(pasted(), `[Picture: /Users/hanz/.cache/neopoke/pictures/${id}]`, "a picture needs no words");
+  // neo forwarding a picture it was sent: the path in its own text is copied too.
+  await d.message(mac.id, `see [Picture: ${local}]`);
+  assert.match(pasted(), /^see \[Picture: \/Users\/hanz/);
+  assert.deepEqual(uploads, [`mac:${id}`, `mac:${id}`]);
+});
+
+test("transcript: picture markers become images on the message", () => {
+  const id = "0b7e5c9e-1111-4222-8333-444455556666.jpg";
+  const line = { type: "user", timestamp: "t", message: { role: "user", content: `fix this layout\n[Picture: /x/chat-media/${id}]` } };
+  const [e] = parseTranscript(JSON.stringify(line));
+  assert.equal(e!.text, "fix this layout");
+  assert.deepEqual(e!.images, [id]);
+  const only = parseTranscript(JSON.stringify({ ...line, message: { role: "user", content: `[Picture: ~/.cache/neopoke/pictures/${id}]` } }));
+  assert.deepEqual([only[0]!.text, only[0]!.images], ["", [id]]);
 });

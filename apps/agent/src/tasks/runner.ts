@@ -3,6 +3,7 @@
 // daemon, which tells the manager, which tells the user).
 import { join } from "node:path";
 import { PiRpc } from "../rpc/pi-rpc.ts";
+import { pictureMarker } from "../daemon/chat-media.ts";
 import { TaskStore, type Task } from "./store.ts";
 
 export interface RunnerOptions {
@@ -103,16 +104,19 @@ export class TaskRunner {
   }
 
   /** Deliver a message to a running (steer) or blocked (resume) worker. */
-  async message(id: number, text: string): Promise<string> {
+  /** `pictures` go to the model as images, with their paths in the text for its tools. */
+  async message(id: number, text: string, pictures: { mime: string; data: Buffer; path: string }[] = []): Promise<string> {
     const task = this.store.get(id);
     const worker = this.workers.get(id);
     if (!task || !worker) return `task #${id} has no live worker`;
+    text = [text, ...pictures.map((p) => pictureMarker(p.path))].filter(Boolean).join("\n");
+    const images = pictures.map((p) => ({ type: "image" as const, data: p.data.toString("base64"), mimeType: p.mime }));
     this.store.event(id, "steer", text);
     this.store.appendLog(id, { role: "user", kind: "text", text });
     if (task.status === "blocked") {
       this.store.setStatus(id, "running");
       worker
-        .prompt(text, this.opts.turnTimeoutMs ?? 30 * 60 * 1000)
+        .prompt(text, this.opts.turnTimeoutMs ?? 30 * 60 * 1000, images)
         .then((reply) => this.settle(id, reply))
         .catch((err) => {
           this.store.setStatus(id, "failed", { error: (err as Error).message });
@@ -123,7 +127,7 @@ export class TaskRunner {
         });
       return `resumed task #${id}`;
     }
-    return worker.steer(text) ? `steered task #${id}` : `task #${id} is idle; nothing to steer`;
+    return worker.steer(text, images) ? `steered task #${id}` : `task #${id} is idle; nothing to steer`;
   }
 
   stop(id: number): string {

@@ -15,6 +15,7 @@ import { STOP_QUESTIONS, STUCK_QUESTIONS, stopDecision, type StopVerdict } from 
 import { aiTitle } from "./titles.ts";
 import type { Task, TaskHost, TaskStore } from "./store.ts";
 import { hostRun, hostTmux, shq, type HostConfig, type ReadFile, type Tmux } from "./tmux.ts";
+import { pictureMarker, splitPictures } from "../daemon/chat-media.ts";
 
 // Its own name, so neo's windows never mix with Hanz's tmux sessions (on the Mac it
 // shares his tmux server).
@@ -36,6 +37,10 @@ export interface DurableDeps {
   /** for tests: replace the real tmux runner and file reader */
   tmux?: (host: TaskHost) => Tmux;
   readFile?: (host: TaskHost) => ReadFile;
+  /** a picture the daemon keeps, by id; Mac tasks get a copy of any it names */
+  picture?: (id: string) => { data: Buffer; path: string } | undefined;
+  /** for tests: replace copying a picture to the host; resolves with its path there */
+  upload?: (host: TaskHost, name: string, data: Buffer) => Promise<string>;
   /** for tests: how long to wait for Claude to come up, and between screen polls */
   readyTimeoutMs?: number;
   pollMs?: number;
@@ -115,6 +120,15 @@ export interface TranscriptEntry {
   text: string;
   /** the model behind an assistant entry (e.g. "claude-opus-5-5"), so the board can show it */
   model?: string;
+  /** chat-media ids of pictures sent with a message */
+  images?: string[];
+}
+
+/** A user message's picture markers become `images`, so the apps can show the pictures. */
+export function withPictures<T extends { role: string; kind: string; text: string }>(e: T): T & { images?: string[] } {
+  if (e.role !== "user" || e.kind !== "text") return e;
+  const { text, images } = splitPictures(e.text);
+  return images.length ? { ...e, text, images } : e;
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
@@ -144,11 +158,11 @@ export function parseTranscript(jsonl: string): TranscriptEntry[] {
       e.type === "assistant" && typeof e.message.model === "string" && !e.message.model.startsWith("<") ? e.message.model : undefined;
     const model = m ? { model: m } : {};
     if (typeof content === "string") {
-      if (content.trim()) out.push({ ts, role: e.type, kind: "text", text: content, ...model });
+      if (content.trim()) out.push(withPictures({ ts, role: e.type, kind: "text" as const, text: content, ...model }));
       continue;
     }
     for (const c of Array.isArray(content) ? content : []) {
-      if (c.type === "text" && c.text?.trim()) out.push({ ts, role: e.type, kind: "text", text: c.text, ...model });
+      if (c.type === "text" && c.text?.trim()) out.push(withPictures({ ts, role: e.type, kind: "text" as const, text: c.text, ...model }));
       else if (c.type === "thinking" && c.thinking?.trim())
         out.push({ ts, role: "assistant", kind: "thinking", text: clip(c.thinking, 2000), ...model });
       else if (c.type === "tool_use")
@@ -312,7 +326,7 @@ export class DurableTasks {
       await tm.run(["send-keys", "-t", claudePane, "-l", claude]);
       await tm.run(["send-keys", "-t", claudePane, "Enter"]);
       await this.waitReady(tm, claudePane);
-      await this.paste(tm, claudePane, firstPrompt(t));
+      await this.paste(tm, claudePane, await this.localize(host, firstPrompt(t)));
       this.d.store.progress(t.id, "Claude is working");
     } catch (err) {
       this.d.store.setStatus(t.id, "failed", { error: `could not start Claude: ${(err as Error).message}` });
@@ -339,6 +353,24 @@ export class DurableTasks {
   }
 
   /** Paste text into a pane as one bracketed paste (multi-line safe), then submit it. */
+  /** Claude on EC2 opens the daemon's pictures where they are (the ubuntu user shares the
+   *  daemon's group). The Mac can't see them, so each one the text names is copied over SSH
+   *  and its path swapped for the copy's. */
+  private async localize(host: TaskHost, text: string): Promise<string> {
+    if (host === "ec2" || !this.d.picture) return text;
+    for (const id of new Set([...text.matchAll(/chat-media\/([0-9a-f-]{36}\.(?:png|jpg|gif|webp))/g)].map((m) => m[1]!))) {
+      const p = this.d.picture(id);
+      if (p && text.includes(p.path)) text = text.split(p.path).join(await this.upload(host, id, p.data));
+    }
+    return text;
+  }
+
+  private upload(host: TaskHost, name: string, data: Buffer): Promise<string> {
+    if (this.d.upload) return this.d.upload(host, name, data);
+    const script = 'd="$HOME/.cache/neopoke/pictures" && mkdir -p "$d" && cat > "$d/$1" && printf %s "$d/$1"';
+    return hostRun(this.d.hosts[host], "/bin/sh", ["-c", script, "sh", name], data, 60_000);
+  }
+
   private async paste(tm: Tmux, pane: string, text: string) {
     const buf = `neo-${randomBytes(4).toString("hex")}`;
     await tm.run(["load-buffer", "-b", buf, "-"], text);
@@ -443,11 +475,14 @@ export class DurableTasks {
   }
 
   /** Type a message into Claude (a follow-up, or Hanz's answer to a blocker). */
-  async message(id: number, text: string): Promise<string> {
+  /** Type a message to Claude, with markers for any pictures (the daemon's paths). */
+  async message(id: number, text: string, pictures: { path: string }[] = []): Promise<string> {
     const t = this.d.store.get(id);
     if (!t?.tmux) return `task #${id} has no live window`;
     if (t.status === "queued") return `task #${id} has not started yet`;
-    await this.paste(this.tmux(this.host(t)), await this.pane(t, 0), text);
+    const host = this.host(t);
+    text = [text, ...pictures.map((p) => pictureMarker(p.path))].filter(Boolean).join("\n");
+    await this.paste(this.tmux(host), await this.pane(t, 0), await this.localize(host, text));
     this.d.store.event(id, "steer", text);
     if (t.status !== "running") this.d.store.setStatus(id, "running", { progress: "Claude is working" });
     return `sent to Claude in task #${id}`;

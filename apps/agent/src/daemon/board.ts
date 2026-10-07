@@ -11,13 +11,13 @@ export function taskLink(id: number, base = BOARD_URL): string {
 // request carries a Google ID token for an allowed email. It also takes durable-task
 // hook reports from the Mac, which has no loopback path to the daemon.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { attachCommand, type DurableTasks } from "../tasks/durable.ts";
+import { attachCommand, withPictures, type DurableTasks } from "../tasks/durable.ts";
 import type { TaskRunner } from "../tasks/runner.ts";
 import type { Task, TaskHost, TaskKind, TaskStore } from "../tasks/store.ts";
 import type { GoogleIdVerifier } from "./google-id.ts";
 import type { UsageService } from "./usage.ts";
 import { DEVICE_PREFIX, type DeviceStore } from "./devices.ts";
-import { BadImage, MAX_IMAGE_BYTES, MAX_IMAGES } from "./chat-media.ts";
+import { BadImage, MAX_IMAGE_BYTES, MAX_IMAGES, type ChatMedia } from "./chat-media.ts";
 
 export interface BoardDeps {
   store: TaskStore;
@@ -36,6 +36,8 @@ export interface BoardDeps {
   devices?: DeviceStore;
   /** talking to neo (the gatekeeper) from the board, in the same room as Matrix */
   chat?: BoardChat;
+  /** where pictures sent to tasks are kept */
+  pictures?: Pick<ChatMedia, "save" | "path">;
 }
 
 export interface BoardChat {
@@ -59,6 +61,16 @@ const pub = ({ hook_token: _secret, ...t }: Task) => ({ ...t, attach: t.kind ===
 const MAX_BODY = Math.ceil((MAX_IMAGES * MAX_IMAGE_BYTES * 4) / 3) + 1024 * 1024;
 
 class TooLarge extends Error {}
+
+/** The `images` of a request body (base64, data URLs allowed) as bytes. Throws BadImage. */
+function pictures(b: any): Buffer[] {
+  const raw: unknown[] = Array.isArray(b.images) ? b.images : [];
+  if (raw.length > MAX_IMAGES) throw new BadImage(`at most ${MAX_IMAGES} images per message`);
+  if (raw.some((i) => typeof i !== "string")) throw new BadImage("images must be base64 strings");
+  const out = (raw as string[]).map((i) => Buffer.from(i.replace(/^data:[^,]*,/, ""), "base64"));
+  if (out.some((i) => i.length > MAX_IMAGE_BYTES)) throw new BadImage(`each image must be under ${MAX_IMAGE_BYTES / 1024 / 1024} MB`);
+  return out;
+}
 
 async function body(req: IncomingMessage): Promise<any> {
   const chunks: Buffer[] = [];
@@ -167,11 +179,7 @@ async function handle(deps: BoardDeps, req: IncomingMessage, res: ServerResponse
       if (req.method === "POST") {
         const b = await body(req);
         const text = typeof b.text === "string" ? b.text.trim() : "";
-        const raw: unknown[] = Array.isArray(b.images) ? b.images : [];
-        if (raw.length > MAX_IMAGES) return send(400, { error: `at most ${MAX_IMAGES} images per message` });
-        if (raw.some((i) => typeof i !== "string")) return send(400, { error: "images must be base64 strings" });
-        const images = (raw as string[]).map((i) => Buffer.from(i.replace(/^data:[^,]*,/, ""), "base64"));
-        if (images.some((i) => i.length > MAX_IMAGE_BYTES)) return send(413, { error: `each image must be under ${MAX_IMAGE_BYTES / 1024 / 1024} MB` });
+        const images = pictures(b);
         if (!text && !images.length) return send(400, { error: "text or an image required" });
         if (!deps.defaultRoom()) return send(409, { error: "no chat room yet; message neo in Matrix once first" });
         await deps.chat.send(text, b.room ? String(b.room) : undefined, images.length ? images : undefined);
@@ -205,7 +213,8 @@ async function handle(deps: BoardDeps, req: IncomingMessage, res: ServerResponse
     const action = parts[3];
 
     if (req.method === "GET" && !action) return send(200, { ...pub(t), events: deps.store.events(id, 200) });
-    if (req.method === "GET" && action === "transcript") return send(200, durable ? await deps.durable.transcript(id) : deps.store.log(id));
+    if (req.method === "GET" && action === "transcript")
+      return send(200, durable ? await deps.durable.transcript(id) : deps.store.log(id).map(withPictures));
     if (req.method === "GET" && action === "screen") {
       const pane = Number(url.searchParams.get("pane") ?? 0);
       return send(200, { screen: durable ? await deps.durable.capture(id, pane === 1 || pane === 2 ? pane : 0, 200) : "" });
@@ -213,9 +222,13 @@ async function handle(deps: BoardDeps, req: IncomingMessage, res: ServerResponse
     if (req.method !== "POST") return send(405, { error: "method not allowed" });
     const b = await body(req);
     if (action === "message") {
-      if (!b.text) return send(400, { error: "text required" });
+      const text = typeof b.text === "string" ? b.text.trim() : "";
+      const raw = pictures(b);
+      if (!text && !raw.length) return send(400, { error: "text or an image required" });
+      if (raw.length && !deps.pictures) return send(400, { error: "this daemon takes no pictures" });
+      const saved = raw.map((r) => deps.pictures!.save(r)).map((p) => ({ ...p, path: deps.pictures!.path(p.id) }));
       return send(200, {
-        message: durable ? await deps.durable.message(id, String(b.text)) : await deps.runner.message(id, String(b.text)),
+        message: durable ? await deps.durable.message(id, text, saved) : await deps.runner.message(id, text, saved),
       });
     }
     if (action === "hide") return send(200, { ok: deps.store.setHidden(id, b.hidden !== false) });

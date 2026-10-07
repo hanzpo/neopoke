@@ -194,9 +194,9 @@ export class PiRpc {
   }
 
   /** Mid-run redirect: delivered before the next model call. No-op if idle (use prompt instead). */
-  steer(message: string): boolean {
+  steer(message: string, images?: PiImage[]): boolean {
     if (this.closed || !this.current) return false;
-    this.send({ type: "steer", message });
+    this.send({ type: "steer", message, ...(images?.length ? { images } : {}) });
     return true;
   }
 

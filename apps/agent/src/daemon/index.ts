@@ -50,7 +50,7 @@ import { SettingsStore } from "../settings/store.ts";
 import { ScheduleStore } from "../scheduler/store.ts";
 import { Scheduler } from "../scheduler/service.ts";
 import { cleanupArtifacts, loadArtifacts, MAX_ARTIFACT_BYTES } from "../artifacts/service.ts";
-import { BadImage, ChatMedia, MAX_IMAGE_BYTES } from "./chat-media.ts";
+import { BadImage, ChatMedia, MAX_IMAGE_BYTES, pictureMarker } from "./chat-media.ts";
 
 interface Room {
   pi?: PiRpc;
@@ -206,6 +206,10 @@ class Daemon {
       log: this.decisions,
       onFinished: (t) => this.onTaskFinished(t),
       onBlocked: (t, q) => this.onTaskBlocked(t, q),
+      picture: (id) => {
+        const m = this.media.read(id);
+        return m && { data: m.data, path: this.media.path(id) };
+      },
       // A queued task whose host refuses neopoke (a key the Mac no longer accepts) never
       // starts by retrying: tell Hanz once, per distinct cause.
       onHostLost: (t, note) => {
@@ -270,6 +274,7 @@ class Daemon {
           mute: (room, muted) => this.channels.setMuted(room, muted),
         },
         chooseKind: (goal, context) => this.chooseKind(goal, context),
+        pictures: this.media,
         defaultRoom: () => this.boardRoom(),
         audit: (e) => this.audit(e),
         origins: (process.env.NEOPOKE_BOARD_ORIGINS ?? "https://agents.hanzpo.com,http://localhost:5173").split(","),
@@ -511,9 +516,7 @@ class Daemon {
       const memoryBlock = this.memory.renderBlock(picks);
       const noticeBlock = this.notices.take(roomId);
       // The model sees the pictures; the paths let neo hand them to a worker.
-      const attached = images.length
-        ? `[Attached ${images.length === 1 ? "picture" : "pictures"}, saved in the workspace at: ${images.map((i) => this.media.path(i.id)).join(", ")}]`
-        : "";
+      const attached = images.map((i) => pictureMarker(this.media.path(i.id))).join("\n");
       const prompt = [memoryBlock, noticeBlock, m.body.trim(), attached].filter(Boolean).join("\n\n");
       const reply = await room.pi.prompt(
         prompt,

@@ -14,6 +14,18 @@ const ID = /^[0-9a-f-]{36}\.(png|jpg|gif|webp)$/;
 /** The bytes are not a picture the chat takes; the caller's fault, not the daemon's. */
 export class BadImage extends Error {}
 
+/** How a message to a task points at a picture: Claude and workers open the path themselves,
+ *  and the apps turn the marker back into the picture. */
+export const pictureMarker = (path: string) => `[Picture: ${path}]`;
+
+const MARKER = /\[Picture: [^\]\n]*?([0-9a-f-]{36}\.(?:png|jpg|gif|webp))\]\n?/g;
+
+/** A task message's text without its picture markers, and the ids of those pictures. */
+export function splitPictures(text: string): { text: string; images: string[] } {
+  const images = [...text.matchAll(MARKER)].map((m) => m[1]!);
+  return images.length ? { text: text.replace(MARKER, "").trim(), images } : { text, images };
+}
+
 export interface ChatImage {
   /** file name in the media folder, also its id in history and URLs */
   id: string;

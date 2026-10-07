@@ -82,9 +82,10 @@ test("board api: needs a valid sign-in, lists tasks without hook tokens, answers
   const mutes: string[] = [];
   const media = new ChatMedia(mkdtempSync(join(tmpdir(), "media-")));
   const pics: string[] = [];
+  const steered: string[][] = [];
   const durable = {
     hook: async (id: number, tok: string) => (hooks.push(id), tok === "secret"),
-    message: async () => "sent",
+    message: async (_id: number, text: string, pics: { path: string }[] = []) => (steered.push([text, ...pics.map((p) => p.path)]), "sent"),
   } as unknown as DurableTasks;
   const { port, close } = await startBoard(
     {
@@ -96,6 +97,7 @@ test("board api: needs a valid sign-in, lists tasks without hook tokens, answers
       defaultRoom: () => "!r",
       audit: () => {},
       origins: ["https://agents.hanzpo.com"],
+      pictures: media,
       chat: {
         turns: (room) => ({ room: room ?? "!r", busy: sent.length > 0, turns: sent.map((text, i) => ({ id: i, role: "user", text, ts: "t" })) }),
         send: async (text, room, images) => {
@@ -169,6 +171,16 @@ test("board api: needs a valid sign-in, lists tasks without hook tokens, answers
   assert.equal(svg.status, 400, "no SVG: it could run script in the board");
   assert.equal((await say({ images: Array(5).fill(PNG.toString("base64")) })).status, 400);
   assert.equal((await say({ text: " " })).status, 400);
+  // A picture for a Claude task: kept by the daemon, handed over by path.
+  const toClaude = await fetch(`${base}/api/tasks/${t.id}/message`, {
+    method: "POST",
+    headers: { ...auth, "content-type": "application/json" },
+    body: JSON.stringify({ text: "this one", images: [PNG.toString("base64")] }),
+  });
+  assert.equal(toClaude.status, 200);
+  const [text, path] = steered.at(-1)!;
+  assert.equal(text, "this one");
+  assert.match(path!, /chat-media\/[0-9a-f-]{36}\.png$/);
   close();
 });
 

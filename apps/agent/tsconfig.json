@@ -1,9 +1,11 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "rootDir": "src",
-    "outDir": "dist",
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
     "types": ["node"]
   },
-  "include": ["src/index.ts"]
+  // The daemon is Go (cmd/, internal/). What stays TypeScript is what pi loads:
+  // the manager and worker extensions and the two modules they import.
+  "include": ["src", "scripts"]
 }

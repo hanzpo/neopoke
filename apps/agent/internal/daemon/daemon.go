@@ -1,0 +1,1216 @@
+// Package daemon bridges Matrix and pi (with the neopoke router).
+//
+// Each Matrix room gets its own pi RPC session, so conversations stay separate.
+// The bot only acts on messages from configured owners. Encrypted rooms are
+// skipped with a one-time notice, because this client has no E2EE.
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/hanzpo/neopoke/apps/agent/internal/artifacts"
+	"github.com/hanzpo/neopoke/apps/agent/internal/channels"
+	"github.com/hanzpo/neopoke/apps/agent/internal/db"
+	"github.com/hanzpo/neopoke/apps/agent/internal/devices"
+	"github.com/hanzpo/neopoke/apps/agent/internal/google"
+	"github.com/hanzpo/neopoke/apps/agent/internal/googleid"
+	"github.com/hanzpo/neopoke/apps/agent/internal/history"
+	"github.com/hanzpo/neopoke/apps/agent/internal/jev"
+	"github.com/hanzpo/neopoke/apps/agent/internal/matrix"
+	"github.com/hanzpo/neopoke/apps/agent/internal/media"
+	"github.com/hanzpo/neopoke/apps/agent/internal/memory"
+	"github.com/hanzpo/neopoke/apps/agent/internal/models"
+	"github.com/hanzpo/neopoke/apps/agent/internal/notices"
+	"github.com/hanzpo/neopoke/apps/agent/internal/paths"
+	"github.com/hanzpo/neopoke/apps/agent/internal/pirpc"
+	"github.com/hanzpo/neopoke/apps/agent/internal/push"
+	"github.com/hanzpo/neopoke/apps/agent/internal/scheduler"
+	"github.com/hanzpo/neopoke/apps/agent/internal/session"
+	"github.com/hanzpo/neopoke/apps/agent/internal/settings"
+	"github.com/hanzpo/neopoke/apps/agent/internal/sites"
+	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
+	"github.com/hanzpo/neopoke/apps/agent/internal/tz"
+	"github.com/hanzpo/neopoke/apps/agent/internal/usage"
+)
+
+// room is one Matrix room's conversation.
+type room struct {
+	mu   sync.Mutex
+	pi   *pirpc.Pi
+	busy bool
+	// queue holds messages not handled yet.
+	queue           []*matrix.RoomMessage
+	warnedEncrypted bool
+	// recent is a compact transcript of the current thread, for the session policy.
+	recent       []session.Turn
+	lastActivity time.Time
+	// thread is the id of the current pi session, for the history store.
+	thread string
+}
+
+// relayBriefly is how neo should relay a finished task: the gist, with the full report one tap away.
+const relayBriefly = "Relay this to Hanz in your own words, briefly: one or two short sentences (under 40 words) on the outcome and anything he must decide. No lists, headings or details; a link to the full report is added after your message, so don't repeat it. If Claude is awaiting instructions, end by asking what's next."
+
+// Daemon is the running bridge.
+type Daemon struct {
+	cfg      *matrix.Config
+	mx       *matrix.Client
+	sqlDB    *sql.DB
+	jev      *jev.Client
+	decide   *jev.DecisionLog
+	store    *tasks.Store
+	media    *media.Store
+	runner   *tasks.Runner
+	durable  *tasks.DurableTasks
+	usage    *usage.Service
+	memory   *memory.Service
+	history  *history.Service
+	settings *settings.Store
+	sched    *scheduler.Scheduler
+	google   *google.Auth
+	gmail    *google.Gmail
+	calendar *google.Calendar
+	sites    *sites.Login
+	channels *channels.Store
+	pusher   *push.Pusher
+	// notices the scheduler posted that the manager has not been shown yet.
+	notices *notices.Queue
+
+	mu    sync.Mutex
+	rooms map[string]*room
+	// order is the rooms in the order they were first seen (notifyRoom's fallback).
+	order   []string
+	devices *devices.Store
+	// stopping is set once Shutdown starts: task callbacks no longer relay anything.
+	stopping atomic.Bool
+
+	apiPort  int
+	apiURL   string
+	apiToken string
+
+	orphanNotices []struct{ room, text string }
+	titling       sync.Mutex
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	// closer holds the listeners to close on shutdown (guarded by mu).
+	closer []func()
+}
+
+// Files the manager and workers are started with.
+var (
+	personaFile      = filepath.Join(paths.Agent(), "prompts", "neo.md")
+	workerFile       = filepath.Join(paths.Agent(), "prompts", "worker.md")
+	managerToolsFile = filepath.Join(paths.Agent(), "src", "manager", "tools.ts")
+	workerToolsFile  = filepath.Join(paths.Agent(), "src", "worker", "tools.ts")
+)
+
+func getenv(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+// New opens the stores and wires the services.
+func New(cfg *matrix.Config) (*Daemon, error) {
+	d := &Daemon{cfg: cfg, rooms: map[string]*room{}, jev: jev.New(), decide: jev.NewDecisionLog(jev.DefaultLogPath()), notices: notices.NewDefault()}
+	d.ctx, d.cancel = context.WithCancel(context.Background())
+	d.mx = matrix.New(cfg.Matrix)
+	if err := os.MkdirAll(cfg.Workspace, 0o755); err != nil {
+		return nil, err
+	}
+	d.media = media.New(cfg.Workspace)
+	sqlDB, err := db.Open(filepath.Join(filepath.Dir(cfg.Workspace), "neopoke.db"))
+	if err != nil {
+		return nil, err
+	}
+	d.sqlDB = sqlDB
+	if d.channels, err = channels.New(sqlDB); err != nil {
+		return nil, err
+	}
+	if d.store, err = tasks.NewStore(sqlDB); err != nil {
+		return nil, err
+	}
+	if d.settings, err = settings.New(sqlDB); err != nil {
+		return nil, err
+	}
+	d.pusher = push.NewPusher(senderOrNil(push.Load(cfg.Home)), func() push.Devices {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.devices == nil {
+			return nil
+		}
+		return d.devices
+	})
+	secrets := filepath.Join(cfg.Home, "secrets")
+	d.google = google.NewAuth(secrets, google.Options{})
+	d.gmail = google.NewGmail(d.google)
+	d.calendar = google.NewCalendar(d.google)
+	d.sites = sites.New(sites.Options{
+		SecretsDir: secrets,
+		Settings:   d.settings,
+		Sidecar:    getenv("NEOPOKE_BROWSER_URL", "http://127.0.0.1:7332"),
+		Notify:     func(t string) error { return d.notifyRoom(t) },
+	})
+	memStore, err := memory.NewStore(sqlDB)
+	if err != nil {
+		return nil, err
+	}
+	d.memory = memory.NewService(memStore, memory.Options{Jev: d.jev, Log: d.decide})
+	histStore, err := history.NewStore(sqlDB)
+	if err != nil {
+		return nil, err
+	}
+	d.history = history.NewService(histStore, d.jev, d.decide)
+	if d.google.Configured() {
+		log.Printf("[neopoke] google: connected (%d scopes)", len(d.google.Scopes()))
+	} else {
+		log.Printf("[neopoke] google: not connected")
+	}
+	log.Printf("[neopoke] memory: %d live fact(s), history: %d turn(s)", d.memory.Store.Count(), histStore.Count())
+
+	for _, t := range d.store.List("", true) {
+		// Only ephemeral workers die with the daemon; durable tasks live in tmux and are re-adopted.
+		if t.Kind != tasks.Ephemeral || (t.Status != tasks.Running && t.Status != tasks.Blocked) {
+			continue
+		}
+		waiting := ""
+		if t.Status == tasks.Blocked {
+			waiting = " while waiting on you"
+		}
+		d.orphanNotices = append(d.orphanNotices, struct{ room, text string }{t.RoomID,
+			fmt.Sprintf("Task #%d (\"%s\") was interrupted by a restart%s; ask again if you still want it.", t.ID, tasks.SliceUTF16(t.Goal, 80), waiting)})
+	}
+	if n := d.store.FailOrphans("daemon restarted"); n > 0 {
+		log.Printf("[neopoke] marked %d orphaned task(s) failed", n)
+	}
+
+	workerEnv := map[string]string{
+		"NEOPOKE_BROWSER_URL": getenv("NEOPOKE_BROWSER_URL", "http://127.0.0.1:7332"),
+		"NEOPOKE_ROLE":        "worker",
+	}
+	workerUser := os.Getenv("NEOPOKE_WORKER_USER")
+	if workerUser != "" {
+		workerEnv["HOME"] = getenv("NEOPOKE_WORKER_HOME", "/home/"+workerUser)
+		if v := os.Getenv("PI_CODING_AGENT_DIR"); v != "" {
+			workerEnv["PI_CODING_AGENT_DIR"] = v
+		}
+	}
+	d.runner = tasks.NewRunner(d.store, tasks.RunnerOptions{
+		Workspace:        cfg.Workspace,
+		WorkerPromptFile: workerFile,
+		WorkerExtensions: []string{workerToolsFile},
+		WorkerModel:      func() string { return modelFor("ephemeral") },
+		WorkerUser:       workerUser,
+		Audit:            d.audit,
+		WorkerEnv:        workerEnv,
+		MaxConcurrent:    func() int { return d.settings.Int("workers.max_concurrent") },
+		OnFinished:       func(t *tasks.Task) { go d.onTaskFinished(t) },
+		OnBlocked:        func(t *tasks.Task, q string) { go d.onTaskBlocked(t, q) },
+	})
+	schedStore, err := scheduler.NewStore(sqlDB)
+	if err != nil {
+		return nil, err
+	}
+	d.sched = scheduler.New(schedStore, d.store, d.runner, getenv("NEOPOKE_SCRIPTS_DIR", filepath.Join(filepath.Dir(cfg.Workspace), "scripts")),
+		func(j *scheduler.Job, e string) {
+			d.relayToManager(j.RoomID, fmt.Sprintf("[system] Scheduled job \"%s\" failed: %s", j.Name, e), nil, 0)
+		})
+	d.usage = usage.New(cfg.Home)
+	d.durable = tasks.NewDurableTasks(tasks.DurableOptions{
+		Store:      d.store,
+		Hosts:      tasks.HostConfigs(os.LookupEnv, func() int { return d.apiPort }),
+		Jev:        d.jev,
+		Log:        d.decide,
+		OnFinished: func(t *tasks.Task) { go d.onTaskFinished(t) },
+		OnBlocked:  func(t *tasks.Task, q string) { go d.onTaskBlocked(t, q) },
+		Picture: func(id string) ([]byte, string, bool) {
+			m := d.media.Read(id)
+			if m == nil {
+				return nil, "", false
+			}
+			return m.Data, d.media.Path(id), true
+		},
+		// A queued task whose host refuses neopoke (a key the Mac no longer accepts) never
+		// starts by retrying: tell Hanz once, per distinct cause.
+		OnHostLost: func(t *tasks.Task, note string) {
+			why := tasks.HostLostHint(note)
+			tail := " — and retrying won't fix it"
+			if why != "" {
+				tail = " — " + why + ", and retrying won't fix it"
+			}
+			go d.postNotice(t.RoomID, fmt.Sprintf("(task note) Task #%d is waiting to run on its host: %s%s. The task stays queued and will start on its own once the host lets neopoke in.", t.ID, note, tail), "durable host")
+		},
+	})
+	return d, nil
+}
+
+// senderOrNil keeps a nil *Apns from becoming a non-nil interface.
+func senderOrNil(a *push.Apns) push.Sender {
+	if a == nil {
+		return nil
+	}
+	return a
+}
+
+func modelFor(role string) string {
+	m, err := models.For(role)
+	if err != nil {
+		log.Printf("[neopoke] models.yaml: %v", err)
+	}
+	return m
+}
+
+// pushChat pushes something posted into a channel to the phone, unless that channel is muted.
+func (d *Daemon) pushChat(roomID, text string) {
+	ch, _ := d.channels.Get(roomID)
+	if ch == nil || ch.Muted != 0 {
+		return
+	}
+	main := ch.Kind == "main"
+	title, thread := ch.Name, "chat-"+ch.Kind
+	if main {
+		title, thread = "neo", "chat"
+	}
+	go d.pusher.Notify(d.ctx, push.Message{Title: title, Body: text, Thread: thread, Data: map[string]any{"chat": true, "room": roomID}})
+}
+
+// postNotice posts a notice into a room and records it: Matrix, history, and the manager's next turn.
+func (d *Daemon) postNotice(roomID, text, source string) error {
+	if source == "" {
+		source = "notice"
+	}
+	if _, err := d.mx.SendText(d.ctx, roomID, text); err != nil {
+		return err
+	}
+	d.pushChat(roomID, text)
+	d.history.Store.Add(roomID, d.threadOf(roomID), "system", "["+source+"] "+text, 0, nil)
+	d.notices.Push(roomID, text)
+	return nil
+}
+
+// threadOf is the room's current thread, or "system" for a room never spoken in.
+func (d *Daemon) threadOf(roomID string) string {
+	d.mu.Lock()
+	r := d.rooms[roomID]
+	d.mu.Unlock()
+	if r == nil {
+		return "system"
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.thread
+}
+
+// notifyRoom posts a notice to the notify room (setting) or, failing that, the first room we know.
+func (d *Daemon) notifyRoom(text string) error {
+	roomID := d.settings.String("notify.room")
+	if roomID == "" {
+		d.mu.Lock()
+		if len(d.order) > 0 {
+			roomID = d.order[0]
+		}
+		d.mu.Unlock()
+	}
+	if roomID == "" {
+		return nil
+	}
+	return d.postNotice(roomID, text, "daemon")
+}
+
+var auditMu sync.Mutex
+
+// audit appends to the action log at $NEOPOKE_HOME/audit.jsonl: manager API mutations and worker tool calls.
+func (d *Daemon) audit(entry map[string]any) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(entry); err != nil {
+		log.Printf("[neopoke] audit write failed %v", err)
+		return
+	}
+	b := bytes.TrimSpace(buf.Bytes())
+	line := `{"ts":"` + db.Now() + `"`
+	if len(b) > 2 {
+		line += "," + string(b[1:])
+	} else {
+		line += "}"
+	}
+	auditMu.Lock()
+	defer auditMu.Unlock()
+	f, err := os.OpenFile(filepath.Join(d.cfg.Home, "audit.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		log.Printf("[neopoke] audit write failed %v", err)
+		return
+	}
+	defer f.Close()
+	f.WriteString(line + "\n")
+}
+
+// startBoard serves the agents board API (loopback; published to the tailnet by
+// `tailscale serve`). Off unless NEOPOKE_BOARD_EMAILS lists who may sign in.
+func (d *Daemon) startBoard() error {
+	var emails []string
+	for _, e := range strings.Split(os.Getenv("NEOPOKE_BOARD_EMAILS"), ",") {
+		if e = strings.TrimSpace(e); e != "" {
+			emails = append(emails, e)
+		}
+	}
+	if len(emails) == 0 {
+		log.Printf("[board] off (NEOPOKE_BOARD_EMAILS not set)")
+		return nil
+	}
+	clientID := getenv("NEOPOKE_BOARD_CLIENT_ID", "108010140874-eq3vc8tnjp06csv2d7gf7dmlssmrum07.apps.googleusercontent.com")
+	devs, err := devices.New(d.sqlDB)
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	d.devices = devs
+	d.mu.Unlock()
+	port, _ := strconv.Atoi(getenv("NEOPOKE_BOARD_PORT", "7340"))
+	bound, closeFn, err := StartBoard(BoardDeps{
+		Store:       d.store,
+		Runner:      d.runner,
+		Durable:     d.durable,
+		Verifier:    googleid.New(clientID, emails),
+		Usage:       d.usage,
+		Devices:     devs,
+		Chat:        &boardChat{d},
+		ChooseKind:  d.chooseKind,
+		Pictures:    d.media,
+		DefaultRoom: d.boardRoom,
+		Audit:       d.audit,
+		Origins:     strings.Split(getenv("NEOPOKE_BOARD_ORIGINS", "https://agents.hanzpo.com,http://localhost:5173"), ","),
+	}, port)
+	if err != nil {
+		return err
+	}
+	d.addCloser(closeFn)
+	log.Printf("[board] api on 127.0.0.1:%d", bound)
+	return nil
+}
+
+// boardChat is the board's view of neo's conversations.
+type boardChat struct{ d *Daemon }
+
+func (c *boardChat) Turns(roomArg string) ChatView {
+	roomID := c.d.channelRoom(roomArg)
+	v := ChatView{Busy: c.d.busy(roomID), Turns: []ChatTurn{}}
+	if roomID == "" {
+		return v
+	}
+	v.Room = &roomID
+	for _, t := range c.d.history.Store.ChatTurns(roomID, 50) {
+		v.Turns = append(v.Turns, chatTurn(t))
+	}
+	return v
+}
+
+func chatTurn(t *history.Turn) ChatTurn {
+	ct := ChatTurn{ID: t.ID, Role: t.Role, Text: t.Text, TS: t.TS}
+	if t.Media != nil && *t.Media != "" {
+		var ids []string
+		if json.Unmarshal([]byte(*t.Media), &ids) == nil {
+			ct.Images = nonNil(ids)
+		}
+	}
+	return ct
+}
+
+func (c *boardChat) Send(text, roomArg string, images [][]byte) error {
+	return c.d.boardMessage(text, c.d.channelRoom(roomArg), images)
+}
+
+func (c *boardChat) Media(id string) *media.Image { return c.d.media.Read(id) }
+
+func (c *boardChat) Channels() []ChannelView {
+	list, err := c.d.channels.List()
+	if err != nil {
+		log.Printf("[channels] %v", err)
+	}
+	out := []ChannelView{}
+	for _, ch := range list {
+		v := ChannelView{ID: ch.RoomID, Name: ch.Name, Kind: ch.Kind, Muted: ch.Muted != 0, Busy: c.d.busy(ch.RoomID)}
+		if last := c.d.history.Store.ChatTurns(ch.RoomID, 1); len(last) > 0 {
+			l := last[0]
+			text := tasks.SliceUTF16(l.Text, 200)
+			if text == "" && l.Media != nil {
+				text = "Picture"
+			}
+			v.Last = &ChannelLast{Role: l.Role, Text: text, TS: l.TS}
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+func (c *boardChat) Mute(roomID string, muted bool) bool {
+	ok, err := c.d.channels.SetMuted(roomID, muted)
+	return err == nil && ok
+}
+
+// titleTasks gives untitled tasks a short title for their cards, a few at a time,
+// newest first: a short prompt as it is, a Claude task's own title once it has one,
+// otherwise the cheap `title` model. Also backfills older tasks.
+func (d *Daemon) titleTasks() {
+	if !d.titling.TryLock() {
+		return
+	}
+	defer d.titling.Unlock()
+	for _, t := range d.store.Untitled(10) {
+		if short := tasks.PromptAsTitle(t.Goal); short != "" {
+			d.store.SetTitle(t.ID, short, true)
+			continue
+		}
+		if t.Kind == tasks.Durable {
+			d.durable.RefreshTitle(t.ID)
+			if nt := d.store.Get(t.ID); nt != nil && nt.Title != nil {
+				continue
+			}
+		}
+		if title := tasks.GenerateTitle("", t.Goal, modelFor("title"), 0); title != "" {
+			d.store.SetTitle(t.ID, title, true)
+		}
+	}
+}
+
+// boardRoom is the main channel: neo's own conversation, which the apps open on.
+func (d *Daemon) boardRoom() string {
+	if ch, _ := d.channels.ByKind("main"); ch != nil && ch.RoomID != "" {
+		return ch.RoomID
+	}
+	if r := os.Getenv("NEOPOKE_BOARD_ROOM"); r != "" {
+		return r
+	}
+	return d.history.Store.LatestUserRoom()
+}
+
+// channelRoom is a room the apps asked for, if it is a channel; otherwise the main
+// one. Never an arbitrary room, so the board can't post anywhere the bot happens to be.
+func (d *Daemon) channelRoom(roomID string) string {
+	if roomID != "" {
+		if ch, _ := d.channels.Get(roomID); ch != nil {
+			return roomID
+		}
+	}
+	return d.boardRoom()
+}
+
+func (d *Daemon) busy(roomID string) bool {
+	if roomID == "" {
+		return false
+	}
+	d.mu.Lock()
+	r := d.rooms[roomID]
+	d.mu.Unlock()
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.busy || len(r.queue) > 0
+}
+
+// boardMessage is a message typed on the board: same room, thread, memory and queue
+// as Matrix. It is mirrored into Matrix first so the room stays the complete record.
+func (d *Daemon) boardMessage(text, roomID string, raw [][]byte) error {
+	if roomID == "" {
+		return fmt.Errorf("no chat room yet")
+	}
+	var images []*media.Image
+	for _, b := range raw {
+		img, err := d.media.Save(b, 0)
+		if err != nil {
+			return err
+		}
+		images = append(images, img)
+	}
+	for _, img := range images {
+		d.mx.SendMedia(d.ctx, roomID, img.Data, matrix.MediaOptions{Name: img.ID, Mime: img.Mime, Caption: "[from the board]"})
+	}
+	if text != "" {
+		d.mx.SendText(d.ctx, roomID, "[from the board] "+text)
+	}
+	sender := ""
+	if len(d.cfg.Owners) > 0 {
+		sender = d.cfg.Owners[0]
+	}
+	d.enqueue(roomID, &matrix.RoomMessage{RoomID: roomID, Sender: sender, Body: text, Ts: time.Now().UnixMilli(), Images: images})
+	return nil
+}
+
+// chooseKind: Jev picks ephemeral (cheap worker) or durable (Claude Code in tmux) when the manager does not say.
+func (d *Daemon) chooseKind(ctx context.Context, goal, context string) string {
+	if !d.jev.Configured() {
+		return tasks.Ephemeral
+	}
+	state := map[string]string{"goal": goal, "message": context}
+	res, err := d.jev.Evaluate(ctx, state, tasks.KindQuestions)
+	if err != nil {
+		return tasks.Ephemeral
+	}
+	kind := tasks.KindDecision(res.Answers)
+	d.decide.Record("tasks.kind", state, tasks.KindQuestions, res, map[string]any{"kind": kind})
+	return kind
+}
+
+func (d *Daemon) room(roomID string) *room {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	r := d.rooms[roomID]
+	if r == nil {
+		r = &room{thread: newThreadID()}
+		d.rooms[roomID] = r
+		d.order = append(d.order, roomID)
+	}
+	return r
+}
+
+func (d *Daemon) isOwner(mxid string) bool {
+	for _, o := range d.cfg.Owners {
+		if o == mxid {
+			return true
+		}
+	}
+	return false
+}
+
+// Run starts everything and blocks until Shutdown.
+func (d *Daemon) Run() error {
+	// Loopback API token: fresh per boot, held by the daemon and its manager sessions only.
+	// Written 0600 so deploy.sh (as neo) can drain; workers run as another user and never see it.
+	tok := make([]byte, 24)
+	rand.Read(tok)
+	d.apiToken = hex.EncodeToString(tok)
+	if err := os.WriteFile(filepath.Join(d.cfg.Home, ".api-token"), []byte(d.apiToken), 0o600); err != nil {
+		return err
+	}
+	apiPort, _ := strconv.Atoi(getenv("NEOPOKE_API_PORT", "7331"))
+	port, closeAPI, err := StartAPI(APIDeps{
+		Token:      d.apiToken,
+		Audit:      d.audit,
+		Store:      d.store,
+		Runner:     d.runner,
+		Durable:    d.durable,
+		Usage:      d.usage,
+		ChooseKind: d.chooseKind,
+		Memory:     d.memory,
+		History:    d.history,
+		Scheduler:  d.sched,
+		Settings:   d.settings,
+		Google:     d.google,
+		Gmail:      d.gmail,
+		Calendar:   d.calendar,
+		Sites:      d.sites,
+		Notify:     d.postNotice,
+		Alert:      func(t string) { go d.notifyRoom(t) },
+	}, apiPort)
+	if err != nil {
+		return err
+	}
+	d.addCloser(closeAPI)
+	d.apiURL = fmt.Sprintf("http://127.0.0.1:%d", port)
+	d.apiPort = port
+	log.Printf("[neopoke] task api on %s", d.apiURL)
+	d.runner.Pump()
+	// Durable tasks live in tmux and survive restarts: re-adopt, then keep a watchdog going.
+	d.durable.Adopt()
+	d.every(time.Minute, func() { d.durable.Tick(time.Now()) })
+	d.durable.Pump()
+	d.every(30*time.Second, d.titleTasks)
+	go d.titleTasks()
+	// The apps' channels: main neo, plus a room for each recipe feed (created on first boot).
+	mainRoom := os.Getenv("NEOPOKE_BOARD_ROOM")
+	if mainRoom == "" {
+		mainRoom = d.settings.String("notify.room")
+	}
+	if mainRoom == "" {
+		mainRoom = d.history.Store.LatestUserRoom()
+	}
+	if err := channels.Ensure(d.channels, d.settings, mainRoom, func(name, topic string) (string, error) {
+		return d.mx.CreateRoom(d.ctx, matrix.CreateRoomOptions{Name: name, Topic: topic, Invite: d.cfg.Owners})
+	}); err != nil {
+		log.Printf("[channels] %v", err)
+	}
+	if err := d.startBoard(); err != nil {
+		return err
+	}
+	d.sched.Start()
+	who, err := d.mx.Whoami(d.ctx)
+	if err != nil {
+		return err
+	}
+	log.Printf("[neopoke] logged in as %s; owners=%s", who, strings.Join(d.cfg.Owners, ", "))
+
+	d.mx.OnInvite(func(roomID, inviter string) {
+		if !d.isOwner(inviter) {
+			log.Printf("[neopoke] ignoring invite from non-owner %s", inviter)
+			return
+		}
+		if _, err := d.mx.JoinRoom(d.ctx, roomID); err != nil {
+			log.Printf("[neopoke] failed to join %s: %v", roomID, err)
+			return
+		}
+		log.Printf("[neopoke] joined %s (invited by %s)", roomID, inviter)
+		if _, err := d.mx.SendText(d.ctx, roomID, "neo here. Ask me anything. `/new` starts a fresh thread, `/ping` checks I'm alive."); err != nil {
+			log.Printf("[neopoke] failed to join %s: %v", roomID, err)
+		}
+	})
+	d.mx.OnMessage(func(m *matrix.RoomMessage) { d.onMessage(m) })
+
+	for _, n := range d.orphanNotices {
+		d.mx.SendText(d.ctx, n.room, n.text)
+	}
+	d.orphanNotices = nil
+
+	d.mx.Start(d.ctx)
+	return nil
+}
+
+func (d *Daemon) addCloser(f func()) {
+	d.mu.Lock()
+	d.closer = append(d.closer, f)
+	d.mu.Unlock()
+}
+
+// every runs f on an interval until shutdown.
+func (d *Daemon) every(interval time.Duration, f func()) {
+	go func() {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-d.ctx.Done():
+				return
+			case <-t.C:
+				f()
+			}
+		}
+	}()
+}
+
+func (d *Daemon) onMessage(m *matrix.RoomMessage) {
+	if !d.isOwner(m.Sender) {
+		return
+	}
+	r := d.room(m.RoomID)
+	if m.Encrypted {
+		r.mu.Lock()
+		warned := r.warnedEncrypted
+		r.warnedEncrypted = true
+		r.mu.Unlock()
+		if !warned {
+			d.mx.SendText(d.ctx, m.RoomID, "This room is encrypted and I can't read it yet. Start an unencrypted room with me (in Element: New room, turn Encryption off) and invite me there.")
+		}
+		return
+	}
+	if m.Image != nil {
+		img, err := d.downloadImage(m.Image)
+		if err != nil {
+			d.mx.SendText(d.ctx, m.RoomID, fmt.Sprintf("I couldn't open that picture (%s).", err.Error()))
+			return
+		}
+		m.Images = []*media.Image{img}
+	}
+	d.enqueue(m.RoomID, m)
+}
+
+func (d *Daemon) downloadImage(ref *matrix.ImageRef) (*media.Image, error) {
+	if ref.Size > media.MaxImageBytes {
+		return nil, &media.BadImage{Msg: fmt.Sprintf("image over %d MB", media.MaxImageBytes/1024/1024)}
+	}
+	data, err := d.mx.Download(d.ctx, ref.URL, media.MaxImageBytes)
+	if err != nil {
+		return nil, err
+	}
+	return d.media.Save(data, 0)
+}
+
+// enqueue queues a message and starts draining the room if it is idle.
+func (d *Daemon) enqueue(roomID string, m *matrix.RoomMessage) {
+	r := d.room(roomID)
+	r.mu.Lock()
+	r.queue = append(r.queue, m)
+	start := !r.busy
+	if start {
+		r.busy = true
+	}
+	r.mu.Unlock()
+	if start {
+		go d.drain(roomID, r)
+	}
+}
+
+func (d *Daemon) drain(roomID string, r *room) {
+	for {
+		r.mu.Lock()
+		if len(r.queue) == 0 {
+			r.busy = false
+			r.mu.Unlock()
+			return
+		}
+		m := r.queue[0]
+		r.queue = r.queue[1:]
+		r.mu.Unlock()
+		if m.EventID != "" {
+			d.mx.MarkRead(d.ctx, roomID, m.EventID)
+		}
+		d.handle(roomID, r, m)
+	}
+}
+
+func (d *Daemon) handle(roomID string, r *room, m *matrix.RoomMessage) {
+	images := m.Images
+	words := jsTrim(m.Body)
+	// What the thread policy, memory and history see for a picture sent without words.
+	body := words
+	if body == "" && len(images) > 0 {
+		if len(images) == 1 {
+			body = "[sent a picture]"
+		} else {
+			body = fmt.Sprintf("[sent %d pictures]", len(images))
+		}
+	}
+
+	// Lightweight built-in commands handled by the daemon (neo's prompt documents these).
+	if body == "/new" {
+		d.resetThread(r)
+		d.mx.SendText(d.ctx, roomID, "Started a fresh thread.")
+		return
+	}
+	if body == "/ping" {
+		d.mx.SendText(d.ctx, roomID, "pong")
+		return
+	}
+
+	// Automatic thread boundaries: idle timeout, or a clear topic change (Jev).
+	decision := d.freshDecision(roomID, r, body)
+	if decision.Fresh {
+		log.Printf("[neopoke:%s] new thread (%s)", roomID, decision.Reason)
+		d.resetThread(r)
+	}
+	r.mu.Lock()
+	r.lastActivity = time.Now()
+	if r.pi == nil {
+		r.pi = d.spawnManager(roomID)
+	}
+	pi := r.pi
+	recent := append([]session.Turn(nil), r.recent...)
+	thread := r.thread
+	r.mu.Unlock()
+
+	d.mx.SetTyping(d.ctx, roomID, true)
+	defer d.mx.SetTyping(d.ctx, roomID, false)
+	t0 := time.Now()
+	reply, err := func() (string, error) {
+		if pi == nil {
+			return "", fmt.Errorf("pi could not be started")
+		}
+		var picks []memory.RecallPick
+		if recallMax := d.settings.Int("memory.recall_max"); recallMax > 0 {
+			picks = d.memory.Recall(d.ctx, body, memTurns(recent))
+			if len(picks) > recallMax {
+				picks = picks[:recallMax]
+			}
+		}
+		memoryBlock := d.memory.RenderBlock(picks)
+		noticeBlock := d.notices.Take(roomID)
+		// The model sees the pictures; the paths let neo hand them to a worker.
+		var markers []string
+		var piImages []pirpc.Image
+		for _, img := range images {
+			markers = append(markers, media.Marker(d.media.Path(img.ID)))
+			piImages = append(piImages, pirpc.Image{Type: "image", Data: base64.StdEncoding.EncodeToString(img.Data), MimeType: img.Mime})
+		}
+		prompt := joinNonEmpty([]string{memoryBlock, noticeBlock, words, strings.Join(markers, "\n")}, "\n\n")
+		reply, err := pi.Prompt(prompt, 0, piImages)
+		if err != nil {
+			return "", err
+		}
+		if isRealReply(reply) {
+			if _, err := d.mx.SendText(d.ctx, roomID, reply); err != nil {
+				return "", err
+			}
+			d.pushChat(roomID, reply)
+		} else {
+			log.Printf("[neopoke:%s] manager produced no text; nothing posted", roomID)
+		}
+		return reply, nil
+	}()
+	if err != nil {
+		log.Printf("[neopoke:%s] error: %s", roomID, err)
+		// A broken pi process should not wedge the room; drop it so the next turn respawns.
+		r.mu.Lock()
+		if r.pi != nil {
+			r.pi.Close()
+			r.pi = nil
+		}
+		r.mu.Unlock()
+		d.mx.SendText(d.ctx, roomID, "Something went wrong: "+err.Error())
+		return
+	}
+	r.mu.Lock()
+	priorRecent := append([]session.Turn(nil), r.recent...)
+	r.recent = session.Push(session.Push(r.recent, session.Turn{Role: "user", Text: body}), session.Turn{Role: "assistant", Text: reply})
+	r.lastActivity = time.Now()
+	r.mu.Unlock()
+	ids := make([]string, len(images))
+	for i, img := range images {
+		ids[i] = img.ID
+	}
+	d.history.Store.Add(roomID, thread, "user", words, 0, ids)
+	d.history.Store.Add(roomID, thread, "assistant", reply, 0, nil)
+	// Off the critical path: decide whether this message taught us something.
+	if words != "" {
+		go func() {
+			if _, err := d.memory.Ingest(d.ctx, body, memTurns(priorRecent), roomID); err != nil {
+				log.Printf("[memory] ingest error: %v", err)
+			}
+		}()
+	}
+	log.Printf("[neopoke:%s] replied in %.1fs", roomID, time.Since(t0).Seconds())
+}
+
+func memTurns(in []session.Turn) []memory.Turn {
+	out := make([]memory.Turn, len(in))
+	for i, t := range in {
+		out[i] = memory.Turn{Role: t.Role, Text: t.Text}
+	}
+	return out
+}
+
+func joinNonEmpty(parts []string, sep string) string {
+	var keep []string
+	for _, p := range parts {
+		if p != "" {
+			keep = append(keep, p)
+		}
+	}
+	return strings.Join(keep, sep)
+}
+
+// recordArtifact puts what a worker delivered into the chat history too, so the apps
+// show it beside neo's messages. Pictures are kept to show; other files are only named.
+func (d *Daemon) recordArtifact(roomID string, data []byte, name, caption string) {
+	thread := d.threadOf(roomID)
+	img, err := d.media.Save(data, artifacts.MaxBytes)
+	if err == nil {
+		d.history.Store.Add(roomID, thread, "assistant", caption, 0, []string{img.ID})
+		return
+	}
+	d.history.Store.Add(roomID, thread, "assistant", joinNonEmpty([]string{"Sent " + name, caption}, "\n\n"), 0, nil)
+}
+
+func (d *Daemon) spawnManager(roomID string) *pirpc.Pi {
+	p, err := pirpc.Start(pirpc.Options{
+		Cwd:              d.cfg.Workspace,
+		SessionName:      "matrix:" + tasks.SliceUTF16(roomID, 12),
+		SystemPromptFile: personaFile,
+		ContextText:      sessionContext(roomID, d.cfg),
+		Extensions:       []string{managerToolsFile},
+		// The manager gets exactly its own tools. Package tools (web search etc.) belong to
+		// workers; the manager extension pins its own tool set at session_start, and the
+		// router keeps the model on the gatekeeper.
+		Args:     []string{"--no-builtin-tools", "--model", modelFor("gatekeeper")},
+		Env:      map[string]string{"NEOPOKE_DAEMON_URL": d.apiURL, "NEOPOKE_ROOM_ID": roomID, "NEOPOKE_API_TOKEN": d.apiToken},
+		OnNotice: func(t string) { log.Printf("[neopoke:%s] %s", roomID, t) },
+	})
+	if err != nil {
+		log.Printf("[neopoke:%s] pi failed to start: %v", roomID, err)
+		return nil
+	}
+	return p
+}
+
+// relayToManager tells the manager something happened; it phrases the update for Hanz.
+// pushFn turns the reply into a more specific notification than the plain chat one;
+// task appends a link to it, added here rather than left to the model so it's always
+// there and right.
+func (d *Daemon) relayToManager(roomID, notice string, pushFn func(reply string) push.Message, task int64) {
+	r := d.room(roomID)
+	r.mu.Lock()
+	if r.pi == nil {
+		r.pi = d.spawnManager(roomID)
+	}
+	pi := r.pi
+	r.lastActivity = time.Now()
+	r.mu.Unlock()
+	d.mx.SetTyping(d.ctx, roomID, true)
+	defer d.mx.SetTyping(d.ctx, roomID, false)
+	if pi == nil {
+		log.Printf("[neopoke:%s] relay error: pi could not be started", roomID)
+		d.mx.SendText(d.ctx, roomID, notice) // fall back to raw
+		return
+	}
+	reply, err := pi.Prompt(notice, 0, nil)
+	posted := reply
+	if err == nil && task != 0 && isRealReply(reply) {
+		posted = reply + "\n\n" + TaskLink(task, "")
+	}
+	if err == nil && isRealReply(reply) {
+		_, err = d.mx.SendText(d.ctx, roomID, posted)
+		if err == nil {
+			if pushFn != nil {
+				go d.pusher.Notify(d.ctx, pushFn(reply))
+			} else {
+				d.pushChat(roomID, reply)
+			}
+		}
+	} else if err == nil {
+		log.Printf("[neopoke:%s] manager relayed nothing for a system notice; nothing posted", roomID)
+	}
+	if err != nil {
+		log.Printf("[neopoke:%s] relay error: %v", roomID, err)
+		d.mx.SendText(d.ctx, roomID, notice) // fall back to raw
+		return
+	}
+	r.mu.Lock()
+	r.recent = session.Push(session.Push(r.recent, session.Turn{Role: "user", Text: notice}), session.Turn{Role: "assistant", Text: reply})
+	thread := r.thread
+	r.mu.Unlock()
+	d.history.Store.Add(roomID, thread, "system", notice, 0, nil)
+	d.history.Store.Add(roomID, thread, "assistant", posted, 0, nil)
+}
+
+func (d *Daemon) onTaskFinished(t *tasks.Task) {
+	if d.stopping.Load() {
+		return
+	}
+	d.room(t.RoomID)
+	d.history.Store.Add(t.RoomID, d.threadOf(t.RoomID), "worker",
+		jsTrim(fmt.Sprintf("Task #%d (%s): %s\n\n%s", t.ID, t.Status, t.Goal, firstNonNil(t.Result, t.Error))), t.ID, nil)
+	// Claude tasks report on the board and the app, not through neo's chat (Hanz's call,
+	// 2026-10-06); only a question for him (onTaskBlocked) still goes through neo. The
+	// history entry above lets neo answer if he asks about the task.
+	if t.Kind == tasks.Durable {
+		return
+	}
+	root := filepath.Join(d.cfg.Workspace, ".artifacts", fmt.Sprintf("task-%d", t.ID))
+	delivered := 0
+	var artifactErrors []string
+	loaded := artifacts.Load(root)
+	for _, a := range loaded {
+		provenance := ""
+		if !a.ArtifactOnly {
+			var lines []string
+			for _, l := range []string{a.Caption, prefixed("Source: ", a.SourceURL), prefixed("Attribution: ", a.Attribution), prefixed("Verified: ", a.Verification)} {
+				if l != "" {
+					lines = append(lines, l)
+				}
+			}
+			provenance = strings.Join(lines, "\n")
+		}
+		if _, err := d.mx.SendMedia(d.ctx, t.RoomID, a.Data, matrix.MediaOptions{Name: a.Name, Mime: a.Mime, Caption: provenance}); err != nil {
+			artifactErrors = append(artifactErrors, err.Error())
+			continue
+		}
+		delivered++
+		d.recordArtifact(t.RoomID, a.Data, a.Name, provenance)
+	}
+	artifacts.Cleanup(root)
+	// A successful image-retrieval task is complete when its requested images arrive.
+	// Keep its worker report and provenance in history/manifests rather than following
+	// the images with unsolicited explanatory chat.
+	allOnly := len(loaded) > 0
+	for _, a := range loaded {
+		allOnly = allOnly && a.ArtifactOnly
+	}
+	if t.Status == tasks.Done && len(loaded) > 0 && delivered == len(loaded) && allOnly {
+		return
+	}
+	artifactNote := ""
+	if delivered > 0 || len(artifactErrors) > 0 {
+		failed := ""
+		if len(artifactErrors) > 0 {
+			failed = fmt.Sprintf("; %d failed (%s)", len(artifactErrors), tasks.SliceUTF16(strings.Join(artifactErrors, "; "), 400))
+		}
+		artifactNote = fmt.Sprintf("\n\nArtifacts: %d delivered%s.", delivered, failed)
+	}
+	var outcome string
+	switch t.Status {
+	case tasks.Awaiting:
+		outcome = ": Claude finished its turn and is awaiting further instructions (window still open).\n\nClaude's report:\n" + orEmpty(t.Result)
+	case tasks.Done:
+		outcome = "finished.\n\nWorker report:\n" + orEmpty(t.Result)
+	case tasks.Stopped:
+		outcome = "was stopped."
+	default:
+		e := "unknown error"
+		if t.Error != nil {
+			e = *t.Error
+		}
+		outcome = "failed: " + e
+	}
+	d.relayToManager(t.RoomID, fmt.Sprintf("[system] Task #%d (\"%s\") %s%s\n\n%s", t.ID, tasks.SliceUTF16(t.Goal, 120), outcome, artifactNote, relayBriefly), nil, t.ID)
+}
+
+func prefixed(p, s string) string {
+	if s == "" {
+		return ""
+	}
+	return p + s
+}
+
+func orEmpty(p *string) string {
+	if p == nil {
+		return "(empty)"
+	}
+	return *p
+}
+
+func firstNonNil(a, b *string) string {
+	if a != nil {
+		return *a
+	}
+	if b != nil {
+		return *b
+	}
+	return ""
+}
+
+func (d *Daemon) onTaskBlocked(t *tasks.Task, question string) {
+	if d.stopping.Load() {
+		return
+	}
+	title := tasks.SliceUTF16(t.Goal, 60)
+	if t.Title != nil {
+		title = *t.Title
+	}
+	d.relayToManager(t.RoomID,
+		fmt.Sprintf("[system] Task #%d (\"%s\") is blocked and asks: %s\n\nPut the question to Hanz in a sentence or two, keeping only what he needs to answer; a link to the task is added after your message. When he answers, pass it back with message_task(%d, ...).", t.ID, tasks.SliceUTF16(t.Goal, 120), question, t.ID),
+		// One notification that opens the task, in place of the chat one for neo's relay.
+		func(reply string) push.Message {
+			return push.Message{Title: "Needs you: " + title, Body: reply, Thread: fmt.Sprintf("task-%d", t.ID), Data: map[string]any{"task": t.ID}}
+		}, t.ID)
+}
+
+// Shutdown stops the scheduler, the workers and the manager sessions, then the sync loop.
+func (d *Daemon) Shutdown() {
+	if d.stopping.Swap(true) {
+		return
+	}
+	d.sched.Shutdown()
+	d.runner.Shutdown()
+	d.mu.Lock()
+	for _, r := range d.rooms {
+		r.mu.Lock()
+		if r.pi != nil {
+			r.pi.Close()
+		}
+		r.mu.Unlock()
+	}
+	closers := d.closer
+	d.mu.Unlock()
+	for _, c := range closers {
+		c()
+	}
+	d.mx.Stop()
+	d.cancel()
+	d.sqlDB.Close()
+}
+
+func (d *Daemon) resetThread(r *room) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pi != nil {
+		r.pi.Close()
+		r.pi = nil
+	}
+	r.recent = nil
+	r.thread = newThreadID()
+}
+
+func (d *Daemon) freshDecision(roomID string, r *room, prompt string) session.Decision {
+	policy := session.DefaultPolicy
+	policy.Idle = time.Duration(d.settings.Number("thread.idle_minutes") * float64(time.Minute))
+	pending := d.notices.Pending(roomID)
+	r.mu.Lock()
+	hasSession, last := r.pi != nil, r.lastActivity
+	recent := append([]session.Turn{}, r.recent...)
+	r.mu.Unlock()
+	if idle := session.IdleDecision(hasSession, last, time.Now(), policy, d.notices.LastAt(roomID)); idle != nil {
+		return *idle
+	}
+	if len(recent) == 0 && len(pending) == 0 {
+		return session.Decision{Fresh: false, Reason: session.Continue}
+	}
+	if !d.jev.Configured() {
+		return session.Decision{Fresh: false, Reason: session.JevUnavailable}
+	}
+	texts := make([]string, len(pending))
+	for i, n := range pending {
+		texts[i] = n.Text
+	}
+	state := struct {
+		RecentTurns   []session.Turn `json:"recent_turns"`
+		RecentNotices []string       `json:"recent_notices"`
+		Prompt        string         `json:"prompt"`
+	}{recent, texts, prompt}
+	res, err := d.jev.Evaluate(d.ctx, state, session.Questions)
+	if err != nil {
+		log.Printf("[neopoke] session policy jev error: %v", err)
+		return session.Decision{Fresh: false, Reason: session.JevUnavailable}
+	}
+	dec := session.TopicDecision(res.Answers, policy)
+	d.decide.Record("daemon.session", state, session.Questions, res, map[string]any{"fresh": dec.Fresh, "reason": dec.Reason})
+	return dec
+}
+
+// isRealReply: pi returns "(no response)" / "(stopped)" placeholders when a turn yields no text; never show those.
+func isRealReply(s string) bool {
+	v := jsTrim(s)
+	return v != "" && v != "(no response)" && v != "(stopped)"
+}
+
+var (
+	threadMu  sync.Mutex
+	threadSeq int64
+)
+
+func newThreadID() string {
+	threadMu.Lock()
+	defer threadMu.Unlock()
+	id := strconv.FormatInt(time.Now().UnixMilli(), 36) + "-" + strconv.FormatInt(threadSeq, 36)
+	threadSeq++
+	return id
+}
+
+// sessionContext is live facts pi can't know on its own, appended after the persona at session start.
+func sessionContext(roomID string, cfg *matrix.Config) string {
+	host, _ := os.Hostname()
+	et := time.Now().In(tz.Loc).Format("Monday, January 2, 2006 at 3:04 PM")
+	return strings.Join([]string{
+		"## Session context",
+		"- Session started: " + et + " (America/Toronto). Check the clock with bash if you need the current time later.",
+		"- Server: " + host + ". Workers' workspace: " + cfg.Workspace + ". System source: " + getenv("NEOPOKE_REPO", "/opt/neopoke") + ".",
+		"- Matrix room: " + roomID + ". Owner: " + strings.Join(cfg.Owners, ", ") + ".",
+	}, "\n")
+}
+
+// jsTrim is String.prototype.trim: JavaScript's whitespace set.
+func jsTrim(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool {
+		switch r {
+		case '\t', '\n', '\v', '\f', '\r', ' ', 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff:
+			return true
+		}
+		return r >= 0x2000 && r <= 0x200a
+	})
+}

@@ -1,0 +1,915 @@
+package tasks
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hanzpo/neopoke/apps/agent/internal/db"
+	"github.com/hanzpo/neopoke/apps/agent/internal/jev"
+)
+
+const readyScreen = "❯ \n  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+
+var testHost = HostConfig{Prefix: []string{}, Tmux: "tmux", WorkRoot: "/home/ubuntu/projects", HookURL: "http://127.0.0.1:7331", Repo: "/opt/neopoke"}
+
+type tmuxCall struct {
+	args  []string
+	input string
+}
+
+type fakeTmux struct {
+	mu      sync.Mutex
+	calls   []tmuxCall
+	screens []string
+	windows []string
+	// dev is whether the window has its third (dev) pane.
+	dev bool
+	// fail, when set, makes every call fail with it.
+	fail error
+}
+
+func newFakeTmux(screens []string) *fakeTmux {
+	if screens == nil {
+		screens = []string{readyScreen}
+	}
+	return &fakeTmux{screens: screens, windows: []string{"@5"}}
+}
+
+func (f *fakeTmux) Run(args []string, input string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return "", f.fail
+	}
+	f.calls = append(f.calls, tmuxCall{append([]string{}, args...), input})
+	switch args[0] {
+	case "new-window":
+		return "@5\n", nil
+	case "capture-pane":
+		if len(f.screens) > 1 {
+			s := f.screens[0]
+			f.screens = f.screens[1:]
+			return s, nil
+		}
+		return f.screens[0], nil
+	case "list-windows":
+		return strings.Join(f.windows, "\n"), nil
+	case "list-panes":
+		// Panes numbered from 1, as with pane-base-index 1: found by position, not index.
+		if f.dev {
+			return "2 %12\n1 %11\n3 %13\n", nil
+		}
+		return "2 %12\n1 %11\n", nil
+	case "split-window":
+		f.dev = f.dev || contains(args, "-h")
+	case "kill-pane":
+		f.dev = false
+	}
+	return "", nil
+}
+
+func (f *fakeTmux) setFail(err error) {
+	f.mu.Lock()
+	f.fail = err
+	f.mu.Unlock()
+}
+
+func (f *fakeTmux) snapshot() []tmuxCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]tmuxCall{}, f.calls...)
+}
+
+type fakeJev struct {
+	answer string
+	stuck  float64
+	err    error
+}
+
+func (j *fakeJev) Configured() bool { return true }
+
+func (j *fakeJev) Evaluate(_ context.Context, _ any, q jev.Questions) (*jev.Result, error) {
+	if j.err != nil {
+		return nil, j.err
+	}
+	if _, ok := q["waiting"]; ok {
+		return &jev.Result{Answers: jev.Answers{"waiting": {Type: "noul", Noul: j.stuck}}}, nil
+	}
+	p := func(v string) float64 {
+		if j.answer == v {
+			return 0.9
+		}
+		return 0.05
+	}
+	return &jev.Result{Answers: jev.Answers{"state": {
+		Type:          "choice",
+		Choice:        j.answer,
+		Probabilities: map[string]float64{"finished": p("finished"), "needs_hanz": p("needs_hanz"), "continuing": p("continuing")},
+		Confidence:    0.9,
+	}}, Model: "t", LatencyMs: 1}, nil
+}
+
+type blockedCall struct {
+	task     *Task
+	question string
+}
+
+type harness struct {
+	store    *Store
+	d        *DurableTasks
+	tmux     *fakeTmux
+	mu       sync.Mutex
+	finished []*Task
+	blocked  []blockedCall
+}
+
+func (h *harness) counts() (int, int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.finished), len(h.blocked)
+}
+
+func setupDurable(t *testing.T, answer string, screens []string, extra func(*DurableOptions)) *harness {
+	t.Helper()
+	store := newStore(t)
+	h := &harness{store: store, tmux: newFakeTmux(screens)}
+	opts := DurableOptions{
+		Store: store,
+		Hosts: map[string]HostConfig{HostEC2: testHost, HostMac: func() HostConfig { c := testHost; c.Prefix = []string{"ssh", "mac"}; return c }()},
+		Jev:   &fakeJev{answer: answer},
+		OnFinished: func(t *Task) {
+			h.mu.Lock()
+			h.finished = append(h.finished, t)
+			h.mu.Unlock()
+		},
+		OnBlocked: func(t *Task, q string) {
+			h.mu.Lock()
+			h.blocked = append(h.blocked, blockedCall{t, q})
+			h.mu.Unlock()
+		},
+		Tmux:         func(string) Tmux { return h.tmux },
+		ReadFile:     func(string) ReadFile { return func(string) (string, error) { return "", nil } },
+		Poll:         time.Millisecond,
+		ReadyTimeout: 500 * time.Millisecond,
+		Settle:       5 * time.Millisecond,
+		PasteDelay:   time.Millisecond,
+	}
+	if extra != nil {
+		extra(&opts)
+	}
+	h.d = NewDurableTasks(opts)
+	return h
+}
+
+func waitFor(cond func() bool) {
+	for i := 0; i < 400 && !cond(); i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func (h *harness) startDurable(t *testing.T, goal, context, host string) *Task {
+	t.Helper()
+	task, err := h.store.Create("!r", goal, context, CreateOptions{Kind: Durable, Host: host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.d.Pump()
+	waitFor(func() bool { return Str(h.store.Get(task.ID).Progress) == "Claude is working" })
+	if p := Str(h.store.Get(task.ID).Progress); p != "Claude is working" {
+		t.Fatalf("task did not start: %q", p)
+	}
+	return h.store.Get(task.ID)
+}
+
+func TestStartsClaudeAnswersTrustPastesGoal(t *testing.T) {
+	h := setupDurable(t, "finished", []string{"loading", "Do you trust this folder?\n Yes, I trust this folder\nEnter to confirm", readyScreen}, nil)
+	task, _ := h.store.Create("!r", "fix the flaky test", "it's in packages/router", CreateOptions{Kind: Durable})
+	if h.store.NextQueued(Ephemeral) != nil {
+		t.Fatal("durable tasks are not in the worker queue")
+	}
+	h.d.Pump()
+	waitFor(func() bool { return Str(h.store.Get(task.ID).Progress) == "Claude is working" })
+	live := h.store.Get(task.ID)
+	if live.Status != Running || Str(live.Tmux) != "@5" || Str(live.Cwd) != "/home/ubuntu/projects" {
+		t.Fatalf("live = %+v", live)
+	}
+	calls := h.tmux.snapshot()
+	var claude *tmuxCall
+	for i, c := range calls {
+		if contains(c.args, "-l") && strings.Contains(c.args[len(c.args)-1], "claude --dangerously-skip-permissions") {
+			claude = &calls[i]
+			break
+		}
+	}
+	if claude == nil || claude.args[2] != "%11" {
+		t.Fatalf("Claude goes in the first pane by position: %+v", claude)
+	}
+	if !strings.Contains(claude.args[len(claude.args)-1], "/durable/"+itoa(task.ID)+"/hook") {
+		t.Fatal("hooks point at this task")
+	}
+	trust := false
+	var pasted string
+	for _, c := range calls {
+		if c.args[0] == "send-keys" && c.args[len(c.args)-1] == "Down" {
+			trust = true
+		}
+		if c.args[0] == "load-buffer" && pasted == "" {
+			pasted = c.input
+		}
+	}
+	if !trust {
+		t.Fatal("trust prompt answered")
+	}
+	if !regexp.MustCompile(`(?s)fix the flaky test.*packages/router`).MatchString(pasted) {
+		t.Fatalf("pasted = %q", pasted)
+	}
+}
+
+func contains(ss []string, s string) bool {
+	for _, x := range ss {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+func TestHooksNeedTokenStopGoesThroughJev(t *testing.T) {
+	done := setupDurable(t, "finished", nil, nil)
+	task := done.startDurable(t, "g", "", "")
+	token := Str(task.HookToken)
+	if done.d.Hook(task.ID, "wrong", HookBody{HookEventName: "Stop"}) {
+		t.Fatal("wrong token accepted")
+	}
+	if !done.d.Hook(task.ID, token, HookBody{HookEventName: "SessionStart", SessionID: "s1", TranscriptPath: "/x.jsonl"}) {
+		t.Fatal("SessionStart refused")
+	}
+	if Str(done.store.Get(task.ID).ClaudeSession) != "s1" {
+		t.Fatal("claude_session not stored")
+	}
+	done.d.Hook(task.ID, token, HookBody{HookEventName: "Stop", LastAssistantMessage: "All tests pass."})
+	waitFor(func() bool { return done.store.Get(task.ID).Status == Awaiting })
+	if done.store.Get(task.ID).Status != Awaiting {
+		t.Fatal("finishing a turn waits for Hanz, it is not done")
+	}
+	if f, _ := done.counts(); f != 1 {
+		t.Fatalf("finished = %d", f)
+	}
+	// Hanz types a follow-up in the window: back to running.
+	done.d.Hook(task.ID, token, HookBody{HookEventName: "UserPromptSubmit"})
+	if done.store.Get(task.ID).Status != Running {
+		t.Fatal("not running after UserPromptSubmit")
+	}
+
+	ask := setupDurable(t, "needs_hanz", nil, nil)
+	u := ask.startDurable(t, "g", "", "")
+	ask.d.Hook(u.ID, Str(u.HookToken), HookBody{HookEventName: "Stop", LastAssistantMessage: "Which branch should I use?"})
+	waitFor(func() bool { return ask.store.Get(u.ID).Status == Blocked })
+	if ask.store.Get(u.ID).Status != Blocked {
+		t.Fatal("not blocked")
+	}
+	ask.mu.Lock()
+	q := ask.blocked[0].question
+	ask.mu.Unlock()
+	if q != "Which branch should I use?" {
+		t.Fatalf("question = %q", q)
+	}
+	msg, err := ask.d.Message(u.ID, "use main", nil)
+	if err != nil || !strings.Contains(msg, "sent to Claude") {
+		t.Fatalf("message = %q, %v", msg, err)
+	}
+	if ask.store.Get(u.ID).Status != Running {
+		t.Fatal("not running after the answer")
+	}
+}
+
+func TestAwaitingTaskLeftADayIsRaisedOnceNeverClosed(t *testing.T) {
+	var mu sync.Mutex
+	var stale []int64
+	h := setupDurable(t, "finished", nil, func(o *DurableOptions) {
+		o.OnStale = func(t *Task) { mu.Lock(); stale = append(stale, t.ID); mu.Unlock() }
+	})
+	task := h.startDurable(t, "g", "", "")
+	h.d.Hook(task.ID, Str(task.HookToken), HookBody{HookEventName: "Stop", LastAssistantMessage: "Done."})
+	waitFor(func() bool { return h.store.Get(task.ID).Status == Awaiting })
+	later := time.Now().Add(25 * time.Hour)
+	h.d.Tick(later)
+	h.d.Tick(later.Add(time.Minute))
+	mu.Lock()
+	defer mu.Unlock()
+	if len(stale) != 1 || stale[0] != task.ID {
+		t.Fatalf("stale = %v", stale)
+	}
+	now := h.store.Get(task.ID)
+	if now.Status != Awaiting || now.Tmux == nil {
+		t.Fatalf("now = %+v", now)
+	}
+	if !strings.HasPrefix(Str(now.Progress), "Waiting a day for instructions; asked whether to close it") {
+		t.Fatalf("progress = %q", Str(now.Progress))
+	}
+}
+
+func TestBackgroundWorkNeverAnnouncesAStop(t *testing.T) {
+	h := setupDurable(t, "finished", nil, nil)
+	task := h.startDurable(t, "research", "", "")
+	tok := Str(task.HookToken)
+	h.d.Hook(task.ID, tok, HookBody{HookEventName: "SubagentStart", AgentID: "a1"})
+	h.d.Hook(task.ID, tok, HookBody{HookEventName: "Stop", LastAssistantMessage: "Research agents are running."})
+	time.Sleep(30 * time.Millisecond)
+	if s := h.store.Get(task.ID); s.Status != Running || !strings.Contains(Str(s.Progress), "1 background agent") {
+		t.Fatalf("task = %s %q", s.Status, Str(s.Progress))
+	}
+	h.d.Hook(task.ID, tok, HookBody{HookEventName: "SubagentStop", AgentID: "a1"})
+	// Claude stops, then resumes on its own before the stop settles: nothing is announced.
+	h.d.Hook(task.ID, tok, HookBody{HookEventName: "Stop", LastAssistantMessage: "The research is done."})
+	h.d.Hook(task.ID, tok, HookBody{HookEventName: "UserPromptSubmit"})
+	time.Sleep(30 * time.Millisecond)
+	if h.store.Get(task.ID).Status != Running {
+		t.Fatal("not running")
+	}
+	if f, b := h.counts(); f+b != 0 {
+		t.Fatalf("announced %d+%d", f, b)
+	}
+	// The real stop settles and is announced once.
+	h.d.Hook(task.ID, tok, HookBody{HookEventName: "Stop", LastAssistantMessage: "Report written."})
+	waitFor(func() bool { return h.store.Get(task.ID).Status == Awaiting })
+	if f, _ := h.counts(); f != 1 {
+		t.Fatalf("finished = %d", f)
+	}
+
+	c := setupDurable(t, "continuing", nil, nil)
+	u := c.startDurable(t, "build", "", "")
+	c.d.Hook(u.ID, Str(u.HookToken), HookBody{HookEventName: "Stop", LastAssistantMessage: "The report is being written now."})
+	time.Sleep(30 * time.Millisecond)
+	if s := c.store.Get(u.ID); s.Status != Running || Str(s.Progress) != "Continuing in the background" {
+		t.Fatalf("task = %s %q", s.Status, Str(s.Progress))
+	}
+}
+
+func TestHelperAgentsAndClosedDialogsDoNotHideAStop(t *testing.T) {
+	h := setupDurable(t, "finished", nil, nil)
+	task := h.startDurable(t, "g", "", "")
+	tok := Str(task.HookToken)
+	h.d.Hook(task.ID, tok, HookBody{HookEventName: "Stop", LastAssistantMessage: "Done."})
+	// Sent about 2s after a turn that used tools, with no SubagentStart before it.
+	h.d.Hook(task.ID, tok, HookBody{HookEventName: "SubagentStop", AgentID: "helper"})
+	h.d.Hook(task.ID, tok, HookBody{HookEventName: "Notification", NotificationType: "elicitation_complete"})
+	waitFor(func() bool { return h.store.Get(task.ID).Status == Awaiting })
+	if h.store.Get(task.ID).Status != Awaiting {
+		t.Fatal("not awaiting")
+	}
+	if f, b := h.counts(); f != 1 || b != 0 {
+		t.Fatalf("finished %d blocked %d", f, b)
+	}
+}
+
+func TestNotificationNeedingHanzBlocks(t *testing.T) {
+	h := setupDurable(t, "finished", nil, nil)
+	task := h.startDurable(t, "g", "", "")
+	h.d.Hook(task.ID, Str(task.HookToken), HookBody{HookEventName: "Notification", NotificationType: "permission_prompt"})
+	if h.store.Get(task.ID).Status != Blocked {
+		t.Fatal("not blocked")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.blocked) != 1 || h.blocked[0].question != "Claude is waiting for input" {
+		t.Fatalf("blocked = %+v", h.blocked)
+	}
+}
+
+func TestLostSettleTimerIsAnnouncedByWatchdog(t *testing.T) {
+	transcript := `{"type":"assistant","message":{"model":"m","content":[{"type":"text","text":"Should I fix it?"}]}}`
+	h := setupDurable(t, "needs_hanz", nil, func(o *DurableOptions) {
+		o.ReadFile = func(string) ReadFile { return func(string) (string, error) { return transcript, nil } }
+	})
+	task, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable})
+	tm, tr, at := "@5", "/t.jsonl", db.ISO(time.Now().Add(-120*time.Second))
+	h.store.SetDurable(task.ID, DurableFields{Tmux: &tm, Transcript: &tr, LastHookAt: &at})
+	h.store.SetStatus(task.ID, Running, StatusFields{Progress: "Wrapping up"})
+	h.d.Tick(time.Now())
+	waitFor(func() bool { return h.store.Get(task.ID).Status == Blocked })
+	if h.store.Get(task.ID).Status != Blocked {
+		t.Fatal("not blocked")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.blocked[0].question != "Should I fix it?" {
+		t.Fatalf("question = %q", h.blocked[0].question)
+	}
+}
+
+func TestWatchdogAsksJevAboutAQuietSession(t *testing.T) {
+	h := setupDurable(t, "finished", []string{"line\nDo you want to proceed?\n❯ 1. Yes"}, nil)
+	h.d.d.Jev = &fakeJev{stuck: 0.9}
+	task, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable})
+	tm, at := "@5", db.ISO(time.Now().Add(-2*time.Hour))
+	h.store.SetDurable(task.ID, DurableFields{Tmux: &tm, LastHookAt: &at})
+	h.store.SetStatus(task.ID, Running, StatusFields{Progress: "Claude is working"})
+	now := time.Now()
+	h.d.Tick(now)
+	got := h.store.Get(task.ID)
+	if got.Status != Blocked {
+		t.Fatalf("status = %s", got.Status)
+	}
+	if Str(got.LastHookAt) != db.ISO(now) {
+		t.Fatal("last_hook_at not bumped")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.blocked[0].question != "Claude looks stuck at a prompt:\nline\nDo you want to proceed?\n❯ 1. Yes" {
+		t.Fatalf("question = %q", h.blocked[0].question)
+	}
+}
+
+func TestCloseKillsWindowAdoptFailsGoneWindows(t *testing.T) {
+	h := setupDurable(t, "finished", nil, nil)
+	task := h.startDurable(t, "g", "", "")
+	h.d.Hook(task.ID, Str(task.HookToken), HookBody{HookEventName: "Stop", LastAssistantMessage: "Done."})
+	waitFor(func() bool { return h.store.Get(task.ID).Status == Awaiting })
+	if h.store.Get(task.ID).Status != Awaiting {
+		t.Fatal("not awaiting")
+	}
+	h.d.Close(task.ID)
+	killed := false
+	for _, c := range h.tmux.snapshot() {
+		killed = killed || c.args[0] == "kill-window"
+	}
+	if !killed {
+		t.Fatal("no kill-window")
+	}
+	if got := h.store.Get(task.ID); got.Tmux != nil || got.Status != Done {
+		t.Fatalf("got = %+v", got)
+	}
+
+	u, _ := h.store.Create("!r", "g2", "", CreateOptions{Kind: Durable})
+	w := "@9"
+	h.store.SetDurable(u.ID, DurableFields{Tmux: &w})
+	h.store.SetStatus(u.ID, Running, StatusFields{})
+	h.d.Adopt() // the fake only has @5
+	if h.store.Get(u.ID).Status != Failed {
+		t.Fatal("not failed")
+	}
+	if n := h.store.FailOrphans("restart"); n != 0 {
+		t.Fatal("durable tasks are not orphaned by a restart")
+	}
+}
+
+func TestAdoptKeepsLiveWindowsAndSkipsAnUnreachableMac(t *testing.T) {
+	h := setupDurable(t, "finished", nil, nil)
+	mk := func(host, window, status string) *Task {
+		task, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable, Host: host})
+		h.store.SetDurable(task.ID, DurableFields{Tmux: &window})
+		h.store.SetStatus(task.ID, status, StatusFields{})
+		return task
+	}
+	kept := mk(HostEC2, "@5", Running)
+	gone := mk(HostEC2, "@7", Awaiting)
+	mac := mk(HostMac, "@8", Running)
+	macFail := &fakeTmux{fail: errors.New("ssh: Operation timed out")}
+	h.d.d.Tmux = func(host string) Tmux {
+		if host == HostMac {
+			return macFail
+		}
+		return h.tmux
+	}
+	h.d.Adopt()
+	if h.store.Get(kept.ID).Status != Running {
+		t.Fatal("live window dropped")
+	}
+	if g := h.store.Get(gone.ID); g.Status != Done || Str(g.Progress) != "window gone" {
+		t.Fatalf("awaiting with no window = %+v", g)
+	}
+	if m := h.store.Get(mac.ID); m.Status != Running || Str(m.Tmux) != "@8" {
+		t.Fatal("an unreachable Mac is not a lost window")
+	}
+}
+
+func TestStoreAddsDurableColumnsToAnExistingTable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	d, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec("create table tasks (id integer primary key autoincrement, room_id text not null, goal text not null, context text, status text not null default 'queued', created_at text, started_at text, finished_at text, result text, error text, progress text)"); err != nil {
+		t.Fatal(err)
+	}
+	d.Exec("insert into tasks (room_id, goal, created_at) values ('!r', 'old', '2026-01-01T00:00:00.000Z')")
+	d.Close()
+	d, _ = db.Open(path)
+	defer d.Close()
+	s, err := NewStore(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Get(1).Kind != Ephemeral {
+		t.Fatal("old row kind")
+	}
+	nt, err := s.Create("!r", "new", "", CreateOptions{Kind: Durable, Host: HostMac})
+	if err != nil {
+		t.Fatalf("create on the old table: %v", err)
+	}
+	if Str(nt.Host) != HostMac {
+		t.Fatal("host")
+	}
+}
+
+func TestHelpersScreenStatesPathQuotingHookSettings(t *testing.T) {
+	if ScreenState(readyScreen) != ScreenReady || ScreenState("Yes, I trust this folder\nEnter to confirm") != ScreenTrust ||
+		ScreenState("Try it?\nEnter to confirm") != ScreenDialog || ScreenState("loading") != ScreenStarting {
+		t.Fatal("screen states")
+	}
+	if got := ShPath("~/projects/my repo"); got != "~/'projects/my repo'" {
+		t.Fatalf("ShPath = %q", got)
+	}
+	if ShPath("~") != "~" || ShPath("/a b") != "'/a b'" || ShPath("/a/b") != "/a/b" {
+		t.Fatal("ShPath")
+	}
+	raw := HookSettings("http://h", 7, "tok", "")
+	var s struct {
+		DisableAllHooks *bool `json:"disableAllHooks"`
+		Hooks           map[string][]struct {
+			Hooks []struct {
+				Type    string `json:"type"`
+				Command string `json:"command"`
+				Timeout int    `json:"timeout"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+		StatusLine *struct{ Command string } `json:"statusLine"`
+	}
+	if err := json.Unmarshal([]byte(raw), &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.DisableAllHooks == nil || *s.DisableAllHooks {
+		t.Fatal("a user-level disableAllHooks must not silence task hooks")
+	}
+	if !regexp.MustCompile(`x-neopoke-hook:tok .*http://h/durable/7/hook$`).MatchString(s.Hooks["Stop"][0].Hooks[0].Command) {
+		t.Fatal("stop hook command")
+	}
+	if strings.Contains(raw, "'") {
+		t.Fatal("safe inside single quotes")
+	}
+	if s.StatusLine != nil {
+		t.Fatal("no status line without a repo")
+	}
+	if err := json.Unmarshal([]byte(HookSettings("http://h", 7, "tok", "/opt/neopoke")), &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.StatusLine.Command != "/opt/neopoke/apps/agent/scripts/claude-statusline.sh http://h 7 tok" {
+		t.Fatalf("status line = %q", s.StatusLine.Command)
+	}
+	// Byte for byte what JSON.stringify gave.
+	want := `{"disableAllHooks":false,"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"curl -s -m 10 -o /dev/null -X POST -H content-type:application/json -H x-neopoke-hook:tok --data-binary @- http://h/durable/7/hook","timeout":15}]}],"UserPromptSubmit":[{"hooks":[{"type":"command","command":"curl -s -m 10 -o /dev/null -X POST -H content-type:application/json -H x-neopoke-hook:tok --data-binary @- http://h/durable/7/hook","timeout":15}]}],"Stop":[{"hooks":[{"type":"command","command":"curl -s -m 10 -o /dev/null -X POST -H content-type:application/json -H x-neopoke-hook:tok --data-binary @- http://h/durable/7/hook","timeout":15}]}],"Notification":[{"hooks":[{"type":"command","command":"curl -s -m 10 -o /dev/null -X POST -H content-type:application/json -H x-neopoke-hook:tok --data-binary @- http://h/durable/7/hook","timeout":15}]}],"SubagentStart":[{"hooks":[{"type":"command","command":"curl -s -m 10 -o /dev/null -X POST -H content-type:application/json -H x-neopoke-hook:tok --data-binary @- http://h/durable/7/hook","timeout":15}]}],"SubagentStop":[{"hooks":[{"type":"command","command":"curl -s -m 10 -o /dev/null -X POST -H content-type:application/json -H x-neopoke-hook:tok --data-binary @- http://h/durable/7/hook","timeout":15}]}]},"statusLine":{"type":"command","command":"/opt/neopoke/apps/agent/scripts/claude-statusline.sh http://h 7 tok"}}`
+	if got := HookSettings("http://h", 7, "tok", "/opt/neopoke"); got != want {
+		t.Fatalf("hook settings =\n%s", got)
+	}
+}
+
+func TestFirstPromptAndAttach(t *testing.T) {
+	ctx := "ctx"
+	got := FirstPrompt(&Task{ID: 3, Goal: "g", Context: &ctx})
+	want := "g\n\nContext from the conversation:\nctx\n\nYou are durable task #3, started by neo (Hanz's assistant) from his chat. Hanz may attach to this terminal or send follow-ups through neo.\nWhen you are done, say so plainly with a short summary. If you need anything only Hanz can give (a decision, access, a credential), ask him directly and stop."
+	if got != want {
+		t.Fatalf("first prompt = %q", got)
+	}
+	if !strings.HasPrefix(FirstPrompt(&Task{ID: 3, Goal: "g"}), "g\n\n\nYou are durable task #3") {
+		t.Fatal("no context keeps the empty line")
+	}
+	mac := HostMac
+	if AttachCommand(&Task{ID: 4, Host: &mac}) != `tmux attach -t neopoke-agent \; select-window -t task-4` {
+		t.Fatal("mac attach")
+	}
+	if AttachCommand(&Task{ID: 4}) != `ssh neopoke -t 'tmux attach -t neopoke-agent \; select-window -t task-4'` {
+		t.Fatal("ec2 attach")
+	}
+}
+
+func TestTitlesAITitleShortPromptsCleanedOutput(t *testing.T) {
+	jsonl := strings.Join([]string{
+		`{"type":"user","message":{"content":"x"}}`,
+		`{"type":"ai-title","aiTitle":"First guess"}`,
+		"not json",
+		`{"type":"ai-title","aiTitle":"Market analysis for international students app"}`,
+	}, "\n")
+	if AITitle(jsonl) != "Market analysis for international students app" {
+		t.Fatal("the newest title wins")
+	}
+	if AITitle(`{"type":"user"}`) != "" {
+		t.Fatal("no title")
+	}
+	if got := PromptAsTitle("find the due date for econ 371 a3."); got != "Find the due date for econ 371 a3" {
+		t.Fatalf("PromptAsTitle = %q", got)
+	}
+	if PromptAsTitle(strings.Repeat("x", 51)) != "" {
+		t.Fatal("long prompts get a generated title")
+	}
+	if got := CleanTitle("\n  Title: \"Fix the flaky swejobs test.\"\nmore"); got != "Fix the flaky swejobs test" {
+		t.Fatalf("CleanTitle = %q", got)
+	}
+	if CleanTitle("   ") != "" {
+		t.Fatal("blank")
+	}
+
+	h := setupDurable(t, "finished", nil, func(o *DurableOptions) {
+		o.ReadFile = func(string) ReadFile { return func(string) (string, error) { return jsonl, nil } }
+	})
+	task, _ := h.store.Create("!r", strings.Repeat("a long goal ", 10), "", CreateOptions{Kind: Durable})
+	tr := "/t.jsonl"
+	h.store.SetDurable(task.ID, DurableFields{Transcript: &tr})
+	h.store.SetTitle(task.ID, "Generated title", false)
+	h.d.RefreshTitle(task.ID)
+	if Str(h.store.Get(task.ID).Title) != "Market analysis for international students app" {
+		t.Fatal("Claude's title replaces a generated one")
+	}
+	h.store.SetTitle(task.ID, "Late generated", true)
+	if Str(h.store.Get(task.ID).Title) != "Market analysis for international students app" {
+		t.Fatal("a late generated title never clobbers it")
+	}
+}
+
+func TestHostLossAsleepStaysQuietRejectedKeyAnnouncesOnce(t *testing.T) {
+	var mu sync.Mutex
+	var lost []string
+	h := setupDurable(t, "finished", nil, func(o *DurableOptions) {
+		o.OnHostLost = func(t *Task, note string) { mu.Lock(); lost = append(lost, note); mu.Unlock() }
+	})
+	nLost := func() int { mu.Lock(); defer mu.Unlock(); return len(lost) }
+	task, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable, Host: HostMac})
+	idle := func() {
+		waitFor(func() bool { h.d.mu.Lock(); defer h.d.mu.Unlock(); return len(h.d.starting) == 0 })
+	}
+
+	// The Mac is asleep: time out, wait, and never announce.
+	h.tmux.setFail(errors.New("tmux has-session on mac: Operation timed out"))
+	h.d.Pump()
+	waitFor(func() bool { return strings.HasPrefix(Str(h.store.Get(task.ID).Progress), "waiting for mac:") })
+	idle()
+	if h.store.Get(task.ID).Status != Queued {
+		t.Fatal("an offline host keeps the task queued")
+	}
+	if nLost() != 0 {
+		t.Fatal("no announcement while the host is merely unreachable")
+	}
+	h.d.Pump()
+	idle()
+	if nLost() != 0 {
+		t.Fatal("announced")
+	}
+
+	// The key is rejected: announce once per distinct cause, keep retrying quietly.
+	h.tmux.setFail(errors.New("tmux has-session on mac: hanzp@hanzs-macbook-pro: Permission denied (publickey,password,keyboard-interactive)."))
+	h.d.Pump()
+	waitFor(func() bool { return nLost() == 1 })
+	idle()
+	mu.Lock()
+	first := lost[0]
+	mu.Unlock()
+	if !regexp.MustCompile(`^waiting for mac: .*Permission denied`).MatchString(first) {
+		t.Fatalf("note = %q", first)
+	}
+	if h.store.Get(task.ID).Status != Queued {
+		t.Fatal("still queued, so it starts on its own once fixed")
+	}
+	h.d.Pump()
+	idle()
+	if nLost() != 1 {
+		t.Fatal("no repeat while the cause does not change")
+	}
+}
+
+func TestPermanentHostErrorAndHint(t *testing.T) {
+	for _, permanent := range []string{
+		"tmux has-session on mac: hanzp@hanzs-macbook-pro: Permission denied (publickey,password,keyboard-interactive).",
+		"tmux new-session on mac: /opt/homebrew/bin/tmux: command not found",
+		"ssh: /Users/hanzp/.ssh/known_hosts: No such file or directory",
+		"ssh: REMOTE HOST IDENTIFICATION HAS CHANGED!",
+		"Host key verification failed.",
+	} {
+		if !PermanentHostError(permanent) {
+			t.Errorf("not permanent: %s", permanent)
+		}
+	}
+	for in, want := range map[string]string{
+		"x: Permission denied (publickey)":       "the host rejected the server's SSH key",
+		"tmux: command not found":                "neopoke's remote command is missing there",
+		"x: No such file or directory":           "neopoke's remote command is missing there",
+		"Host key verification failed.":          "the host's SSH host key changed",
+		"REMOTE HOST IDENTIFICATION HAS CHANGED": "",
+	} {
+		if got := HostLostHint(in); got != want {
+			t.Errorf("HostLostHint(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for _, transient := range []string{
+		"Operation timed out",
+		"Connection refused",
+		"Could not resolve hostname",
+		"kex_exchange_identification: read: reset",
+		"No route to host",
+	} {
+		if PermanentHostError(transient) || HostLostHint(transient) != "" {
+			t.Errorf("not transient: %s", transient)
+		}
+	}
+}
+
+func TestPicturesEC2OpensDaemonCopyMacGetsItsOwn(t *testing.T) {
+	id := "0b7e5c9e-1111-4222-8333-444455556666.png"
+	local := "/home/neo/.neopoke/workspace/chat-media/" + id
+	var mu sync.Mutex
+	var uploads []string
+	h := setupDurable(t, "finished", nil, func(o *DurableOptions) {
+		o.Picture = func(pid string) ([]byte, string, bool) {
+			if pid == id {
+				return []byte("png"), local, true
+			}
+			return nil, "", false
+		}
+		o.Upload = func(host, name string, _ []byte) (string, error) {
+			mu.Lock()
+			uploads = append(uploads, host+":"+name)
+			mu.Unlock()
+			return "/Users/hanz/.cache/neopoke/pictures/" + name, nil
+		}
+	})
+	pasted := func() string {
+		calls := h.tmux.snapshot()
+		for i := len(calls) - 1; i >= 0; i-- {
+			if calls[i].args[0] == "load-buffer" {
+				return calls[i].input
+			}
+		}
+		return ""
+	}
+	live := func(host string) *Task {
+		task, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable, Host: host})
+		w := "@5"
+		h.store.SetDurable(task.ID, DurableFields{Tmux: &w})
+		h.store.SetStatus(task.ID, Running, StatusFields{})
+		return task
+	}
+	ec2 := live(HostEC2)
+	if _, err := h.d.Message(ec2.ID, "what's wrong here?", []Picture{{Path: local}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := pasted(); got != "what's wrong here?\n[Picture: "+local+"]" {
+		t.Fatalf("pasted = %q", got)
+	}
+	if len(uploads) != 0 {
+		t.Fatal("ec2 uploaded")
+	}
+
+	mac := live(HostMac)
+	h.d.Message(mac.ID, "", []Picture{{Path: local}})
+	if got := pasted(); got != "[Picture: /Users/hanz/.cache/neopoke/pictures/"+id+"]" {
+		t.Fatalf("a picture needs no words: %q", got)
+	}
+	// neo forwarding a picture it was sent: the path in its own text is copied too.
+	h.d.Message(mac.ID, "see [Picture: "+local+"]", nil)
+	if !strings.HasPrefix(pasted(), "see [Picture: /Users/hanz") {
+		t.Fatalf("pasted = %q", pasted())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(uploads, ",") != "mac:"+id+",mac:"+id {
+		t.Fatalf("uploads = %v", uploads)
+	}
+}
+
+func TestMessageStopShellDevCapture(t *testing.T) {
+	h := setupDurable(t, "finished", nil, nil)
+	queued, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable})
+	if msg, _ := h.d.Message(queued.ID, "hi", nil); msg != "task #1 has no live window" {
+		t.Fatalf("msg = %q", msg)
+	}
+	w := "@5"
+	h.store.SetDurable(queued.ID, DurableFields{Tmux: &w})
+	if msg, _ := h.d.Message(queued.ID, "hi", nil); msg != "task #1 has not started yet" {
+		t.Fatalf("msg = %q", msg)
+	}
+	h.store.SetStatus(queued.ID, Running, StatusFields{})
+	if msg, _ := h.d.Shell(queued.ID, "ls"); msg != "running in task #1's shell" {
+		t.Fatalf("shell = %q", msg)
+	}
+	if msg, _ := h.d.Dev(queued.ID, "npm run dev"); msg != "dev pane running `npm run dev` for task #1" {
+		t.Fatalf("dev = %q", msg)
+	}
+	if msg, _ := h.d.Dev(queued.ID, ""); msg != "dev pane stopped for task #1" {
+		t.Fatalf("dev stop = %q", msg)
+	}
+	screen, err := h.d.Capture(queued.ID, 0, 0)
+	if err != nil || screen != readyScreen {
+		t.Fatalf("capture = %q %v", screen, err)
+	}
+	if s, _ := h.d.Capture(queued.ID, 2, 10); s != "" {
+		t.Fatal("no third pane, no screen")
+	}
+	if msg, _ := h.d.Stop(queued.ID); msg != "interrupted Claude in task #1; the window is still open (close_task to remove it)" {
+		t.Fatalf("stop = %q", msg)
+	}
+	if h.store.Get(queued.ID).Status != Stopped {
+		t.Fatal("not stopped")
+	}
+	// Shell: keys go to the second pane by position; dev: in the task's directory.
+	var shellKeys, devKeys []string
+	for _, c := range h.tmux.snapshot() {
+		if c.args[0] == "send-keys" && c.args[2] == "%12" && c.args[3] == "-l" {
+			shellKeys = append(shellKeys, c.args[4])
+		}
+		if c.args[0] == "split-window" && c.args[2] == "-h" {
+			devKeys = append(devKeys, c.args[4])
+		}
+	}
+	if len(shellKeys) != 1 || shellKeys[0] != "ls" || len(devKeys) != 1 || devKeys[0] != "%12" {
+		t.Fatalf("shell %v dev %v", shellKeys, devKeys)
+	}
+	if msg, _ := h.d.Stop(99); msg != "no task #99" {
+		t.Fatal(msg)
+	}
+	q2, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable})
+	if msg, _ := h.d.Stop(q2.ID); msg != "task #2 removed from queue" {
+		t.Fatal(msg)
+	}
+	if h.d.Close(99) != "no task #99" {
+		t.Fatal("close missing")
+	}
+}
+
+func TestTranscriptPictureMarkersBecomeImages(t *testing.T) {
+	id := "0b7e5c9e-1111-4222-8333-444455556666.jpg"
+	line := `{"type":"user","timestamp":"t","message":{"role":"user","content":"fix this layout\n[Picture: /x/chat-media/` + id + `]"}}`
+	out := ParseTranscript(line)
+	if out[0].Text != "fix this layout" || len(out[0].Images) != 1 || out[0].Images[0] != id {
+		t.Fatalf("out = %+v", out)
+	}
+	only := ParseTranscript(`{"type":"user","timestamp":"t","message":{"role":"user","content":"[Picture: ~/.cache/neopoke/pictures/` + id + `]"}}`)
+	if only[0].Text != "" || len(only[0].Images) != 1 || only[0].Images[0] != id {
+		t.Fatalf("only = %+v", only)
+	}
+}
+
+// From board.test.ts: the transcript parser behind the board.
+func TestTranscriptMessagesToolsResultsSkippingMeta(t *testing.T) {
+	lines := []string{
+		`{"type":"user","timestamp":"t1","message":{"role":"user","content":"fix it"}}`,
+		`{"type":"assistant","timestamp":"t2","message":{"model":"claude-opus-5-5","content":[{"type":"text","text":"On it."},{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}`,
+		`{"type":"user","timestamp":"t3","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"a.ts"}]}]}}`,
+		`{"type":"user","isMeta":true,"message":{"content":"<system>"}}`,
+		`{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]}}`,
+		`{"type":"summary","summary":"x"}`,
+	}
+	out := ParseTranscript(strings.Join(lines, "\n") + "\nnot json\nnull\n")
+	want := [][4]string{
+		{"user", "text", "fix it", ""},
+		{"assistant", "text", "On it.", "claude-opus-5-5"},
+		{"assistant", "tool", `Bash {"command":"ls"}`, "claude-opus-5-5"},
+		{"user", "result", "a.ts", ""},
+		{"assistant", "text", "No response requested.", ""},
+	}
+	if len(out) != len(want) {
+		t.Fatalf("out = %+v", out)
+	}
+	for i, w := range want {
+		if got := [4]string{out[i].Role, out[i].Kind, out[i].Text, out[i].Model}; got != w {
+			t.Errorf("entry %d = %v, want %v", i, got, w)
+		}
+	}
+	b, _ := json.Marshal(out[0])
+	if string(b) != `{"ts":"t1","role":"user","kind":"text","text":"fix it"}` {
+		t.Fatalf("json = %s", b)
+	}
+	b, _ = json.Marshal(out[4])
+	if string(b) != `{"ts":null,"role":"assistant","kind":"text","text":"No response requested."}` {
+		t.Fatalf("json = %s", b)
+	}
+}
+
+func TestTranscriptToolInputKeepsJSOrderAndClips(t *testing.T) {
+	line := `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"z":1.50,"a":"<b>&é ","n":1e21,"m":1e-7,"nested":[true,null,{"k":"v"}]}},{"type":"thinking","thinking":"` + strings.Repeat("t", 2001) + `"},{"type":"tool_use","name":"X"}]}}`
+	out := ParseTranscript(line)
+	if out[0].Text != "Edit {\"z\":1.5,\"a\":\"<b>&é \",\"n\":1e+21,\"m\":1e-7,\"nested\":[true,null,{\"k\":\"v\"}]}" {
+		t.Fatalf("tool = %q", out[0].Text)
+	}
+	if out[1].Kind != "thinking" || out[1].Text != strings.Repeat("t", 2000)+"…" {
+		t.Fatal("thinking clip")
+	}
+	if out[2].Text != "X {}" {
+		t.Fatalf("no input = %q", out[2].Text)
+	}
+}
+
+func TestLogWithPictures(t *testing.T) {
+	id := "0b7e5c9e-1111-4222-8333-444455556666.png"
+	out := LogWithPictures([]LogEntry{{TS: "t", Role: "user", Kind: "text", Text: "hi\n[Picture: /w/chat-media/" + id + "]"}, {TS: "t", Role: "assistant", Kind: "text", Text: "[Picture: /w/chat-media/" + id + "]"}})
+	if out[0].Text != "hi" || out[0].Images[0] != id || out[1].Images != nil {
+		t.Fatalf("out = %+v", out)
+	}
+}

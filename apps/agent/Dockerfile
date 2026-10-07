@@ -1,22 +1,15 @@
 # Build context is the repo root (see deploy/docker-compose.yml).
-FROM node:26-slim AS base
-RUN npm install -g pnpm@12
-WORKDIR /app
-
-FROM base AS build
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.base.json ./
-COPY apps/agent/package.json apps/agent/
-RUN pnpm install --frozen-lockfile
-COPY apps/agent apps/agent
-RUN pnpm --filter @neopoke/agent build
-RUN pnpm --filter @neopoke/agent --prod deploy /out
-
-FROM node:26-slim AS runtime
+FROM golang:1.27.1 AS build
+WORKDIR /src
+COPY apps/agent/go.mod apps/agent/go.sum ./
+RUN go mod download
+COPY apps/agent .
 ARG GIT_SHA=unknown
-ENV GIT_SHA=$GIT_SHA NODE_ENV=production
-WORKDIR /app
-COPY --from=build /out .
-COPY --from=build /app/apps/agent/dist ./dist
-USER node
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-X main.sha=$GIT_SHA" -o /out/neopoke ./cmd/neopoke
+
+FROM gcr.io/distroless/static-debian12:nonroot AS runtime
+ARG GIT_SHA=unknown
+ENV GIT_SHA=$GIT_SHA
+COPY --from=build /out/neopoke /neopoke
 EXPOSE 3000
-CMD ["node", "dist/index.js"]
+CMD ["/neopoke", "placeholder"]

@@ -39,19 +39,23 @@ checkout). Rules, no exceptions:
 - Never edit `/opt/neopoke` in place. Every deploy runs `git reset --hard
   origin/main`, so on-server edits are thrown away and, until then, the box
   runs code that exists nowhere else. Clone or worktree the repo somewhere in
-  your workspace, change it there, run `pnpm typecheck && pnpm test`, commit
-  with a conventional message, push. CI deploys to the server and restarts the
+  your workspace, change it there, run `pnpm typecheck && pnpm test` and, in
+  `apps/agent`, `go vet ./... && go test ./...`, commit with a conventional
+  message, push. CI deploys to the server and restarts the
   daemon. That is the only way code reaches the box.
-- Never kill the daemon (`kill`, `pkill node`, `pkill pi`). It is
+- Never kill the daemon (`kill`, `pkill neopoke`, `pkill pi`). It is
   `neopoke.service`; a push restarts it properly, and `sudo systemctl restart
   neopoke` is the manual equivalent. Killing it orphans running workers and
   skips database shutdown. You are one of those workers.
-- The daemon runs TypeScript under Node's type stripper: no parameter
-  properties, enums, or namespaces. `pnpm typecheck` enforces this; it must be
-  green before you push.
-- Run `pnpm format` before committing. The repo is Prettier-formatted, so write
-  code however you like and let the formatter settle the layout; do not hand-pack
-  statements onto one line.
+- The daemon, the text shim and the recipes are Go (`apps/agent/cmd/neopoke`,
+  `apps/agent/internal`). Run `gofmt -w` on what you change; vet and tests must be
+  green before you push, since a package that does not build fails the deploy.
+- What pi loads is TypeScript (`packages/router`, `apps/agent/src`), run under
+  Node's type stripper: no parameter properties, enums, or namespaces.
+  `pnpm typecheck` enforces this; it must be green before you push.
+- Run `pnpm format` before committing TypeScript. The repo is Prettier-formatted,
+  so write code however you like and let the formatter settle the layout; do not
+  hand-pack statements onto one line.
 - Python lives in `apps/browser` (the browser sidecar). Its pure logic is in
   `pagelogic.py` with tests in `apps/browser/tests`, run by
   `python3 -m unittest discover -s apps/browser/tests`. CI runs them too, so put

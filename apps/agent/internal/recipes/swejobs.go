@@ -1,0 +1,848 @@
+package recipes
+
+// Recipe: catch new SWE/quant internship postings at top companies within a minute or two
+// of going live, and post each one to Matrix.
+//
+// Runs every minute as a scheduler script job (deploy/scripts/swejobs wraps it).
+// Polls ~200 company boards directly (Greenhouse, Lever, Ashby, Workday, ...) listed in
+// swejobs-companies.json, plus the Simplify and NUFT community lists for companies whose
+// own career sites cannot be polled (Google, Meta, Citadel, ...). Every request is an
+// ETag conditional GET, so a quiet minute costs almost nothing.
+//
+// Only companies at the bar get through: the curated list, plus `swejobs.allow`. A company
+// seen for the first time on a community list is scored once by Jev against the bar and
+// cached; `swejobs.block` overrides everything. A board or list seen for the first time is
+// recorded silently, so adding a company never floods the room with its backlog.
+//
+//	swejobs            # poll, post new postings
+//	swejobs --dry-run  # print what would be posted, change nothing
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hanzpo/neopoke/apps/agent/internal/db"
+	"github.com/hanzpo/neopoke/apps/agent/internal/jev"
+	"github.com/hanzpo/neopoke/apps/agent/internal/settings"
+)
+
+const (
+	swejobsActor   = "recipe:swejobs"
+	concurrency    = 16
+	fetchTimeout8s = 8 * time.Second
+	// Some career sites (Citadel, Google) turn away anything that does not look like a browser.
+	swejobsUA = "Mozilla/5.0 (compatible; neopoke-swejobs; +https://github.com/hanzpo)"
+	// jevPerRun caps Jev calls per run; the rest wait a minute rather than stall this one.
+	jevPerRun = 15
+	// failAlertMinutes: a source failing for this long is reported once. Measured in
+	// time, not runs, since a rate-limited source backs off and is tried less often.
+	failAlertMinutes = 60
+	// identWindowDays: same company + title within this window is one job (other
+	// locations, other lists). Past it, a reopened "Software Engineering Intern" is a new
+	// cycle and news again.
+	identWindowDays = 21
+)
+
+var lists = map[string]bool{"simplify": true, "nuft": true}
+
+//go:embed swejobs-companies.json
+var companiesJSON []byte
+
+// Catalogue is swejobs-companies.json.
+type Catalogue struct {
+	// Top: companies at the bar that have no pollable board (covered by the community lists).
+	Top []string
+	// Aliases: alternate name -> canonical name, so "HRT" and "Hudson River Trading" are
+	// one company. In file order.
+	Aliases [][2]string
+	Boards  []Board
+}
+
+// LoadCatalogue parses the embedded swejobs-companies.json.
+func LoadCatalogue() (*Catalogue, error) { return ParseCatalogue(companiesJSON) }
+
+// ParseCatalogue parses a catalogue, keeping the aliases' order.
+func ParseCatalogue(data []byte) (*Catalogue, error) {
+	var raw struct {
+		Top     []string        `json:"top"`
+		Aliases json.RawMessage `json:"aliases"`
+		Boards  []Board         `json:"boards"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, err
+	}
+	cat := &Catalogue{Top: raw.Top, Boards: raw.Boards}
+	if len(raw.Aliases) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(raw.Aliases))
+		if _, err := dec.Token(); err != nil {
+			return nil, err
+		}
+		for dec.More() {
+			k, err := dec.Token()
+			if err != nil {
+				return nil, err
+			}
+			var v string
+			if err := dec.Decode(&v); err != nil {
+				return nil, err
+			}
+			cat.Aliases = append(cat.Aliases, [2]string{k.(string), v})
+		}
+	}
+	return cat, nil
+}
+
+// RunSwejobs is `swejobs [--dry-run]`.
+func RunSwejobs(args []string) error {
+	env := DefaultEnv()
+	env.loadEnv()
+	cat, err := LoadCatalogue()
+	if err != nil {
+		return err
+	}
+	return runSwejobs(env, args, cat)
+}
+
+type fetched struct {
+	status int
+	body   *string
+	etag   *string
+}
+
+type swejobs struct {
+	env      *Env
+	dry      bool
+	db       *sql.DB
+	settings *settings.Store
+	close    func()
+}
+
+func (s *swejobs) get(url string, etag *string, method, body string, extra [][2]string) (fetched, error) {
+	var rd *strings.Reader
+	if body != "" {
+		rd = strings.NewReader(body)
+	}
+	var req *http.Request
+	var err error
+	if rd != nil {
+		req, err = http.NewRequest(method, url, rd)
+	} else {
+		req, err = http.NewRequest(method, url, nil)
+	}
+	if err != nil {
+		return fetched{}, errors.New(fetchFailed)
+	}
+	req.Header.Set("user-agent", swejobsUA)
+	req.Header.Set("accept", "application/json, text/html, application/xml, */*")
+	if etag != nil && *etag != "" {
+		req.Header.Set("if-none-match", *etag)
+	}
+	if body != "" {
+		req.Header.Set("content-type", "application/json")
+	}
+	for _, h := range extra {
+		req.Header.Set(h[0], h[1])
+	}
+	res, data, err := s.env.do(req, fetchTimeout8s)
+	if err != nil {
+		return fetched{}, err
+	}
+	if res.StatusCode == 304 {
+		return fetched{304, nil, etag}, nil
+	}
+	if res.StatusCode < 200 || res.StatusCode > 299 {
+		return fetched{}, fmt.Errorf("HTTP %d", res.StatusCode)
+	}
+	text := string(data)
+	var tag *string
+	if v := res.Header.Values("etag"); len(v) > 0 {
+		t := strings.Join(v, ", ")
+		tag = &t
+	}
+	return fetched{res.StatusCode, &text, tag}, nil
+}
+
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// fetchMeta: page (for the LSD token) then GraphQL. docID is the cached query id; a
+// failure with it triggers one rediscovery from the page's JS bundles. Returns the
+// response text and the doc_id that worked, which is cached in the etag column.
+func (s *swejobs) fetchMeta(docID *string) (string, string, error) {
+	browser := [][2]string{{"user-agent", MetaBrowserUA}, {"accept-language", "en-US,en;q=0.9"}}
+	page, err := s.get(MetaPage, nil, "GET", "", append(append([][2]string{}, browser...),
+		[2]string{"accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+		[2]string{"sec-fetch-mode", "navigate"},
+		[2]string{"sec-fetch-dest", "document"},
+		[2]string{"sec-fetch-site", "none"}))
+	if err != nil {
+		return "", "", err
+	}
+	html := deref(page.body)
+	lsd := MetaLsd(html)
+	if lsd == "" {
+		return "", "", errors.New("meta: no LSD token on the search page")
+	}
+	search := func(id string) (string, error) {
+		r, err := s.get(MetaGraphQL, nil, "POST", MetaSearchBody(lsd, id), append(append([][2]string{}, browser...),
+			[2]string{"accept", "*/*"},
+			[2]string{"content-type", "application/x-www-form-urlencoded"},
+			[2]string{"x-fb-lsd", lsd},
+			[2]string{"origin", "https://www.metacareers.com"},
+			[2]string{"referer", MetaPage},
+			[2]string{"sec-fetch-site", "same-origin"},
+			[2]string{"sec-fetch-mode", "cors"},
+			[2]string{"sec-fetch-dest", "empty"}))
+		if err != nil {
+			return "", err
+		}
+		text := deref(r.body)
+		d, err := decode(strings.Split(text, "\n")[0])
+		if err != nil {
+			return "", err
+		}
+		if !truthy(get(d, "data", "job_search_with_featured_jobs")) {
+			return "", errors.New("meta: unexpected response")
+		}
+		return text, nil
+	}
+	if docID != nil && *docID != "" {
+		if text, err := search(*docID); err == nil {
+			return text, *docID, nil
+		}
+		// stale doc_id: rediscover below
+	}
+	for _, src := range MetaScripts(html) {
+		js, err := s.get(src, nil, "GET", "", browser)
+		if err != nil || js.body == nil {
+			continue
+		}
+		if found := MetaDocID(*js.body); found != "" {
+			text, err := search(found)
+			if err != nil {
+				return "", "", err
+			}
+			return text, found, nil
+		}
+	}
+	return "", "", errors.New("meta: query doc_id not found in the page's scripts")
+}
+
+// ---- state ----------------------------------------------------------------------
+
+const swejobsDDL = `
+      create table if not exists swejobs_sources (
+        source text primary key, etag text, seeded_at text, fails integer not null default 0,
+        last_error text, alerted integer not null default 0, last_ok text,
+        next_at text, first_failed_at text  -- next_at: not before (interval or 429 backoff)
+      );
+      create table if not exists swejobs_postings (
+        key text primary key, ident text not null, company text not null, title text not null,
+        location text, url text not null, source text not null, posted_at text,
+        first_seen text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        status text not null  -- seeded | notified | duplicate | below_bar | blocked
+      );
+      create index if not exists swejobs_postings_ident on swejobs_postings(ident);
+      create table if not exists swejobs_companies (
+        norm text primary key, name text not null, verdict integer not null, p real,
+        decided_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      );
+    `
+
+func (s *swejobs) open() error {
+	var err error
+	if s.db, s.settings, s.close, err = s.env.openState(); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(swejobsDDL); err != nil {
+		return err
+	}
+	rows, err := s.db.Query("pragma table_info(swejobs_sources)")
+	if err != nil {
+		return err
+	}
+	cols := map[string]bool{}
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		cols[name] = true
+	}
+	rows.Close()
+	for _, c := range []string{"next_at", "first_failed_at"} {
+		if !cols[c] {
+			if _, err := s.db.Exec("alter table swejobs_sources add column " + c + " text"); err != nil {
+				return err
+			}
+		}
+	}
+	if s.dry {
+		if _, err := s.db.Exec("begin"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *swejobs) done() {
+	if s.dry {
+		s.db.Exec("rollback")
+	}
+	s.close()
+}
+
+func (s *swejobs) room() (string, error) {
+	r := s.settings.String("swejobs.room")
+	if r == "" {
+		r = s.settings.String("notify.room")
+	}
+	if r == "" {
+		return "", errors.New("set swejobs.room or notify.room")
+	}
+	return r, nil
+}
+
+type sourceRow struct {
+	etag, seededAt, nextAt *string
+	fails, alerted         int
+}
+
+func (s *swejobs) source(name string) (*sourceRow, error) {
+	var r sourceRow
+	var etag, seeded, next sql.NullString
+	err := s.db.QueryRow("select etag, seeded_at, fails, alerted, next_at from swejobs_sources where source = ?", name).Scan(&etag, &seeded, &r.fails, &r.alerted, &next)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	ptr := func(n sql.NullString) *string {
+		if !n.Valid {
+			return nil
+		}
+		return &n.String
+	}
+	r.etag, r.seededAt, r.nextAt = ptr(etag), ptr(seeded), ptr(next)
+	return &r, nil
+}
+
+// sourceOk records a good poll. A source whose first poll failed has a row without
+// seeded_at; the first success seeds it (the TS left seeded_at null forever there).
+func (s *swejobs) sourceOk(name string, etag *string, nextAt *string) error {
+	_, err := s.db.Exec(`insert into swejobs_sources (source, etag, seeded_at, fails, last_ok, next_at) values (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 0, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?)
+         on conflict(source) do update set etag = coalesce(excluded.etag, etag), seeded_at = coalesce(seeded_at, excluded.seeded_at), fails = 0, alerted = 0, last_error = null,
+           last_ok = excluded.last_ok, next_at = excluded.next_at, first_failed_at = null`, name, nullable(etag), nullable(nextAt))
+	return err
+}
+
+func nullable(p *string) any {
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
+type failState struct {
+	fails, alerted int
+	firstFailedAt  string
+}
+
+// sourceFailed records a failure; a 429 also pushes the next attempt out. Returns the
+// new state.
+func (s *swejobs) sourceFailed(name, msg string, now time.Time) (failState, error) {
+	var f failState
+	nowISO := isoString(now)
+	if _, err := s.db.Exec(`insert into swejobs_sources (source, fails, last_error, first_failed_at) values (?, 1, ?, ?)
+         on conflict(source) do update set fails = fails + 1, last_error = excluded.last_error,
+           first_failed_at = coalesce(first_failed_at, excluded.first_failed_at)`, name, msg, nowISO); err != nil {
+		return f, err
+	}
+	var first sql.NullString
+	if err := s.db.QueryRow("select fails, alerted, first_failed_at from swejobs_sources where source = ?", name).Scan(&f.fails, &f.alerted, &first); err != nil {
+		return f, err
+	}
+	f.firstFailedAt = first.String
+	var next any
+	if strings.Contains(msg, "HTTP 429") {
+		next = isoString(now.Add(time.Duration(BackoffMinutes(f.fails)) * time.Minute))
+	}
+	_, err := s.db.Exec("update swejobs_sources set next_at = ? where source = ?", next, name)
+	return f, err
+}
+
+// ---- company bar ----------------------------------------------------------------
+
+// A bucket choice separates better than a yes/no "at the bar?": asked directly, Jev
+// rated Oracle and Cisco above Rilla and Glean. As buckets, legacy and non-tech firms
+// land near 0 and hot startups near 1, so the bar is P(elite) + P(hot_startup).
+var barQuestion = jev.Questions{
+	"tier": {
+		Type:         "choice",
+		Instructions: "Which bucket fits this company as an employer of software engineering interns?",
+		Criteria: ordered{
+			{"elite", "FAANG-class big tech, top quant/trading firm, or top AI lab"},
+			{"hot_startup", "well-known, high-growth, venture-backed tech startup or scale-up (e.g. Ramp, Rilla, Kalshi, Notion, Glean, Hebbia, Whatnot)"},
+			{"legacy_enterprise", "large established non-elite tech company (e.g. Oracle, Cisco, IBM, Intel, Texas Instruments)"},
+			{"non_tech", "bank, insurer, retailer, manufacturer, government, consultancy or other non-tech business"},
+			{"unknown_small", "small, obscure or unrecognised company"},
+		},
+	},
+}
+
+type verdict struct {
+	verdict string // yes | no | blocked | later (Jev budget spent this run)
+	note    string // explains a Jev yes
+}
+
+type bar struct {
+	s        *swejobs
+	top      map[string]string // norm -> display name
+	allow    map[string]bool
+	block    map[string]bool
+	aliases  map[string]string
+	jev      jev.Evaluator
+	log      *jev.DecisionLog
+	jevCalls int
+}
+
+func newBar(s *swejobs, cat *Catalogue) *bar {
+	b := &bar{s: s, top: map[string]string{}, allow: map[string]bool{}, block: map[string]bool{}, aliases: map[string]string{},
+		jev: s.env.jevClient(), log: s.env.decisionLog()}
+	for _, a := range cat.Aliases {
+		b.aliases[NormCompany(a[0])] = a[1]
+	}
+	for _, n := range cat.Top {
+		b.top[NormCompany(n)] = n
+	}
+	for _, bd := range cat.Boards {
+		b.top[NormCompany(bd.Name)] = bd.Name
+	}
+	for _, n := range s.settings.Strings("swejobs.allow") {
+		b.allow[NormCompany(n)] = true
+	}
+	for _, n := range s.settings.Strings("swejobs.block") {
+		b.block[NormCompany(n)] = true
+	}
+	return b
+}
+
+// canonical is the name we show and key on: aliases folded into one company.
+func (b *bar) canonical(company string) string {
+	n := NormCompany(company)
+	if c, ok := b.aliases[n]; ok {
+		return c
+	}
+	if c, ok := b.top[n]; ok {
+		return c
+	}
+	return company
+}
+
+func (b *bar) judge(company string, titles []string) (verdict, error) {
+	n := NormCompany(company)
+	if b.block[n] {
+		return verdict{verdict: "blocked"}, nil
+	}
+	if _, ok := b.top[n]; ok || b.allow[n] {
+		return verdict{verdict: "yes"}, nil
+	}
+	var cached int
+	err := b.s.db.QueryRow("select verdict from swejobs_companies where norm = ?", n).Scan(&cached)
+	if err == nil {
+		if cached != 0 {
+			return verdict{verdict: "yes"}, nil
+		}
+		return verdict{verdict: "no"}, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return verdict{}, err
+	}
+	if !b.jev.Configured() {
+		return verdict{verdict: "no"}, nil
+	}
+	if b.jevCalls >= jevPerRun {
+		return verdict{verdict: "later"}, nil
+	}
+	b.jevCalls++
+	examples := titles
+	if len(examples) > 5 {
+		examples = examples[:5]
+	}
+	state := ordered{{"company", company}, {"example_titles", examples}}
+	r, err := b.jev.Evaluate(context.Background(), state, barQuestion)
+	if err != nil {
+		b.s.env.errorf("bar: jev failed for %s: %s", company, err.Error())
+		return verdict{verdict: "later"}, nil
+	}
+	b.log.Record("swejobs.company", state, barQuestion, r, nil)
+	probs := r.Answers["tier"].Probabilities
+	p := probs["elite"] + probs["hot_startup"]
+	yes := p >= b.s.settings.Number("swejobs.jev_threshold")
+	v := 0
+	if yes {
+		v = 1
+	}
+	if _, err := b.s.db.Exec("insert or replace into swejobs_companies (norm, name, verdict, p) values (?, ?, ?, ?)", n, company, v, p); err != nil {
+		b.s.env.errorf("bar: jev failed for %s: %s", company, err.Error())
+		return verdict{verdict: "later"}, nil
+	}
+	word := "no"
+	if yes {
+		word = "yes"
+	}
+	b.s.env.logf("bar: %s p=%s -> %s", company, toFixed(p, 2), word)
+	if yes {
+		return verdict{verdict: "yes", note: "new company, Jev " + toFixed(p, 2)}, nil
+	}
+	return verdict{verdict: "no"}, nil
+}
+
+// ---- run ------------------------------------------------------------------------
+
+type sourceResult struct {
+	name     string
+	postings []Posting
+	seeding  bool
+}
+
+type sourceSpec struct {
+	name   string
+	reqs   []Request
+	parse  func(text string) ([]Posting, error)
+	custom func(cached *string) (text, cache string, err error)
+	every  int
+}
+
+func (s *swejobs) collect(cat *Catalogue) ([]sourceResult, []string, error) {
+	var (
+		mu       sync.Mutex
+		results  []sourceResult
+		failed   []string
+		firstErr error
+	)
+	now := s.env.Now()
+	specs := []sourceSpec{
+		{name: "simplify", reqs: []Request{{Method: "GET", URL: SimplifyURL}}, parse: ParseSimplify},
+		{name: "nuft", reqs: []Request{{Method: "GET", URL: NuftURL}}, parse: func(t string) ([]Posting, error) { return ParseNuft(t), nil }},
+	}
+	for _, b := range cat.Boards {
+		spec := sourceSpec{name: BoardID(b), every: b.Every, parse: func(t string) ([]Posting, error) { return ParseBoard(b, t, now) }}
+		if b.ATS == "meta" {
+			spec.custom = s.fetchMeta
+		} else {
+			spec.reqs = BoardRequests(b)
+		}
+		specs = append(specs, spec)
+	}
+
+	one := func(sp sourceSpec) error {
+		prev, err := s.source(sp.name)
+		if err != nil {
+			return err
+		}
+		if prev != nil && prev.nextAt != nil && *prev.nextAt != "" {
+			if t, ok := jsDate(*prev.nextAt); ok && t.After(now) {
+				return nil // interval or backoff: not this run
+			}
+		}
+		var prevETag *string
+		if prev != nil {
+			prevETag = prev.etag
+		}
+		postings, etag, err := func() ([]Posting, *string, error) {
+			// A single GET is conditional on its ETag; paged or POST boards are fetched in full.
+			conditional := len(sp.reqs) == 1 && sp.reqs[0].Method == "GET"
+			var postings []Posting
+			var etag *string
+			if sp.custom != nil {
+				// Custom fetchers keep their own cache (Meta: the query doc_id) in the etag column.
+				text, cache, err := sp.custom(prevETag)
+				if err != nil {
+					return nil, nil, err
+				}
+				ps, err := sp.parse(text)
+				if err != nil {
+					return nil, nil, err
+				}
+				postings = append(postings, ps...)
+				etag = &cache
+			}
+			for _, req := range sp.reqs {
+				var cond *string
+				if conditional {
+					cond = prevETag
+				}
+				r, err := s.get(req.URL, cond, req.Method, req.Body, nil)
+				if err != nil {
+					return nil, nil, err
+				}
+				if r.body != nil {
+					ps, err := sp.parse(*r.body)
+					if err != nil {
+						return nil, nil, err
+					}
+					postings = append(postings, ps...)
+				}
+				if conditional {
+					etag = r.etag
+				}
+			}
+			return postings, etag, nil
+		}()
+		if err == nil {
+			mu.Lock()
+			results = append(results, sourceResult{sp.name, postings, prev == nil || prev.seededAt == nil})
+			mu.Unlock()
+			if !s.dry {
+				var next *string
+				if sp.every > 0 {
+					n := isoString(now.Add(time.Duration(sp.every*60-30) * time.Second))
+					next = &n
+				}
+				return s.sourceOk(sp.name, etag, next)
+			}
+			return nil
+		}
+		msg := err.Error()
+		mu.Lock()
+		failed = append(failed, sp.name)
+		mu.Unlock()
+		if s.dry {
+			s.env.logf("%s: %s", sp.name, msg)
+			return nil
+		}
+		f, err := s.sourceFailed(sp.name, msg, now)
+		if err != nil {
+			return err
+		}
+		first, _ := jsDate(f.firstFailedAt)
+		if f.alerted == 0 && now.Sub(first) >= failAlertMinutes*time.Minute {
+			if _, err := s.db.Exec("update swejobs_sources set alerted = 1 where source = ?", sp.name); err != nil {
+				return err
+			}
+			room, err := s.room()
+			if err != nil {
+				return err
+			}
+			return s.env.postMatrix(room, fmt.Sprintf("swejobs: %s has failed for an hour (%s). Its postings are not being watched until it recovers.", sp.name, msg), false, swejobsActor)
+		}
+		return nil
+	}
+
+	// A small worker pool; a worker whose source errors stops, like the TS pool.
+	var next int
+	var wg sync.WaitGroup
+	for w := 0; w < min(concurrency, len(specs)); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				mu.Lock()
+				if next >= len(specs) {
+					mu.Unlock()
+					return
+				}
+				sp := specs[next]
+				next++
+				mu.Unlock()
+				if err := one(sp); err != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					mu.Unlock()
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return results, failed, firstErr
+}
+
+func runSwejobs(env *Env, args []string, cat *Catalogue) error {
+	s := &swejobs{env: env, dry: hasFlag(args, "--dry-run")}
+	if err := s.open(); err != nil {
+		if s.close != nil {
+			s.close()
+		}
+		return err
+	}
+	defer s.done()
+	return s.run(cat)
+}
+
+func (s *swejobs) run(cat *Catalogue) error {
+	if !s.settings.Bool("swejobs.enabled") {
+		s.env.logf("swejobs: disabled")
+		return nil
+	}
+	b := newBar(s, cat)
+	now := s.env.Now()
+	results, failed, err := s.collect(cat)
+	if err != nil {
+		return err
+	}
+
+	identCutoff := isoString(now.Add(-identWindowDays * 24 * time.Hour))
+	known := func(key string) (bool, error) {
+		var one int
+		err := s.db.QueryRow("select 1 from swejobs_postings where key = ?", key).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	knownIdent := func(ident string) (bool, error) {
+		var one int
+		err := s.db.QueryRow("select 1 from swejobs_postings where ident = ? and first_seen > ? limit 1", ident, identCutoff).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	record := func(key string, p Posting, status string) error {
+		_, err := s.db.Exec("insert or ignore into swejobs_postings (key, ident, company, title, location, url, source, posted_at, status) values (?,?,?,?,?,?,?,?,?)",
+			key, Identity(p.Company, p.Title), p.Company, p.Title, p.Location, p.URL, p.Source, db.NullString(p.PostedAt), status)
+		return err
+	}
+
+	// Direct boards first: when a list and a board both have the job, the board's link
+	// and publish time win.
+	sort.SliceStable(results, func(i, j int) bool { return !lists[results[i].name] && lists[results[j].name] })
+	type freshPosting struct {
+		key string
+		p   Posting
+	}
+	var fresh []freshPosting
+	seenThisRun := map[string]bool{}
+	seeded := 0
+	for _, r := range results {
+		for _, raw := range r.postings {
+			p := raw
+			p.Company = b.canonical(raw.Company)
+			key := CanonicalKey(p.URL)
+			ident := Identity(p.Company, p.Title)
+			if k, err := known(key); err != nil {
+				return err
+			} else if k {
+				continue
+			}
+			dup := seenThisRun[ident]
+			if !dup {
+				if dup, err = knownIdent(ident); err != nil {
+					return err
+				}
+			}
+			if dup {
+				if err := record(key, p, "duplicate"); err != nil {
+					return err
+				}
+				continue
+			}
+			seenThisRun[ident] = true
+			if r.seeding {
+				if err := record(key, p, "seeded"); err != nil {
+					return err
+				}
+				seeded++
+				continue
+			}
+			fresh = append(fresh, freshPosting{key, p})
+		}
+	}
+
+	var companies []string
+	titlesBy := map[string][]string{}
+	for _, f := range fresh {
+		if _, ok := titlesBy[f.p.Company]; !ok {
+			companies = append(companies, f.p.Company)
+		}
+		titlesBy[f.p.Company] = append(titlesBy[f.p.Company], f.p.Title)
+	}
+	verdicts := map[string]verdict{}
+	for _, c := range companies {
+		v, err := b.judge(c, titlesBy[c])
+		if err != nil {
+			return err
+		}
+		verdicts[c] = v
+	}
+
+	type hit struct {
+		p    Posting
+		note string
+	}
+	var hits []hit
+	for _, f := range fresh {
+		v := verdicts[f.p.Company]
+		if v.verdict == "later" {
+			continue // not recorded: judged on a later run
+		}
+		status := "blocked"
+		switch v.verdict {
+		case "yes":
+			hits = append(hits, hit{f.p, v.note})
+			status = "notified"
+		case "no":
+			status = "below_bar"
+		}
+		if err := record(f.key, f.p, status); err != nil {
+			return err
+		}
+	}
+
+	if len(hits) > 0 {
+		paras := make([]string, len(hits))
+		for i, h := range hits {
+			via := ""
+			if lists[h.p.Source] {
+				via = "via " + h.p.Source
+			}
+			var meta []string
+			for _, x := range []string{h.p.Location, Ago(h.p.PostedAt, now), via, h.note} {
+				if x != "" {
+					meta = append(meta, x)
+				}
+			}
+			paras[i] = fmt.Sprintf("🚨 **%s** — %s\n%s\n%s", h.p.Company, h.p.Title, strings.Join(meta, " · "), h.p.URL)
+		}
+		room, err := s.room()
+		if err != nil {
+			return err
+		}
+		// One message per posting would bury the room during a big drop; one per run is
+		// enough to ping the phone, and each posting stays its own paragraph.
+		if err := s.env.postMatrix(room, strings.Join(paras, "\n\n"), s.dry, swejobsActor); err != nil {
+			return err
+		}
+	}
+	if len(hits) > 0 || seeded > 0 || len(fresh) > 0 || len(failed) > 0 {
+		failList := ""
+		if len(failed) > 0 {
+			failList = fmt.Sprintf(" (%s)", strings.Join(failed[:min(5, len(failed))], ", "))
+		}
+		s.env.logf("sources ok %d, failed %d%s; new %d, posted %d, seeded %d, jev %d",
+			len(results), len(failed), failList, len(fresh), len(hits), seeded, b.jevCalls)
+	}
+	return nil
+}

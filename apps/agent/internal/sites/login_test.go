@@ -1,0 +1,231 @@
+package sites
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestSiteLoginTargetsCanShareCredentials(t *testing.T) {
+	specs := ParseSites([]string{
+		"uwaterloo|uwaterloo.ca|https://uwaterloo.ca/final-examination-schedule/saml_login|https://uwaterloo.ca",
+		"uwaterloo-learn|learn.uwaterloo.ca|https://learn.uwaterloo.ca/login|https://learn.uwaterloo.ca|uwaterloo",
+	})
+	if len(specs) != 2 {
+		t.Fatal(specs)
+	}
+	schedule, learn := specs[0], specs[1]
+	if schedule.CredentialsSite != "uwaterloo" || learn.CredentialsSite != "uwaterloo" {
+		t.Fatal(specs)
+	}
+	if !reflect.DeepEqual(learn.Hosts, []string{"learn.uwaterloo.ca"}) {
+		t.Fatal(learn.Hosts)
+	}
+}
+
+func TestMalformedSiteLoginTargetsAreIgnored(t *testing.T) {
+	got := ParseSites([]string{"missing|fields", "x|x.test|not-a-url|https://x.test"})
+	if got == nil || len(got) != 0 {
+		t.Fatal(got)
+	}
+}
+
+func TestParseSitesTrimsAndSplitsHosts(t *testing.T) {
+	got := ParseSites([]string{" s | a.test, ,b.test | http://a.test/login | https://a.test | "})
+	want := []Spec{{Site: "s", Hosts: []string{"a.test", "b.test"}, LoginURL: "http://a.test/login", DoneOrigin: "https://a.test", CredentialsSite: "s"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v", got)
+	}
+	b, _ := json.Marshal(got[0])
+	if string(b) != `{"site":"s","hosts":["a.test","b.test"],"loginUrl":"http://a.test/login","doneOrigin":"https://a.test","credentialsSite":"s"}` {
+		t.Fatal(string(b))
+	}
+}
+
+type fakeSettings []string
+
+func (f fakeSettings) Strings(key string) []string {
+	if key != "sites.logins" {
+		return nil
+	}
+	return f
+}
+
+var testSites = fakeSettings{
+	"uwaterloo|uwaterloo.ca|https://uwaterloo.ca/login|https://uwaterloo.ca",
+	"uwaterloo-learn|learn.uwaterloo.ca,outline.uwaterloo.ca|https://learn.uwaterloo.ca/d2l/login|https://learn.uwaterloo.ca|uwaterloo",
+}
+
+func newLogin(t *testing.T, h http.HandlerFunc, notify func(string) error) (*Login, string) {
+	t.Helper()
+	dir := t.TempDir()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	return New(Options{SecretsDir: dir, Settings: testSites, Sidecar: srv.URL, Notify: notify, Client: srv.Client()}), dir
+}
+
+func writeCreds(t *testing.T, dir, site string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "site-"+site+".json"), []byte(`{"username":"hpo","password":"pw"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFindAndHasCredentials(t *testing.T) {
+	l, dir := newLogin(t, nil, nil)
+	if s, ok := l.Find("outline.uwaterloo.ca"); !ok || s.Site != "uwaterloo-learn" {
+		t.Fatal(s, ok)
+	}
+	if _, ok := l.Find("nope"); ok {
+		t.Fatal("found nope")
+	}
+	if l.HasCredentials("uwaterloo-learn") {
+		t.Fatal("no file yet")
+	}
+	writeCreds(t, dir, "uwaterloo")
+	if !l.HasCredentials("uwaterloo-learn") || !l.HasCredentials("uwaterloo") {
+		t.Fatal("shared credentials should count")
+	}
+}
+
+func TestLoginUnknownAndMissingCredentials(t *testing.T) {
+	l, _ := newLogin(t, func(w http.ResponseWriter, r *http.Request) { t.Error("sidecar should not be called") }, nil)
+	r, err := l.Login(context.Background(), "example.com")
+	if err != nil || r != (Result{OK: false, Message: "no login configured for example.com (sites.logins)"}) {
+		t.Fatal(r, err)
+	}
+	r, _ = l.Login(context.Background(), "learn.uwaterloo.ca")
+	if r.Message != "no credentials for uwaterloo-learn: Hanz has to create secrets/site-uwaterloo.json" {
+		t.Fatal(r)
+	}
+}
+
+func TestLoginSuccessSendsCredentials(t *testing.T) {
+	var got map[string]any
+	l, dir := newLogin(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/login" || r.Method != "POST" || r.Header.Get("content-type") != "application/json" {
+			t.Errorf("%s %s", r.Method, r.URL)
+		}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_, _ = w.Write([]byte(`{"ok":true,"elapsed_s":4.2}`))
+	}, nil)
+	writeCreds(t, dir, "uwaterloo")
+	r, err := l.Login(context.Background(), "uwaterloo-learn")
+	if err != nil || r != (Result{OK: true, Message: "logged into learn.uwaterloo.ca (4.2s)"}) {
+		t.Fatal(r, err)
+	}
+	want := map[string]any{"url": "https://learn.uwaterloo.ca/d2l/login", "username": "hpo", "password": "pw", "done_origin": "https://learn.uwaterloo.ca", "timeout_s": float64(150)}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatal(got)
+	}
+}
+
+func TestLoginFailures(t *testing.T) {
+	status := 500
+	body := `{"ok":false,"error":"duo timed out","log":["a","b"]}`
+	l, dir := newLogin(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}, nil)
+	writeCreds(t, dir, "uwaterloo")
+	if r, _ := l.Login(context.Background(), "uwaterloo"); r.Message != "login to uwaterloo.ca failed: duo timed out" || r.OK {
+		t.Fatal(r)
+	}
+	status, body = 502, "not json"
+	if r, _ := l.Login(context.Background(), "uwaterloo"); r.Message != "login to uwaterloo.ca failed: 502" {
+		t.Fatal(r)
+	}
+	// ok:true on an error status is still a failure.
+	status, body = 500, `{"ok":true}`
+	if r, _ := l.Login(context.Background(), "uwaterloo"); r.Message != "login to uwaterloo.ca failed: 500" {
+		t.Fatal(r)
+	}
+}
+
+func TestLoginSidecarUnreachable(t *testing.T) {
+	dir := t.TempDir()
+	writeCreds(t, dir, "uwaterloo")
+	l := New(Options{SecretsDir: dir, Settings: testSites, Sidecar: "http://127.0.0.1:1"})
+	r, err := l.Login(context.Background(), "uwaterloo.ca")
+	if err != nil || r.Message != "login to uwaterloo.ca failed: sidecar unreachable (fetch failed)" {
+		t.Fatal(r, err)
+	}
+}
+
+func TestLoginBadCredentialFileIsAnError(t *testing.T) {
+	l, dir := newLogin(t, nil, nil)
+	_ = os.WriteFile(filepath.Join(dir, "site-uwaterloo.json"), []byte("{"), 0o600)
+	if _, err := l.Login(context.Background(), "uwaterloo"); err == nil {
+		t.Fatal("expected a parse error")
+	}
+}
+
+func TestConcurrentLoginsShareOneAttemptAndHintAboutDuo(t *testing.T) {
+	var calls atomic.Int32
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var notes []string
+	hinted := make(chan struct{}, 1)
+	dir := t.TempDir()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		<-release
+		_, _ = w.Write([]byte(`{"ok":true,"elapsed_s":20}`))
+	}))
+	defer srv.Close()
+	l := New(Options{SecretsDir: dir, Settings: testSites, Sidecar: srv.URL, Client: srv.Client(), PushHintAfter: 10 * time.Millisecond,
+		Notify: func(s string) error {
+			mu.Lock()
+			notes = append(notes, s)
+			mu.Unlock()
+			hinted <- struct{}{}
+			return nil
+		}})
+	writeCreds(t, dir, "uwaterloo")
+	var wg sync.WaitGroup
+	results := make([]Result, 3)
+	for i, key := range []string{"uwaterloo-learn", "learn.uwaterloo.ca", "outline.uwaterloo.ca"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i], _ = l.Login(context.Background(), key)
+		}()
+	}
+	<-hinted
+	close(release)
+	wg.Wait()
+	if calls.Load() != 1 {
+		t.Fatalf("expected one sidecar call, saw %d", calls.Load())
+	}
+	for _, r := range results {
+		if r != (Result{OK: true, Message: "logged into learn.uwaterloo.ca (20s)"}) {
+			t.Fatal(results)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(notes) != 1 || notes[0] != "🔐 logging into learn.uwaterloo.ca as hpo. If Duo asks, approve the push on your phone." {
+		t.Fatal(notes)
+	}
+}
+
+func TestQuickLoginStaysQuiet(t *testing.T) {
+	var notified atomic.Bool
+	l, dir := newLogin(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"ok":true,"elapsed_s":1}`)) },
+		func(string) error { notified.Store(true); return nil })
+	writeCreds(t, dir, "uwaterloo")
+	if r, _ := l.Login(context.Background(), "uwaterloo"); !r.OK {
+		t.Fatal(r)
+	}
+	if notified.Load() {
+		t.Fatal("no Duo hint for a quick login")
+	}
+}

@@ -80,6 +80,8 @@ struct TranscriptEntry: Codable, Hashable {
     let text: String
     /// the model behind a Claude reply, e.g. "claude-opus-5-5"
     let model: String?
+    /// ids of pictures sent with a message; fetch each with `API.media`
+    let images: [String]?
 }
 
 /// "claude-opus-5-5" or "claude-sonnet-4-5-20250929" as "Opus 5.5" / "Sonnet 4.5".
@@ -220,7 +222,11 @@ struct API {
     func create(goal: String, kind: String?, host: String, cwd: String?) async throws -> AgentTask {
         try await call("POST", "api/tasks", ["goal": goal, "kind": kind, "host": host, "cwd": cwd])
     }
-    func message(_ id: Int, _ text: String) async throws -> String { try await (call("POST", "api/tasks/\(id)/message", ["text": text]) as Message).message }
+    /// `images` are JPEG, PNG, GIF or WebP bytes, at most four.
+    func message(_ id: Int, _ text: String, images: [Data] = []) async throws -> String {
+        let pictures: [String]? = images.isEmpty ? nil : images.map { $0.base64EncodedString() }
+        return try await (call("POST", "api/tasks/\(id)/message", ["text": text, "images": pictures], timeout: images.isEmpty ? 20 : 120) as Message).message
+    }
     func shell(_ id: Int, _ command: String) async throws -> String { try await (call("POST", "api/tasks/\(id)/shell", ["command": command]) as Message).message }
     func dev(_ id: Int, _ command: String?) async throws -> String { try await (call("POST", "api/tasks/\(id)/dev", ["command": command]) as Message).message }
     func stop(_ id: Int) async throws -> String { try await (call("POST", "api/tasks/\(id)/stop", [:]) as Message).message }

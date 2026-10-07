@@ -63,7 +63,6 @@ struct ChatView: View {
     @State private var unseen = 0
     /// Set once the first fetch has landed, so only messages that arrive afterwards pop in.
     @State private var settled = false
-    @State private var picks: [PhotosPickerItem] = []
     /// Photos attached in the composer, waiting to go with the next message.
     @State private var photos: [Photo] = []
     @State private var viewing: Viewed?
@@ -90,10 +89,6 @@ struct ChatView: View {
         var hasPictures: Bool { !images.isEmpty || !(outgoing?.photos.isEmpty ?? true) }
     }
 
-    private struct Viewed: Identifiable {
-        let id = UUID()
-        let image: UIImage
-    }
 
     /// Bursts further apart than this get their own timestamp, as in Messages.
     private static let gap: TimeInterval = 15 * 60
@@ -135,17 +130,12 @@ struct ChatView: View {
                 placeholder: channel.main ? "Message neo…" : "Message \(channel.name)…",
                 text: $draft,
                 tray: photos.isEmpty ? nil : AnyView(PhotoTray(photos: $photos)),
-                leading: AnyView(attachButton),
+                leading: AnyView(AttachPhotos(photos: $photos, toast: $toast)),
                 ready: !photos.isEmpty
             ) {
                 send(Outgoing(text: $0, photos: photos))
                 photos = []
             }
-        }
-        .onChange(of: picks) { _, items in
-            guard !items.isEmpty else { return }
-            picks = []
-            Task { await attach(items) }
         }
         .overlay(alignment: .top) {
             if let toast {
@@ -268,29 +258,7 @@ struct ChatView: View {
         turns.filter { $0.role == "user" && $0.text == out.text && ($0.images?.count ?? 0) == out.photos.count }.count
     }
 
-    private var attachButton: some View {
-        PhotosPicker(selection: $picks, maxSelectionCount: max(1, Photo.max - photos.count), matching: .images) {
-            Image(systemName: "photo.on.rectangle.angled").font(.system(size: 17, weight: .medium)).frame(width: 30, height: 30)
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .disabled(photos.count >= Photo.max)
-        .accessibilityLabel("Attach photos")
-    }
 
-    private func attach(_ items: [PhotosPickerItem]) async {
-        for item in items {
-            guard photos.count < Photo.max else {
-                toast = "Up to \(Photo.max) photos per message"
-                break
-            }
-            if let data = try? await item.loadTransferable(type: Data.self), let photo = Photo(data) {
-                photos.append(photo)
-            } else {
-                toast = "Couldn't load that photo"
-            }
-        }
-    }
 
     private func stampAbove(_ line: Line, after prev: Line?) -> String? {
         guard let d = line.date else { return nil }
@@ -338,23 +306,9 @@ struct ChatView: View {
         .frame(maxWidth: .infinity, alignment: line.mine ? .trailing : .leading)
     }
 
-    /// One picture on its own at its own shape; several as a grid of squares, two a row.
-    @ViewBuilder
     private func pictures(_ line: Line) -> some View {
         let sources: [ChatPicture.Source] = line.outgoing.map { out in out.photos.map { .local($0.image) } } ?? line.images.map { .remote($0) }
-        if sources.count == 1 {
-            ChatPicture(source: sources[0], single: true) { viewing = Viewed(image: $0) }
-        } else {
-            VStack(alignment: line.mine ? .trailing : .leading, spacing: 4) {
-                ForEach(0..<(sources.count + 1) / 2, id: \.self) { row in
-                    HStack(spacing: 4) {
-                        ForEach(row * 2..<min(row * 2 + 2, sources.count), id: \.self) { i in
-                            ChatPicture(source: sources[i], single: false) { viewing = Viewed(image: $0) }
-                        }
-                    }
-                }
-            }
-        }
+        return PictureGrid(sources: sources, alignment: line.mine ? .trailing : .leading) { viewing = Viewed(image: $0) }
     }
 
     private func textBubble(_ line: Line, tail: Bool) -> some View {
@@ -413,8 +367,73 @@ struct Photo: Identifiable, Equatable {
     }
 }
 
+/// A picture being looked at full screen.
+struct Viewed: Identifiable {
+    let id = UUID()
+    let image: UIImage
+}
+
+/// The composer's photo button: picks from the library, up to `Photo.max` a message.
+struct AttachPhotos: View {
+    @Binding var photos: [Photo]
+    @Binding var toast: String?
+    @State private var picks: [PhotosPickerItem] = []
+
+    var body: some View {
+        PhotosPicker(selection: $picks, maxSelectionCount: max(1, Photo.max - photos.count), matching: .images) {
+            Image(systemName: "photo.on.rectangle.angled").font(.system(size: 17, weight: .medium)).frame(width: 30, height: 30)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .disabled(photos.count >= Photo.max)
+        .accessibilityLabel("Attach photos")
+        .onChange(of: picks) { _, items in
+            guard !items.isEmpty else { return }
+            picks = []
+            Task { await attach(items) }
+        }
+    }
+
+    private func attach(_ items: [PhotosPickerItem]) async {
+        for item in items {
+            guard photos.count < Photo.max else {
+                toast = "Up to \(Photo.max) photos per message"
+                break
+            }
+            if let data = try? await item.loadTransferable(type: Data.self), let photo = Photo(data) {
+                photos.append(photo)
+            } else {
+                toast = "Couldn't load that photo"
+            }
+        }
+    }
+}
+
+/// One picture on its own at its own shape; several as a grid of squares, two a row.
+struct PictureGrid: View {
+    let sources: [ChatPicture.Source]
+    var alignment: HorizontalAlignment = .leading
+    let open: (UIImage) -> Void
+
+    var body: some View {
+        if sources.count == 1 {
+            ChatPicture(source: sources[0], single: true, open: open)
+        } else {
+            VStack(alignment: alignment, spacing: 4) {
+                ForEach(0..<(sources.count + 1) / 2, id: \.self) { row in
+                    HStack(spacing: 4) {
+                        ForEach(row * 2..<min(row * 2 + 2, sources.count), id: \.self) { i in
+                            ChatPicture(source: sources[i], single: false, open: open)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The photos waiting in the composer, each with a remove button.
-private struct PhotoTray: View {
+struct PhotoTray: View {
     @Binding var photos: [Photo]
 
     var body: some View {

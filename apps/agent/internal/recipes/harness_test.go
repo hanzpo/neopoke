@@ -194,3 +194,6 @@ func writeFile(t *testing.T, dir, name, content string) {
 		t.Fatal(err)
 	}
 }
+
+// Tests fetch paged boards without the production pause between pages.
+func init() { PageGap = 0 }

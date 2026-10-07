@@ -389,6 +389,9 @@ func (s *swejobs) sourceFailed(name, msg string, now time.Time) (failState, erro
 	return f, err
 }
 
+// PageGap is the pause between the pages of one paged board.
+var PageGap = 1500 * time.Millisecond
+
 // ---- company bar ----------------------------------------------------------------
 
 // A bucket choice separates better than a yes/no "at the bar?": asked directly, Jev
@@ -586,7 +589,12 @@ func (s *swejobs) collect(cat *Catalogue) ([]sourceResult, []string, error) {
 				postings = append(postings, ps...)
 				etag = &cache
 			}
-			for _, req := range sp.reqs {
+			for i, req := range sp.reqs {
+				// Paged boards get their pages one at a time with a pause between: a burst
+				// of ten is what made Microsoft's Eightfold answer 429 for days on end.
+				if i > 0 && PageGap > 0 {
+					time.Sleep(PageGap)
+				}
 				var cond *string
 				if conditional {
 					cond = prevETag

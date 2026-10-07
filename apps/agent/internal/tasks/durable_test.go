@@ -261,6 +261,8 @@ func TestHooksNeedTokenStopGoesThroughJev(t *testing.T) {
 	if done.store.Get(task.ID).Status != Awaiting {
 		t.Fatal("finishing a turn waits for Hanz, it is not done")
 	}
+	waitFor(func() bool { f, _ := done.counts(); return f >= 1 })
+	time.Sleep(30 * time.Millisecond)
 	if f, _ := done.counts(); f != 1 {
 		t.Fatalf("finished = %d", f)
 	}
@@ -319,7 +321,9 @@ func TestAwaitingTaskLeftADayIsRaisedOnceNeverClosed(t *testing.T) {
 }
 
 func TestBackgroundWorkNeverAnnouncesAStop(t *testing.T) {
-	h := setupDurable(t, "finished", nil, nil)
+	// Long enough that "Claude resumes before the stop settles" holds under -race on a
+	// slow runner; the default 5ms is shorter than the gap between two Hook calls there.
+	h := setupDurable(t, "finished", nil, func(o *DurableOptions) { o.Settle = 150 * time.Millisecond })
 	task := h.startDurable(t, "research", "", "")
 	tok := Str(task.HookToken)
 	h.d.Hook(task.ID, tok, HookBody{HookEventName: "SubagentStart", AgentID: "a1"})
@@ -342,6 +346,9 @@ func TestBackgroundWorkNeverAnnouncesAStop(t *testing.T) {
 	// The real stop settles and is announced once.
 	h.d.Hook(task.ID, tok, HookBody{HookEventName: "Stop", LastAssistantMessage: "Report written."})
 	waitFor(func() bool { return h.store.Get(task.ID).Status == Awaiting })
+	// The status is written just before the callback runs: wait for the callback too.
+	waitFor(func() bool { f, _ := h.counts(); return f >= 1 })
+	time.Sleep(30 * time.Millisecond)
 	if f, _ := h.counts(); f != 1 {
 		t.Fatalf("finished = %d", f)
 	}
@@ -367,6 +374,8 @@ func TestHelperAgentsAndClosedDialogsDoNotHideAStop(t *testing.T) {
 	if h.store.Get(task.ID).Status != Awaiting {
 		t.Fatal("not awaiting")
 	}
+	waitFor(func() bool { f, _ := h.counts(); return f >= 1 })
+	time.Sleep(30 * time.Millisecond)
 	if f, b := h.counts(); f != 1 || b != 0 {
 		t.Fatalf("finished %d blocked %d", f, b)
 	}
@@ -400,6 +409,7 @@ func TestLostSettleTimerIsAnnouncedByWatchdog(t *testing.T) {
 	if h.store.Get(task.ID).Status != Blocked {
 		t.Fatal("not blocked")
 	}
+	waitFor(func() bool { _, b := h.counts(); return b >= 1 })
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.blocked[0].question != "Should I fix it?" {

@@ -1013,8 +1013,8 @@
       "name": "Microsoft",
       "ats": "eightfold",
       "url": "https://apply.careers.microsoft.com/api/pcsx/search?domain=microsoft.com&query=intern&start=0",
-      "pages": 10,
-      "every": 10
+      "pages": 11,
+      "every": 30
     },
     {
       "name": "Netflix",

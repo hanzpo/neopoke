@@ -51,7 +51,8 @@ if [ ! -d "$REPO/.git" ]; then
 fi
 sudo chmod -R o+rX "$REPO"
 
-echo "== tools for neo: uv, pnpm deps"
+echo "== tools for neo: go, uv, pnpm deps"
+"$REPO/deploy/install-go.sh"
 [ -x /usr/local/bin/uv ] || sudo cp /home/ubuntu/.local/bin/uv /usr/local/bin/uv
 sudo -u neo -H bash -c "cd $REPO && pnpm install --frozen-lockfile -s"
 sudo -u neo -H bash -c "cd $REPO/apps/browser && /usr/local/bin/uv sync --frozen -q"

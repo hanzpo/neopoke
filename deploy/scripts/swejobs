@@ -1,3 +1,3 @@
 #!/bin/sh
 # Scheduler-approved wrapper (copied to the state scripts dir by deploy.sh).
-exec /usr/local/bin/node --experimental-strip-types "${NEOPOKE_REPO:-/opt/neopoke}/apps/agent/src/recipes/swejobs.ts" "$@"
+exec "${NEOPOKE_REPO:-/opt/neopoke}/bin/neopoke" recipe swejobs "$@"

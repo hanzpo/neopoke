@@ -1,4 +1,19 @@
-import type { ScheduleRun } from "./store.ts";
+// Used by the manager extension (src/manager/tools.ts) to show a job's runs. The
+// daemon's own copy is internal/scheduler/history.go; keep the two in step.
+
+/** A row of schedule_runs, as GET /schedules/:id/runs returns it. */
+export interface ScheduleRun {
+  id: number;
+  job_id: number;
+  scheduled_for: string;
+  started_at: string;
+  finished_at: string | null;
+  status: string;
+  task_id: number | null;
+  exit_code: number | null;
+  output: string | null;
+  error: string | null;
+}
 
 const OUTPUT_PER_RUN = 2_000;
 const HISTORY_TOTAL = 12_000;

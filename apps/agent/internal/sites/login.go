@@ -1,0 +1,325 @@
+// Package sites is self-login for websites. The daemon holds the credentials (secrets
+// dir, neo-only) and drives the browser sidecar's scripted /login. Hanz approves the
+// Duo push on his phone.
+package sites
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"math"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Spec is one entry of the sites.logins setting.
+type Spec struct {
+	Site       string   `json:"site"`
+	Hosts      []string `json:"hosts"`
+	LoginURL   string   `json:"loginUrl"`
+	DoneOrigin string   `json:"doneOrigin"`
+	// CredentialsSite is the credential file to reuse when one account has separate
+	// service-provider sessions.
+	CredentialsSite string `json:"credentialsSite"`
+}
+
+// ParseSites reads 'SITE|host1,host2|login URL|done origin|optional credential SITE'
+// entries, skipping malformed ones.
+func ParseSites(entries []string) []Spec {
+	out := []Spec{}
+	for _, e := range entries {
+		p := strings.Split(e, "|")
+		for i := range p {
+			p[i] = strings.TrimSpace(p[i])
+		}
+		if (len(p) != 4 && len(p) != 5) || p[0] == "" || !strings.HasPrefix(p[2], "http") {
+			continue
+		}
+		hosts := []string{}
+		for _, h := range strings.Split(p[1], ",") {
+			if h = strings.TrimSpace(h); h != "" {
+				hosts = append(hosts, h)
+			}
+		}
+		cred := p[0]
+		if len(p) == 5 && p[4] != "" {
+			cred = p[4]
+		}
+		out = append(out, Spec{Site: p[0], Hosts: hosts, LoginURL: p[2], DoneOrigin: p[3], CredentialsSite: cred})
+	}
+	return out
+}
+
+// firstHost is spec.hosts[0] as a template literal printed it.
+func (s Spec) firstHost() string {
+	if len(s.Hosts) == 0 {
+		return "undefined"
+	}
+	return s.Hosts[0]
+}
+
+// Settings is the slice of the settings store SiteLogin reads.
+type Settings interface {
+	Strings(key string) []string
+}
+
+// Result is a login outcome.
+type Result struct {
+	OK      bool   `json:"ok"`
+	Message string `json:"message"`
+}
+
+// Options build a Login.
+type Options struct {
+	SecretsDir string
+	Settings   Settings
+	// Sidecar is the browser sidecar's base URL ($NEOPOKE_BROWSER_URL or http://127.0.0.1:7332).
+	Sidecar string
+	// Notify tells Hanz something (the push hint); errors are ignored.
+	Notify func(text string) error
+	// Client defaults to a client with the 170s login timeout.
+	Client *http.Client
+	// PushHintAfter is how long a login runs before Hanz hears about a likely Duo push (default 15s).
+	PushHintAfter time.Duration
+}
+
+// Login logs neo into configured sites.
+type Login struct {
+	secretsDir    string
+	settings      Settings
+	sidecar       string
+	notify        func(string) error
+	client        *http.Client
+	pushHintAfter time.Duration
+
+	mu       sync.Mutex
+	inflight map[string]*call
+}
+
+type call struct {
+	done chan struct{}
+	res  Result
+	err  error
+}
+
+// New is a Login over the given secrets dir and settings.
+func New(o Options) *Login {
+	l := &Login{
+		secretsDir:    o.SecretsDir,
+		settings:      o.Settings,
+		sidecar:       o.Sidecar,
+		notify:        o.Notify,
+		client:        o.Client,
+		pushHintAfter: o.PushHintAfter,
+		inflight:      map[string]*call{},
+	}
+	if l.client == nil {
+		l.client = &http.Client{Timeout: 170 * time.Second}
+	}
+	if l.pushHintAfter == 0 {
+		l.pushHintAfter = 15 * time.Second
+	}
+	if l.notify == nil {
+		l.notify = func(string) error { return nil }
+	}
+	return l
+}
+
+// Sites are the configured login targets.
+func (l *Login) Sites() []Spec { return ParseSites(l.settings.Strings("sites.logins")) }
+
+// Find is the target named by site or one of its hosts.
+func (l *Login) Find(siteOrHost string) (Spec, bool) {
+	for _, s := range l.Sites() {
+		if s.Site == siteOrHost {
+			return s, true
+		}
+		for _, h := range s.Hosts {
+			if h == siteOrHost {
+				return s, true
+			}
+		}
+	}
+	return Spec{}, false
+}
+
+func (l *Login) credFile(site string) string {
+	return filepath.Join(l.secretsDir, "site-"+site+".json")
+}
+
+// HasCredentials is whether the target's credential file exists.
+func (l *Login) HasCredentials(site string) bool {
+	cred := site
+	if spec, ok := l.Find(site); ok {
+		cred = spec.CredentialsSite
+	}
+	_, err := os.Stat(l.credFile(cred))
+	return err == nil
+}
+
+// Login logs in (deduplicated: concurrent requests for the same site share one
+// attempt). The error is only for an unreadable credential file, which TS let throw.
+func (l *Login) Login(ctx context.Context, siteOrHost string) (Result, error) {
+	spec, ok := l.Find(siteOrHost)
+	if !ok {
+		return Result{OK: false, Message: fmt.Sprintf("no login configured for %s (sites.logins)", siteOrHost)}, nil
+	}
+	l.mu.Lock()
+	c := l.inflight[spec.Site]
+	if c == nil {
+		c = &call{done: make(chan struct{})}
+		l.inflight[spec.Site] = c
+		go func() {
+			// Shared by every waiter, so one caller giving up must not cancel it.
+			c.res, c.err = l.run(context.WithoutCancel(ctx), spec)
+			l.mu.Lock()
+			delete(l.inflight, spec.Site)
+			l.mu.Unlock()
+			close(c.done)
+		}()
+	}
+	l.mu.Unlock()
+	select {
+	case <-c.done:
+		return c.res, c.err
+	case <-ctx.Done():
+		return Result{}, ctx.Err()
+	}
+}
+
+func (l *Login) run(ctx context.Context, spec Spec) (Result, error) {
+	file := l.credFile(spec.CredentialsSite)
+	if _, err := os.Stat(file); err != nil {
+		return Result{OK: false, Message: fmt.Sprintf("no credentials for %s: Hanz has to create secrets/site-%s.json", spec.Site, spec.CredentialsSite)}, nil
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return Result{}, err
+	}
+	var creds map[string]any
+	if err := json.Unmarshal(data, &creds); err != nil {
+		return Result{}, err
+	}
+	username := present(creds, "username")
+	// Most logins finish in ~5s with no push at all (Duo remembers the device), so stay
+	// quiet unless the flow is still going after a while, which means it is waiting on Hanz.
+	pushHint := time.AfterFunc(l.pushHintAfter, func() {
+		_ = l.notify(fmt.Sprintf("🔐 logging into %s as %s. If Duo asks, approve the push on your phone.", spec.firstHost(), username))
+	})
+	payload := map[string]any{"url": spec.LoginURL, "done_origin": spec.DoneOrigin, "timeout_s": 150}
+	for _, k := range []string{"username", "password"} {
+		if v, ok := creds[k]; ok {
+			payload[k] = v
+		}
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(payload)
+	body := bytes.TrimRight(buf.Bytes(), "\n")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.sidecar+"/login", bytes.NewReader(body))
+	if err != nil {
+		pushHint.Stop()
+		return Result{OK: false, Message: fmt.Sprintf("login to %s failed: sidecar unreachable (%s)", spec.firstHost(), err.Error())}, nil
+	}
+	req.Header.Set("content-type", "application/json")
+	res, err := l.client.Do(req)
+	pushHint.Stop()
+	if err != nil {
+		return Result{OK: false, Message: fmt.Sprintf("login to %s failed: sidecar unreachable (%s)", spec.firstHost(), fetchMessage(err))}, nil
+	}
+	raw, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	var out map[string]any
+	if json.Unmarshal(raw, &out) != nil || out == nil {
+		out = map[string]any{}
+	}
+	var logLines []string
+	if arr, ok := out["log"].([]any); ok {
+		for _, x := range arr {
+			logLines = append(logLines, jsValue(x))
+		}
+	}
+	resOK := res.StatusCode >= 200 && res.StatusCode < 300
+	elapsed := present(out, "elapsed_s")
+	if resOK && truthy(out["ok"]) {
+		log.Printf("[sites] %s: logged in (%ss)", spec.Site, elapsed)
+		return Result{OK: true, Message: fmt.Sprintf("logged into %s (%ss)", spec.firstHost(), elapsed)}, nil
+	}
+	log.Printf("[sites] %s: %s\n  %s", spec.Site, present(out, "error"), strings.Join(logLines, "\n  "))
+	reason := strconv.Itoa(res.StatusCode)
+	if v, ok := out["error"]; ok && v != nil {
+		reason = jsValue(v)
+	}
+	return Result{OK: false, Message: fmt.Sprintf("login to %s failed: %s", spec.firstHost(), reason)}, nil
+}
+
+// fetchMessage mirrors the message Node's fetch rejects with.
+func fetchMessage(err error) string {
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.Timeout() {
+		return "The operation was aborted due to timeout"
+	}
+	return "fetch failed"
+}
+
+// present is String(obj[key]) with absent keys as "undefined".
+func present(m map[string]any, key string) string {
+	v, ok := m[key]
+	if !ok {
+		return "undefined"
+	}
+	return jsValue(v)
+}
+
+// jsValue is String(x) for a decoded JSON value.
+func jsValue(x any) string {
+	switch v := x.(type) {
+	case nil:
+		return "null"
+	case string:
+		return v
+	case bool:
+		return strconv.FormatBool(v)
+	case float64:
+		if v == math.Trunc(v) && math.Abs(v) < 1e21 {
+			return strconv.FormatFloat(v, 'f', -1, 64)
+		}
+		return strconv.FormatFloat(v, 'g', -1, 64)
+	case []any:
+		parts := make([]string, len(v))
+		for i, e := range v {
+			if e != nil {
+				parts[i] = jsValue(e)
+			}
+		}
+		return strings.Join(parts, ",")
+	case map[string]any:
+		return "[object Object]"
+	}
+	return fmt.Sprint(x)
+}
+
+func truthy(x any) bool {
+	switch v := x.(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case string:
+		return v != ""
+	case float64:
+		return v != 0 && !math.IsNaN(v)
+	}
+	return true
+}

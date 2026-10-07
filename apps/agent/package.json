@@ -4,12 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --watch --experimental-strip-types src/index.ts",
-    "build": "tsc -p tsconfig.json",
-    "start": "node dist/index.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.daemon.json",
-    "daemon": "node --experimental-strip-types src/daemon/index.ts",
-    "test": "node --test --experimental-strip-types test/*.test.ts",
+    "dev": "go run ./cmd/neopoke daemon",
+    "typecheck": "tsc -p tsconfig.json",
     "models": "node --experimental-strip-types scripts/models.ts",
     "replay": "node --experimental-strip-types scripts/replay.ts"
   },

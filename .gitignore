@@ -11,3 +11,6 @@ __pycache__/
 
 # iOS app build output
 apps/ios/build/
+
+# Go binary, built on the box by deploy.sh
+/bin/

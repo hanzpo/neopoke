@@ -173,6 +173,7 @@ are debuggable.
   `swejobs-companies.json`, `swejobs.allow`/`swejobs.block`, and Jev for companies it has
   not seen). A board seen for the first time is recorded silently.
 
+
 Recipes are separate processes, so they reach the daemon through its API
 (`apps/agent/internal/recipes/shared.go`) rather than sharing objects with it.
 

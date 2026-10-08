@@ -1,4 +1,14 @@
-import { Bell, BellSlash, Briefcase, CaretLeft, ChatCircleDots, ChatsCircle, GraduationCap, Hash, Tray } from "@phosphor-icons/react";
+import {
+  Bell,
+  BellSlash,
+  Briefcase,
+  CaretLeft,
+  ChatCircleDots,
+  ChatsCircle,
+  GraduationCap,
+  Hash,
+  Tray,
+} from "@phosphor-icons/react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Api, Channel } from "./api.ts";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";

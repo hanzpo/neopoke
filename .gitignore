@@ -14,3 +14,4 @@ apps/ios/build/
 
 # Go binary, built on the box by deploy.sh
 /bin/
+/apps/agent/neopoke

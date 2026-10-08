@@ -173,6 +173,11 @@ are debuggable.
   `swejobs-companies.json`, `swejobs.allow`/`swejobs.block`, and Jev for companies it has
   not seen). A board seen for the first time is recorded silently.
 
+- `cycle` runs each morning: posts the day's reminder from Hanz's partner's cycle (fertile
+  window, ovulation, period) in the Cycle channel. Calendar math from `cycle.last_period`
+  and `cycle.length`, ovulation taken as 14 days before the next period; neo updates
+  `cycle.last_period` when Hanz says a period started.
+
 Recipes are separate processes, so they reach the daemon through its API
 (`apps/agent/internal/recipes/shared.go`) rather than sharing objects with it.
 

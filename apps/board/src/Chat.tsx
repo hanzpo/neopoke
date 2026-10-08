@@ -1,4 +1,15 @@
-import { Bell, BellSlash, Briefcase, CaretLeft, ChatCircleDots, ChatsCircle, GraduationCap, Hash, Tray } from "@phosphor-icons/react";
+import {
+  Bell,
+  BellSlash,
+  Briefcase,
+  CaretLeft,
+  ChatCircleDots,
+  ChatsCircle,
+  Flower,
+  GraduationCap,
+  Hash,
+  Tray,
+} from "@phosphor-icons/react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Api, Channel } from "./api.ts";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
@@ -9,6 +20,7 @@ const ICONS: Record<string, (size: number) => ReactNode> = {
   swejobs: (s) => <Briefcase size={s} weight="fill" />,
   inbox: (s) => <Tray size={s} weight="fill" />,
   school: (s) => <GraduationCap size={s} weight="fill" />,
+  cycle: (s) => <Flower size={s} weight="fill" />,
 };
 const icon = (kind: string, size = 16) => (ICONS[kind] ?? ((s: number) => <Hash size={s} weight="bold" />))(size);
 

@@ -51,6 +51,11 @@ var Catalogue = []Spec{
 	{Key: "swejobs.allow", Type: "string[]", Default: []string{}, Description: "Extra companies to alert on even if not in the curated list or Jev says no, e.g. Rilla"},
 	{Key: "swejobs.block", Type: "string[]", Default: []string{}, Description: "Companies never to alert on, whatever the list or Jev says"},
 	{Key: "swejobs.jev_threshold", Type: "number", Default: 0.85, Min: f(0), Max: f(1), Description: "Jev P(elite or hot startup) a new company must reach to count as Shopify/Rilla/Kalshi tier"},
+	{Key: "cycle.enabled", Type: "boolean", Default: false, Description: "Post reminders from Hanz's partner's cycle (fertile window, ovulation, period) in the Cycle channel"},
+	{Key: "cycle.last_period", Type: "string", Default: "", Description: "First day of her most recent period, YYYY-MM-DD; set it whenever Hanz says a new one started"},
+	{Key: "cycle.length", Type: "number", Default: 28.0, Min: f(21), Max: f(45), Description: "Her usual cycle length in days (ovulation is taken as 14 days before the next period)"},
+	{Key: "cycle.name", Type: "string", Default: "", Description: "Her name, for the cycle reminders (blank: \"her\")"},
+	{Key: "cycle.room", Type: "string", Default: "", Description: "Matrix room for cycle reminders, the Cycle channel (defaults to notify.room)"},
 	{Key: "memory.recall_max", Type: "number", Default: 5.0, Min: f(0), Max: f(20), Description: "Max remembered facts injected per turn (0 disables recall)"},
 }
 

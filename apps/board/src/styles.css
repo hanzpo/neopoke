@@ -1616,6 +1616,9 @@ textarea:focus {
 .channel-icon.k-school {
   --k: var(--green);
 }
+.channel-icon.k-cycle {
+  --k: var(--purple);
+}
 .channel-text {
   flex: 1;
   min-width: 0;

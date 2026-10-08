@@ -1,0 +1,3 @@
+#!/bin/sh
+# Scheduler-approved wrapper (copied to the state scripts dir by deploy.sh).
+exec "${NEOPOKE_REPO:-/opt/neopoke}/bin/neopoke" recipe cycle "$@"

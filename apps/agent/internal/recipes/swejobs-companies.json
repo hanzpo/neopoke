@@ -1012,8 +1012,8 @@
     {
       "name": "Microsoft",
       "ats": "eightfold",
-      "url": "https://apply.careers.microsoft.com/api/pcsx/search?domain=microsoft.com&query=intern&start=0",
-      "pages": 11,
+      "url": "https://apply.careers.microsoft.com/api/pcsx/search?domain=microsoft.com&query=intern&start=0&sort_by=timestamp",
+      "pages": 3,
       "every": 30
     },
     {

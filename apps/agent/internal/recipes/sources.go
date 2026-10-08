@@ -41,8 +41,9 @@ type Board struct {
 	// URL is the endpoint, for boards that are not a slug on a shared host (Workday CXS,
 	// Eightfold, ...).
 	URL string `json:"url,omitempty"`
-	// Pages: Workday and Eightfold rank by relevance, not date, so a new posting can land
-	// past page one; fetch this many pages every run.
+	// Pages: Workday ranks by relevance, not date, so a new posting can land past page
+	// one; fetch this many pages every run. Eightfold boards sort by date instead
+	// (sort_by=timestamp): Microsoft answered 429 to all eleven of its relevance pages.
 	Pages int `json:"pages,omitempty"`
 	// Every: poll at most every N minutes, for sites that rate-limit a per-minute poll
 	// (Meta answered 429 after about two hours of it).

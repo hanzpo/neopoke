@@ -387,3 +387,17 @@ func TestEmbeddedCatalogueLoads(t *testing.T) {
 		}
 	}
 }
+
+// A paged Eightfold board ranked by relevance needs every page each poll to catch a new
+// posting, which is the load that got Microsoft's board rate-limited.
+func TestPagedEightfoldBoardsSortByDate(t *testing.T) {
+	cat, err := LoadCatalogue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range cat.Boards {
+		if b.ATS == "eightfold" && b.Pages > 1 && !strings.Contains(b.URL, "sort_by=timestamp") {
+			t.Errorf("%s fetches %d pages but does not sort by date", b.Name, b.Pages)
+		}
+	}
+}

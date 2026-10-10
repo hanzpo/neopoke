@@ -48,13 +48,15 @@ type Board struct {
 	// Every: poll at most every N minutes, for sites that rate-limit a per-minute poll.
 	// Meta answered 429 after two hours of per-minute polls, then in October 2026 to
 	// every-10-minute polls too, again on the first poll after it had recovered.
+	// Microsoft's Eightfold limits by user agent and IP and allowed about two days at six
+	// requests an hour.
 	Every int `json:"every,omitempty"`
 }
 
 // BackoffMinutes is how long to leave a source alone after its nth consecutive 429:
-// 5, 10, 20, 40, 60.
+// 5, 10, 20, 40, 80, 160, then 240. Hourly retries kept Microsoft's quota from draining.
 func BackoffMinutes(n int) int {
-	return int(math.Min(60, 5*math.Pow(2, math.Max(0, float64(n-1)))))
+	return int(math.Min(240, 5*math.Pow(2, math.Max(0, float64(n-1)))))
 }
 
 // Request is one HTTP request a board needs.

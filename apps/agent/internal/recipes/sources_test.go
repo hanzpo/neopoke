@@ -315,10 +315,10 @@ func TestMetaSearchBodyMatchesURLSearchParams(t *testing.T) {
 
 func TestBackoffMinutes(t *testing.T) {
 	var got []int
-	for _, n := range []int{1, 2, 3, 4, 5, 9} {
+	for _, n := range []int{1, 2, 3, 4, 5, 6, 7, 12} {
 		got = append(got, BackoffMinutes(n))
 	}
-	if !reflect.DeepEqual(got, []int{5, 10, 20, 40, 60, 60}) {
+	if !reflect.DeepEqual(got, []int{5, 10, 20, 40, 80, 160, 240, 240}) {
 		t.Fatal(got)
 	}
 }

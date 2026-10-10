@@ -63,10 +63,15 @@ func newBoards(t *testing.T) *boards {
 		case "boards-api.greenhouse.io/v1/boards/stripe/jobs":
 			return etagged(r, b.greenhouse)
 		case "nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/Site/jobs":
+			if b.workday == 303 {
+				return 303, "", map[string]string{"Location": "https://community.workday.com/maintenance-page"}
+			}
 			if b.workday != 200 {
 				return b.workday, "slow down", nil
 			}
 			return 200, `{"jobPostings":[{"title":"Software Engineering Intern","externalPath":"/job/X_1","postedOn":"Posted Today"}]}`, nil
+		case "community.workday.com/maintenance-page":
+			return 200, "<!DOCTYPE html><title>Workday Maintenance</title>", nil
 		case "www.metacareers.com/jobsearch/":
 			return 200, `<script src="https://static.xx.fbcdn.net/a.js?x=1&amp;y=2"></script>["LSD",[],{"token":"LSD1"},1]`, nil
 		case "static.xx.fbcdn.net/a.js":
@@ -318,6 +323,25 @@ func TestSwejobsSeedsThenPostsWithDedupeBarAndETags(t *testing.T) {
 	}
 	if te.str(t, "select alerted from swejobs_sources where source='workday:nvidia'") != "0" || te.str(t, "select first_failed_at from swejobs_sources where source='workday:nvidia'") != "" {
 		t.Fatal("failure state not cleared")
+	}
+}
+
+func TestSwejobsWorkdayMaintenanceWaitsLongerToAlert(t *testing.T) {
+	w := newSwejobsWorld(t)
+	te := w.te
+	w.b.set(func(b *boards) { b.workday = 303 })
+	w.runAt(0)
+	if e := te.str(t, "select last_error from swejobs_sources where source='workday:nvidia'"); e != workdayMaintenance {
+		t.Fatalf("last_error = %q", e)
+	}
+	w.runAt(61)
+	if len(te.notices()) != 0 {
+		t.Fatal("alerted on routine maintenance")
+	}
+	w.runAt(12*60 + 1)
+	n := te.notices()
+	if len(n) != 1 || n[0]["text"] != "swejobs: workday:nvidia has failed for 12 hours (Workday is down for maintenance). Its postings are not being watched until it recovers." {
+		t.Fatalf("%v", n)
 	}
 }
 

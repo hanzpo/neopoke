@@ -182,10 +182,10 @@ func (s *swejobs) get(url string, etag *string, method, body string, extra [][2]
 
 const workdayMaintenance = "Workday is down for maintenance"
 
-// workdayDown: during maintenance a Workday tenant answers with a redirect to a
-// maintenance or outage page, which the client follows to a 200 HTML page.
+// workdayDown: during maintenance a Workday tenant redirects to a maintenance or
+// outage page, which the client follows to an HTML page.
 func workdayDown(u *url.URL) bool {
-	return u.Host == "community.workday.com" && strings.HasPrefix(u.Path, "/maintenance") ||
+	return strings.HasSuffix(u.Host, "community.workday.com") && strings.HasPrefix(u.Path, "/maintenance") ||
 		strings.HasSuffix(u.Host, ".myworkday.com") && strings.HasPrefix(u.Path, "/wday/drs/outage")
 }
 

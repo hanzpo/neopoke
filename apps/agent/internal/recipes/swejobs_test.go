@@ -71,6 +71,8 @@ func newBoards(t *testing.T) *boards {
 			}
 			return 200, `{"jobPostings":[{"title":"Software Engineering Intern","externalPath":"/job/X_1","postedOn":"Posted Today"}]}`, nil
 		case "community.workday.com/maintenance-page":
+			return 302, "", map[string]string{"Location": "https://static.community.workday.com/maintenance-page.html"}
+		case "static.community.workday.com/maintenance-page.html":
 			return 200, "<!DOCTYPE html><title>Workday Maintenance</title>", nil
 		case "www.metacareers.com/jobsearch/":
 			return 200, `<script src="https://static.xx.fbcdn.net/a.js?x=1&amp;y=2"></script>["LSD",[],{"token":"LSD1"},1]`, nil

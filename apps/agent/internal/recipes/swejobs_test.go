@@ -428,15 +428,23 @@ func TestPagedEightfoldBoardsSortByDate(t *testing.T) {
 	}
 }
 
-// Meta's job search answers 429 per IP; every 10 minutes was enough to keep it there.
-func TestMetaBoardPollsAtMostHalfHourly(t *testing.T) {
+// A board with Every set has rate-limited us before. Meta answered 429 at six requests an
+// hour and Microsoft after two days of it, so such a board gets at most two an hour.
+func TestRateLimitedBoardsStayUnderTwoRequestsAnHour(t *testing.T) {
 	cat, err := LoadCatalogue()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, b := range cat.Boards {
-		if b.ATS == "meta" && b.Every < 30 {
-			t.Errorf("%s polls every %d minutes", b.Name, b.Every)
+		if b.ATS == "meta" && b.Every == 0 {
+			t.Errorf("%s has no poll interval", b.Name)
+		}
+		if b.Every == 0 {
+			continue
+		}
+		reqs := max(1, len(BoardRequests(b)))
+		if perHour := float64(reqs) * 60 / float64(b.Every); perHour > 2 {
+			t.Errorf("%s makes %.0f requests an hour", b.Name, perHour)
 		}
 	}
 }

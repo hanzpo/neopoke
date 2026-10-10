@@ -1061,7 +1061,7 @@
     {
       "name": "Meta",
       "ats": "meta",
-      "every": 10
+      "every": 30
     }
   ]
 }

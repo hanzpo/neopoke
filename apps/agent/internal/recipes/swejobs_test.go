@@ -401,3 +401,16 @@ func TestPagedEightfoldBoardsSortByDate(t *testing.T) {
 		}
 	}
 }
+
+// Meta's job search answers 429 per IP; every 10 minutes was enough to keep it there.
+func TestMetaBoardPollsAtMostHalfHourly(t *testing.T) {
+	cat, err := LoadCatalogue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range cat.Boards {
+		if b.ATS == "meta" && b.Every < 30 {
+			t.Errorf("%s polls every %d minutes", b.Name, b.Every)
+		}
+	}
+}

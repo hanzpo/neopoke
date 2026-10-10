@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -48,6 +49,9 @@ const (
 	// failAlertMinutes: a source failing for this long is reported once. Measured in
 	// time, not runs, since a rate-limited source backs off and is tried less often.
 	failAlertMinutes = 60
+	// maintenanceAlertMinutes: Workday's weekly maintenance takes a whole data centre
+	// (every wd5 tenant) down for hours; only an outage longer than that is news.
+	maintenanceAlertMinutes = 12 * 60
 	// identWindowDays: same company + title within this window is one job (other
 	// locations, other lists). Past it, a reopened "Software Engineering Intern" is a new
 	// cycle and news again.
@@ -158,6 +162,9 @@ func (s *swejobs) get(url string, etag *string, method, body string, extra [][2]
 	if err != nil {
 		return fetched{}, err
 	}
+	if workdayDown(res.Request.URL) {
+		return fetched{}, errors.New(workdayMaintenance)
+	}
 	if res.StatusCode == 304 {
 		return fetched{304, nil, etag}, nil
 	}
@@ -171,6 +178,15 @@ func (s *swejobs) get(url string, etag *string, method, body string, extra [][2]
 		tag = &t
 	}
 	return fetched{res.StatusCode, &text, tag}, nil
+}
+
+const workdayMaintenance = "Workday is down for maintenance"
+
+// workdayDown: during maintenance a Workday tenant answers with a redirect to a
+// maintenance or outage page, which the client follows to a 200 HTML page.
+func workdayDown(u *url.URL) bool {
+	return u.Host == "community.workday.com" && strings.HasPrefix(u.Path, "/maintenance") ||
+		strings.HasSuffix(u.Host, ".myworkday.com") && strings.HasPrefix(u.Path, "/wday/drs/outage")
 }
 
 func deref(p *string) string {
@@ -644,7 +660,11 @@ func (s *swejobs) collect(cat *Catalogue) ([]sourceResult, []string, error) {
 			return err
 		}
 		first, _ := jsDate(f.firstFailedAt)
-		if f.alerted == 0 && now.Sub(first) >= failAlertMinutes*time.Minute {
+		wait, span := failAlertMinutes*time.Minute, "an hour"
+		if msg == workdayMaintenance {
+			wait, span = maintenanceAlertMinutes*time.Minute, "12 hours"
+		}
+		if f.alerted == 0 && now.Sub(first) >= wait {
 			if _, err := s.db.Exec("update swejobs_sources set alerted = 1 where source = ?", sp.name); err != nil {
 				return err
 			}
@@ -656,12 +676,12 @@ func (s *swejobs) collect(cat *Catalogue) ([]sourceResult, []string, error) {
 			// Best effort: the alert below still goes out if the daemon is unreachable.
 			if _, err := s.env.daemonAPI(swejobsActor, "POST", "/incidents", map[string]any{
 				"key":     "swejobs:source:" + sp.name,
-				"summary": fmt.Sprintf("the %s job board has failed for an hour", sp.name),
+				"summary": fmt.Sprintf("the %s job board has failed for %s", sp.name, span),
 				"detail":  fmt.Sprintf("swejobs source %s has failed since %s; last error: %s. Its postings are not being watched until it recovers.", sp.name, f.firstFailedAt, msg),
 			}); err != nil {
 				fmt.Fprintf(os.Stderr, "swejobs: reporting %s: %v\n", sp.name, err)
 			}
-			return s.env.postMatrix(room, fmt.Sprintf("swejobs: %s has failed for an hour (%s). Its postings are not being watched until it recovers.", sp.name, msg), false, swejobsActor)
+			return s.env.postMatrix(room, fmt.Sprintf("swejobs: %s has failed for %s (%s). Its postings are not being watched until it recovers.", sp.name, span, msg), false, swejobsActor)
 		}
 		return nil
 	}

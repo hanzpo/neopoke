@@ -89,7 +89,11 @@ func (r rewrite) RoundTrip(req *http.Request) (*http.Response, error) {
 	out.URL.Scheme = r.target.Scheme
 	out.URL.Host = r.target.Host
 	out.Host = r.target.Host
-	return http.DefaultTransport.RoundTrip(out)
+	res, err := http.DefaultTransport.RoundTrip(out)
+	if res != nil {
+		res.Request = req
+	}
+	return res, err
 }
 
 type testEnv struct {

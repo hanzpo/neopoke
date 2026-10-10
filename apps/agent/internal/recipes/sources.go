@@ -45,8 +45,9 @@ type Board struct {
 	// one; fetch this many pages every run. Eightfold boards sort by date instead
 	// (sort_by=timestamp): Microsoft answered 429 to all eleven of its relevance pages.
 	Pages int `json:"pages,omitempty"`
-	// Every: poll at most every N minutes, for sites that rate-limit a per-minute poll
-	// (Meta answered 429 after about two hours of it).
+	// Every: poll at most every N minutes, for sites that rate-limit a per-minute poll.
+	// Meta answered 429 after two hours of per-minute polls, then in October 2026 to
+	// every-10-minute polls too, again on the first poll after it had recovered.
 	Every int `json:"every,omitempty"`
 }
 

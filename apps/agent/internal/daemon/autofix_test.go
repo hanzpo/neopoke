@@ -83,6 +83,7 @@ func TestFailingScheduleOpensAFixTaskAfterTheGrace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	a.sqlDB.Exec("update schedule_jobs set updated_at = ?", db.ISO(time.Now().Add(-time.Hour)))
 	// A deploy's restart: three failures, then a success. Never an incident.
 	a.run(t, j.ID, "failed", 40*time.Minute, "exited 1")
 	a.run(t, j.ID, "failed", 39*time.Minute, "exited 1")
@@ -117,6 +118,21 @@ func TestFailingScheduleOpensAFixTaskAfterTheGrace(t *testing.T) {
 	a.checkSchedules()
 	if o, _ := a.results(); len(o) != 1 {
 		t.Fatal("reported a disabled job")
+	}
+	// Turned back on: the failures from before the pause are not news.
+	a.sched.Store.Enable(j.ID, true)
+	a.checkSchedules()
+	if o, _ := a.results(); len(o) != 1 {
+		t.Fatal("reported a re-enabled job for runs from before it was turned back on")
+	}
+	// Failing again after the grace counts, and only the new runs are in the streak.
+	a.sqlDB.Exec("update schedule_jobs set updated_at = ?", db.ISO(time.Now().Add(-30*time.Minute)))
+	a.sqlDB.Exec("update schedule_runs set started_at = ?", db.ISO(time.Now().Add(-time.Hour)))
+	a.run(t, j.ID, "failed", 20*time.Minute, "exited 1")
+	a.run(t, j.ID, "failed", 15*time.Minute, "exited 1")
+	a.checkSchedules()
+	if o, _ := a.results(); len(o) != 2 || !strings.Contains(o[1], "failed 2 run(s) in a row") {
+		t.Fatalf("opened %v", o)
 	}
 }
 

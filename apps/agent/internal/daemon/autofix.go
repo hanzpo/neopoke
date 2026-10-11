@@ -23,14 +23,16 @@ import (
 const scheduleGrace = 10 * time.Minute
 
 // checkSchedules reports every enabled job whose latest runs have failed for longer
-// than scheduleGrace.
+// than scheduleGrace. Runs from before the job's last change (such as being paused
+// and turned back on) do not count: they say nothing about the job as it is now.
 func (d *Daemon) checkSchedules() {
 	now := time.Now()
 	for _, j := range d.sched.Store.List() {
 		if j.Enabled == 0 {
 			continue
 		}
-		streak, first, last := failingStreak(d.sched.Store.History(j.ID, 30))
+		since, _ := time.Parse(time.RFC3339Nano, j.UpdatedAt)
+		streak, first, last := failingStreak(d.sched.Store.History(j.ID, 30), since)
 		if streak == 0 || now.Sub(first) < scheduleGrace {
 			continue
 		}
@@ -40,18 +42,23 @@ func (d *Daemon) checkSchedules() {
 	}
 }
 
-// failingStreak counts the failed runs since the last success (runs newest first;
-// running and skipped runs are passed over). first is when the streak began.
-func failingStreak(runs []*scheduler.Run) (n int, first time.Time, latest *scheduler.Run) {
+// failingStreak counts the failed runs since the last success and since since (runs
+// newest first; running and skipped runs are passed over). first is when the streak
+// began.
+func failingStreak(runs []*scheduler.Run, since time.Time) (n int, first time.Time, latest *scheduler.Run) {
 	for _, r := range runs {
+		started, err := time.Parse(time.RFC3339Nano, r.StartedAt)
+		if err == nil && started.Before(since) {
+			break
+		}
 		switch r.Status {
 		case "failed":
 			n++
 			if latest == nil {
 				latest = r
 			}
-			if t, err := time.Parse(time.RFC3339Nano, r.StartedAt); err == nil {
-				first = t
+			if err == nil {
+				first = started
 			}
 		case "succeeded":
 			return n, first, latest

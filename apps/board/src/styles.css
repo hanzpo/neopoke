@@ -1,53 +1,72 @@
-/* agents board. A SaaS dashboard (Stripe / Atlassian shapes) in Gruvbox Material over
-   the Hanz Po warm near-black. Inter for UI, Fira Code for code. Dark only. */
+/* agents board. Apple's dark appearance (iOS 27 / macOS 27): system colours, SF Pro,
+   Liquid Glass for the chrome that floats over content (sidebar, toolbar, tab bar, sheets,
+   the composer), and a chat that reads like Messages. Dark only. */
 :root {
   color-scheme: dark;
 
-  /* surfaces, darkest to lightest */
-  --bg-sidebar: #1c1a17;
-  --bg: #221f1b;
-  --surface: #2a2723;
-  --surface-2: #32302b;
-  --surface-3: #3c3833;
-  --line: #3a3631;
-  --line-strong: #4d4740;
+  /* surfaces: systemBackground and the grouped/elevated greys, darkest to lightest */
+  --bg-sidebar: #0b0b0c;
+  --bg: #000000;
+  --surface: #1c1c1e;
+  --surface-2: #2c2c2e;
+  --surface-3: #3a3a3c;
+  --line: rgb(84 84 88 / 0.42);
+  --line-strong: rgb(84 84 88 / 0.75);
 
-  /* text: gruvbox material fg ramp */
-  --fg-strong: #ebdbb2;
-  --fg: #d4be98;
-  --fg-2: #a89984;
-  --fg-3: #8a7f72;
+  /* labels: label, secondaryLabel, tertiaryLabel */
+  --fg-strong: #ffffff;
+  --fg: rgb(235 235 245 / 0.86);
+  --fg-2: rgb(235 235 245 / 0.6);
+  --fg-3: rgb(235 235 245 / 0.38);
 
-  /* gruvbox material accents */
-  --red: #ea6962;
-  --orange: #e78a4e;
-  --yellow: #d8a657;
-  --green: #a9b665;
-  --aqua: #89b482;
-  --blue: #7daea3;
-  --purple: #d3869b;
-  --grey: #928374;
+  /* system colours, dark appearance (the old names stay so every rule keeps working) */
+  --red: #ff453a;
+  --orange: #ff9f0a;
+  --yellow: #ffd60a;
+  --green: #30d158;
+  --aqua: #64d2ff;
+  --blue: #0a84ff;
+  --purple: #bf5af2;
+  --pink: #ff375f;
+  --indigo: #5e5ce6;
+  --grey: #8e8e93;
 
-  --accent: var(--orange);
-  --accent-ink: #1d1b17;
+  --accent: var(--blue);
+  --accent-ink: #ffffff;
   --st-queued: var(--grey);
   --st-running: var(--blue);
-  --st-blocked: var(--yellow);
+  --st-blocked: var(--orange);
   --st-done: var(--green);
   --st-failed: var(--red);
 
-  --term-bg: #181613;
-  --radius-sm: 6px;
-  --radius: 8px;
-  --radius-lg: 12px;
-  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.25);
-  --shadow-pop: 0 16px 48px -12px rgb(0 0 0 / 0.55), 0 0 0 1px var(--line);
-  /* motion: quick and decelerating; the spring overshoots a touch for things that "land" */
+  /* Messages */
+  --imsg-blue: #0b84fe;
+  --imsg-blue-top: #3a9dff;
+  --imsg-grey: #262628;
+
+  /* Liquid Glass: a thin tinted pane that blurs and saturates what's behind it, a bright
+     specular rim on top, and a soft shadow that lifts it off the page. */
+  --glass: rgb(30 30 32 / 0.58);
+  --glass-strong: rgb(36 36 38 / 0.78);
+  --glass-blur: blur(30px) saturate(190%);
+  --glass-rim: inset 0 1px 0 rgb(255 255 255 / 0.14), inset 0 -1px 0 rgb(255 255 255 / 0.04),
+    inset 0 0 0 1px rgb(255 255 255 / 0.07);
+  --glass-shadow: 0 10px 30px -8px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.3);
+
+  --term-bg: #0a0a0a;
+  --radius-sm: 10px;
+  --radius: 14px;
+  --radius-lg: 20px;
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-pop: 0 24px 60px -12px rgb(0 0 0 / 0.75), 0 0 0 1px rgb(255 255 255 / 0.08);
+  /* motion: Apple's springs, quick to start and soft to land */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in: cubic-bezier(0.55, 0, 1, 0.45);
   --ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
-  --sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "Fira Code", ui-monospace, "SF Mono", Menlo, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", "Inter Variable", "Inter", system-ui, "Segoe UI",
+    sans-serif;
+  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro", "Inter Variable", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Fira Code", Menlo, monospace;
 }
 
 * {
@@ -61,9 +80,9 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font: 14px/1.5 var(--sans);
+  font: 14px/1.45 var(--sans);
+  letter-spacing: -0.006em;
   -webkit-font-smoothing: antialiased;
-  font-feature-settings: "cv11", "ss01";
 }
 button,
 input,
@@ -77,8 +96,9 @@ h2,
 h3 {
   margin: 0;
   color: var(--fg-strong);
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-family: var(--display);
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 a {
   color: var(--blue);
@@ -140,10 +160,10 @@ kbd {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: var(--radius-sm);
-  font-weight: 500;
+  height: 34px;
+  padding: 0 15px;
+  border-radius: 999px;
+  font-weight: 600;
   font-size: 13.5px;
   white-space: nowrap;
   cursor: pointer;
@@ -156,23 +176,26 @@ kbd {
   opacity: 0.5;
   cursor: not-allowed;
 }
+/* Prominent glass: the tint shows through a lit rim, as on iOS 26's prominent buttons. */
 .btn-primary {
-  background: var(--accent);
+  background: linear-gradient(180deg, #2b95ff, var(--accent));
   color: var(--accent-ink);
-  border: 1px solid transparent;
-  box-shadow: var(--shadow-1);
+  border: 0;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), inset 0 0 0 1px rgb(255 255 255 / 0.1), 0 4px 14px -4px rgb(10 132 255 / 0.55);
 }
 .btn-primary:not(:disabled):hover {
-  background: color-mix(in srgb, var(--accent) 88%, white);
+  background: linear-gradient(180deg, #4aa5ff, #1a8cff);
 }
 .btn-secondary {
-  background: var(--surface-2);
-  border: 1px solid var(--line-strong);
+  background: var(--glass);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 0;
   color: var(--fg-strong);
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--glass-rim);
 }
 .btn-secondary:not(:disabled):hover {
-  background: var(--surface-3);
+  background: var(--glass-strong);
 }
 .btn-subtle {
   background: none;
@@ -180,7 +203,7 @@ kbd {
   color: var(--fg-2);
 }
 .btn-subtle:hover {
-  background: var(--surface-2);
+  background: rgb(120 120 128 / 0.22);
   color: var(--fg-strong);
 }
 .icon-btn {
@@ -192,7 +215,7 @@ kbd {
   height: 32px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 50%;
   background: none;
   color: var(--fg-2);
   cursor: pointer;
@@ -201,11 +224,11 @@ kbd {
     color 0.15s;
 }
 .icon-btn.small {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
 }
 .icon-btn:not(:disabled):hover {
-  background: var(--surface-3);
+  background: rgb(120 120 128 / 0.24);
   color: var(--fg-strong);
 }
 .icon-btn:disabled {
@@ -229,18 +252,18 @@ kbd {
   display: inline-flex;
   padding: 2px;
   gap: 2px;
-  background: var(--bg-sidebar);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  background: rgb(118 118 128 / 0.24);
+  border: 0;
+  border-radius: 999px;
 }
 .segmented button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 999px;
   background: none;
   color: var(--fg-2);
   font-size: 13px;
@@ -261,11 +284,11 @@ input,
 textarea {
   width: 100%;
   min-width: 0;
-  background: var(--bg-sidebar);
+  background: rgb(118 118 128 / 0.24);
   color: var(--fg-strong);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 7px 11px;
   transition:
     border-color 0.15s,
     box-shadow 0.15s;
@@ -273,8 +296,8 @@ textarea {
 input:focus,
 textarea:focus {
   outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: transparent;
+  box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 ::placeholder {
   color: var(--fg-3);
@@ -343,11 +366,11 @@ textarea:focus {
   align-items: center;
   gap: 4px;
   height: 20px;
-  padding: 0 6px;
-  border-radius: 4px;
+  padding: 0 7px;
+  border-radius: 6px;
   font-size: 12px;
   color: var(--fg-2);
-  background: var(--surface-3);
+  background: rgb(120 120 128 / 0.22);
   max-width: 100%;
   overflow: hidden;
   white-space: nowrap;
@@ -399,19 +422,24 @@ textarea:focus {
 /* shell */
 .shell {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: 250px minmax(0, 1fr);
   min-height: 100vh;
 }
+/* macOS 26's sidebar: a Liquid Glass pane floating inset from the window's edges. */
 .sidebar {
   position: sticky;
-  top: 0;
-  height: 100vh;
+  top: 10px;
+  height: calc(100vh - 20px);
+  margin: 10px 0 10px 10px;
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 16px 12px;
-  background: var(--bg-sidebar);
-  border-right: 1px solid var(--line);
+  padding: 14px 10px;
+  border-radius: 22px;
+  background: rgb(36 36 38 / 0.62);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-rim), var(--glass-shadow);
 }
 .workspace {
   display: flex;
@@ -445,9 +473,9 @@ textarea:focus {
   height: 34px;
   padding: 0 10px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 10px;
   background: none;
-  color: var(--fg-2);
+  color: var(--fg);
   font-weight: 500;
   cursor: pointer;
   text-align: left;
@@ -456,12 +484,15 @@ textarea:focus {
     color 0.15s;
 }
 .nav-item:hover {
-  background: var(--surface);
+  background: rgb(120 120 128 / 0.14);
   color: var(--fg-strong);
 }
 .nav-item.on {
-  background: var(--surface-2);
+  background: rgb(120 120 128 / 0.26);
   color: var(--fg-strong);
+}
+.nav-item svg {
+  color: var(--blue);
 }
 .nav-badge {
   margin-left: auto;
@@ -469,7 +500,7 @@ textarea:focus {
   height: 18px;
   padding: 0 6px;
   border-radius: 9px;
-  background: var(--surface-3);
+  background: rgb(120 120 128 / 0.3);
   color: var(--fg);
   font-size: 11.5px;
   font-weight: 600;
@@ -477,8 +508,8 @@ textarea:focus {
   place-items: center;
 }
 .nav-badge.warn {
-  background: color-mix(in srgb, var(--yellow) 22%, transparent);
-  color: var(--yellow);
+  background: var(--red);
+  color: #fff;
 }
 .sidebar-foot {
   margin-top: auto;
@@ -486,9 +517,10 @@ textarea:focus {
   gap: 8px;
 }
 .usage-card {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  background: rgb(0 0 0 / 0.22);
+  border: 0;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+  border-radius: 16px;
   padding: 12px;
   display: grid;
   gap: 10px;
@@ -528,7 +560,7 @@ textarea:focus {
 }
 .meter-fill {
   height: 100%;
-  background: var(--aqua);
+  background: var(--green);
   border-radius: 3px;
 }
 .meter-fill.hot {
@@ -547,13 +579,16 @@ textarea:focus {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 28px;
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: blur(10px);
-  border-bottom: 1px solid var(--line);
+  padding: 16px 28px 12px;
+  background: linear-gradient(180deg, rgb(0 0 0 / 0.78), rgb(0 0 0 / 0.5));
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border-bottom: 1px solid rgb(255 255 255 / 0.06);
 }
 .page-title {
-  font-size: 18px;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
   margin-right: auto;
 }
 .mobile-nav {
@@ -603,8 +638,9 @@ textarea:focus {
 }
 .stat {
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border: 0;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05);
+  border-radius: var(--radius-lg);
   padding: 14px 16px;
   box-shadow: var(--shadow-1);
 }
@@ -626,11 +662,11 @@ textarea:focus {
   color: var(--fg-3);
 }
 .stat.warn {
-  border-color: color-mix(in srgb, var(--yellow) 45%, var(--line));
-  background: color-mix(in srgb, var(--yellow) 6%, var(--surface));
+  background: color-mix(in srgb, var(--orange) 13%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--orange) 30%, transparent);
 }
 .stat.warn .stat-value {
-  color: var(--yellow);
+  color: var(--orange);
 }
 
 .kanban {
@@ -640,9 +676,10 @@ textarea:focus {
   align-items: start;
 }
 .column {
-  background: var(--bg-sidebar);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  background: #0e0e10;
+  border: 0;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05);
+  border-radius: 22px;
   padding: 8px;
   min-height: 140px;
 }
@@ -662,8 +699,8 @@ textarea:focus {
 .count {
   font-size: 12px;
   font-weight: 600;
-  color: var(--fg-3);
-  background: var(--surface-2);
+  color: var(--fg-2);
+  background: rgb(120 120 128 / 0.24);
   border-radius: 9px;
   padding: 0 7px;
   font-variant-numeric: tabular-nums;
@@ -684,21 +721,20 @@ textarea:focus {
   width: 100%;
   text-align: left;
   cursor: pointer;
-  padding: 12px;
-  border-radius: var(--radius);
+  padding: 12px 13px;
+  border-radius: 16px;
   background: var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-1);
+  border: 0;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.5);
   transition:
-    border-color 0.15s,
+    box-shadow 0.15s,
     background-color 0.15s;
 }
 .card:hover {
-  border-color: var(--line-strong);
-  background: var(--surface-2);
+  background: #242426;
 }
 .card.active {
-  border-color: var(--accent);
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 .card-top {
   display: flex;
@@ -727,8 +763,8 @@ textarea:focus {
 }
 .card-ask {
   padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--yellow) 10%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--orange) 14%, transparent);
   color: var(--fg-strong);
   font-size: 13px;
 }
@@ -841,7 +877,7 @@ textarea:focus {
   position: fixed;
   inset: 0;
   z-index: 20;
-  background: rgb(10 9 8 / 0.55);
+  background: rgb(0 0 0 / 0.5);
   animation: fade 0.15s;
 }
 .toast {
@@ -872,9 +908,17 @@ textarea:focus {
   width: min(1040px, 100vw);
   display: flex;
   flex-direction: column;
-  background: var(--bg);
-  border-left: 1px solid var(--line);
-  box-shadow: var(--shadow-pop);
+  /* A Liquid Glass sheet floating in from the right, inset from the window's edges. */
+  top: 10px;
+  right: 10px;
+  bottom: 10px;
+  width: min(1040px, calc(100vw - 20px));
+  border-radius: 26px;
+  overflow: hidden;
+  background: rgb(20 20 22 / 0.86);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-rim), var(--shadow-pop);
   animation: slide-in 0.18s ease-out;
 }
 .panel-head {
@@ -1108,36 +1152,45 @@ textarea:focus {
   text-align: center;
 }
 
+/* A task's conversation reads like Messages too: what you and neo sent on the right in
+   blue, Claude's replies on the left in grey, each with a small label and time above. */
 .say {
   display: grid;
-  gap: 4px;
+  gap: 3px;
+  max-width: min(80%, 680px);
+  align-self: flex-start;
+  justify-items: start;
+}
+.say.you {
+  align-self: flex-end;
+  justify-items: end;
 }
 .say-who {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  font-weight: 600;
+  gap: 6px;
+  padding: 0 13px;
+  font-size: 11.5px;
+  font-weight: 500;
   color: var(--fg-2);
 }
 .say-ts {
   font-weight: 400;
   color: var(--fg-3);
 }
-.say-text {
-  overflow-wrap: anywhere;
-  color: var(--fg);
+.say .say-text {
+  background: var(--imsg-grey);
 }
 .say.you .say-text {
   white-space: pre-wrap;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 10px 12px;
-  color: var(--fg-strong);
+  background: var(--imsg-blue);
+}
+.say.you .say-text .link {
+  color: #fff;
+  text-decoration: underline;
 }
 .say.pending {
-  opacity: 0.55;
+  opacity: 0.6;
 }
 .say.bad .say-text {
   color: var(--red);
@@ -1194,12 +1247,12 @@ textarea:focus {
   font-size: 0.86em;
   padding: 1px 5px;
   border-radius: 4px;
-  background: var(--surface-2);
-  color: var(--orange);
+  background: rgb(255 255 255 / 0.1);
+  color: var(--fg-strong);
 }
 .md pre {
-  background: var(--term-bg);
-  border: 1px solid var(--line);
+  background: rgb(0 0 0 / 0.35);
+  border: 1px solid rgb(255 255 255 / 0.06);
   border-radius: var(--radius);
   padding: 12px;
   overflow-x: auto;
@@ -1329,37 +1382,77 @@ textarea:focus {
 .chat-input {
   display: flex;
   align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* A Liquid Glass capsule holding the text and the round send button. */
+.chat-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
   gap: 4px;
-  padding: 4px 4px 4px 12px;
-  border-radius: var(--radius);
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  transition:
-    border-color 0.15s,
-    box-shadow 0.15s;
+  min-height: 38px;
+  padding: 3px 4px 3px 15px;
+  border-radius: 19px;
+  background: var(--glass);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-rim), var(--glass-shadow);
+  transition: box-shadow 0.2s;
 }
-.chat-input:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
+.chat-field:focus-within {
+  box-shadow: var(--glass-rim), inset 0 0 0 1px rgb(255 255 255 / 0.16), var(--glass-shadow);
 }
-.chat-input textarea {
+.chat-field > textarea {
+  flex: 1;
+  min-width: 0;
   border: 0;
   background: none;
   padding: 6px 0;
   resize: none;
   max-height: 220px;
-  line-height: 1.5;
+  font-size: 15px;
+  line-height: 1.36;
   box-shadow: none;
 }
-.chat-input textarea:focus {
+.chat-field > textarea:focus {
   box-shadow: none;
 }
 .chat-input.mono textarea {
   font-family: var(--mono);
   font-size: 13px;
 }
-.chat-input .send:not(:disabled) {
-  color: var(--accent);
+.chat-field .send {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--imsg-blue);
+  color: #fff;
+}
+.chat-field .send:not(:disabled):hover {
+  background: #3a9dff;
+  color: #fff;
+}
+.chat-field .send:disabled {
+  opacity: 1;
+  background: rgb(120 120 128 / 0.32);
+  color: rgb(235 235 245 / 0.45);
+}
+/* The attach button: a round glass button beside the capsule, as Messages' "+". */
+.chat-input .attach {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  color: var(--fg);
+  background: var(--glass);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-rim), var(--glass-shadow);
+}
+.chat-input .attach:not(:disabled):hover {
+  background: var(--glass-strong);
+  color: #fff;
 }
 
 .term {
@@ -1423,9 +1516,11 @@ textarea:focus {
   left: 50%;
   transform: translateX(-50%);
   width: min(560px, calc(100vw - 32px));
-  background: var(--surface);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-pop);
+  background: rgb(30 30 32 / 0.84);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border-radius: 28px;
+  box-shadow: var(--glass-rim), var(--shadow-pop);
   animation: pop 0.15s ease-out;
   display: grid;
 }
@@ -1551,81 +1646,113 @@ textarea:focus {
   display: none;
 }
 
-/* chat: a channel list beside one conversation */
+/* chat: Messages. The conversation list in a glass sidebar beside one conversation; on a
+   phone, the list and then a tap into one. */
 .chats {
   display: grid;
-  grid-template-columns: 272px minmax(0, 1fr);
-  height: calc(100vh - 57px - 72px);
-  border: 1px solid var(--line);
+  grid-template-columns: 320px minmax(0, 1fr);
+  height: calc(100vh - 69px - 56px);
   border-radius: var(--radius-lg);
   background: var(--bg);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.07);
   overflow: hidden;
 }
 .channel-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 8px;
+  padding: 10px;
   overflow-y: auto;
+  background: rgb(28 28 30 / 0.7);
   border-right: 1px solid var(--line);
-  background: var(--bg-sidebar);
 }
+/* The selected conversation is filled with the accent, as in Messages on the Mac. */
 .channel-list.has-ind::before {
-  background: var(--surface-2);
-  border-radius: var(--radius);
+  background: var(--blue);
+  border-radius: 12px;
 }
 .channel {
   position: relative;
   display: flex;
   align-items: center;
-  border-radius: var(--radius);
+  border-radius: 12px;
+}
+/* Separators start where the text does, and vanish around the selected row. */
+.channel + .channel::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 66px;
+  right: 10px;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+.channel.on::after,
+.channel.on + .channel::after {
+  opacity: 0;
 }
 .channel:not(.on):hover {
-  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  background: rgb(120 120 128 / 0.16);
 }
 .channel-open {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px;
+  gap: 12px;
+  padding: 10px;
   border: 0;
   background: none;
   color: inherit;
   text-align: left;
   cursor: pointer;
 }
+/* Avatars: a white glyph on a soft vertical gradient, like a contact without a photo. */
 .channel-icon {
-  --k: var(--accent);
+  --k: #a5abb8;
+  --k2: #858994;
   flex: none;
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  color: var(--k);
-  background: color-mix(in srgb, var(--k) 15%, var(--surface));
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(180deg, var(--k), var(--k2));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18);
 }
 .channel-icon.k-swejobs {
-  --k: var(--blue);
+  --k: #7d7aff;
+  --k2: #5856d6;
 }
 .channel-icon.k-inbox {
-  --k: var(--yellow);
+  --k: #5ac8fa;
+  --k2: #0a84ff;
 }
 .channel-icon.k-school {
-  --k: var(--green);
+  --k: #ffb340;
+  --k2: #ff9500;
+}
+.channel-icon.k-errors {
+  --k: #ff6961;
+  --k2: #ff3b30;
+}
+.monogram {
+  font-family: var(--display);
+  font-weight: 600;
+  line-height: 1;
+  transform: translateY(-0.04em);
 }
 .channel-text {
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 2px;
+  gap: 1px;
 }
 .channel-top {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
 }
 .channel-name {
@@ -1633,11 +1760,8 @@ textarea:focus {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 600;
-  font-size: 13.5px;
+  font-size: 14.5px;
   color: var(--fg-strong);
-}
-.channel.muted .channel-name {
-  color: var(--fg-2);
 }
 .channel-muted {
   flex: none;
@@ -1646,23 +1770,45 @@ textarea:focus {
 .channel-time {
   flex: none;
   margin-left: auto;
-  font-size: 11.5px;
+  font-size: 13px;
+  color: var(--fg-2);
+}
+.channel-chevron {
+  flex: none;
+  display: none;
+  margin-left: auto;
   color: var(--fg-3);
+}
+.channel-time + .channel-chevron {
+  margin-left: 0;
 }
 .channel-preview {
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12.5px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  font-size: 13.5px;
+  line-height: 1.3;
   color: var(--fg-2);
+  min-height: 2.6em;
+}
+.channel.on .channel-time,
+.channel.on .channel-preview,
+.channel.on .channel-muted {
+  color: rgb(255 255 255 / 0.82);
+}
+.channel.on .dots span {
+  background: #fff;
 }
 /* Mute sits over the row's right edge, shown on hover; phones use the conversation header. */
 .channel-mute {
   position: absolute;
-  right: 6px;
-  bottom: 6px;
+  right: 8px;
+  bottom: 8px;
   opacity: 0;
-  background: var(--surface-3);
+  background: var(--glass-strong);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-rim);
   transition: opacity 0.15s;
 }
 .channel:hover .channel-mute,
@@ -1692,93 +1838,204 @@ textarea:focus {
 .dots span:nth-child(3) {
   animation-delay: 0.3s;
 }
+
 .conversation {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: 0 24px;
+  background: var(--bg);
   /* A quick cross-fade as you switch channels (the conversation is keyed by room). */
   animation: fade 0.16s var(--ease-out);
 }
-.conversation > * {
-  width: 100%;
-  max-width: 820px;
-  margin-inline: auto;
-}
+/* The header floats over the messages in glass, which scroll up underneath it. */
 .conversation-head {
-  display: flex;
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  gap: 10px;
-  padding: 12px 0;
-  margin-bottom: 12px;
-  border-bottom: 1px solid var(--line);
+  padding: 10px 14px 8px;
+  background: linear-gradient(180deg, rgb(0 0 0 / 0.72), rgb(0 0 0 / 0.38));
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border-bottom: 1px solid rgb(255 255 255 / 0.06);
 }
-.conversation-head .channel-icon {
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
+.conversation-back {
+  justify-self: start;
+  color: var(--blue);
+}
+.conversation-who {
+  grid-column: 2;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+.conversation-who .channel-icon {
+  width: 40px;
+  height: 40px;
+}
+/* A ring ripples out of the avatar while neo works on a reply. */
+.conversation-who.busy .channel-icon {
+  animation: ripple 1.4s var(--ease-out) infinite;
+}
+@keyframes ripple {
+  0% {
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), 0 0 0 0 rgb(10 132 255 / 0.55);
+  }
+  100% {
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), 0 0 0 9px rgb(10 132 255 / 0);
+  }
 }
 .conversation-name {
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--fg-strong);
+  background: rgb(120 120 128 / 0.2);
+}
+.conversation-name svg {
+  color: var(--fg-3);
 }
 .conversation-mute {
-  margin-left: auto;
+  grid-column: 3;
+  justify-self: end;
+  color: var(--blue);
 }
 .chat-scroll {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 4px 8px 16px 0;
+  padding: 104px max(16px, calc((100% - 760px) / 2)) 12px;
 }
-.chat-row {
-  display: grid;
-  gap: 10px;
+.chat-stamp {
+  align-self: center;
+  margin: 18px 0 8px;
+  font-size: 11.5px;
+  color: var(--fg-2);
 }
-.chat-day {
-  justify-self: center;
-  font-size: 12px;
-  color: var(--fg-3);
-  padding: 2px 10px;
-  border-radius: 10px;
-  background: var(--surface);
+.chat-stamp:first-child {
+  margin-top: 4px;
+}
+.chat-stamp b {
+  font-weight: 600;
+}
+.chat-sender {
+  margin: 10px 0 -6px 14px;
+  font-size: 11.5px;
+  color: var(--fg-2);
+}
+.chat-receipt {
+  align-self: flex-end;
+  margin: 3px 6px 0 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fg-2);
 }
 .bubble {
   display: grid;
-  gap: 4px;
-  max-width: 82%;
+  gap: 2px;
+  max-width: min(72%, 560px);
+  margin-top: 2px;
+}
+.bubble.start {
+  margin-top: 10px;
 }
 .bubble.from-you {
-  justify-self: end;
+  align-self: flex-end;
+  justify-items: end;
 }
 .bubble.from-neo {
-  justify-self: start;
+  align-self: flex-start;
+  justify-items: start;
 }
-.bubble.from-you .say-who {
-  justify-content: flex-end;
+.say-text {
+  position: relative;
+  isolation: isolate;
+  padding: 7px 13px;
+  border-radius: 19px;
+  font-size: 15px;
+  line-height: 1.34;
+  color: #fff;
+  overflow-wrap: anywhere;
 }
 .bubble.from-you .say-text {
   white-space: pre-wrap;
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
-  border-radius: var(--radius-lg) var(--radius-lg) 4px var(--radius-lg);
-  padding: 9px 12px;
-  color: var(--fg-strong);
+  background: var(--imsg-blue);
 }
 .bubble.from-neo .say-text {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-lg) 4px;
-  padding: 10px 12px;
+  background: var(--imsg-grey);
+}
+/* The tail: a blob of bubble colour curled out of the bottom corner, its inside carved
+   away by a second blob in the page colour. */
+.bubble.tail .say-text::before,
+.bubble.tail .say-text::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  bottom: 0;
+  height: 20px;
+}
+.bubble.tail.from-you .say-text::before {
+  right: -7px;
+  width: 20px;
+  background: var(--imsg-blue);
+  border-bottom-left-radius: 16px 14px;
+}
+.bubble.tail.from-you .say-text::after {
+  right: -26px;
+  width: 26px;
+  background: var(--bg);
+  border-bottom-left-radius: 10px;
+}
+.bubble.tail.from-neo .say-text::before {
+  left: -7px;
+  width: 20px;
+  background: var(--imsg-grey);
+  border-bottom-right-radius: 16px 14px;
+}
+.bubble.tail.from-neo .say-text::after {
+  left: -26px;
+  width: 26px;
+  background: var(--bg);
+  border-bottom-right-radius: 10px;
+}
+.bubble.from-you .say-text a {
+  color: #fff;
+}
+.bubble.from-neo .say-text a {
+  color: #4ca5ff;
+}
+.say-text .md > :first-child,
+.say-text > :first-child {
+  margin-top: 0;
+}
+.say-text .md > :last-child,
+.say-text > :last-child {
+  margin-bottom: 0;
+}
+.say-text code {
+  background: rgb(255 255 255 / 0.1);
 }
 .bubble.pending {
-  opacity: 0.6;
+  opacity: 0.7;
 }
+
+/* The composer: a round glass button, then a pill holding the text and the send arrow. */
 .chat-compose {
-  padding-top: 8px;
+  position: relative;
+  z-index: 2;
+  padding: 8px max(12px, calc((100% - 784px) / 2)) 12px;
+  background: linear-gradient(0deg, rgb(0 0 0 / 0.9), rgb(0 0 0 / 0));
 }
 
 .tabbar,
@@ -1960,17 +2217,17 @@ textarea:focus {
     opacity 0.15s;
 }
 .nav.has-ind::before {
-  background: var(--surface-2);
-  border-radius: var(--radius-sm);
+  background: rgb(120 120 128 / 0.26);
+  border-radius: 10px;
 }
 .nav.has-ind .nav-item.on,
 .nav.has-ind .nav-item.on:hover {
   background: none;
 }
 .segmented.has-ind::before {
-  background: var(--surface-3);
-  border-radius: 5px;
-  box-shadow: var(--shadow-1);
+  background: #636366;
+  border-radius: 999px;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 2px 6px rgb(0 0 0 / 0.35);
 }
 .segmented.has-ind button.on {
   background: none;
@@ -2104,14 +2361,14 @@ textarea:focus {
 }
 .bubble.typing .say-text {
   display: flex;
-  gap: 4px;
-  padding: 13px 14px;
+  gap: 5px;
+  padding: 13px 15px;
 }
 .bubble.typing span {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: var(--fg-2);
+  background: rgb(235 235 245 / 0.55);
   animation: typing 1.1s ease-in-out infinite;
 }
 .bubble.typing span:nth-child(2) {
@@ -2243,61 +2500,72 @@ textarea:focus {
     min-height: 0;
   }
 
+  /* iOS 26's tab bar: a Liquid Glass capsule floating above the content, the current tab
+     sitting in a lighter pill. */
   .tabbar {
     position: fixed;
     z-index: 15;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    left: 16px;
+    right: 16px;
+    bottom: calc(8px + env(safe-area-inset-bottom));
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
-    background: color-mix(in srgb, var(--bg-sidebar) 92%, transparent);
-    backdrop-filter: blur(12px);
-    border-top: 1px solid var(--line);
+    padding: 4px;
+    border-radius: 999px;
+    background: var(--glass);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-rim), var(--glass-shadow);
+  }
+  .tabbar.has-ind::before {
+    width: var(--ind-w, 0px);
+    transform: translate(var(--ind-x, 0px), var(--ind-y, 0));
+    background: rgb(120 120 128 / 0.32);
+    border-radius: 999px;
   }
   .tabbar button {
     position: relative;
     display: grid;
     justify-items: center;
-    gap: 2px;
-    padding: 4px 0;
+    gap: 1px;
+    padding: 7px 0 6px;
     border: 0;
+    border-radius: 999px;
     background: none;
-    color: var(--fg-3);
-    font-size: 11px;
-    font-weight: 500;
+    color: var(--fg);
+    font-size: 10.5px;
+    font-weight: 600;
     cursor: pointer;
   }
   .tabbar button.on {
-    color: var(--accent);
+    color: var(--blue);
   }
   .tab-badge {
     position: absolute;
-    top: 0;
+    top: 2px;
     left: calc(50% + 6px);
     min-width: 17px;
     height: 17px;
     padding: 0 5px;
     border-radius: 9px;
-    background: var(--surface-3);
-    color: var(--fg-strong);
+    background: var(--red);
+    color: #fff;
     font-size: 10.5px;
     font-weight: 700;
     display: grid;
     place-items: center;
   }
   .tab-badge.warn {
-    background: var(--yellow);
-    color: var(--accent-ink);
+    background: var(--red);
+    color: #fff;
   }
 
-  /* Phone: the channel list, or one conversation, like Messages. */
+  /* Phone: the conversation list, or one conversation full screen, like Messages. */
   .chats {
     grid-template-columns: minmax(0, 1fr);
-    height: calc(100dvh - 60px - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-    border: 0;
+    height: calc(100dvh - 60px - 96px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     border-radius: 0;
+    box-shadow: none;
     background: none;
   }
   .channel-list {
@@ -2305,57 +2573,107 @@ textarea:focus {
     border-right: 0;
     background: none;
   }
-  /* A list you tap into, not a selection: no "current" highlight. */
+  /* A list you tap into, not a selection: no highlight, a chevron instead. */
   .channel-list.has-ind::before {
     display: none;
   }
+  .channel.on .channel-time,
+  .channel.on .channel-preview,
+  .channel.on .channel-muted {
+    color: var(--fg-2);
+  }
+  .channel.on::after,
+  .channel.on + .channel::after {
+    opacity: 1;
+  }
+  .channel + .channel::after {
+    left: 76px;
+    right: 0;
+  }
+  .channel:active {
+    background: rgb(120 120 128 / 0.2);
+  }
+  .channel-chevron {
+    display: block;
+  }
   .channel-open {
-    padding: 10px 8px;
-    gap: 12px;
+    padding: 10px 4px 10px 6px;
+    gap: 14px;
   }
   .channel-icon {
-    width: 42px;
-    height: 42px;
-    border-radius: 12px;
+    width: 54px;
+    height: 54px;
+  }
+  .channel-icon svg {
+    width: 24px;
+    height: 24px;
+  }
+  .channel-icon .monogram {
+    font-size: 25px !important;
   }
   .channel-name {
-    font-size: 15px;
+    font-size: 16.5px;
+  }
+  .channel-time {
+    font-size: 14.5px;
   }
   .channel-preview {
-    font-size: 13.5px;
+    font-size: 15px;
   }
   .chats:not(.open) .conversation,
   .chats.open .channel-list {
     display: none;
   }
-  .conversation {
-    padding: 0;
-  }
-  .conversation-head {
-    padding: 0 0 10px;
-    margin-bottom: 10px;
-  }
-  .conversation-back {
-    margin-left: -8px;
-  }
-  body.typing .tabbar {
+  /* An open conversation takes the whole screen: the app's top bar steps aside. */
+  .shell:has(.chats.open) .toolbar {
     display: none;
   }
-  body.typing .content {
-    padding-bottom: 14px;
+  .shell:has(.chats.open) .content {
+    padding: 0;
   }
-  body.typing .chats {
-    height: calc(100dvh - 60px - 28px - env(safe-area-inset-top));
+  .shell:has(.chats.open) .tabbar {
+    display: none;
   }
-  .panel-head .panel-back {
-    margin-left: -8px;
+  .chats.open {
+    position: fixed;
+    inset: 0;
+    z-index: 12;
+    height: 100dvh;
+  }
+  .conversation-head {
+    padding: calc(8px + env(safe-area-inset-top)) 8px 8px;
+  }
+  .conversation-back {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: var(--glass);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-rim);
+    color: #fff;
+  }
+  .chat-scroll {
+    padding: calc(100px + env(safe-area-inset-top)) 12px 8px;
+  }
+  .chat-compose {
+    padding: 6px 10px calc(10px + env(safe-area-inset-bottom));
+  }
+  .say-text {
+    font-size: 16.5px;
   }
   .bubble {
-    max-width: 92%;
+    max-width: 78%;
+  }
+  body.typing .chats.open {
+    height: 100dvh;
   }
 
   .panel {
+    inset: 0;
     width: 100%;
+    border-radius: 0;
+    background: rgb(0 0 0 / 0.92);
     border-left: 0;
     padding-top: env(safe-area-inset-top);
     padding-bottom: env(safe-area-inset-bottom);
@@ -2393,7 +2711,7 @@ textarea:focus {
     width: 100%;
     max-height: 92dvh;
     overflow-y: auto;
-    border-radius: 16px 16px 0 0;
+    border-radius: 28px 28px 0 0;
     padding-bottom: env(safe-area-inset-bottom);
     animation: sheet 0.26s var(--ease-out);
   }
@@ -2431,19 +2749,9 @@ textarea:focus {
 }
 
 /* Pictures in the chat */
-.chat-input {
-  flex-wrap: wrap;
-}
-.chat-input:has(> .attach) {
-  padding-left: 4px;
-}
-.chat-input > textarea {
-  flex: 1;
-  min-width: 0;
-}
 .chat-input-above {
   flex: 1 0 100%;
-  padding: 4px 0 2px 4px;
+  padding: 4px 0 2px 46px;
 }
 .chat-input .attach:disabled {
   opacity: 0.4;
@@ -2499,8 +2807,8 @@ textarea:focus {
 .pic {
   display: block;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border: 0;
+  border-radius: 18px;
   background: var(--surface);
   overflow: hidden;
   cursor: zoom-in;
@@ -2536,9 +2844,8 @@ textarea:focus {
   place-items: center;
   color: var(--fg-3);
 }
-.dragging .chat-input {
-  border-color: var(--accent);
-  border-style: dashed;
+.dragging .chat-field {
+  box-shadow: var(--glass-rim), inset 0 0 0 2px var(--blue);
 }
 .lightbox {
   position: fixed;

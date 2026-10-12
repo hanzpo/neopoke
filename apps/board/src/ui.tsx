@@ -1,6 +1,6 @@
 // Shared pieces: buttons, status lozenges, a chat input (enter sends, shift+enter
 // breaks a line), markdown, and polling.
-import { PaperPlaneRight } from "@phosphor-icons/react";
+import { ArrowUp } from "@phosphor-icons/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -186,6 +186,8 @@ export function ChatInput(props: {
     <div className={`chat-input ${props.mono ? "mono" : ""}`}>
       {props.above && <div className="chat-input-above">{props.above}</div>}
       {props.leading}
+      {/* The text box and send button share one pill, as in Messages. */}
+      <div className="chat-field">
       <textarea
         ref={ref}
         rows={1}
@@ -208,8 +210,9 @@ export function ChatInput(props: {
       />
       {props.trailing}
       <IconButton label="Send (Enter)" className="send" disabled={busy || (!v.trim() && !props.allowEmpty && !props.ready)} onClick={() => void send()}>
-        <PaperPlaneRight size={18} weight="fill" />
+        <ArrowUp size={16} weight="bold" />
       </IconButton>
+      </div>
     </div>
   );
 }

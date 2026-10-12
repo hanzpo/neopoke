@@ -110,14 +110,14 @@ struct StatsRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
-        .background(warn && n > 0 ? Color.gYellow.opacity(0.08) : Color.surface, in: RoundedRectangle(cornerRadius: 8))
+        .background(warn && n > 0 ? Color.gYellow.opacity(0.1) : Color.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay {
             if warn && n > 0 && !reduceMotion {
                 // Something is waiting on Hanz: the border breathes until it's answered.
-                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.gYellow)
+                RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.gYellow)
                     .phaseAnimator([0.3, 0.75]) { v, o in v.opacity(o) } animation: { _ in .easeInOut(duration: 1.3) }
             } else {
-                RoundedRectangle(cornerRadius: 8).strokeBorder(warn && n > 0 ? Color.gYellow.opacity(0.45) : Color.line)
+                RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(warn && n > 0 ? Color.gYellow.opacity(0.45) : Color.white.opacity(0.05))
             }
         }
         .animation(.snappy, value: n)
@@ -195,7 +195,7 @@ struct UsageView: View {
                     Spacer()
                     Text("\(Int(pct.rounded()))%").monospacedDigit().foregroundStyle(Color.fgStrong)
                 }
-                ProgressView(value: min(pct, 100), total: 100).tint(pct >= 80 ? Color.gOrange : Color.gAqua)
+                ProgressView(value: min(pct, 100), total: 100).tint(pct >= 80 ? Color.gOrange : Color.gGreen)
                 if let resets { Text("Resets \(resets.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(Color.fg3) }
             }
         }

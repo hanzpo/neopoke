@@ -18,7 +18,7 @@ struct AgentsApp: App {
                 }
                 .environment(model)
                 .preferredColorScheme(.dark)
-                .tint(.gOrange)
+                .tint(.accent)
         }
     }
 }
@@ -93,10 +93,9 @@ struct SignInView: View {
         VStack(alignment: .leading, spacing: 14) {
             Spacer()
             VStack(alignment: .leading, spacing: 14) {
-            Text("hp").font(.system(size: 26, weight: .semibold, design: .serif)).foregroundStyle(Color.fgStrong)
-                .frame(width: 56, height: 56)
-                .background(Color.bgSidebar, in: RoundedRectangle(cornerRadius: 13))
-                .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color.line))
+            Image("Mark").resizable().scaledToFit()
+                .frame(width: 60, height: 60)
+                .clipShape(.rect(cornerRadius: 14, style: .continuous))
             Text("Sign in to agents").font(.title2.weight(.semibold)).foregroundStyle(Color.fgStrong)
             Text("Everything neo and Claude are working on. Sign in with the Google account neo knows. The phone needs Tailscale on to reach neo.")
                 .foregroundStyle(Color.fg2)
@@ -105,8 +104,8 @@ struct SignInView: View {
             } label: {
                 Text("Sign in with Google").fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 12)
             }
-            .buttonStyle(.borderedProminent)
-            .foregroundStyle(Color.bg)
+            .buttonStyle(.glassProminent)
+            .foregroundStyle(Color.white)
             if let e = model.error { Text(e).font(.footnote).foregroundStyle(Color.gRed).transition(.opacity) }
             }
             // Rise in on first show rather than appearing all at once.

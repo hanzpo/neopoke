@@ -1,30 +1,39 @@
 import SwiftUI
 
-/// Gruvbox Material over the Hanz Po warm near-black, matching agents.hanzpo.com.
+/// Apple's dark appearance (iOS 27): system backgrounds, labels and colours, plus the
+/// Messages bubble colours. Matches agents.hanzpo.com.
 extension Color {
     init(hex: UInt32) {
         self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
     }
 
-    static let bgSidebar = Color(hex: 0x1C1A17)
-    static let bg = Color(hex: 0x221F1B)
-    static let surface = Color(hex: 0x2A2723)
-    static let surface2 = Color(hex: 0x32302B)
-    static let surface3 = Color(hex: 0x3C3833)
-    static let line = Color(hex: 0x3A3631)
-    static let fgStrong = Color(hex: 0xEBDBB2)
-    static let fg = Color(hex: 0xD4BE98)
-    static let fg2 = Color(hex: 0xA89984)
-    static let fg3 = Color(hex: 0x8A7F72)
-    static let gRed = Color(hex: 0xEA6962)
-    static let gOrange = Color(hex: 0xE78A4E)
-    static let gYellow = Color(hex: 0xD8A657)
-    static let gGreen = Color(hex: 0xA9B665)
-    static let gAqua = Color(hex: 0x89B482)
-    static let gBlue = Color(hex: 0x7DAEA3)
-    static let gPurple = Color(hex: 0xD3869B)
-    static let gGrey = Color(hex: 0x928374)
-    static let termBg = Color(hex: 0x181613)
+    // systemBackground and the elevated greys
+    static let bgSidebar = Color(hex: 0x000000)
+    static let bg = Color(hex: 0x000000)
+    static let surface = Color(hex: 0x1C1C1E)
+    static let surface2 = Color(hex: 0x2C2C2E)
+    static let surface3 = Color(hex: 0x3A3A3C)
+    static let line = Color(hex: 0x38383A)
+    // label, a softer label, secondaryLabel, tertiaryLabel
+    static let fgStrong = Color.white
+    static let fg = Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255, opacity: 0.86)
+    static let fg2 = Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255, opacity: 0.6)
+    static let fg3 = Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255, opacity: 0.38)
+    // system colours, dark appearance (the old names stay so every view keeps working)
+    static let gRed = Color(hex: 0xFF453A)
+    static let gOrange = Color(hex: 0xFF9F0A)
+    static let gYellow = Color(hex: 0xFFD60A)
+    static let gGreen = Color(hex: 0x30D158)
+    static let gAqua = Color(hex: 0x64D2FF)
+    static let gBlue = Color(hex: 0x0A84FF)
+    static let gPurple = Color(hex: 0xBF5AF2)
+    static let gGrey = Color(hex: 0x8E8E93)
+    static let termBg = Color(hex: 0x0A0A0A)
+    static let accent = Color(hex: 0x0A84FF)
+    // Messages
+    static let imsgBlue = Color(hex: 0x0B84FE)
+    static let imsgGrey = Color(hex: 0x262628)
+    static let imsgLink = Color(hex: 0x4CA5FF)
 }
 
 extension Status {
@@ -78,13 +87,13 @@ struct StatusIcon: View {
                 Circle().fill(c).padding(size * 0.31)
             case .blocked:
                 Circle().fill(c)
-                Image(systemName: "exclamationmark").font(.system(size: size * 0.6, weight: .heavy)).foregroundStyle(Color.bg)
+                Image(systemName: "exclamationmark").font(.system(size: size * 0.6, weight: .heavy)).foregroundStyle(Color.black)
             case .done:
                 Circle().fill(c)
-                Image(systemName: "checkmark").font(.system(size: size * 0.5, weight: .heavy)).foregroundStyle(Color.bg)
+                Image(systemName: "checkmark").font(.system(size: size * 0.5, weight: .heavy)).foregroundStyle(Color.white)
             case .failed, .stopped:
                 Circle().fill(c)
-                Image(systemName: "xmark").font(.system(size: size * 0.45, weight: .heavy)).foregroundStyle(Color.bg)
+                Image(systemName: "xmark").font(.system(size: size * 0.45, weight: .heavy)).foregroundStyle(Color.white)
             }
         }
     }
@@ -111,7 +120,7 @@ struct Lozenge: View {
         .contentTransition(.interpolate)
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .background(status.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
+        .background(status.color.opacity(0.16), in: Capsule())
         .animation(.smooth(duration: 0.3), value: status)
     }
 }
@@ -125,9 +134,9 @@ struct Chip: View {
             Text(text).font(.caption).lineLimit(1)
         }
         .foregroundStyle(Color.fg2)
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 7)
         .padding(.vertical, 2)
-        .background(Color.surface3, in: RoundedRectangle(cornerRadius: 4))
+        .background(Color(red: 120 / 255, green: 120 / 255, blue: 128 / 255, opacity: 0.24), in: RoundedRectangle(cornerRadius: 6))
     }
 }
 

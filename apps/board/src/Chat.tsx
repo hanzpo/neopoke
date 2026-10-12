@@ -3,20 +3,20 @@ import {
   BellSlash,
   Briefcase,
   CaretLeft,
-  ChatCircleDots,
+  CaretRight,
   ChatsCircle,
   GraduationCap,
   Hash,
   Tray,
   WarningOctagon,
 } from "@phosphor-icons/react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Api, Channel } from "./api.ts";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
 import { ChatInput, IconButton, Md, StickyScroll, useIndicator, usePoll } from "./ui.tsx";
 
 const ICONS: Record<string, (size: number) => ReactNode> = {
-  main: (s) => <ChatCircleDots size={s} weight="fill" />,
+  main: (s) => <span className="monogram" style={{ fontSize: s * 1.05 }}>n</span>,
   swejobs: (s) => <Briefcase size={s} weight="fill" />,
   inbox: (s) => <Tray size={s} weight="fill" />,
   school: (s) => <GraduationCap size={s} weight="fill" />,
@@ -29,13 +29,37 @@ const CHANNEL_KEY = "agents-channel";
 /** Recipes post as "[recipe:swejobs] …"; the channel already says where it came from. */
 const plain = (text: string) => text.replace(/^\[(recipe:[^\]]+|from the board|system)\]\s*/i, "");
 
-/** "3:42 PM" today, "Mon" this week, "Oct 2" before that: list times, Slack-style. */
+const at = (iso: string) => new Date(iso.endsWith("Z") ? iso : `${iso}Z`);
+const clock = (d: Date) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+const yesterday = (d: Date) => sameDay(d, new Date(Date.now() - 86_400_000));
+
+/** Messages' list times: "3:42 PM" today, "Yesterday", a weekday this week, else a date. */
 function short(iso: string): string {
-  const d = new Date(iso.endsWith("Z") ? iso : `${iso}Z`);
-  const days = (Date.now() - d.getTime()) / 86_400_000;
-  if (d.toDateString() === new Date().toDateString()) return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  if (days < 6) return d.toLocaleDateString([], { weekday: "short" });
-  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+  const d = at(iso);
+  if (sameDay(d, new Date())) return clock(d);
+  if (yesterday(d)) return "Yesterday";
+  if (Date.now() - d.getTime() < 6 * 86_400_000) return d.toLocaleDateString([], { weekday: "long" });
+  return d.toLocaleDateString([], { month: "numeric", day: "numeric", year: "2-digit" });
+}
+
+/** Bursts further apart than this get their own centred timestamp, as in Messages. */
+const GAP = 15 * 60_000;
+
+/** The centred line above a burst: the day in bold, then the time. */
+function stamp(d: Date): ReactNode {
+  const day = sameDay(d, new Date())
+    ? "Today"
+    : yesterday(d)
+      ? "Yesterday"
+      : Date.now() - d.getTime() < 6 * 86_400_000
+        ? d.toLocaleDateString([], { weekday: "long" })
+        : d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+  return (
+    <>
+      <b>{day}</b> {clock(d)}
+    </>
+  );
 }
 
 function initialChannel(): string {
@@ -103,6 +127,7 @@ export function Chat({ api }: { api: Api }) {
                   <span className="channel-name">{c.name}</span>
                   {isMuted(c) && <BellSlash size={12} className="channel-muted" aria-label="Muted" />}
                   {c.last && <span className="channel-time">{short(c.last.ts)}</span>}
+                  <CaretRight size={13} weight="bold" className="channel-chevron" aria-hidden />
                 </span>
                 <span className="channel-preview">
                   {c.busy ? (
@@ -143,6 +168,27 @@ export function Chat({ api }: { api: Api }) {
   );
 }
 
+type Line = {
+  key: string;
+  mine: boolean;
+  /** who sent it, for grouping: "you", "neo", or "system" (the channel's own posts) */
+  who: string;
+  text: string;
+  images?: string[];
+  local?: Picture[];
+  ts?: string;
+  pending?: boolean;
+  enter?: boolean;
+};
+
+/** The timestamp above a message, when it starts a new burst. */
+function stampAbove(l: Line, prev?: Line): ReactNode {
+  if (!l.ts) return null;
+  if (prev && !prev.ts) return null;
+  if (prev?.ts && at(l.ts).getTime() - at(prev.ts).getTime() < GAP) return null;
+  return stamp(at(l.ts));
+}
+
 /** One channel's conversation. It is the same conversation as its Matrix room: messages
  *  sent here are mirrored there and neo replies in both. */
 function Conversation({
@@ -179,10 +225,19 @@ function Conversation({
   if (data && seen.current === null) seen.current = lastId;
   const fresh = (id: number, role: string) => seen.current !== null && id > seen.current && role !== "user";
   const main = kind === "main";
-  const day = (iso: string) =>
-    new Date(iso.endsWith("Z") ? iso : `${iso}Z`).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
-  const time = (iso: string) =>
-    new Date(iso.endsWith("Z") ? iso : `${iso}Z`).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const lines: Line[] = [
+    ...turns.map((t) => ({
+      key: `t${t.id}`,
+      mine: t.role === "user",
+      who: t.role === "user" ? "you" : t.role === "system" && !main ? "system" : "neo",
+      text: t.text,
+      images: t.images,
+      ts: t.ts,
+      enter: fresh(t.id, t.role),
+    })),
+    ...shown.map((p, i) => ({ key: `p${i}`, mine: true, who: "you", text: p.text, local: p.pictures, pending: true, enter: true })),
+  ];
+  const lastMine = lines.findLastIndex((l) => l.mine);
 
   return (
     <div className={`conversation ${pics.dragging ? "dragging" : ""}`} {...pics.drop}>
@@ -191,8 +246,13 @@ function Conversation({
           <IconButton label="Channels" className="mobile-only conversation-back" onClick={onBack}>
             <CaretLeft size={20} weight="bold" />
           </IconButton>
-          <span className={`channel-icon k-${kind}`}>{icon(kind, 14)}</span>
-          <span className="conversation-name">{name}</span>
+          <span className={`conversation-who ${busy ? "busy" : ""}`}>
+            <span className={`channel-icon k-${kind}`}>{icon(kind, 15)}</span>
+            <span className="conversation-name">
+              {name}
+              <CaretRight size={10} weight="bold" aria-hidden />
+            </span>
+          </span>
           {onMute && (
             <IconButton label={muted ? "Unmute" : "Mute notifications"} className="small conversation-mute" onClick={onMute}>
               {muted ? <BellSlash size={16} /> : <Bell size={16} />}
@@ -215,45 +275,39 @@ function Conversation({
             </p>
           </div>
         )}
-        {turns.map((t, i) => {
-          const newDay = i === 0 || day(turns[i - 1]!.ts) !== day(t.ts);
-          const you = t.role === "user";
+        {lines.map((l, i) => {
+          const prev = lines[i - 1];
+          const next = lines[i + 1];
+          const top = stampAbove(l, prev);
+          const starts = !!top || prev?.who !== l.who;
+          const ends = !next || next.who !== l.who || !!stampAbove(next, l);
+          // neo's last bubble hands its tail to the typing bubble below it.
+          const tail = ends && !(!l.mine && busy && !next);
           return (
-            <div key={t.id} className="chat-row">
-              {newDay && <div className="chat-day">{day(t.ts)}</div>}
-              <div className={`bubble ${you ? "from-you" : "from-neo"} ${fresh(t.id, t.role) ? "enter" : ""}`}>
-                <div className="say-who">
-                  {you ? "You" : t.role === "system" && !main ? name : "neo"}
-                  <span className="say-ts">{time(t.ts)}</span>
-                </div>
-                <Pictures api={api} ids={t.images} onOpen={setViewing} />
-                {(t.text || !t.images?.length) && (
-                  <div className="say-text">
+            <Fragment key={l.key}>
+              {top && <div className="chat-stamp">{top}</div>}
+              {starts && !l.mine && !main && <div className="chat-sender">{l.who === "system" ? name : "neo"}</div>}
+              <div
+                className={`bubble ${l.mine ? "from-you" : "from-neo"} ${starts ? "start" : ""} ${tail ? "tail" : ""} ${l.pending ? "pending" : ""} ${l.enter ? "enter" : ""}`}
+              >
+                {l.local ? <Pictures api={api} local={l.local} onOpen={setViewing} /> : <Pictures api={api} ids={l.images} onOpen={setViewing} />}
+                {(l.text || !(l.images?.length || l.local?.length)) && (
+                  <div className="say-text" title={l.ts ? at(l.ts).toLocaleString() : undefined}>
                     {/* Recipe posts break lines with single newlines, which markdown would join. */}
-                    {you ? t.text : <Md>{t.role === "system" ? plain(t.text).replace(/\n(?!\n)/g, "  \n") : t.text}</Md>}
+                    {l.mine ? l.text : <Md>{l.who === "system" ? plain(l.text).replace(/\n(?!\n)/g, "  \n") : l.text}</Md>}
                   </div>
                 )}
               </div>
-            </div>
+              {i === lastMine && <div className="chat-receipt">{l.pending ? "Sending…" : "Delivered"}</div>}
+            </Fragment>
           );
         })}
-        {shown.map((p, i) => (
-          <div key={`p${i}`} className="chat-row">
-            <div className="bubble from-you pending enter">
-              <div className="say-who">You</div>
-              <Pictures api={api} local={p.pictures} onOpen={setViewing} />
-              {p.text && <div className="say-text">{p.text}</div>}
-            </div>
-          </div>
-        ))}
         {busy && (
-          <div className="chat-row">
-            <div className="bubble from-neo typing enter" role="status" aria-label="neo is replying">
-              <div className="say-text">
-                <span />
-                <span />
-                <span />
-              </div>
+          <div className={`bubble from-neo typing tail enter ${lines.at(-1)?.mine === false ? "" : "start"}`} role="status" aria-label="neo is replying">
+            <div className="say-text">
+              <span />
+              <span />
+              <span />
             </div>
           </div>
         )}

@@ -131,7 +131,7 @@ struct TaskDetailView: View {
         }
         if t.durable && t.status == .awaiting {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Done") { confirmClose = true }.fontWeight(.semibold).buttonStyle(.glassProminent).tint(.gOrange)
+                Button("Done") { confirmClose = true }.fontWeight(.semibold).foregroundStyle(.white).buttonStyle(.glassProminent).tint(.accent)
             }
         }
     }
@@ -223,16 +223,14 @@ struct ConversationView: View {
                         }
                     }
                     ForEach(pending) { p in
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .trailing, spacing: 4) {
                             if !p.photos.isEmpty {
-                                PictureGrid(sources: p.photos.map { .local($0.image) }) { viewing = Viewed(image: $0) }
+                                PictureGrid(sources: p.photos.map { .local($0.image) }, alignment: .trailing) { viewing = Viewed(image: $0) }
                             }
-                            if !p.text.isEmpty {
-                                Text(p.text).font(.subheadline).foregroundStyle(Color.fgStrong).padding(10)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(Color.surface, in: RoundedRectangle(cornerRadius: 8))
-                            }
+                            if !p.text.isEmpty { sayText(p.text, you: true) }
                         }
+                        .containerRelativeFrame(.horizontal, alignment: .trailing) { w, _ in w * 0.86 }
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                         .opacity(0.6)
                     }
                     if task.status == .running {
@@ -307,29 +305,35 @@ struct ConversationView: View {
     private func say(_ e: TranscriptEntry) -> some View {
         let you = e.role == "user"
         let text = you ? (e.text.components(separatedBy: "\n\nYou are durable task #").first ?? e.text) : e.text
-        return VStack(alignment: .leading, spacing: 4) {
+        // Laid out like Messages: what you and neo sent on the right in blue, the replies on
+        // the left in grey, a small label and time above each.
+        return VStack(alignment: you ? .trailing : .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Text(you ? "You / neo" : who).font(.caption.weight(.semibold)).foregroundStyle(Color.fg2)
-                if let d = e.ts?.date { Text(d.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(Color.fg3) }
+                Text(you ? "You / neo" : who).font(.caption2.weight(.medium)).foregroundStyle(Color.fg2)
+                if let d = e.ts?.date { Text(d.formatted(date: .omitted, time: .shortened)).font(.caption2).foregroundStyle(Color.fg3) }
             }
+            .padding(.horizontal, 12)
             if let images = e.images, !images.isEmpty {
-                PictureGrid(sources: images.map { .remote($0) }) { viewing = Viewed(image: $0) }
+                PictureGrid(sources: images.map { .remote($0) }, alignment: you ? .trailing : .leading) { viewing = Viewed(image: $0) }
             }
             if !text.isEmpty || (e.images ?? []).isEmpty {
                 sayText(text, you: you)
             }
         }
+        .containerRelativeFrame(.horizontal, alignment: you ? .trailing : .leading) { w, _ in w * 0.86 }
+        .frame(maxWidth: .infinity, alignment: you ? .trailing : .leading)
     }
 
     private func sayText(_ text: String, you: Bool) -> some View {
         Text(you ? AttributedString(text) : markdown(text))
             .font(.subheadline)
-            .foregroundStyle(you ? Color.fgStrong : Color.fg)
+            .foregroundStyle(Color.white)
+            .tint(you ? Color.white : Color.imsgLink)
             .textSelection(.enabled)
             .lineLimit(you ? 12 : nil)
-            .padding(you ? 10 : 0)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(you ? Color.surface : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(you ? Color.imsgBlue : Color.imsgGrey, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
 
@@ -485,42 +489,46 @@ struct Composer: View {
                 if let tray { tray }
                 HStack(alignment: .bottom, spacing: 8) {
                     if let leading { leading }
-                    TextField(placeholder, text: $text, axis: .vertical)
-                        .font(mono ? .system(.subheadline, design: .monospaced) : .subheadline)
-                        .lineLimit(1...6)
-                        .focused($focused)
-                        #if DEBUG
-                        // Simulator testing: `-focusComposer YES` brings the keyboard up after launch.
-                        .task {
-                            guard UserDefaults.standard.bool(forKey: "focusComposer") else { return }
-                            try? await Task.sleep(for: .seconds(3))
-                            focused = true
+                    // The text and the send arrow share one glass capsule, as in Messages.
+                    HStack(alignment: .bottom, spacing: 6) {
+                        TextField(placeholder, text: $text, axis: .vertical)
+                            .font(mono ? .system(.subheadline, design: .monospaced) : .body)
+                            .lineLimit(1...6)
+                            .focused($focused)
+                            #if DEBUG
+                            // Simulator testing: `-focusComposer YES` brings the keyboard up after launch.
+                            .task {
+                                guard UserDefaults.standard.bool(forKey: "focusComposer") else { return }
+                                try? await Task.sleep(for: .seconds(3))
+                                focused = true
+                            }
+                            #endif
+                            .autocorrectionDisabled(mono)
+                            .textInputAutocapitalization(mono ? .never : .sentences)
+                            .padding(.vertical, 7)
+                        Button {
+                            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !t.isEmpty || ready else { return }
+                            text = ""
+                            sent += 1
+                            send(t)
+                        } label: {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(empty ? Color.fg3 : Color.white)
+                                // The arrow kicks upward as the message goes.
+                                .symbolEffect(.bounce.up, value: sent)
+                                .frame(width: 30, height: 30)
+                                .background(empty ? Color(white: 0.5, opacity: 0.3) : Color.imsgBlue, in: Circle())
                         }
-                        #endif
-                        .autocorrectionDisabled(mono)
-                        .textInputAutocapitalization(mono ? .never : .sentences)
-                        .padding(.horizontal, 16).padding(.vertical, 11)
-                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
-                    Button {
-                        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !t.isEmpty || ready else { return }
-                        text = ""
-                        sent += 1
-                        send(t)
-                    } label: {
-                        Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).frame(width: 30, height: 30)
-                            // The arrow kicks upward as the message goes.
-                            .symbolEffect(.bounce.up, value: sent)
+                        .buttonStyle(.plain)
+                        .disabled(empty)
+                        .animation(.smooth(duration: 0.2), value: empty)
+                        .sensoryFeedback(.impact(weight: .light), trigger: sent)
+                        .accessibilityLabel("Send")
                     }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.circle)
-                    .tint(.gOrange)
-                    .disabled(empty)
-                    // No scale effect here: the glass circle is drawn by the GlassEffectContainer,
-                    // which doesn't follow it, so the arrow drifted off-centre.
-                    .animation(.smooth(duration: 0.2), value: empty)
-                    .sensoryFeedback(.impact(weight: .light), trigger: sent)
-                    .accessibilityLabel("Send")
+                    .padding(.leading, 16).padding(.trailing, 4).padding(.vertical, 4)
+                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
                 }
             }
         }

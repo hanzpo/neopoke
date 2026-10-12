@@ -2,6 +2,7 @@ import AuthenticationServices
 import Foundation
 import Observation
 import Security
+import SwiftUI
 import UIKit
 
 /// The device token lives in the Keychain. Signing in opens the board's pairing page in a
@@ -46,10 +47,12 @@ final class AppModel {
         #endif
         return Keychain.read()
     }()
-    var tasks: [AgentTask] = []
+    /// The last tasks fetched, kept on the phone so a launch shows the board at once
+    /// instead of an empty list that fills in a moment later.
+    var tasks: [AgentTask] = LastSeen.load("tasks") ?? []
     var usage: Usage?
     var error: String?
-    var loaded = false
+    var loaded = LastSeen.load("tasks", as: [AgentTask].self) != nil
     /// the selected tab; a notification tap can switch it
     var tab: String = {
         #if DEBUG
@@ -115,12 +118,18 @@ final class AppModel {
         tasks = []
         usage = nil
         loaded = false
+        LastSeen.clear()
     }
 
     func refresh() async {
         guard let api else { return }
         do {
-            tasks = try await api.tasks()
+            let fetched = try await api.tasks()
+            // The first fetch replaces what was cached in place; only later changes animate.
+            var t = Transaction()
+            t.disablesAnimations = !loaded
+            withTransaction(t) { tasks = fetched }
+            LastSeen.save(fetched, "tasks")
             error = nil
             loaded = true
         } catch APIError.signedOut {
@@ -147,4 +156,25 @@ final class AppModel {
     var quick: [AgentTask] { tasks.filter { !$0.durable && $0.hidden == 0 } }
     var blockedCount: Int { tasks.filter { $0.status == .blocked }.count }
     var quickLive: Int { quick.filter { $0.status.live }.count }
+}
+
+/// What the app last showed, kept in UserDefaults so the next launch opens on it while
+/// fresh data loads. Cleared on sign-out.
+enum LastSeen {
+    private static let prefix = "lastSeen."
+
+    static func load<T: Decodable>(_ key: String, as type: T.Type = T.self) -> T? {
+        guard let data = UserDefaults.standard.data(forKey: prefix + key) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+
+    static func save<T: Encodable>(_ value: T, _ key: String) {
+        if let data = try? JSONEncoder().encode(value) { UserDefaults.standard.set(data, forKey: prefix + key) }
+    }
+
+    static func clear() {
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
 }

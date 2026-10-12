@@ -11,7 +11,6 @@ struct TaskDetailView: View {
     /// The model Claude is answering with, read off its transcript.
     @State private var modelName: String?
     /// Hidden on appear inside an animation, so the tab bar slides away instead of vanishing.
-    @State private var barHidden = false
 
     private var task: AgentTask? { model.tasks.first { $0.id == id } }
 
@@ -54,9 +53,6 @@ struct TaskDetailView: View {
             }
             .background(Color.bg)
             .navigationBarTitleDisplayMode(.inline)
-            // A task page is a place to read and reply; give it the whole screen.
-            .toolbarVisibility(barHidden ? .hidden : .visible, for: .tabBar)
-            .onAppear { withAnimation(.smooth(duration: 0.3)) { barHidden = true } }
             .toolbar { actions(t) }
             // Feel it when Claude finishes or gets stuck while you're watching.
             .sensoryFeedback(trigger: t.status) { _, new in

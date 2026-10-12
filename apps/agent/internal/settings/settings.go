@@ -37,6 +37,7 @@ var Catalogue = []Spec{
 	{Key: "d2l.remind_hours", Type: "number", Default: 36.0, Min: f(1), Max: f(336), Description: "Post a reminder when a deadline is within this many hours"},
 	{Key: "d2l.digest_days", Type: "number", Default: 7.0, Min: f(1), Max: f(60), Description: "How far ahead the morning digest looks"},
 	{Key: "email.urgent_interrupt", Type: "boolean", Default: true, Description: "Post right away when an email needs action now (else it waits for the morning brief)"},
+	{Key: "email.calendar_events", Type: "boolean", Default: true, Description: "Add interviews, assessment deadlines and appointments from email to the calendar"},
 	{Key: "email.lookback_hours", Type: "number", Default: 24.0, Min: f(1), Max: f(168), Description: "How far back email triage looks for new mail"},
 	{Key: "calendar.remind_minutes", Type: "number", Default: 30.0, Min: f(0), Max: f(1440), Description: "Minutes before a timed event to post a reminder (0 disables)"},
 	{Key: "brief.enabled", Type: "boolean", Default: true, Description: "Post the 8am brief (today's events, deadlines, mail needing action)"},

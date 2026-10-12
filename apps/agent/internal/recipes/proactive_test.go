@@ -134,6 +134,7 @@ func triageAnswers(needs, injection float64, urgent bool) jev.Answers {
 		"kind":         {Type: "choice", Choice: "school", Confidence: 0.8, Probabilities: map[string]float64{"personal": 0, "school": 0.8, "recruiting": 0, "finance_admin": 0, "automated": 0.2, "marketing": 0}},
 		"injection":    {Type: "noul", Noul: injection},
 		"stakes":       {Type: "noul", Noul: 0.2},
+		"calendar":     {Type: "noul", Noul: 0.1},
 	}
 }
 
@@ -188,7 +189,7 @@ func TestTriageScoresPersistsAndInterrupts(t *testing.T) {
 		t.Fatal("kind")
 	}
 	out := te.out.String()
-	if !strings.Contains(out, "triage: Exam moved to today | needs=0.90 urgency=3 stakes=0.20 kind=school inj=0.01\n") {
+	if !strings.Contains(out, "triage: Exam moved to today | needs=0.90 urgency=3 stakes=0.20 cal=0.10 kind=school inj=0.01\n") {
 		t.Fatal(out)
 	}
 	if errs := te.errs.String(); errs != "triage: scoring failed id=bad error=JevError status=503\ntriage: scoring failed index=3 error=message.id must be a string\n" {

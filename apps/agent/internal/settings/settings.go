@@ -55,6 +55,7 @@ var Catalogue = []Spec{
 	{Key: "cycle.last_period", Type: "string", Default: "", Description: "First day of her most recent period, YYYY-MM-DD; set it whenever Hanz says a new one started"},
 	{Key: "cycle.length", Type: "number", Default: 28.0, Min: f(21), Max: f(45), Description: "Her usual cycle length in days (ovulation is taken as 14 days before the next period)"},
 	{Key: "cycle.name", Type: "string", Default: "", Description: "Her name, for the cycle reminders (blank: \"her\")"},
+	{Key: "errors.room", Type: "string", Default: "", Description: "Matrix room for errors and the fix tasks they open, the Errors channel (defaults to notify.room)"},
 	{Key: "cycle.room", Type: "string", Default: "", Description: "Matrix room for cycle reminders, the Cycle channel (defaults to notify.room)"},
 	{Key: "memory.recall_max", Type: "number", Default: 5.0, Min: f(0), Max: f(20), Description: "Max remembered facts injected per turn (0 disables recall)"},
 }

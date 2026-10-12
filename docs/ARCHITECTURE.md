@@ -237,9 +237,26 @@ with a test and push, and Hanz gets a one-line notice with the task number. Sour
   fails to start;
 - recipes, through `POST /incidents` (swejobs: a job board down for an hour).
 
-While a fix task is open, a recurrence is passed to it (at most hourly) instead of
-opening another. At most 6 fix tasks open a day; past that, and when a fix task itself
-fails, Hanz is told directly. Nothing is counted while `.deploying` is fresh. When the
+All of it happens in the **Errors** channel (`errors.room`, created on first boot like
+the other channels): the notices, the fix tasks (whose progress and questions go to their
+room), scheduled-job failures relayed to neo, and swejobs board outages. The channels Hanz
+talks in only carry what they are for.
+
+Fix tasks must not pile up on an error that persists, so:
+
+- while an error's fix task is open, a recurrence is passed to it (at most hourly)
+  instead of opening another;
+- errors with the same cause (`Report.Cause`, compared by `incidents.Signature`, which
+  drops URLs, paths and numbers) share one task: two jobs failing on one revoked Google
+  grant, Workday boards down for the same maintenance, every red CI run on main;
+- at most 2 fix tasks run at once; the rest wait in a queue that `Pump` drains as tasks
+  finish (and every minute), and leave it if they stop recurring for a day;
+- after a fix task ends, the same error or cause waits 24 hours before another opens,
+  and one error gets at most 2 tasks a week;
+- at most 6 fix tasks open a day.
+
+Whatever is held back, and a fix task that fails itself, goes to Hanz in the Errors
+channel instead, at most once a day per error. Nothing is counted while `.deploying` is fresh. When the
 daemon is down and can't do any of this, the watchdog (`deploy/watch.sh`) starts Claude
 in tmux itself (`deploy/autofix-daemon.sh`, at most once per 6 hours).
 

@@ -151,6 +151,7 @@ struct ChannelAvatar: View {
         case "inbox": "tray.fill"
         case "school": "graduationcap.fill"
         case "cycle": "heart.fill"
+        case "errors": "exclamationmark.octagon.fill"
         default: "number"
         }
     }
@@ -162,6 +163,7 @@ struct ChannelAvatar: View {
         case "inbox": .gYellow
         case "school": .gGreen
         case "cycle": .gPurple
+        case "errors": .gRed
         default: .gPurple
         }
     }

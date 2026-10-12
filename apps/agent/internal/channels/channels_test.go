@@ -40,15 +40,15 @@ func TestEnsureChannels(t *testing.T) {
 	for _, c := range list {
 		got = append(got, [3]string{c.Kind, c.RoomID, c.Name})
 	}
-	want := [][3]string{{"main", "!main", "neo"}, {"swejobs", "!jobs", "SWE jobs"}, {"inbox", "!new-1", "Inbox"}, {"school", "!new-2", "School"}, {"cycle", "!new-3", "Cycle"}}
+	want := [][3]string{{"main", "!main", "neo"}, {"swejobs", "!jobs", "SWE jobs"}, {"inbox", "!new-1", "Inbox"}, {"school", "!new-2", "School"}, {"cycle", "!new-3", "Cycle"}, {"errors", "!new-4", "Errors"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatal(got)
 	}
 	// School was posting into main, so it got a room of its own; the recipes now point at them.
-	if !reflect.DeepEqual(made, []string{"Inbox", "School", "Cycle"}) || settings["inbox.room"] != "!new-1" || settings["school.room"] != "!new-2" || settings["cycle.room"] != "!new-3" {
+	if !reflect.DeepEqual(made, []string{"Inbox", "School", "Cycle", "Errors"}) || settings["inbox.room"] != "!new-1" || settings["school.room"] != "!new-2" || settings["cycle.room"] != "!new-3" || settings["errors.room"] != "!new-4" {
 		t.Fatal(made, settings)
 	}
-	if err := Ensure(store, settings, "!main", create); err != nil || len(made) != 3 {
+	if err := Ensure(store, settings, "!main", create); err != nil || len(made) != 4 {
 		t.Fatal("a second boot creates nothing")
 	}
 	if ok, _ := store.SetMuted("!jobs", true); !ok {
@@ -81,7 +81,7 @@ func TestAddRepointsKind(t *testing.T) {
 	s2, _ := New(d2)
 	n := 0
 	Ensure(s2, fakeSettings{}, "", func(string, string) (string, error) { n++; return fmt.Sprint("!", n), nil })
-	if c, _ := s2.ByKind("main"); c != nil || n != 4 {
+	if c, _ := s2.ByKind("main"); c != nil || n != 5 {
 		t.Fatal(c, n)
 	}
 }

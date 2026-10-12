@@ -326,6 +326,15 @@ func (s *swejobs) done() {
 	s.close()
 }
 
+// errorsRoom is where a board's outage is reported: the Errors channel, so the SWE
+// jobs channel holds postings only.
+func (s *swejobs) errorsRoom() (string, error) {
+	if r := s.settings.String("errors.room"); r != "" {
+		return r, nil
+	}
+	return s.room()
+}
+
 func (s *swejobs) room() (string, error) {
 	r := s.settings.String("swejobs.room")
 	if r == "" {
@@ -668,16 +677,20 @@ func (s *swejobs) collect(cat *Catalogue) ([]sourceResult, []string, error) {
 			if _, err := s.db.Exec("update swejobs_sources set alerted = 1 where source = ?", sp.name); err != nil {
 				return err
 			}
-			room, err := s.room()
+			room, err := s.errorsRoom()
 			if err != nil {
 				return err
 			}
 			// Hand it to the daemon's incident tracker too, so a fix task looks into it.
-			// Best effort: the alert below still goes out if the daemon is unreachable.
+			// Boards on one provider failing the same way (Workday's maintenance) share a
+			// cause, and so one fix task. Best effort: the alert below still goes out if
+			// the daemon is unreachable.
+			provider, _, _ := strings.Cut(sp.name, ":")
 			if _, err := s.env.daemonAPI(swejobsActor, "POST", "/incidents", map[string]any{
 				"key":     "swejobs:source:" + sp.name,
 				"summary": fmt.Sprintf("the %s job board has failed for %s", sp.name, span),
 				"detail":  fmt.Sprintf("swejobs source %s has failed since %s; last error: %s. Its postings are not being watched until it recovers.", sp.name, f.firstFailedAt, msg),
+				"cause":   "swejobs " + provider + ": " + msg,
 			}); err != nil {
 				fmt.Fprintf(os.Stderr, "swejobs: reporting %s: %v\n", sp.name, err)
 			}

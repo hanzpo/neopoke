@@ -1,6 +1,7 @@
 package incidents
 
 import (
+	"database/sql"
 	"fmt"
 	"strings"
 	"sync"
@@ -13,7 +14,9 @@ import (
 
 type fixture struct {
 	s        *Service
+	db       *sql.DB
 	store    *tasks.Store
+	opts     Options
 	now      time.Time
 	paused   bool
 	mu       sync.Mutex
@@ -23,15 +26,16 @@ type fixture struct {
 	openErr  error
 }
 
-func setup(t *testing.T) *fixture {
+func setup(t *testing.T, tweak ...func(*Options)) *fixture {
 	d, err := db.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	f := &fixture{now: time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC)}
+	// The task store stamps finished_at with the real clock, so the fake one starts there.
+	f := &fixture{db: d, now: time.Now().UTC()}
 	f.store, _ = tasks.NewStore(d)
-	f.s, err = New(d, Options{
+	f.opts = Options{
 		Store: f.store,
 		Open: func(goal, title string) (*tasks.Task, error) {
 			if f.openErr != nil {
@@ -51,8 +55,13 @@ func setup(t *testing.T) *fixture {
 		Notify:   func(text string) { f.mu.Lock(); f.notices = append(f.notices, text); f.mu.Unlock() },
 		Paused:   func() bool { return f.paused },
 		DailyCap: 2,
+		MaxOpen:  10,
 		Now:      func() time.Time { return f.now },
-	})
+	}
+	for _, fn := range tweak {
+		fn(&f.opts)
+	}
+	f.s, err = New(d, f.opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,12 +110,101 @@ func TestRecurrencesGoToTheOpenTaskHourly(t *testing.T) {
 	if o, m, _ := f.counts(); o != 1 || m != 1 || !strings.HasPrefix(f.messages[0], "#1 It happened again (7 time(s)") {
 		t.Fatalf("opened %d messages %v", o, f.messages)
 	}
-	// Once Hanz closes the task, a recurrence opens a new one.
-	f.store.SetStatus(1, tasks.Done, tasks.StatusFields{})
+	// Once the task is closed, a recurrence within the cooldown goes to Hanz instead.
+	f.finish(1, f.now)
 	f.now = f.now.Add(time.Minute)
 	f.s.Report(r)
+	if o, _, n := f.counts(); o != 1 || n != 2 || !strings.Contains(f.notices[1], "after fix task #1 ended, so I'm not opening another") {
+		t.Fatalf("opened %d notices %v", o, f.notices)
+	}
+	// After the cooldown, it gets a second task.
+	f.now = f.now.Add(25 * time.Hour)
+	f.s.Report(r)
 	if o, _, _ := f.counts(); o != 2 {
-		t.Fatalf("opened %d after the task closed", o)
+		t.Fatalf("opened %d after the cooldown", o)
+	}
+}
+
+// finish closes a task as if it ended at when.
+func (f *fixture) finish(id int64, when time.Time) {
+	f.store.SetStatus(id, tasks.Done, tasks.StatusFields{})
+	f.db.Exec("update tasks set finished_at = ? where id = ?", db.ISO(when), id)
+}
+
+func TestSameCauseJoinsTheOpenTask(t *testing.T) {
+	f := setup(t)
+	cause := "google token refresh failed (400): Token has been expired or revoked."
+	f.s.Report(Report{Key: "schedule:triage", Summary: "triage keeps failing", Detail: "/email/search?q=x: " + cause, Cause: "/email/search?q=in%3Ainbox&max=25: " + cause})
+	f.s.Report(Report{Key: "schedule:remind", Summary: "remind keeps failing", Detail: "/calendar/events?from=y: " + cause, Cause: "/calendar/events?from=2026-10-10T01:31:13Z&to=x: " + cause})
+	o, m, _ := f.counts()
+	if o != 1 || m != 1 || !strings.HasPrefix(f.messages[0], "#1 The same cause") || !strings.Contains(f.messages[0], "remind keeps failing") {
+		t.Fatalf("opened %d messages %v", o, f.messages)
+	}
+	// The joined error's recurrences go to that task too, and it ending cools both down.
+	f.finish(1, f.now)
+	f.now = f.now.Add(time.Hour)
+	f.s.Report(Report{Key: "schedule:remind", Summary: "remind keeps failing", Detail: "d", Cause: cause})
+	if o, _, _ := f.counts(); o != 1 {
+		t.Fatalf("opened %d during the cause's cooldown", o)
+	}
+}
+
+func TestQueuesBeyondMaxOpenAndPumpsWhenASlotFrees(t *testing.T) {
+	f := setup(t, func(o *Options) { o.MaxOpen = 1 })
+	f.s.Report(Report{Key: "a", Summary: "a is broken", Detail: "d"})
+	f.s.Report(Report{Key: "b", Summary: "b is broken", Detail: "d"})
+	f.s.Report(Report{Key: "b", Summary: "b is broken", Detail: "d"})
+	o, _, n := f.counts()
+	if o != 1 || n != 2 || !strings.Contains(strings.Join(f.notices, "|"), "b is broken. Fix tasks #1 are still running, so this one waits") {
+		t.Fatalf("opened %d notices %v", o, f.notices)
+	}
+	f.s.Pump()
+	if o, _, _ := f.counts(); o != 1 {
+		t.Fatal("pumped with no free slot")
+	}
+	f.finish(1, f.now)
+	f.s.Pump()
+	if o, _, _ := f.counts(); o != 2 || !strings.HasPrefix(f.opened[1], "Auto-fix: b is broken") {
+		t.Fatalf("opened %v", f.opened)
+	}
+	// A queued error that stopped happening a day ago leaves the queue.
+	f.s.Report(Report{Key: "c", Summary: "c is broken", Detail: "d"})
+	f.now = f.now.Add(25 * time.Hour)
+	f.finish(2, f.now)
+	f.s.Pump()
+	if o, _, _ := f.counts(); o != 2 {
+		t.Fatal("opened a task for an error that went away")
+	}
+}
+
+func TestAttemptsPerWeek(t *testing.T) {
+	f := setup(t)
+	r := Report{Key: "k", Summary: "k is broken", Detail: "d"}
+	for i := 1; i <= 2; i++ {
+		f.s.Report(r)
+		f.finish(int64(i), f.now)
+		f.now = f.now.Add(25 * time.Hour)
+	}
+	f.s.Report(r)
+	o, _, _ := f.counts()
+	if o != 2 || !strings.Contains(f.notices[len(f.notices)-1], "k is broken, and 2 fix tasks this week haven't stopped it") {
+		t.Fatalf("opened %d notices %v", o, f.notices)
+	}
+	f.now = f.now.Add(8 * 24 * time.Hour)
+	f.s.Report(r)
+	if o, _, _ := f.counts(); o != 3 {
+		t.Fatalf("opened %d a week later", o)
+	}
+}
+
+func TestSignature(t *testing.T) {
+	a := Signature("/email/search?q=in%3Ainbox%20newer_than%3A1d&max=25: google token refresh failed (400): Token has been expired or revoked.")
+	b := Signature("/calendar/events?from=2026-10-10T01:31:13.133Z&to=2026-10-10T02:01:13.133Z: google token refresh failed (400): Token has been expired or revoked.")
+	if a != b || a != "google token refresh failed (N): token has been expired or revoked" {
+		t.Fatalf("%q vs %q", a, b)
+	}
+	if Signature("GET https://api.lever.co/v0/postings/x: HTTP 429") != "get http N" {
+		t.Fatal(Signature("GET https://api.lever.co/v0/postings/x: HTTP 429"))
 	}
 }
 

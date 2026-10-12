@@ -33,6 +33,8 @@ type TriageScore struct {
 	Injection float64
 	// Stakes is how much missing it would cost Hanz (an assessment, an offer, a grade).
 	Stakes float64
+	// Calendar is whether it sets a date he should have on his calendar.
+	Calendar float64
 }
 
 // TriageValidationError is a Jev response or message that failed validation.
@@ -219,7 +221,19 @@ func ValidateTriageAnswers(value any) (TriageScore, error) {
 		return zero, err
 	}
 
-	return TriageScore{Needs: needsValue, Urgency: urgencyValue, Kind: choice, Injection: injectionValue, Stakes: stakesValue}, nil
+	calendar, err := record(answers["calendar"], "answers.calendar")
+	if err != nil {
+		return zero, err
+	}
+	if err := requireType(calendar, "noul", "answers.calendar"); err != nil {
+		return zero, err
+	}
+	calendarValue, err := finite(calendar["noul"], "answers.calendar.noul", 0, 1)
+	if err != nil {
+		return zero, err
+	}
+
+	return TriageScore{Needs: needsValue, Urgency: urgencyValue, Kind: choice, Injection: injectionValue, Stakes: stakesValue, Calendar: calendarValue}, nil
 }
 
 // answersJSON turns typed Jev answers back into the untyped shape ValidateTriageAnswers

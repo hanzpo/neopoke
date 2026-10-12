@@ -59,6 +59,8 @@ type Env struct {
 	DaemonURL string
 	// SidecarURL is the browser sidecar ($NEOPOKE_BROWSER_URL).
 	SidecarURL string
+	// TextURL is the OpenAI-style text model, the text shim ($NEOPOKE_TEXT_URL).
+	TextURL string
 	// D2LLE and D2LLP are the D2L API versions ($NEOPOKE_D2L_LE, $NEOPOKE_D2L_LP).
 	D2LLE, D2LLP string
 	// HTTP carries every outbound request: daemon, sidecar, course sites, job boards,
@@ -88,6 +90,7 @@ func DefaultEnv() *Env {
 		Home:       envfile.Home(),
 		DaemonURL:  envOr("NEOPOKE_DAEMON_URL", "http://127.0.0.1:7331"),
 		SidecarURL: envOr("NEOPOKE_BROWSER_URL", "http://127.0.0.1:7332"),
+		TextURL:    envOr("NEOPOKE_TEXT_URL", "http://127.0.0.1:7333/v1"),
 		D2LLE:      envOr("NEOPOKE_D2L_LE", "1.97"),
 		D2LLP:      envOr("NEOPOKE_D2L_LP", "1.63"),
 		HTTP:       &http.Client{},

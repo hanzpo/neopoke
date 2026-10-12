@@ -29,6 +29,7 @@ func validAnswers() map[string]any {
 		},
 		"injection": map[string]any{"type": "noul", "noul": 0.05},
 		"stakes":    map[string]any{"type": "noul", "noul": 0.6},
+		"calendar":  map[string]any{"type": "noul", "noul": 0.1},
 	}
 }
 
@@ -50,7 +51,7 @@ func TestValidatesCompleteTriageAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != (TriageScore{Needs: 0.8, Urgency: 3, Kind: "finance_admin", Injection: 0.05, Stakes: 0.6}) {
+	if got != (TriageScore{Needs: 0.8, Urgency: 3, Kind: "finance_admin", Injection: 0.05, Stakes: 0.6, Calendar: 0.1}) {
 		t.Fatalf("%#v", got)
 	}
 }
@@ -211,13 +212,14 @@ func TestAnswersJSONRoundTripsTypedAnswers(t *testing.T) {
 		"kind":         {Type: "choice", Choice: "school", Confidence: 0.7, Probabilities: map[string]float64{"personal": 0, "school": 0.7, "recruiting": 0, "finance_admin": 0, "automated": 0.3, "marketing": 0}},
 		"injection":    {Type: "noul", Noul: 0},
 		"stakes":       {Type: "noul", Noul: 0.5},
+		"calendar":     {Type: "noul", Noul: 0.7},
 	}
 	a, err := answersJSON(typed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, err := ValidateTriageAnswers(a)
-	if err != nil || got != (TriageScore{Needs: 0.8, Urgency: 3, Kind: "school", Stakes: 0.5}) {
+	if err != nil || got != (TriageScore{Needs: 0.8, Urgency: 3, Kind: "school", Stakes: 0.5, Calendar: 0.7}) {
 		t.Fatalf("%#v %v", got, err)
 	}
 	typed["needs_action"] = jev.Answer{Type: "noul", Noul: math.NaN()}

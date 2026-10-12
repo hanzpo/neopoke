@@ -3,9 +3,10 @@ import SwiftUI
 
 struct QuickJobsView: View {
     @Environment(AppModel.self) private var model
+    @State private var path: [Int] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 if model.loaded && model.quick.isEmpty {
                     Text("No quick jobs yet. neo starts these for small lookups.").foregroundStyle(Color.fg3).listRowBackground(Color.clear)
@@ -45,6 +46,7 @@ struct QuickJobsView: View {
                 }
             }
         }
+        .tabBarHiddenWhenPushed(!path.isEmpty)
     }
 }
 
@@ -55,6 +57,12 @@ struct ChatView: View {
     let channel: ChannelRef
     @Environment(AppModel.self) private var model
     @State private var chat: ChatState?
+
+    init(channel: ChannelRef) {
+        self.channel = channel
+        // Opens on the messages it last showed, as Messages does, not on a blank screen.
+        _chat = State(initialValue: LastSeen.load("chat.\(channel.id)"))
+    }
     @State private var pending: [Outgoing] = []
     @State private var draft = ""
     @State private var atBottom = true
@@ -149,9 +157,6 @@ struct ChatView: View {
         .fullScreenCover(item: $viewing) { PictureViewer(image: $0.image) }
         .background { Color.bg.ignoresSafeArea() }
         .navigationBarTitleDisplayMode(.inline)
-        // A conversation gets the whole screen, like a task page; this also keeps the tab
-        // bar from showing through the keyboard.
-        .toolbarVisibility(.hidden, for: .tabBar)
         .onAppear { model.channelOnScreen = channel.id }
         .onDisappear { if model.channelOnScreen == channel.id { model.channelOnScreen = nil } }
         .toolbar {
@@ -182,7 +187,9 @@ struct ChatView: View {
         .task(id: channel.id) {
             while !Task.isCancelled {
                 if let api = model.api, let c = try? await api.chat(room: channel.id) {
+                    let changed = chat?.turns.count != c.turns.count || chat?.turns.last?.id != c.turns.last?.id
                     chat = c
+                    if changed { LastSeen.save(c, "chat.\(channel.id)") }
                     pending.removeAll { !$0.failed && Self.matches($0, in: c.turns) > $0.seen }
                     if !settled {
                         try? await Task.sleep(for: .milliseconds(400))

@@ -4,8 +4,9 @@ import SwiftUI
 /// conversation list in Messages. Each channel is its own conversation with neo.
 struct ChannelsView: View {
     @Environment(AppModel.self) private var model
-    @State private var channels: [Channel] = []
-    @State private var loaded = false
+    // Opens on the list it last showed, like Messages, rather than filling in after a fetch.
+    @State private var channels: [Channel] = LastSeen.load("channels") ?? []
+    @State private var loaded = LastSeen.load("channels", as: [Channel].self) != nil
     @State private var path: [ChannelRef] = []
 
     var body: some View {
@@ -13,6 +14,15 @@ struct ChannelsView: View {
             List {
                 ForEach(channels) { c in
                     NavigationLink(value: c.ref) { ChannelRow(channel: c) }
+                        // Messages puts its chevron after the time, not centred on the right.
+                        .navigationLinkIndicatorVisibility(.hidden)
+                        // Messages' rows: 10pt above and below a 52pt avatar, room on the left
+                        // for the unread dot.
+                        .listRowInsets(EdgeInsets(top: 10, leading: 24, bottom: 10, trailing: 16))
+                        .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] + 64 }
+                        // Rules only between conversations, none above the first or under the last.
+                        .listRowSeparator(.hidden, edges: c.id == channels.first?.id ? .top : [])
+                        .listRowSeparator(.hidden, edges: c.id == channels.last?.id ? .bottom : [])
                         .listRowBackground(Color.bg)
                         .listRowSeparatorTint(Color.line)
                         .swipeActions(edge: .trailing) { muteButton(c) }
@@ -20,8 +30,7 @@ struct ChannelsView: View {
                 }
             }
             .listStyle(.plain)
-            // Messages has no rule above the first conversation.
-            .listSectionSeparator(.hidden, edges: .top)
+            .listSectionSeparator(.hidden)
             .scrollContentBackground(.hidden)
             .background(Color.bg)
             .overlay {
@@ -44,11 +53,20 @@ struct ChannelsView: View {
             .onChange(of: model.openChannel, initial: true) { openPending() }
             .onChange(of: channels) { openPending() }
         }
+        // A conversation gets the whole screen, and the tab bar stays out from under the
+        // keyboard. Decided here from the path, not by the conversation itself: hidden from
+        // inside the pushed view, iOS only brought the bar back after the pop had finished,
+        // so it popped in a beat after the list.
+        .tabBarHiddenWhenPushed(!path.isEmpty)
     }
 
     private func load() async {
         guard let api = model.api, let c = try? await api.channels() else { return }
-        channels = c
+        // The first fetch replaces the cached list in place; only later changes animate.
+        var t = Transaction()
+        t.disablesAnimations = !loaded
+        withTransaction(t) { channels = c }
+        LastSeen.save(c, "channels")
         loaded = true
     }
 
@@ -61,6 +79,11 @@ struct ChannelsView: View {
         } else if let kind = model.openChannelKind, let c = channels.first(where: { $0.kind == kind }) {
             path = [c.ref]
             model.openChannelKind = nil
+            #if DEBUG
+            // Simulator testing: `-popAfter 3` goes back to the list after 3s, to record the transition.
+            let after = UserDefaults.standard.double(forKey: "popAfter")
+            if after > 0 { Task { try? await Task.sleep(for: .seconds(after)); path = [] } }
+            #endif
         }
     }
 
@@ -79,10 +102,10 @@ private struct ChannelRow: View {
     let channel: Channel
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ChannelAvatar(kind: channel.kind, size: 44)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .center, spacing: 12) {
+            ChannelAvatar(kind: channel.kind, size: 52)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(channel.name).font(.body.weight(.semibold)).foregroundStyle(Color.fgStrong).lineLimit(1)
                     if channel.muted {
                         Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(Color.fg3)
@@ -90,8 +113,9 @@ private struct ChannelRow: View {
                     }
                     Spacer(minLength: 8)
                     if let d = channel.last?.ts.date {
-                        Text(listStamp(d)).font(.footnote).foregroundStyle(Color.fg3)
+                        Text(listStamp(d)).font(.subheadline).foregroundStyle(Color.fg2)
                     }
+                    Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).imageScale(.small).foregroundStyle(Color.fg3)
                 }
                 Group {
                     if channel.busy {
@@ -101,12 +125,11 @@ private struct ChannelRow: View {
                     }
                 }
                 .font(.subheadline)
-                .lineLimit(2)
+                .lineLimit(2, reservesSpace: true)
                 .contentTransition(.opacity)
                 .animation(.smooth, value: channel.busy)
             }
         }
-        .padding(.vertical, 6)
     }
 
     /// The last message as plain text: markdown stripped, recipe tags and line breaks dropped.

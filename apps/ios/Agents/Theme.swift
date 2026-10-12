@@ -144,3 +144,14 @@ struct Chip: View {
 func markdown(_ s: String) -> AttributedString {
     (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
 }
+
+extension View {
+    /// Hides the tab bar while something is pushed on this navigation stack: a conversation
+    /// or task page gets the whole screen. Applied to the stack and driven by its path, so the
+    /// bar goes as the push starts and comes back as the pop starts. Hidden from inside the
+    /// pushed view instead, iOS only brought it back after the pop had finished, a beat late.
+    func tabBarHiddenWhenPushed(_ pushed: Bool) -> some View {
+        toolbarVisibility(pushed ? .hidden : .visible, for: .tabBar)
+            .animation(.smooth(duration: 0.3), value: pushed)
+    }
+}

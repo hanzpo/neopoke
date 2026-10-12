@@ -83,6 +83,7 @@ struct BoardView: View {
             .sheet(isPresented: $creating) { NewTaskView() }
             .sheet(isPresented: $showUsage) { UsageView().presentationDetents([.medium]) }
         }
+        .tabBarHiddenWhenPushed(!path.isEmpty)
     }
 }
 

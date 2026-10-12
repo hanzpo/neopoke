@@ -1,4 +1,4 @@
-import { ImageSquare, X } from "@phosphor-icons/react";
+import { ImageSquare, Plus, X } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Api } from "./api.ts";
@@ -198,7 +198,7 @@ export function usePictures() {
     ),
     button: (
       <IconButton label="Attach pictures" className="attach" disabled={pictures.length >= MAX_PICTURES} onClick={() => picker.current?.click()}>
-        <ImageSquare size={18} />
+        <Plus size={18} weight="bold" />
       </IconButton>
     ),
     tray: pictures.length ? <Tray pictures={pictures} onRemove={(i) => setPictures((p) => p.filter((_, j) => j !== i))} /> : undefined,

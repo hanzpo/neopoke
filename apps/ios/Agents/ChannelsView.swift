@@ -20,6 +20,8 @@ struct ChannelsView: View {
                 }
             }
             .listStyle(.plain)
+            // Messages has no rule above the first conversation.
+            .listSectionSeparator(.hidden, edges: .top)
             .scrollContentBackground(.hidden)
             .background(Color.bg)
             .overlay {
@@ -93,7 +95,7 @@ private struct ChannelRow: View {
                 }
                 Group {
                     if channel.busy {
-                        Text("neo is typing…").foregroundStyle(Color.gOrange)
+                        Text("neo is typing…").foregroundStyle(Color.fg2)
                     } else {
                         Text(preview).foregroundStyle(Color.fg2)
                     }
@@ -126,7 +128,8 @@ private struct ChannelRow: View {
     }
 }
 
-/// A channel's round avatar: neo's "n", or a symbol on a gruvbox colour per feed.
+/// A channel's round avatar, like a contact without a photo in Messages: neo's "n" on grey,
+/// or a white symbol on a soft gradient of the feed's colour.
 struct ChannelAvatar: View {
     let kind: String
     var size: CGFloat = 44
@@ -139,9 +142,9 @@ struct ChannelAvatar: View {
                 Image(systemName: symbol).font(.system(size: size * 0.42, weight: .semibold))
             }
         }
-        .foregroundStyle(Color.bg)
+        .foregroundStyle(Color.white)
         .frame(width: size, height: size)
-        .background(color, in: Circle())
+        .background(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom), in: Circle())
         .accessibilityHidden(true)
     }
 
@@ -156,15 +159,14 @@ struct ChannelAvatar: View {
         }
     }
 
-    private var color: Color {
+    private var colors: [Color] {
         switch kind {
-        case "main": .fg2
-        case "swejobs": .gBlue
-        case "inbox": .gYellow
-        case "school": .gGreen
-        case "cycle": .gPurple
-        case "errors": .gRed
-        default: .gPurple
+        case "swejobs": [Color(hex: 0x7D7AFF), Color(hex: 0x5856D6)]
+        case "inbox": [Color(hex: 0x5AC8FA), Color(hex: 0x0A84FF)]
+        case "school": [Color(hex: 0xFFB340), Color(hex: 0xFF9500)]
+        case "cycle": [Color(hex: 0xFF6B8A), Color(hex: 0xFF2D55)]
+        case "errors": [Color(hex: 0xFF6961), Color(hex: 0xFF3B30)]
+        default: [Color(hex: 0xA5ABB8), Color(hex: 0x858994)]
         }
     }
 }

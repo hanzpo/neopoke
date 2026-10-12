@@ -161,7 +161,7 @@ struct ChatView: View {
                         .overlay {
                             // A ring ripples out of the avatar while neo is working on a reply.
                             if chat?.busy == true && !reduceMotion {
-                                Circle().stroke(Color.gOrange, lineWidth: 1.5)
+                                Circle().stroke(Color.accent, lineWidth: 1.5)
                                     .phaseAnimator([false, true]) { v, out in
                                         v.scaleEffect(out ? 1.45 : 1).opacity(out ? 0 : 0.9)
                                     } animation: { out in out ? .easeOut(duration: 1.3) : nil }
@@ -169,7 +169,11 @@ struct ChatView: View {
                             }
                         }
                         .animation(.smooth, value: chat?.busy)
-                    Text(channel.name).font(.caption2.weight(.medium)).foregroundStyle(Color.fgStrong)
+                    HStack(spacing: 2) {
+                        Text(channel.name).font(.caption.weight(.medium))
+                        Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(Color.fg3)
+                    }
+                    .foregroundStyle(Color.fgStrong)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(channel.main ? "Chat with neo" : "\(channel.name) channel")
@@ -315,12 +319,12 @@ struct ChatView: View {
         let shape = Bubble(mine: line.mine, tail: tail)
         return Text(line.mine ? AttributedString(line.text) : markdown(line.text))
             .font(.body)
-            .foregroundStyle(line.mine ? Color.bg : Color.fgStrong)
-            .tint(line.mine ? Color.bg : Color.gBlue)
+            .foregroundStyle(Color.white)
+            .tint(line.mine ? Color.white : Color.imsgLink)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .padding(line.mine ? .trailing : .leading, Bubble.tailWidth)
-            .background(line.mine ? Color.gOrange : Color.surface3, in: shape)
+            .background(line.mine ? Color.imsgBlue : Color.imsgGrey, in: shape)
             .contentShape(.contextMenuPreview, shape)
             .contextMenu {
                 Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = line.text }
@@ -381,7 +385,7 @@ struct AttachPhotos: View {
 
     var body: some View {
         PhotosPicker(selection: $picks, maxSelectionCount: max(1, Photo.max - photos.count), matching: .images) {
-            Image(systemName: "photo.on.rectangle.angled").font(.system(size: 17, weight: .medium)).frame(width: 30, height: 30)
+            Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.fg).frame(width: 30, height: 30)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
@@ -625,7 +629,7 @@ struct TypingBubble: View {
                 ForEach(0..<3) { i in
                     let phase = (sin((t * 2 * .pi / 1.2) - Double(i) * 0.9) + 1) / 2
                     Circle()
-                        .fill(Color.fg2)
+                        .fill(Color(white: 0.6))
                         .frame(width: 8, height: 8)
                         .opacity(0.35 + 0.65 * phase)
                         .offset(y: -2 * phase)
@@ -635,7 +639,7 @@ struct TypingBubble: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .padding(.leading, Bubble.tailWidth)
-        .background(Color.surface3, in: Bubble(mine: false, tail: true))
+        .background(Color.imsgGrey, in: Bubble(mine: false, tail: true))
         .accessibilityLabel("neo is typing")
     }
 }
@@ -659,11 +663,11 @@ struct JumpToLatest: View {
             if unseen > 0 {
                 Text("\(unseen)")
                     .font(.caption2.weight(.bold).monospacedDigit())
-                    .foregroundStyle(Color.bg)
+                    .foregroundStyle(Color.white)
                     .contentTransition(.numericText(value: Double(unseen)))
                     .padding(.horizontal, 5)
                     .frame(minWidth: 18, minHeight: 18)
-                    .background(Color.gOrange, in: Capsule())
+                    .background(Color.accent, in: Capsule())
                     .offset(x: 4, y: -4)
                     .transition(.scale(scale: 0.3).combined(with: .opacity))
             }

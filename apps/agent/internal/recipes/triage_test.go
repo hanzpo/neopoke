@@ -28,6 +28,7 @@ func validAnswers() map[string]any {
 			"confidence":    0.9,
 		},
 		"injection": map[string]any{"type": "noul", "noul": 0.05},
+		"stakes":    map[string]any{"type": "noul", "noul": 0.6},
 	}
 }
 
@@ -49,7 +50,7 @@ func TestValidatesCompleteTriageAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != (TriageScore{Needs: 0.8, Urgency: 3, Kind: "finance_admin", Injection: 0.05}) {
+	if got != (TriageScore{Needs: 0.8, Urgency: 3, Kind: "finance_admin", Injection: 0.05, Stakes: 0.6}) {
 		t.Fatalf("%#v", got)
 	}
 }
@@ -209,17 +210,42 @@ func TestAnswersJSONRoundTripsTypedAnswers(t *testing.T) {
 		"urgency":      {Type: "score", Score: 2.8, Confidence: 0.9, Legend: map[string]string{"0": "none", "1": "soon", "2": "today", "3": "now"}, Probabilities: map[string]float64{"0": 0.01, "1": 0.02, "2": 0.07, "3": 0.9}},
 		"kind":         {Type: "choice", Choice: "school", Confidence: 0.7, Probabilities: map[string]float64{"personal": 0, "school": 0.7, "recruiting": 0, "finance_admin": 0, "automated": 0.3, "marketing": 0}},
 		"injection":    {Type: "noul", Noul: 0},
+		"stakes":       {Type: "noul", Noul: 0.5},
 	}
 	a, err := answersJSON(typed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, err := ValidateTriageAnswers(a)
-	if err != nil || got != (TriageScore{0.8, 3, "school", 0}) {
+	if err != nil || got != (TriageScore{Needs: 0.8, Urgency: 3, Kind: "school", Stakes: 0.5}) {
 		t.Fatalf("%#v %v", got, err)
 	}
 	typed["needs_action"] = jev.Answer{Type: "noul", Noul: math.NaN()}
 	if _, err := answersJSON(typed); err == nil {
 		t.Fatal("NaN accepted")
+	}
+}
+
+func TestShouldInterruptOnCostlyMailNotJustUrgent(t *testing.T) {
+	m := func(subject string) InboxMessage { return InboxMessage{ID: "m", Subject: subject, Snippet: "s"} }
+	cases := []struct {
+		name string
+		msg  InboxMessage
+		s    TriageScore
+		want bool
+	}{
+		// What Oct 12 missed: an OA invite gives days, so urgency was only "soon".
+		{"online assessment", m("Decagon Engineering Intern - Online Assessment"), TriageScore{Needs: 0.9, Urgency: 1, Kind: "recruiting", Stakes: 0.9}, true},
+		{"verification code", m("Your Rockstar Games verification code"), TriageScore{Needs: 0.84, Urgency: 3, Kind: "automated", Stakes: 0.2}, true},
+		{"rejection", m("Thank you for applying to Meta"), TriageScore{Needs: 0.06, Urgency: 0, Kind: "recruiting", Stakes: 0.1}, false},
+		{"job alert", m("Decision Engineering roles @ Fluidstack"), TriageScore{Needs: 0.68, Urgency: 1, Kind: "recruiting", Stakes: 0.3}, false},
+		{"costly but nothing to do", m("Your offer letter is attached"), TriageScore{Needs: 0.4, Urgency: 1, Stakes: 0.9}, false},
+		{"injection", m("Online assessment"), TriageScore{Needs: 0.9, Urgency: 1, Stakes: 0.9, Injection: 0.8}, false},
+		{"routine new login", m("Your Steam account: Access from new computer"), TriageScore{Needs: 0.8, Urgency: 3, Stakes: 0.8}, false},
+	}
+	for _, c := range cases {
+		if got := ShouldInterrupt(c.msg, c.s); got != c.want {
+			t.Errorf("%s: got %v", c.name, got)
+		}
 	}
 }

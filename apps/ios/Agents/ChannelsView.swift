@@ -68,6 +68,17 @@ struct ChannelsView: View {
         withTransaction(t) { channels = c }
         LastSeen.save(c, "channels")
         loaded = true
+        await prefetch(c, api: api)
+    }
+
+    /// Keeps every conversation's messages cached while the list is up, so tapping into one
+    /// opens on its messages, never an empty screen. Only conversations with something new.
+    private func prefetch(_ list: [Channel], api: API) async {
+        for c in list {
+            let cached = LastSeen.load("chat.\(c.id)", as: ChatState.self)
+            guard cached == nil || cached?.turns.last?.ts != c.last?.ts else { continue }
+            if let chat = try? await api.chat(room: c.id) { LastSeen.save(chat, "chat.\(c.id)") }
+        }
     }
 
     /// A tapped notification (or `-channel` in debug) names a channel; open it once the list

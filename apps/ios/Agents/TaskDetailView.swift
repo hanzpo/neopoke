@@ -8,9 +8,15 @@ struct TaskDetailView: View {
     @State private var toast: String?
     @State private var confirmClose = false
     @State private var showPrompt = false
-    /// The model Claude is answering with, read off its transcript.
+    /// The model Claude is answering with, read off its transcript (the cached one at first,
+    /// so the subtitle doesn't grow a beat after the page opens).
     @State private var modelName: String?
-    /// Hidden on appear inside an animation, so the tab bar slides away instead of vanishing.
+
+    init(id: Int) {
+        self.id = id
+        let cached = LastSeen.load("transcript.\(id)", as: [TranscriptEntry].self)
+        _modelName = State(initialValue: cached?.last(where: { $0.model != nil })?.model.map(prettyModel))
+    }
 
     private var task: AgentTask? { model.tasks.first { $0.id == id } }
 
@@ -177,8 +183,8 @@ struct ConversationView: View {
     let task: AgentTask
     @Binding var modelName: String?
     @Environment(AppModel.self) private var model
-    @State private var entries: [TranscriptEntry] = []
-    @State private var loaded = false
+    @State private var entries: [TranscriptEntry]
+    @State private var loaded: Bool
     @State private var draft = ""
     @State private var pending: [Sent] = []
     /// Photos attached in the composer, waiting to go with the next message.
@@ -188,6 +194,15 @@ struct ConversationView: View {
     /// Same scrolling as the neo chat: see `PinnedToBottom`.
     @State private var atBottom = true
     @State private var position = ScrollPosition(edge: .bottom)
+
+    init(task: AgentTask, modelName: Binding<String?>) {
+        self.task = task
+        _modelName = modelName
+        // Opens on the transcript it last showed rather than an empty page that fills in.
+        let cached = LastSeen.load("transcript.\(task.id)", as: [TranscriptEntry].self)
+        _entries = State(initialValue: cached ?? [])
+        _loaded = State(initialValue: cached != nil)
+    }
 
     /// A message on its way: shown until the transcript has one more of your messages than
     /// it had when this was sent.
@@ -287,6 +302,7 @@ struct ConversationView: View {
         .task(id: task.id) {
             while !Task.isCancelled {
                 if let api = model.api, let e = try? await api.transcript(task.id) {
+                    if e.count != entries.count || e.last?.ts != entries.last?.ts { LastSeen.save(e, "transcript.\(task.id)") }
                     entries = e
                     loaded = true
                     if let m = e.last(where: { $0.model != nil })?.model { modelName = prettyModel(m) }

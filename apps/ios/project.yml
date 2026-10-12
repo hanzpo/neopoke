@@ -24,6 +24,8 @@ targets:
           UIColorName: AccentColor
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIUserInterfaceStyle: Dark
+        # Only HTTPS, which is exempt: skips App Store Connect's export compliance question.
+        ITSAppUsesNonExemptEncryption: false
         CFBundleURLTypes:
           - CFBundleURLName: com.hanzpo.agents
             CFBundleURLSchemes: [agents]

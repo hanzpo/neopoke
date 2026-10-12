@@ -52,6 +52,9 @@ fi
 sudo chmod -R o+rX "$REPO"
 
 echo "== tools for neo: go, uv, pnpm deps"
+# A C compiler, only so fix tasks can run `go test -race` (the race detector needs cgo).
+# The daemon itself is still built with CGO_ENABLED=0 (deploy.sh).
+command -v gcc >/dev/null || { sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q gcc libc6-dev; }
 "$REPO/deploy/install-go.sh"
 [ -x /usr/local/bin/uv ] || sudo cp /home/ubuntu/.local/bin/uv /usr/local/bin/uv
 sudo -u neo -H bash -c "cd $REPO && pnpm install --frozen-lockfile -s"

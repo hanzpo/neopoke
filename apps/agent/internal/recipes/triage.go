@@ -31,6 +31,8 @@ type TriageScore struct {
 	Urgency   int
 	Kind      string
 	Injection float64
+	// Stakes is how much missing it would cost Hanz (an assessment, an offer, a grade).
+	Stakes float64
 }
 
 // TriageValidationError is a Jev response or message that failed validation.
@@ -205,7 +207,19 @@ func ValidateTriageAnswers(value any) (TriageScore, error) {
 		return zero, err
 	}
 
-	return TriageScore{Needs: needsValue, Urgency: urgencyValue, Kind: choice, Injection: injectionValue}, nil
+	stakes, err := record(answers["stakes"], "answers.stakes")
+	if err != nil {
+		return zero, err
+	}
+	if err := requireType(stakes, "noul", "answers.stakes"); err != nil {
+		return zero, err
+	}
+	stakesValue, err := finite(stakes["noul"], "answers.stakes.noul", 0, 1)
+	if err != nil {
+		return zero, err
+	}
+
+	return TriageScore{Needs: needsValue, Urgency: urgencyValue, Kind: choice, Injection: injectionValue, Stakes: stakesValue}, nil
 }
 
 // answersJSON turns typed Jev answers back into the untyped shape ValidateTriageAnswers
@@ -338,6 +352,19 @@ func IsRoutineNewLoginNotice(m InboxMessage) bool {
 	return anyMatch(routineNewLogin, text)
 }
 
+// ShouldInterrupt is whether Hanz hears about a message now rather than in the morning
+// brief: it is due within hours, or it is costly to miss (an assessment invite with a
+// week to go) and asks something of him. Never a suspected injection, never a routine
+// new-login notice.
+func ShouldInterrupt(m InboxMessage, s TriageScore) bool {
+	if s.Injection >= 0.5 || IsRoutineNewLoginNotice(m) {
+		return false
+	}
+	urgent := s.Urgency >= 3 && s.Needs >= 0.5
+	costly := s.Stakes >= 0.7 && s.Needs >= 0.6
+	return urgent || costly
+}
+
 // ProcessTriageMessages handles each message independently so a bad response remains
 // retryable and cannot abort the batch. Returns the ids to interrupt Hanz about.
 func ProcessTriageMessages(values []any, deps TriageMessageDeps) []string {
@@ -363,7 +390,7 @@ func ProcessTriageMessages(values []any, deps TriageMessageDeps) []string {
 				return err
 			}
 			deps.LogSuccess(message, score)
-			if deps.UrgentInterrupt && score.Urgency >= 3 && score.Needs >= 0.5 && score.Injection < 0.5 && !IsRoutineNewLoginNotice(message) {
+			if deps.UrgentInterrupt && ShouldInterrupt(message, score) {
 				urgent = append(urgent, message.ID)
 			}
 			return nil

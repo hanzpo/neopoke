@@ -699,6 +699,10 @@ extension View {
 struct PinnedToBottom: ViewModifier {
     @Binding var position: ScrollPosition
     @Binding var atBottom: Bool
+    /// Whether the reader has scrolled by hand. Until then every layout change (the push
+    /// transition resets the offset to the top, the composer arriving shrinks the view)
+    /// keeps it on the newest message.
+    @State private var touched = false
 
     private struct Metrics: Equatable {
         var visible: CGFloat
@@ -711,16 +715,29 @@ struct PinnedToBottom: ViewModifier {
         content
             .scrollPosition($position)
             .defaultScrollAnchor(.bottom)
+            // Content can be there from the first frame (it's cached); start on the newest
+            // message then too, not at the top with the jump button showing.
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .onAppear { position.scrollTo(edge: .bottom) }
+            .onScrollPhaseChange { _, phase in
+                if phase == .interacting { touched = true }
+            }
             .onScrollGeometryChange(for: Metrics.self) { g in
                 // containerSize is already the area between the insets (bars, composer,
                 // keyboard); contentOffset is measured from the top of the whole frame.
                 let visible = g.containerSize.height
                 return Metrics(visible: visible, content: g.contentSize.height, gap: g.contentSize.height - g.contentOffset.y - g.contentInsets.top - visible)
             } action: { old, new in
+                #if DEBUG
+                if UserDefaults.standard.bool(forKey: "logScroll") { print("[scroll] visible=\(Int(new.visible)) content=\(Int(new.content)) gap=\(Int(new.gap)) oldGap=\(Int(old.gap))") }
+                #endif
                 // Judge "pinned" by where we were before this change: a resize or a new
                 // message moves the bottom away for a moment without the reader scrolling.
                 let resized = old.visible != new.visible || old.content != new.content
-                if resized && old.gap < 40 {
+                if !touched && new.gap > 0.5 {
+                    position.scrollTo(edge: .bottom)
+                    atBottom = true
+                } else if resized && old.gap < 40 {
                     position.scrollTo(edge: .bottom)
                 } else {
                     atBottom = new.gap < 40

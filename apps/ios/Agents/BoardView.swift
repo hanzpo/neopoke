@@ -67,8 +67,16 @@ struct BoardView: View {
             // A tapped "needs you" notification opens its task.
             .onChange(of: model.openTask, initial: true) {
                 guard let id = model.openTask else { return }
-                path = [id]
                 model.openTask = nil
+                #if DEBUG
+                // Simulator testing: `-pushAfter 2` opens `-task` 2s after launch, as a tap would.
+                let after = UserDefaults.standard.double(forKey: "pushAfter")
+                if after > 0 {
+                    Task { try? await Task.sleep(for: .seconds(after)); path = [id] }
+                    return
+                }
+                #endif
+                path = [id]
             }
             .refreshable { await model.refresh() }
             .toolbar {

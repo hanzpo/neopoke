@@ -46,7 +46,7 @@ func TestEnsureChannels(t *testing.T) {
 	// School was posting into main, so it got a room of its own; the recipes now point at them.
 		t.Fatal(made, settings)
 	}
-	if err := Ensure(store, settings, "!main", create); err != nil || len(made) != 3 {
+	if err := Ensure(store, settings, "!main", create); err != nil || len(made) != 4 {
 		t.Fatal("a second boot creates nothing")
 	}
 	if ok, _ := store.SetMuted("!jobs", true); !ok {
@@ -79,7 +79,7 @@ func TestAddRepointsKind(t *testing.T) {
 	s2, _ := New(d2)
 	n := 0
 	Ensure(s2, fakeSettings{}, "", func(string, string) (string, error) { n++; return fmt.Sprint("!", n), nil })
-	if c, _ := s2.ByKind("main"); c != nil || n != 4 {
+	if c, _ := s2.ByKind("main"); c != nil || n != 5 {
 		t.Fatal(c, n)
 	}
 }

@@ -125,7 +125,9 @@ func TestFailingScheduleOpensAFixTaskAfterTheGrace(t *testing.T) {
 	if o, _ := a.results(); len(o) != 1 {
 		t.Fatal("reported a re-enabled job for runs from before it was turned back on")
 	}
-	// Failing again after the grace counts, and only the new runs are in the streak.
+	// Failing again after the grace (and the fix task's cooldown) counts, and only the
+	// new runs are in the streak.
+	a.sqlDB.Exec("update tasks set finished_at = ? where id = 1", db.ISO(time.Now().Add(-25*time.Hour)))
 	a.sqlDB.Exec("update schedule_jobs set updated_at = ?", db.ISO(time.Now().Add(-30*time.Minute)))
 	a.sqlDB.Exec("update schedule_runs set started_at = ?", db.ISO(time.Now().Add(-time.Hour)))
 	a.run(t, j.ID, "failed", 20*time.Minute, "exited 1")
@@ -203,5 +205,17 @@ func TestCrashMarker(t *testing.T) {
 	os.Remove(filepath.Join(home, ".running")) // what Shutdown does
 	if lastRunCrashed(home) != "" {
 		t.Fatal("a clean exit reported a crash")
+	}
+}
+
+func TestRunCauseIsTheLastLineBeforeTheExit(t *testing.T) {
+	out := "triage: something | needs=0.1\n/email/search?q=x: google token refresh failed (400): Token has been expired or revoked.\n"
+	errText := "exited 1"
+	got := runCause(&scheduler.Run{Output: &out, Error: &errText})
+	if got != "/email/search?q=x: google token refresh failed (400): Token has been expired or revoked." {
+		t.Fatal(got)
+	}
+	if runCause(nil) != "" {
+		t.Fatal("nil run")
 	}
 }

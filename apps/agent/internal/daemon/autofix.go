@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanzpo/neopoke/apps/agent/internal/incidents"
 	"github.com/hanzpo/neopoke/apps/agent/internal/scheduler"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
 )
@@ -38,7 +39,7 @@ func (d *Daemon) checkSchedules() {
 		}
 		detail := fmt.Sprintf("Job #%d %q (%s, %s %s) has failed %d run(s) in a row since %s.", j.ID, j.Name, j.Kind, j.Expression, j.Timezone, streak, first.UTC().Format(time.RFC3339))
 		detail += fmt.Sprintf("\nPayload: %s\n\nLatest run (#%d): %s", j.Payload, last.ID, scheduler.FormatScheduleHistory([]*scheduler.Run{last}))
-		d.report("schedule:"+j.Name, fmt.Sprintf("the scheduled job %q keeps failing", j.Name), detail, 1, 0)
+		d.reportCause("schedule:"+j.Name, fmt.Sprintf("the scheduled job %q keeps failing", j.Name), detail, runCause(last))
 	}
 }
 
@@ -66,6 +67,26 @@ func failingStreak(runs []*scheduler.Run, since time.Time) (n int, first time.Ti
 	}
 	return n, first, latest
 }
+
+// runCause is what a failed run died of: the last line of its output that is not the
+// exit status, so jobs that fail on the same dependency share a fix task.
+func runCause(r *scheduler.Run) string {
+	if r == nil {
+		return ""
+	}
+	text := tasks.Str(r.Output) + "\n" + tasks.Str(r.Error)
+	lines := strings.Split(text, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimSpace(lines[i])
+		if l == "" || exitLine.MatchString(l) || strings.HasPrefix(l, "output (stdout/stderr)") {
+			continue
+		}
+		return l
+	}
+	return ""
+}
+
+var exitLine = regexp.MustCompile(`^(exited \d+|exit status \d+|timed out.*)$`)
 
 // ciRun is the part of `gh run list --json` we read.
 type ciRun struct {
@@ -109,7 +130,9 @@ func (d *Daemon) checkCI() {
 	}
 	detail := fmt.Sprintf("The deploy workflow for %s (%q) ended %s, so it was not deployed.\n%s\n\nFailed steps' log tail:\n%s",
 		sha, r.DisplayTitle, r.Conclusion, r.URL, tailLines(string(logs), 80))
-	d.report("ci:"+sha, fmt.Sprintf("CI failed on main at %s (%s)", sha, r.DisplayTitle), detail, 1, 0)
+	// Every red run on main shares one cause: a fix task already on it sees the next
+	// failure, rather than each commit opening its own.
+	d.reportCause("ci:"+sha, fmt.Sprintf("CI failed on main at %s (%s)", sha, r.DisplayTitle), detail, "ci:main")
 }
 
 func tailLines(s string, n int) string {
@@ -144,5 +167,6 @@ func (d *Daemon) reportTaskFailure(t *tasks.Task) {
 	}
 	key := "task:" + t.Kind + ":" + tasks.SliceUTF16(digits.ReplaceAllString(errText, "N"), 80)
 	detail := fmt.Sprintf("Task #%d (%s) failed: %s\nGoal: %s", t.ID, t.Kind, errText, tasks.SliceUTF16(t.Goal, 500))
-	d.report(key, fmt.Sprintf("a %s failed: %s", kind, tasks.SliceUTF16(errText, 100)), detail, threshold, window)
+	d.incidents.Report(incidents.Report{Key: key, Summary: fmt.Sprintf("a %s failed: %s", kind, tasks.SliceUTF16(errText, 100)),
+		Detail: detail, Cause: errText, Threshold: threshold, Window: window})
 }

@@ -47,7 +47,7 @@ type APIDeps struct {
 	Gmail      *google.Gmail
 	Calendar   *google.Calendar
 	Sites      *sites.Login
-	// Alert posts an operator alert to the notify room.
+	// Alert posts an operator alert to the Errors channel.
 	Alert func(text string)
 	// Notify posts a notice into a room and records it for the manager.
 	Notify func(roomID, text, source string) error
@@ -534,7 +534,7 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 				threshold = int(n)
 			}
 			if d.Report != nil {
-				d.Report(incidents.Report{Key: str(b["key"]), Summary: str(b["summary"]), Detail: optStr(b, "detail"), Threshold: threshold})
+				d.Report(incidents.Report{Key: str(b["key"]), Summary: str(b["summary"]), Detail: optStr(b, "detail"), Cause: optStr(b, "cause"), Threshold: threshold})
 			}
 			send(202, map[string]bool{"reported": true})
 			return nil

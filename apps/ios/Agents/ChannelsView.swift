@@ -150,6 +150,7 @@ struct ChannelAvatar: View {
         case "swejobs": "briefcase.fill"
         case "inbox": "tray.fill"
         case "school": "graduationcap.fill"
+        case "errors": "exclamationmark.octagon.fill"
         default: "number"
         }
     }
@@ -160,6 +161,7 @@ struct ChannelAvatar: View {
         case "swejobs": .gBlue
         case "inbox": .gYellow
         case "school": .gGreen
+        case "errors": .gRed
         default: .gPurple
         }
     }

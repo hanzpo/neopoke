@@ -8,6 +8,7 @@ import {
   GraduationCap,
   Hash,
   Tray,
+  WarningOctagon,
 } from "@phosphor-icons/react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Api, Channel } from "./api.ts";
@@ -19,6 +20,7 @@ const ICONS: Record<string, (size: number) => ReactNode> = {
   swejobs: (s) => <Briefcase size={s} weight="fill" />,
   inbox: (s) => <Tray size={s} weight="fill" />,
   school: (s) => <GraduationCap size={s} weight="fill" />,
+  errors: (s) => <WarningOctagon size={s} weight="fill" />,
 };
 const icon = (kind: string, size = 16) => (ICONS[kind] ?? ((s: number) => <Hash size={s} weight="bold" />))(size);
 

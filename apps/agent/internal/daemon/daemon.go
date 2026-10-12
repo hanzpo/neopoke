@@ -235,7 +235,7 @@ func New(cfg *matrix.Config) (*Daemon, error) {
 	}
 	d.sched = scheduler.New(schedStore, d.store, d.runner, getenv("NEOPOKE_SCRIPTS_DIR", filepath.Join(filepath.Dir(cfg.Workspace), "scripts")),
 		func(j *scheduler.Job, e string) {
-			d.relayToManager(j.RoomID, fmt.Sprintf("[system] Scheduled job \"%s\" failed: %s\n\nIf it is still failing in 10 minutes, a fix task opens on its own and Hanz is told; don't start one yourself.", j.Name, e), nil, 0)
+			d.relayToManager(d.errorsRoom(), fmt.Sprintf("[system] Scheduled job \"%s\" failed: %s\n\nIf it is still failing in 10 minutes, a fix task opens on its own and Hanz is told; don't start one yourself.", j.Name, e), nil, 0)
 		})
 	d.usage = usage.New(cfg.Home)
 	d.durable = tasks.NewDurableTasks(tasks.DurableOptions{
@@ -267,7 +267,7 @@ func New(cfg *matrix.Config) (*Daemon, error) {
 		Store:   d.store,
 		Open:    d.openFixTask,
 		Message: func(id int64, text string) error { _, err := d.durable.Message(id, text, nil); return err },
-		Notify:  func(text string) { d.notifyRoom(text) },
+		Notify:  func(text string) { d.notifyErrors(text) },
 		Paused:  d.deploying,
 	}); err != nil {
 		return nil, err
@@ -281,13 +281,35 @@ func (d *Daemon) report(key, summary, detail string, threshold int, window time.
 	d.incidents.Report(incidents.Report{Key: key, Summary: summary, Detail: detail, Threshold: threshold, Window: window})
 }
 
-// openFixTask starts a Claude task on the box to fix an incident, in the room neo
-// reports to.
-func (d *Daemon) openFixTask(goal, title string) (*tasks.Task, error) {
-	room := d.settings.String("notify.room")
-	if room == "" {
-		room = d.boardRoom()
+// reportCause is report for an error that shares a cause with others (see incidents.Signature).
+func (d *Daemon) reportCause(key, summary, detail, cause string) {
+	d.incidents.Report(incidents.Report{Key: key, Summary: summary, Detail: detail, Cause: cause})
+}
+
+// errorsRoom is the Errors channel's room, so errors and their fix tasks stay out of
+// the channels Hanz talks in; before it exists, the notify room.
+func (d *Daemon) errorsRoom() string {
+	if room := d.settings.String("errors.room"); room != "" {
+		return room
 	}
+	if room := d.settings.String("notify.room"); room != "" {
+		return room
+	}
+	return d.boardRoom()
+}
+
+// notifyErrors posts a notice to the Errors channel.
+func (d *Daemon) notifyErrors(text string) error {
+	if room := d.errorsRoom(); room != "" {
+		return d.postNotice(room, text, "daemon")
+	}
+	return d.notifyRoom(text)
+}
+
+// openFixTask starts a Claude task on the box to fix an incident, in the Errors
+// channel, where its progress and questions then go.
+func (d *Daemon) openFixTask(goal, title string) (*tasks.Task, error) {
+	room := d.errorsRoom()
 	if room == "" {
 		return nil, fmt.Errorf("no room to report to yet")
 	}
@@ -699,7 +721,7 @@ func (d *Daemon) Run() error {
 		Calendar:   d.calendar,
 		Sites:      d.sites,
 		Notify:     d.postNotice,
-		Alert:      func(t string) { go d.notifyRoom(t) },
+		Alert:      func(t string) { go d.notifyErrors(t) },
 		Report:     d.incidents.Report,
 	}, apiPort)
 	if err != nil {
@@ -737,6 +759,7 @@ func (d *Daemon) Run() error {
 	// Nothing is left unhandled: failing schedules and CI runs become incidents too,
 	// and so does a previous run that crashed.
 	d.every(time.Minute, d.checkSchedules)
+	d.every(time.Minute, d.incidents.Pump)
 	d.every(5*time.Minute, d.checkCI)
 	if d.crashed != "" {
 		d.report("daemon:crash", "the daemon stopped without shutting down cleanly (a crash or a kill)", "Last lines of daemon.log from that run:\n"+d.crashed, 1, 0)
@@ -1085,6 +1108,9 @@ func (d *Daemon) onTaskFinished(t *tasks.Task) {
 		return
 	}
 	d.reportTaskFailure(t)
+	if d.incidents.IsFixTask(t.ID) {
+		go d.incidents.Pump()
+	}
 	d.room(t.RoomID)
 	d.history.Store.Add(t.RoomID, d.threadOf(t.RoomID), "worker",
 		jsTrim(fmt.Sprintf("Task #%d (%s): %s\n\n%s", t.ID, t.Status, t.Goal, firstNonNil(t.Result, t.Error))), t.ID, nil)

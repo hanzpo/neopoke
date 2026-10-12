@@ -1,8 +1,8 @@
 // Package channels records the Matrix rooms the apps show as conversations. Each room
 // is already its own neo session with its own history; this records which rooms those
 // are, what to call them, and whether they notify. The main channel is neo itself; the
-// others are where recipes post (swejobs, triage, D2L), and neo answers in them with
-// that room's context.
+// others are where recipes post (swejobs, triage, D2L) and where errors and their fix
+// tasks go, and neo answers in them with that room's context.
 package channels
 
 import (
@@ -29,6 +29,7 @@ var Channels = []Spec{
 	{Kind: "swejobs", Name: "SWE jobs", Setting: "swejobs.room", Topic: "New SWE and quant internship postings"},
 	{Kind: "inbox", Name: "Inbox", Setting: "inbox.room", Topic: "Email that needs you now"},
 	{Kind: "school", Name: "School", Setting: "school.room", Topic: "D2L deadlines and coursework"},
+	{Kind: "errors", Name: "Errors", Setting: "errors.room", Topic: "What broke, and the agents fixing it"},
 }
 
 // Store is the channels table.

@@ -28,6 +28,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -119,9 +120,10 @@ func RunSwejobs(args []string) error {
 }
 
 type fetched struct {
-	status int
-	body   *string
-	etag   *string
+	status  int
+	body    *string
+	etag    *string
+	cookies []*http.Cookie
 }
 
 type swejobs struct {
@@ -165,11 +167,12 @@ func (s *swejobs) get(url string, etag *string, method, body string, extra [][2]
 	if workdayDown(res.Request.URL) {
 		return fetched{}, errors.New(workdayMaintenance)
 	}
+	cookies := res.Cookies()
 	if res.StatusCode == 304 {
-		return fetched{304, nil, etag}, nil
+		return fetched{304, nil, etag, cookies}, nil
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return fetched{}, fmt.Errorf("HTTP %d", res.StatusCode)
+		return fetched{status: res.StatusCode, cookies: cookies}, fmt.Errorf("HTTP %d", res.StatusCode)
 	}
 	text := string(data)
 	var tag *string
@@ -177,7 +180,29 @@ func (s *swejobs) get(url string, etag *string, method, body string, extra [][2]
 		t := strings.Join(v, ", ")
 		tag = &t
 	}
-	return fetched{res.StatusCode, &text, tag}, nil
+	return fetched{res.StatusCode, &text, tag, cookies}, nil
+}
+
+// mergeCookies applies a response's Set-Cookie headers to a Cookie header value.
+func mergeCookies(header string, set []*http.Cookie) string {
+	jar, _ := http.ParseCookie(header)
+	for _, c := range set {
+		i := slices.IndexFunc(jar, func(j *http.Cookie) bool { return j.Name == c.Name })
+		gone := c.MaxAge < 0 || c.Value == ""
+		switch {
+		case i >= 0 && gone:
+			jar = slices.Delete(jar, i, i+1)
+		case i >= 0:
+			jar[i].Value = c.Value
+		case !gone:
+			jar = append(jar, &http.Cookie{Name: c.Name, Value: c.Value})
+		}
+	}
+	parts := make([]string, len(jar))
+	for i, c := range jar {
+		parts[i] = c.String()
+	}
+	return strings.Join(parts, "; ")
 }
 
 const workdayMaintenance = "Workday is down for maintenance"
@@ -265,7 +290,8 @@ const swejobsDDL = `
       create table if not exists swejobs_sources (
         source text primary key, etag text, seeded_at text, fails integer not null default 0,
         last_error text, alerted integer not null default 0, last_ok text,
-        next_at text, first_failed_at text  -- next_at: not before (interval or 429 backoff)
+        next_at text, first_failed_at text, -- next_at: not before (interval or 429 backoff)
+        cookies text  -- Cookie header the board's last responses set
       );
       create table if not exists swejobs_postings (
         key text primary key, ident text not null, company text not null, title text not null,
@@ -304,7 +330,7 @@ func (s *swejobs) open() error {
 		cols[name] = true
 	}
 	rows.Close()
-	for _, c := range []string{"next_at", "first_failed_at"} {
+	for _, c := range []string{"next_at", "first_failed_at", "cookies"} {
 		if !cols[c] {
 			if _, err := s.db.Exec("alter table swejobs_sources add column " + c + " text"); err != nil {
 				return err
@@ -347,14 +373,14 @@ func (s *swejobs) room() (string, error) {
 }
 
 type sourceRow struct {
-	etag, seededAt, nextAt *string
-	fails, alerted         int
+	etag, seededAt, nextAt, cookies *string
+	fails, alerted                  int
 }
 
 func (s *swejobs) source(name string) (*sourceRow, error) {
 	var r sourceRow
-	var etag, seeded, next sql.NullString
-	err := s.db.QueryRow("select etag, seeded_at, fails, alerted, next_at from swejobs_sources where source = ?", name).Scan(&etag, &seeded, &r.fails, &r.alerted, &next)
+	var etag, seeded, next, cookies sql.NullString
+	err := s.db.QueryRow("select etag, seeded_at, fails, alerted, next_at, cookies from swejobs_sources where source = ?", name).Scan(&etag, &seeded, &r.fails, &r.alerted, &next, &cookies)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -367,7 +393,7 @@ func (s *swejobs) source(name string) (*sourceRow, error) {
 		}
 		return &n.String
 	}
-	r.etag, r.seededAt, r.nextAt = ptr(etag), ptr(seeded), ptr(next)
+	r.etag, r.seededAt, r.nextAt, r.cookies = ptr(etag), ptr(seeded), ptr(next), ptr(cookies)
 	return &r, nil
 }
 
@@ -377,6 +403,14 @@ func (s *swejobs) sourceOk(name string, etag *string, nextAt *string) error {
 	_, err := s.db.Exec(`insert into swejobs_sources (source, etag, seeded_at, fails, last_ok, next_at) values (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 0, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?)
          on conflict(source) do update set etag = coalesce(excluded.etag, etag), seeded_at = coalesce(seeded_at, excluded.seeded_at), fails = 0, alerted = 0, last_error = null,
            last_ok = excluded.last_ok, next_at = excluded.next_at, first_failed_at = null`, name, nullable(etag), nullable(nextAt))
+	return err
+}
+
+func (s *swejobs) saveCookies(name, was, now string) error {
+	if was == now {
+		return nil
+	}
+	_, err := s.db.Exec("update swejobs_sources set cookies = ? where source = ?", now, name)
 	return err
 }
 
@@ -594,9 +628,11 @@ func (s *swejobs) collect(cat *Catalogue) ([]sourceResult, []string, error) {
 			}
 		}
 		var prevETag *string
+		var jar string
 		if prev != nil {
-			prevETag = prev.etag
+			prevETag, jar = prev.etag, deref(prev.cookies)
 		}
+		startJar := jar
 		postings, etag, err := func() ([]Posting, *string, error) {
 			// A single GET is conditional on its ETag; paged or POST boards are fetched in full.
 			conditional := len(sp.reqs) == 1 && sp.reqs[0].Method == "GET"
@@ -625,7 +661,23 @@ func (s *swejobs) collect(cat *Catalogue) ([]sourceResult, []string, error) {
 				if conditional {
 					cond = prevETag
 				}
-				r, err := s.get(req.URL, cond, req.Method, req.Body, nil)
+				// A board is polled as one returning visitor: Microsoft's Eightfold answers
+				// 429 to a request without the session cookie it set, and 200 with it.
+				var r fetched
+				var err error
+				for try := 0; ; try++ {
+					var extra [][2]string
+					if jar != "" {
+						extra = [][2]string{{"cookie", jar}}
+					}
+					r, err = s.get(req.URL, cond, req.Method, req.Body, extra)
+					merged := mergeCookies(jar, r.cookies)
+					fresh := merged != jar
+					jar = merged
+					if r.status != 429 || !fresh || try > 0 {
+						break
+					}
+				}
 				if err != nil {
 					return nil, nil, err
 				}
@@ -652,7 +704,10 @@ func (s *swejobs) collect(cat *Catalogue) ([]sourceResult, []string, error) {
 					n := isoString(now.Add(time.Duration(sp.every*60-30) * time.Second))
 					next = &n
 				}
-				return s.sourceOk(sp.name, etag, next)
+				if err := s.sourceOk(sp.name, etag, next); err != nil {
+					return err
+				}
+				return s.saveCookies(sp.name, startJar, jar)
 			}
 			return nil
 		}
@@ -666,6 +721,9 @@ func (s *swejobs) collect(cat *Catalogue) ([]sourceResult, []string, error) {
 		}
 		f, err := s.sourceFailed(sp.name, msg, now)
 		if err != nil {
+			return err
+		}
+		if err := s.saveCookies(sp.name, startJar, jar); err != nil {
 			return err
 		}
 		first, _ := jsDate(f.firstFailedAt)

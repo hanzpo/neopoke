@@ -48,8 +48,8 @@ type Board struct {
 	// Every: poll at most every N minutes, for sites that rate-limit a per-minute poll.
 	// Meta answered 429 after two hours of per-minute polls, then in October 2026 to
 	// every-10-minute polls too, again on the first poll after it had recovered.
-	// Microsoft's Eightfold limits by user agent and IP and allowed about two days at six
-	// requests an hour.
+	// Microsoft's Eightfold limits visitors without its session cookie by user agent and
+	// IP; it allowed about two days at six requests an hour and five days at two.
 	Every int `json:"every,omitempty"`
 }
 

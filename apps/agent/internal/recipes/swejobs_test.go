@@ -30,6 +30,7 @@ type boards struct {
 	greenhouse string
 	workday    int // status
 	metaJobs   string
+	sessions   int // Eightfold sessions handed out
 	srv        *fakeServer
 }
 
@@ -74,6 +75,14 @@ func newBoards(t *testing.T) *boards {
 			return 302, "", map[string]string{"Location": "https://static.community.workday.com/maintenance-page.html"}
 		case "static.community.workday.com/maintenance-page.html":
 			return 200, "<!DOCTYPE html><title>Workday Maintenance</title>", nil
+		case "apply.careers.microsoft.com/api/pcsx/search":
+			// Eightfold turns away a visitor without its session cookie.
+			want := fmt.Sprintf("_vs=s%d", b.sessions)
+			if b.sessions == 0 || !strings.Contains(r.Header.Get("cookie"), want) {
+				b.sessions++
+				return 429, "", map[string]string{"Set-Cookie": fmt.Sprintf("_vs=s%d; Domain=microsoft.com; Path=/", b.sessions)}
+			}
+			return 200, `{"data":{"positions":[{"name":"Software Engineer Intern","positionUrl":"/careers/job/1","locations":["Redmond"]}]}}`, nil
 		case "www.metacareers.com/jobsearch/":
 			return 200, `<script src="https://static.xx.fbcdn.net/a.js?x=1&amp;y=2"></script>["LSD",[],{"token":"LSD1"},1]`, nil
 		case "static.xx.fbcdn.net/a.js":
@@ -446,5 +455,50 @@ func TestRateLimitedBoardsStayUnderTwoRequestsAnHour(t *testing.T) {
 		if perHour := float64(reqs) * 60 / float64(b.Every); perHour > 2 {
 			t.Errorf("%s makes %.0f requests an hour", b.Name, perHour)
 		}
+	}
+}
+
+func TestEightfoldKeepsItsSessionCookieAcrossPolls(t *testing.T) {
+	w := newSwejobsWorld(t)
+	cat, err := ParseCatalogue([]byte(`{"boards":[{"name":"Microsoft","ats":"eightfold","url":"https://apply.careers.microsoft.com/api/pcsx/search?domain=microsoft.com&query=intern&start=0&sort_by=timestamp","every":60}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.cat = cat
+	board := func() []seen {
+		var out []seen
+		for _, r := range w.b.srv.requests() {
+			if r.Host == "apply.careers.microsoft.com" {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+
+	// First contact: the 429 hands out a session, and the retry with it gets through.
+	w.runAt(0)
+	if got := w.te.str(t, "select coalesce(last_error, 'ok') from swejobs_sources where source = 'eightfold:microsoft'"); got != "ok" {
+		t.Fatalf("run at +0m: %s", got)
+	}
+	if reqs := board(); len(reqs) != 2 || reqs[1].Header.Get("cookie") != "_vs=s1" {
+		t.Fatalf("first poll: %+v", reqs)
+	}
+	// An hour later, a new process sends the stored cookie and needs one request.
+	w.runAt(60)
+	if got := w.te.str(t, "select coalesce(last_error, 'ok') from swejobs_sources where source = 'eightfold:microsoft'"); got != "ok" {
+		t.Fatalf("run at +60m: %s", got)
+	}
+	if reqs := board(); len(reqs) != 1 || reqs[0].Header.Get("cookie") != "_vs=s1" {
+		t.Fatalf("second poll: %+v", reqs)
+	}
+}
+
+func TestMergeCookies(t *testing.T) {
+	set := []*http.Cookie{{Name: "b", Value: "3"}, {Name: "c", Value: "4"}, {Name: "a", MaxAge: -1}}
+	if got := mergeCookies("a=1; b=2", set); got != "b=3; c=4" {
+		t.Fatalf("%q", got)
+	}
+	if got := mergeCookies("", nil); got != "" {
+		t.Fatalf("%q", got)
 	}
 }

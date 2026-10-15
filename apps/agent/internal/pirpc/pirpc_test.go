@@ -105,3 +105,74 @@ func TestAbortTimeoutAndExit(t *testing.T) {
 		t.Fatal("steer/abort on closed")
 	}
 }
+
+func collect() (func(string), func() []string) {
+	var mu sync.Mutex
+	var got []string
+	return func(s string) { mu.Lock(); got = append(got, s); mu.Unlock() },
+		func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), got...) }
+}
+
+func TestSteerJoinsTheRunningTurn(t *testing.T) {
+	p, _ := fake(t, Options{})
+	onReply, got := collect()
+	turn, err := p.Start("wait", 5*time.Second, nil, onReply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for !p.Busy() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !turn.Steer("for 4 ppl", nil) {
+		t.Fatal("steer refused")
+	}
+	last, err := turn.Wait()
+	if err != nil || last != "echo: wait + for 4 ppl" {
+		t.Fatal(last, err)
+	}
+	// One answer for both messages; the narration beside the tool call is not one.
+	if r := got(); !reflect.DeepEqual(r, []string{"echo: wait + for 4 ppl"}) {
+		t.Fatal(r)
+	}
+	if turn.Steer("late", nil) {
+		t.Fatal("steered a finished turn")
+	}
+}
+
+func TestSteerThatMissesTheRunIsStillAnswered(t *testing.T) {
+	p, _ := fake(t, Options{})
+	onReply, got := collect()
+	turn, _ := p.Start("racy", 5*time.Second, nil, onReply)
+	for len(got()) == 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	// pi has answered and is about to go idle; this steer reaches it after the run.
+	if !turn.Steer("one more thing", nil) {
+		t.Fatal("steer refused")
+	}
+	if _, err := turn.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if r := got(); !reflect.DeepEqual(r, []string{"echo: racy", "echo: one more thing"}) {
+		t.Fatal(r)
+	}
+	if p.Busy() {
+		t.Fatal("still busy")
+	}
+}
+
+func TestSteerOnlyReachesItsOwnTurn(t *testing.T) {
+	p, _ := fake(t, Options{})
+	first, _ := p.Start("wait", 5*time.Second, nil, nil)
+	second, _ := p.Start("b", 5*time.Second, nil, nil)
+	for !p.Busy() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if second.Steer("x", nil) {
+		t.Fatal("steered a queued turn")
+	}
+	first.Steer("go", nil)
+	if r, _ := second.Wait(); r != "echo: b" {
+		t.Fatal(r)
+	}
+}

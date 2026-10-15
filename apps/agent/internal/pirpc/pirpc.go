@@ -67,6 +67,26 @@ type pending struct {
 	timeout time.Duration
 	done    chan result
 	timer   *time.Timer
+	// onReply gets each finished answer as it lands; a steered turn can answer more than once.
+	onReply func(string)
+	replies chan string
+	// settled: pi went idle, but steered messages are still unaccounted for.
+	settled bool
+}
+
+// endReplies closes the answer stream. Called once, by whoever takes x off the Pi.
+func (x *pending) endReplies() {
+	if x.replies != nil {
+		close(x.replies)
+	}
+}
+
+// steered is a message sent into the running turn. acked once pi has queued it; it
+// leaves p.steers when pi delivers it to the model.
+type steered struct {
+	message string
+	images  []Image
+	acked   bool
 }
 
 type result struct {
@@ -85,6 +105,10 @@ type Pi struct {
 	closed   bool
 	aborting bool
 	exited   chan struct{}
+	// steers are messages steered into the current prompt that pi has not delivered yet.
+	steers []*steered
+	// queued is pi's steering queue as of its last queue_update.
+	queued []string
 }
 
 // DefaultTimeout is how long one prompt may run.
@@ -226,9 +250,11 @@ func (p *Pi) read(stdout io.Reader) {
 		if cur.timer != nil {
 			cur.timer.Stop()
 		}
+		cur.endReplies()
 		cur.done <- result{err: err}
 	}
 	for _, x := range q {
+		x.endReplies()
 		x.done <- result{err: err}
 	}
 	close(p.exited)
@@ -277,14 +303,50 @@ func (p *Pi) onEvent(ev map[string]any, line string) {
 					}
 				}
 				if strings.TrimSpace(b.String()) != "" {
+					stop, _ := msg["stopReason"].(string)
 					p.mu.Lock()
 					cur.text = b.String()
+					// Text beside tool calls is narration; an answer is a message that ends the step.
+					if stop != "toolUse" && cur.replies != nil && p.current == cur {
+						cur.replies <- b.String()
+					}
 					p.mu.Unlock()
 				}
 			}
 		}
 	case "agent_settled":
-		p.finish(nil)
+		p.mu.Lock()
+		cur.settled = true
+		p.mu.Unlock()
+		p.reconcile()
+	case "queue_update":
+		var q []string
+		if raw, ok := ev["steering"].([]any); ok {
+			for _, x := range raw {
+				if s, ok := x.(string); ok {
+					q = append(q, s)
+				}
+			}
+		}
+		p.mu.Lock()
+		p.queued = q
+		p.dropDelivered()
+		p.mu.Unlock()
+		p.reconcile()
+	case "response":
+		if ev["command"] != "steer" {
+			return
+		}
+		p.mu.Lock()
+		for _, st := range p.steers {
+			if !st.acked {
+				st.acked = true
+				break
+			}
+		}
+		p.dropDelivered()
+		p.mu.Unlock()
+		p.reconcile()
 	case "extension_error":
 		if p.opts.OnNotice != nil {
 			msg := "unknown"
@@ -379,6 +441,65 @@ func toolArgs(line string) []json.RawMessage {
 	return out
 }
 
+// dropDelivered forgets acked steers pi no longer holds in its queue: the model has them.
+// Caller holds p.mu.
+func (p *Pi) dropDelivered() {
+	left := map[string]int{}
+	for _, q := range p.queued {
+		left[q]++
+	}
+	keep := p.steers[:0]
+	for _, st := range p.steers {
+		switch {
+		case !st.acked:
+			keep = append(keep, st)
+		case left[st.message] > 0:
+			left[st.message]--
+			keep = append(keep, st)
+		}
+	}
+	p.steers = keep
+}
+
+// reconcile ends the current prompt once pi is idle and every steered message reached
+// the model. A steer that landed just after pi went idle sits in pi's queue until the
+// next prompt; it is pulled back out and sent as a prompt of its own, inside this turn.
+func (p *Pi) reconcile() {
+	p.mu.Lock()
+	cur := p.current
+	if cur == nil || !cur.settled {
+		p.mu.Unlock()
+		return
+	}
+	if len(p.steers) == 0 {
+		p.mu.Unlock()
+		p.finish(nil)
+		return
+	}
+	for _, st := range p.steers {
+		if !st.acked {
+			p.mu.Unlock()
+			return
+		}
+	}
+	var texts []string
+	var images []Image
+	for _, st := range p.steers {
+		texts = append(texts, st.message)
+		images = append(images, st.images...)
+	}
+	p.steers = nil
+	p.queued = nil
+	cur.settled = false
+	p.mu.Unlock()
+	p.send(map[string]any{"type": "clear_queue"})
+	msg := map[string]any{"type": "prompt", "message": strings.Join(texts, "\n\n")}
+	if len(images) > 0 {
+		msg["images"] = images
+	}
+	p.send(msg)
+}
+
 func (p *Pi) finish(err error) {
 	p.mu.Lock()
 	cur := p.current
@@ -387,6 +508,7 @@ func (p *Pi) finish(err error) {
 		return
 	}
 	p.current = nil
+	p.steers = nil
 	if cur.timer != nil {
 		cur.timer.Stop()
 	}
@@ -406,6 +528,7 @@ func (p *Pi) finish(err error) {
 			r.reply = "(no response)"
 		}
 	}
+	cur.endReplies()
 	p.mu.Unlock()
 	cur.done <- r
 	p.pump()
@@ -442,26 +565,78 @@ var ErrClosed = errors.New("pi process is closed")
 // Prompt sends a prompt and waits for the assistant's final text when the turn
 // settles. Prompts are serialized per process. timeout 0 means DefaultTimeout.
 func (p *Pi) Prompt(message string, timeout time.Duration, images []Image) (string, error) {
+	t, err := p.Start(message, timeout, images, nil)
+	if err != nil {
+		return "", err
+	}
+	return t.Wait()
+}
+
+// Turn is one prompt: queued, then running, then settled. Messages steered into it
+// while it runs are answered inside it, so it can produce any number of answers.
+type Turn struct {
+	p *Pi
+	x *pending
+	// replied is closed once every answer has gone to onReply.
+	replied chan struct{}
+}
+
+// Start queues a prompt without waiting. onReply, if set, gets each answer in order
+// as soon as the model finishes it, on its own goroutine.
+func (p *Pi) Start(message string, timeout time.Duration, images []Image, onReply func(string)) (*Turn, error) {
 	if timeout == 0 {
 		timeout = DefaultTimeout
 	}
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
-		return "", ErrClosed
+		return nil, ErrClosed
 	}
-	x := &pending{message: message, images: images, timeout: timeout, done: make(chan result, 1)}
+	x := &pending{message: message, images: images, timeout: timeout, done: make(chan result, 1), onReply: onReply}
+	t := &Turn{p: p, x: x, replied: make(chan struct{})}
+	if onReply != nil {
+		x.replies = make(chan string, 64)
+		go func() {
+			defer close(t.replied)
+			for r := range x.replies {
+				onReply(r)
+			}
+		}()
+	} else {
+		close(t.replied)
+	}
 	p.queue = append(p.queue, x)
 	p.mu.Unlock()
 	p.pump()
-	r := <-x.done
+	return t, nil
+}
+
+// Wait blocks until the turn settles and every answer has been handed to onReply. The
+// result is the last text, or a placeholder when there was none.
+func (t *Turn) Wait() (string, error) {
+	r := <-t.x.done
+	t.x.done <- r
+	<-t.replied
 	return r.reply, r.err
 }
 
-// Steer redirects a running turn before its next model call. False when idle.
+// Steer sends a message into this turn while it runs. False when the turn is not the
+// one running (still queued, or over); the caller then sends it as its own prompt.
+func (t *Turn) Steer(message string, images []Image) bool {
+	return t.p.steer(t.x, message, images)
+}
+
+// Steer redirects the running turn before its next model call. False when idle.
 func (p *Pi) Steer(message string, images []Image) bool {
+	return p.steer(nil, message, images)
+}
+
+func (p *Pi) steer(x *pending, message string, images []Image) bool {
 	p.mu.Lock()
-	ok := !p.closed && p.current != nil
+	ok := !p.closed && p.current != nil && (x == nil || p.current == x)
+	if ok {
+		p.steers = append(p.steers, &steered{message: message, images: images})
+	}
 	p.mu.Unlock()
 	if !ok {
 		return false

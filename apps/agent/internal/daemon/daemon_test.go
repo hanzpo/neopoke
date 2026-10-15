@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/matrix"
+	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
 )
 
 // homeserver is a fake Matrix homeserver: it hands queued events to /sync and
@@ -283,5 +284,16 @@ func TestNotifyRoomFallsBackToTheFirstRoomSeen(t *testing.T) {
 	d.room("!b")
 	if len(d.order) != 5 {
 		t.Fatal("a known room was added twice", d.order)
+	}
+}
+
+func TestDurableFinishedPush(t *testing.T) {
+	report, title := "Cheapest is CA$7,748 for 4.", "Flights to Beijing"
+	msg, ok := durableFinishedPush(&tasks.Task{ID: 85, Goal: "Find cheap flights", Title: &title, Status: tasks.Awaiting, Result: &report})
+	if !ok || msg.Title != "Finished: Flights to Beijing" || msg.Body != report || msg.Data["task"] != int64(85) {
+		t.Fatalf("%+v", msg)
+	}
+	if _, ok := durableFinishedPush(&tasks.Task{ID: 1, Goal: "x", Status: tasks.Stopped}); ok {
+		t.Fatal("pushed a stop")
 	}
 }

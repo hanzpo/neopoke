@@ -319,6 +319,12 @@ func (p *Pusher) Notify(ctx context.Context, msg Message) {
 				if err := devs.ClearPush(to.Token); err != nil {
 					log.Printf("[push] send failed: %v", err)
 				}
+			case r.Reason == "BadEnvironmentKeyInToken":
+				env := "production (TestFlight and App Store builds)"
+				if to.Sandbox {
+					env = "sandbox (Xcode builds)"
+				}
+				log.Printf("[push] 403 BadEnvironmentKeyInToken: the APNs key in apns.json is not allowed to send to %s; make a key for Sandbox & Production in the Apple developer portal", env)
 			case r.Status != 200:
 				log.Printf("[push] %d %s", r.Status, r.Reason)
 			}

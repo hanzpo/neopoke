@@ -1223,8 +1223,12 @@ func (d *Daemon) onTaskFinished(t *tasks.Task) {
 		jsTrim(fmt.Sprintf("Task #%d (%s): %s\n\n%s", t.ID, t.Status, t.Goal, firstNonNil(t.Result, t.Error))), t.ID, nil)
 	// Claude tasks report on the board and the app, not through neo's chat (Hanz's call,
 	// 2026-10-06); only a question for him (onTaskBlocked) still goes through neo. The
-	// history entry above lets neo answer if he asks about the task.
+	// history entry above lets neo answer if he asks about the task. The phone still
+	// hears that it finished, with a notification that opens the task.
 	if t.Kind == tasks.Durable {
+		if msg, ok := durableFinishedPush(t); ok {
+			go d.pusher.Notify(d.ctx, msg)
+		}
 		return
 	}
 	root := filepath.Join(d.cfg.Workspace, ".artifacts", fmt.Sprintf("task-%d", t.ID))
@@ -1284,6 +1288,29 @@ func (d *Daemon) onTaskFinished(t *tasks.Task) {
 		outcome = "failed: " + e
 	}
 	d.relayToManager(t.RoomID, fmt.Sprintf("[system] Task #%d (\"%s\") %s%s\n\n%s", t.ID, tasks.SliceUTF16(t.Goal, 120), outcome, artifactNote, relayBriefly), nil, t.ID)
+}
+
+// durableFinishedPush is the notification for a Claude task that ended its turn. None
+// for a stop, which Hanz asked for himself.
+func durableFinishedPush(t *tasks.Task) (push.Message, bool) {
+	title := tasks.SliceUTF16(t.Goal, 60)
+	if t.Title != nil && *t.Title != "" {
+		title = *t.Title
+	}
+	var head string
+	switch t.Status {
+	case tasks.Awaiting, tasks.Done:
+		head = "Finished: "
+	case tasks.Failed:
+		head = "Failed: "
+	default:
+		return push.Message{}, false
+	}
+	body := strings.TrimSpace(firstNonNil(t.Result, t.Error))
+	if body == "" {
+		body = "Open the task to see what it did."
+	}
+	return push.Message{Title: head + title, Body: body, Thread: fmt.Sprintf("task-%d", t.ID), Data: map[string]any{"task": t.ID}}, true
 }
 
 func prefixed(p, s string) string {

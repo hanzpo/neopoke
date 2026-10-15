@@ -226,6 +226,28 @@ func TestDaemonEndToEnd(t *testing.T) {
 		t.Fatalf("%+v %q", task, *task.Result)
 	}
 
+	// A follow-up sent while neo is answering joins that answer: one reply, not two.
+	hs.say("!dm:test", "@hanz:test", "look this up")
+	waitFor(t, "the turn to start", func() bool {
+		b, _ := os.ReadFile(piLog)
+		return strings.Contains(string(b), `look this up"`)
+	})
+	hs.say("!dm:test", "@hanz:test", "for 4 ppl please")
+	waitFor(t, "one reply to both", func() bool {
+		for _, b := range hs.bodies() {
+			if strings.HasPrefix(b, "!dm:test|neo heard: ") && strings.HasSuffix(b, "look this up + for 4 ppl please") {
+				return true
+			}
+		}
+		return false
+	})
+	time.Sleep(300 * time.Millisecond)
+	for _, b := range hs.bodies() {
+		if strings.HasSuffix(b, "neo heard: for 4 ppl please") {
+			t.Fatal("the follow-up got a reply of its own")
+		}
+	}
+
 	hs.say("!dm:test", "@hanz:test", "/new")
 	waitFor(t, "fresh thread", func() bool { return contains(hs.bodies(), "!dm:test|Started a fresh thread.") })
 

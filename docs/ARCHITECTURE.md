@@ -64,8 +64,13 @@ history, settings, the Google clients and the site-login service. One `pi --mode
 subprocess per room, wrapped by `apps/agent/internal/pirpc`.
 
 Each incoming message gets: a freshness decision (reset the thread or continue), a memory
-recall block, and any notices posted since the manager last spoke. The reply goes back to
-Matrix and both sides are recorded in history.
+recall block, and any notices posted since the manager last spoke. One message does not
+mean one reply. A turn posts each answer the model finishes, so it may post none, one or
+several. A message that arrives while neo is answering is steered into that turn (pi reads
+it before its next step) instead of getting a turn and a reply of its own; messages that
+pile up before a turn starts are answered together. A picture sent without words waits
+1.5s for the words that often follow it. Messages are recorded in history when they
+arrive, and each answer when it is posted.
 
 ### Manager and workers
 

@@ -139,7 +139,8 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   finished its turn; the window stays open for more instructions) and done. Only closing
   the task (Hanz's call, from chat or the board) makes it done. Durable results are not
   relayed through neo's chat: Hanz follows them on the board and the app, and neo only
-  hears about a task when Claude needs him (blocked). An awaiting task left for a day is
+  hears about a task when Claude needs him (blocked). The phone gets a notification that
+  opens the task when Claude finishes its turn or the task fails. An awaiting task left for a day is
   marked as such on its card.
   The tmux server runs as its own unit (`neopoke-tmux`, as `ubuntu`), so windows outlive
   daemon restarts and deploys; on boot the daemon re-adopts them. A queued task whose host

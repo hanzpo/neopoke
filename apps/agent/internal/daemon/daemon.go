@@ -62,6 +62,10 @@ type room struct {
 	lastActivity time.Time
 	// thread is the id of the current pi session, for the history store.
 	thread string
+	// turn is neo's answer in progress; follow-ups are steered into it.
+	turn *pirpc.Turn
+	// joined are the follow-ups that joined turn, for memory.
+	joined []string
 }
 
 // relayBriefly is how neo should relay a finished task: the gist, with the full report one tap away.
@@ -854,10 +858,32 @@ func (d *Daemon) downloadImage(ref *matrix.ImageRef) (*media.Image, error) {
 	return d.media.Save(data, 0)
 }
 
-// enqueue queues a message and starts draining the room if it is idle.
+// pictureGrace is how long a picture sent without words waits for the words that
+// often follow it as a separate message, so the two get one answer.
+var pictureGrace = 1500 * time.Millisecond
+
+// enqueue hands a message to the room. While neo is answering, a follow-up joins that
+// answer (pi reads it before its next step) instead of waiting to get a reply of its
+// own; otherwise it is queued and the room starts draining if idle.
 func (d *Daemon) enqueue(roomID string, m *matrix.RoomMessage) {
 	r := d.room(roomID)
 	r.mu.Lock()
+	if t := r.turn; t != nil && !isCommand(m) {
+		in := d.promptInput(m)
+		if t.Steer(in.prompt, in.images) {
+			thread := r.thread
+			r.recent = session.Push(r.recent, session.Turn{Role: "user", Text: in.body})
+			r.joined = append(r.joined, in.body)
+			r.lastActivity = time.Now()
+			r.mu.Unlock()
+			if m.EventID != "" {
+				d.mx.MarkRead(d.ctx, roomID, m.EventID)
+			}
+			d.history.Store.Add(roomID, thread, "user", in.words, 0, in.mediaIDs)
+			log.Printf("[neopoke:%s] follow-up joined the turn in progress", roomID)
+			return
+		}
+	}
 	r.queue = append(r.queue, m)
 	start := !r.busy
 	if start {
@@ -869,45 +895,100 @@ func (d *Daemon) enqueue(roomID string, m *matrix.RoomMessage) {
 	}
 }
 
+func isCommand(m *matrix.RoomMessage) bool {
+	b := jsTrim(m.Body)
+	return len(m.Images) == 0 && (b == "/new" || b == "/ping")
+}
+
+// drain runs the room's turns. Messages that piled up while a turn ran are answered
+// together in one turn, not one turn each.
 func (d *Daemon) drain(roomID string, r *room) {
 	for {
 		r.mu.Lock()
+		if len(r.queue) == 1 && r.queue[0].Body == "" && len(r.queue[0].Images) > 0 {
+			r.mu.Unlock()
+			time.Sleep(pictureGrace)
+			r.mu.Lock()
+		}
 		if len(r.queue) == 0 {
 			r.busy = false
 			r.mu.Unlock()
 			return
 		}
-		m := r.queue[0]
-		r.queue = r.queue[1:]
-		r.mu.Unlock()
-		if m.EventID != "" {
-			d.mx.MarkRead(d.ctx, roomID, m.EventID)
+		n := 1
+		if !isCommand(r.queue[0]) {
+			for n < len(r.queue) && !isCommand(r.queue[n]) {
+				n++
+			}
 		}
-		d.handle(roomID, r, m)
+		batch := r.queue[:n:n]
+		r.queue = r.queue[n:]
+		r.mu.Unlock()
+		for _, m := range batch {
+			if m.EventID != "" {
+				d.mx.MarkRead(d.ctx, roomID, m.EventID)
+			}
+		}
+		d.handle(roomID, r, batch)
 	}
 }
 
-func (d *Daemon) handle(roomID string, r *room, m *matrix.RoomMessage) {
-	images := m.Images
-	words := jsTrim(m.Body)
-	// What the thread policy, memory and history see for a picture sent without words.
-	body := words
-	if body == "" && len(images) > 0 {
-		if len(images) == 1 {
-			body = "[sent a picture]"
+// input is one message as the model and the records see it.
+type input struct {
+	// words are what Hanz typed; body stands in for a picture sent without words.
+	words, body string
+	// prompt is the words plus the paths of the pictures, so neo can hand them to a worker.
+	prompt   string
+	images   []pirpc.Image
+	mediaIDs []string
+}
+
+func (d *Daemon) promptInput(m *matrix.RoomMessage) input {
+	in := input{words: jsTrim(m.Body)}
+	in.body = in.words
+	if in.body == "" && len(m.Images) > 0 {
+		if len(m.Images) == 1 {
+			in.body = "[sent a picture]"
 		} else {
-			body = fmt.Sprintf("[sent %d pictures]", len(images))
+			in.body = fmt.Sprintf("[sent %d pictures]", len(m.Images))
 		}
 	}
+	var markers []string
+	for _, img := range m.Images {
+		markers = append(markers, media.Marker(d.media.Path(img.ID)))
+		in.images = append(in.images, pirpc.Image{Type: "image", Data: base64.StdEncoding.EncodeToString(img.Data), MimeType: img.Mime})
+		in.mediaIDs = append(in.mediaIDs, img.ID)
+	}
+	in.prompt = joinNonEmpty([]string{in.words, strings.Join(markers, "\n")}, "\n\n")
+	if in.prompt == "" {
+		in.prompt = in.body
+	}
+	return in
+}
+
+// handle answers a batch of messages in one turn. A turn may post no answer, one, or
+// several: follow-ups that join it while it runs get answered inside it.
+func (d *Daemon) handle(roomID string, r *room, batch []*matrix.RoomMessage) {
+	ins := make([]input, len(batch))
+	var bodies, prompts []string
+	var piImages []pirpc.Image
+	for i, m := range batch {
+		ins[i] = d.promptInput(m)
+		bodies = append(bodies, ins[i].body)
+		prompts = append(prompts, ins[i].prompt)
+		piImages = append(piImages, ins[i].images...)
+	}
+	body := strings.Join(bodies, "\n\n")
+	words := ins[len(ins)-1].words
 
 	// Lightweight built-in commands handled by the daemon (neo's prompt documents these).
-	if body == "/new" {
-		d.resetThread(r)
-		d.mx.SendText(d.ctx, roomID, "Started a fresh thread.")
-		return
-	}
-	if body == "/ping" {
-		d.mx.SendText(d.ctx, roomID, "pong")
+	if len(batch) == 1 && isCommand(batch[0]) {
+		if body == "/new" {
+			d.resetThread(r)
+			d.mx.SendText(d.ctx, roomID, "Started a fresh thread.")
+		} else {
+			d.mx.SendText(d.ctx, roomID, "pong")
+		}
 		return
 	}
 
@@ -923,48 +1004,75 @@ func (d *Daemon) handle(roomID string, r *room, m *matrix.RoomMessage) {
 		r.pi = d.spawnManager(roomID)
 	}
 	pi := r.pi
-	recent := append([]session.Turn(nil), r.recent...)
+	priorRecent := append([]session.Turn(nil), r.recent...)
+	r.recent = session.Push(r.recent, session.Turn{Role: "user", Text: body})
+	r.joined = nil
 	thread := r.thread
 	r.mu.Unlock()
+	// Recorded before the answer, so the apps show the message in order and confirm it at once.
+	for _, in := range ins {
+		d.history.Store.Add(roomID, thread, "user", in.words, 0, in.mediaIDs)
+	}
 
 	d.mx.SetTyping(d.ctx, roomID, true)
 	defer d.mx.SetTyping(d.ctx, roomID, false)
 	t0 := time.Now()
-	reply, err := func() (string, error) {
+	posted := 0
+	var postErr error
+	err := func() error {
 		if pi == nil {
-			return "", fmt.Errorf("pi could not be started")
+			return fmt.Errorf("pi could not be started")
 		}
 		var picks []memory.RecallPick
 		if recallMax := d.settings.Int("memory.recall_max"); recallMax > 0 {
-			picks = d.memory.Recall(d.ctx, body, memTurns(recent))
+			picks = d.memory.Recall(d.ctx, body, memTurns(priorRecent))
 			if len(picks) > recallMax {
 				picks = picks[:recallMax]
 			}
 		}
 		memoryBlock := d.memory.RenderBlock(picks)
 		noticeBlock := d.notices.Take(roomID)
-		// The model sees the pictures; the paths let neo hand them to a worker.
-		var markers []string
-		var piImages []pirpc.Image
-		for _, img := range images {
-			markers = append(markers, media.Marker(d.media.Path(img.ID)))
-			piImages = append(piImages, pirpc.Image{Type: "image", Data: base64.StdEncoding.EncodeToString(img.Data), MimeType: img.Mime})
-		}
-		prompt := joinNonEmpty([]string{memoryBlock, noticeBlock, words, strings.Join(markers, "\n")}, "\n\n")
-		reply, err := pi.Prompt(prompt, 0, piImages)
-		if err != nil {
-			return "", err
-		}
-		if isRealReply(reply) {
-			if _, err := d.mx.SendText(d.ctx, roomID, reply); err != nil {
-				return "", err
+		prompt := joinNonEmpty(append([]string{memoryBlock, noticeBlock}, prompts...), "\n\n")
+		turn, err := pi.Start(prompt, 0, piImages, func(reply string) {
+			if !isRealReply(reply) || postErr != nil {
+				return
 			}
+			if _, err := d.mx.SendText(d.ctx, roomID, reply); err != nil {
+				postErr = err
+				return
+			}
+			posted++
 			d.pushChat(roomID, reply)
-		} else {
-			log.Printf("[neopoke:%s] manager produced no text; nothing posted", roomID)
+			d.history.Store.Add(roomID, thread, "assistant", reply, 0, nil)
+			r.mu.Lock()
+			r.recent = session.Push(r.recent, session.Turn{Role: "assistant", Text: reply})
+			r.lastActivity = time.Now()
+			more := r.turn != nil
+			r.mu.Unlock()
+			if more {
+				// Sending a message clears the typing notice; the turn may not be over.
+				d.mx.SetTyping(d.ctx, roomID, true)
+			}
+		})
+		if err != nil {
+			return err
 		}
-		return reply, nil
+		r.mu.Lock()
+		r.turn = turn
+		r.mu.Unlock()
+		_, err = turn.Wait()
+		r.mu.Lock()
+		r.turn = nil
+		r.mu.Unlock()
+		if err == nil {
+			err = postErr
+		}
+		return err
 	}()
+	r.mu.Lock()
+	joined := r.joined
+	r.joined = nil
+	r.mu.Unlock()
 	if err != nil {
 		log.Printf("[neopoke:%s] error: %s", roomID, err)
 		d.report("daemon:manager-turn", "neo failed to answer a message", fmt.Sprintf("Room %s, message %q:\n%v", roomID, tasks.SliceUTF16(words, 200), err), 2, time.Hour)
@@ -978,27 +1086,26 @@ func (d *Daemon) handle(roomID string, r *room, m *matrix.RoomMessage) {
 		d.mx.SendText(d.ctx, roomID, "Something went wrong: "+err.Error())
 		return
 	}
-	r.mu.Lock()
-	priorRecent := append([]session.Turn(nil), r.recent...)
-	r.recent = session.Push(session.Push(r.recent, session.Turn{Role: "user", Text: body}), session.Turn{Role: "assistant", Text: reply})
-	r.lastActivity = time.Now()
-	r.mu.Unlock()
-	ids := make([]string, len(images))
-	for i, img := range images {
-		ids[i] = img.ID
+	if posted == 0 {
+		log.Printf("[neopoke:%s] manager produced no text; nothing posted", roomID)
 	}
-	d.history.Store.Add(roomID, thread, "user", words, 0, ids)
-	d.history.Store.Add(roomID, thread, "assistant", reply, 0, nil)
-	// Off the critical path: decide whether this message taught us something.
-	if words != "" {
+	// Off the critical path: decide whether these messages taught us something.
+	var said []string
+	for _, in := range ins {
+		if in.words != "" {
+			said = append(said, in.words)
+		}
+	}
+	said = append(said, joined...)
+	if len(said) > 0 {
 		go func() {
-			if _, err := d.memory.Ingest(d.ctx, body, memTurns(priorRecent), roomID); err != nil {
+			if _, err := d.memory.Ingest(d.ctx, strings.Join(said, "\n\n"), memTurns(priorRecent), roomID); err != nil {
 				log.Printf("[memory] ingest error: %v", err)
 				d.report("daemon:memory-ingest", "remembering facts from messages keeps failing", err.Error(), 3, time.Hour)
 			}
 		}()
 	}
-	log.Printf("[neopoke:%s] replied in %.1fs", roomID, time.Since(t0).Seconds())
+	log.Printf("[neopoke:%s] replied in %.1fs (%d messages in, %d out)", roomID, time.Since(t0).Seconds(), len(batch)+len(joined), posted)
 }
 
 func memTurns(in []session.Turn) []memory.Turn {

@@ -3,11 +3,16 @@
 # `-p` (titles, memory extraction) prints nothing useful.
 import json, os, sys
 args = sys.argv[1:]
+def out(o):
+    sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+def read():
+    line = sys.stdin.readline()
+    return json.loads(line) if line else None
 if "--mode" in args:
     log = os.environ.get("FAKEPI_LOG")
-    for line in sys.stdin:
-        msg = json.loads(line)
-        if msg.get("type") == "exit":
+    while True:
+        msg = read()
+        if msg is None or msg.get("type") == "exit":
             break
         if msg.get("type") != "prompt":
             continue
@@ -15,9 +20,16 @@ if "--mode" in args:
         if log:
             with open(log, "a") as f:
                 f.write(json.dumps({"message": m, "images": len(msg.get("images", [])), "env_room": os.environ.get("NEOPOKE_ROOM_ID")}) + "\n")
+        if m.endswith("look this up"):
+            # A tool step that lasts until Hanz follows up; the follow-up is steered in.
+            out({"type": "message_end", "message": {"role": "assistant", "stopReason": "toolUse", "content": [{"type": "toolCall", "name": "search", "arguments": {}}]}})
+            s = read()
+            out({"type": "queue_update", "steering": [s["message"]], "followUp": []})
+            out({"type": "response", "command": "steer", "success": True})
+            out({"type": "queue_update", "steering": [], "followUp": []})
+            m = m + " + " + s["message"]
         reply = "neo heard: " + m.replace("\n", " | ")
-        sys.stdout.write(json.dumps({"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": reply}]}}) + "\n")
-        sys.stdout.write(json.dumps({"type": "agent_settled"}) + "\n")
-        sys.stdout.flush()
+        out({"type": "message_end", "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": reply}]}})
+        out({"type": "agent_settled"})
 else:
     print("")

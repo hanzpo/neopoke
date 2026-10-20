@@ -46,6 +46,17 @@ while True:
             out({"type": "message_end", "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "echo: wait + " + s["message"]}]}})
             out({"type": "agent_settled"})
             continue
+        if m == "badkey":
+            # The provider rejects the call: pi ends the step with an error and no text.
+            out({"type": "message_end", "message": {"role": "assistant", "stopReason": "error", "content": [], "errorMessage": "401: {\"type\":\"authentication_error\",\"code\":\"api_key_expired\",\"message\":\"This API key has expired.\"}"}})
+            out({"type": "agent_settled"})
+            continue
+        if m == "flaky":
+            # A failed call that pi retries successfully.
+            out({"type": "message_end", "message": {"role": "assistant", "stopReason": "error", "content": [], "errorMessage": "overloaded"}})
+            out({"type": "message_end", "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "echo: flaky"}]}})
+            out({"type": "agent_settled"})
+            continue
         if m == "racy":
             # Answers, then goes idle late enough for a steer to land after the run.
             out({"type": "message_end", "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "echo: racy"}]}})

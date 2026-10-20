@@ -78,6 +78,16 @@ func TestSerializedAndPlaceholders(t *testing.T) {
 	}
 }
 
+func TestModelErrorFailsTheTurn(t *testing.T) {
+	p, _ := fake(t, Options{})
+	if _, err := p.Prompt("badkey", 5*time.Second, nil); err == nil || err.Error() != "model call failed (401): This API key has expired." {
+		t.Fatal(err)
+	}
+	if r, err := p.Prompt("flaky", 5*time.Second, nil); err != nil || r != "echo: flaky" {
+		t.Fatal(r, err)
+	}
+}
+
 func TestAbortTimeoutAndExit(t *testing.T) {
 	p, _ := fake(t, Options{})
 	done := make(chan string)

@@ -72,6 +72,9 @@ type pending struct {
 	replies chan string
 	// settled: pi went idle, but steered messages are still unaccounted for.
 	settled bool
+	// modelErr: the latest model call failed (bad key, quota, outage). A later call that
+	// succeeds clears it; if it is still set when the turn settles, the turn fails.
+	modelErr string
 }
 
 // endReplies closes the answer stream. Called once, by whoever takes x off the Pi.
@@ -294,6 +297,16 @@ func (p *Pi) onEvent(ev map[string]any, line string) {
 			p.entries(msg, toolArgs(line))
 		}
 		if msg != nil && msg["role"] == "assistant" {
+			p.mu.Lock()
+			if msg["stopReason"] == "error" {
+				cur.modelErr, _ = msg["errorMessage"].(string)
+				if cur.modelErr == "" {
+					cur.modelErr = "unknown error"
+				}
+			} else {
+				cur.modelErr = ""
+			}
+			p.mu.Unlock()
 			if content, ok := msg["content"].([]any); ok {
 				var b strings.Builder
 				for _, c := range content {
@@ -522,6 +535,8 @@ func (p *Pi) finish(err error) {
 		if r.reply == "" {
 			r.reply = "(stopped)"
 		}
+	case cur.modelErr != "":
+		r.err = modelError(cur.modelErr)
 	default:
 		r.reply = cur.text
 		if r.reply == "" {
@@ -532,6 +547,23 @@ func (p *Pi) finish(err error) {
 	p.mu.Unlock()
 	cur.done <- r
 	p.pump()
+}
+
+// modelError shortens pi's "401: {json}" provider errors to "model call failed (401): message".
+func modelError(s string) error {
+	status, body, ok := strings.Cut(s, ": ")
+	var e struct {
+		Message string `json:"message"`
+		Error   struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if ok && json.Unmarshal([]byte(body), &e) == nil {
+		if m := strings.TrimSpace(e.Message + e.Error.Message); m != "" {
+			return fmt.Errorf("model call failed (%s): %s", status, clip(m, 300))
+		}
+	}
+	return errors.New("model call failed: " + clip(s, 300))
 }
 
 func (p *Pi) pump() {

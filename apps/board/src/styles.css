@@ -176,15 +176,14 @@ kbd {
   opacity: 0.5;
   cursor: not-allowed;
 }
-/* Prominent glass: the tint shows through a lit rim, as on iOS 26's prominent buttons. */
+/* Prominent: a flat system-blue fill, as on iOS 27. No gradient, no halo. */
 .btn-primary {
-  background: linear-gradient(180deg, #2b95ff, var(--accent));
+  background: var(--accent);
   color: var(--accent-ink);
   border: 0;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), inset 0 0 0 1px rgb(255 255 255 / 0.1), 0 4px 14px -4px rgb(10 132 255 / 0.55);
 }
 .btn-primary:not(:disabled):hover {
-  background: linear-gradient(180deg, #4aa5ff, #1a8cff);
+  background: color-mix(in srgb, var(--accent) 88%, white);
 }
 .btn-secondary {
   background: var(--glass);
@@ -297,7 +296,7 @@ input:focus,
 textarea:focus {
   outline: none;
   border-color: transparent;
-  box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: 0 0 0 1.5px var(--accent);
 }
 ::placeholder {
   color: var(--fg-3);
@@ -637,17 +636,20 @@ textarea:focus {
   gap: 12px;
 }
 .stat {
+  min-width: 0;
   background: var(--surface);
   border: 0;
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05);
   border-radius: var(--radius-lg);
   padding: 14px 16px;
-  box-shadow: var(--shadow-1);
 }
 .stat-label {
   font-size: 12.5px;
   color: var(--fg-2);
   font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .stat-value {
   font-size: 26px;
@@ -663,7 +665,6 @@ textarea:focus {
 }
 .stat.warn {
   background: color-mix(in srgb, var(--orange) 13%, var(--surface));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--orange) 30%, transparent);
 }
 .stat.warn .stat-value {
   color: var(--orange);
@@ -676,25 +677,19 @@ textarea:focus {
   align-items: start;
 }
 .column {
-  background: #0e0e10;
-  border: 0;
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05);
-  border-radius: 22px;
-  padding: 8px;
-  min-height: 140px;
+  min-width: 0;
 }
 .column-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px 10px;
+  height: 28px;
+  padding: 0 4px;
+  margin-bottom: 8px;
 }
-.col-running .col-blocked .col-done .column-title {
-  font-size: 12px;
+.column-title {
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--fg-2);
+  color: var(--fg-strong);
 }
 .count {
   font-size: 12px;
@@ -710,7 +705,7 @@ textarea:focus {
   gap: 8px;
 }
 .column-empty {
-  margin: 4px 8px 10px;
+  margin: 4px 4px 10px;
   font-size: 13px;
   color: var(--fg-3);
 }
@@ -725,7 +720,7 @@ textarea:focus {
   border-radius: 16px;
   background: var(--surface);
   border: 0;
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.5);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
   transition:
     box-shadow 0.15s,
     background-color 0.15s;
@@ -748,8 +743,14 @@ textarea:focus {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+.card-top .chip {
+  min-width: 0;
+  flex: 0 1 auto;
+  text-overflow: ellipsis;
+}
 .card-time {
   margin-left: auto;
+  flex: none;
   white-space: nowrap;
 }
 .card-title {
@@ -808,10 +809,8 @@ textarea:focus {
 .table th {
   text-align: left;
   font-size: 12px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--fg-3);
+  font-weight: 500;
+  color: var(--fg-2);
   padding: 10px 14px;
   background: var(--bg-sidebar);
   border-bottom: 1px solid var(--line);
@@ -915,10 +914,8 @@ textarea:focus {
   width: min(1040px, calc(100vw - 20px));
   border-radius: 26px;
   overflow: hidden;
-  background: rgb(20 20 22 / 0.86);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-rim), var(--shadow-pop);
+  background: #161618;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08), var(--shadow-pop);
   animation: slide-in 0.18s ease-out;
 }
 .panel-head {
@@ -1006,8 +1003,8 @@ textarea:focus {
   border-radius: var(--radius);
 }
 .callout.warn {
-  background: color-mix(in srgb, var(--yellow) 11%, transparent);
-  border: 1px solid color-mix(in srgb, var(--yellow) 30%, transparent);
+  background: color-mix(in srgb, var(--yellow) 12%, transparent);
+  border: 0;
   color: var(--yellow);
 }
 .callout.compact {
@@ -1179,7 +1176,7 @@ textarea:focus {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 13px;
+  padding: 0 4px;
   font-size: 11.5px;
   font-weight: 500;
   color: var(--fg-2);
@@ -1650,7 +1647,8 @@ textarea:focus {
 .view-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 4px;
+  margin: -8px 0 -12px;
 }
 .view-actions:empty {
   display: none;
@@ -1893,18 +1891,6 @@ textarea:focus {
   width: 40px;
   height: 40px;
 }
-/* A ring ripples out of the avatar while neo works on a reply. */
-.conversation-who.busy .channel-icon {
-  animation: ripple 1.4s var(--ease-out) infinite;
-}
-@keyframes ripple {
-  0% {
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), 0 0 0 0 rgb(10 132 255 / 0.55);
-  }
-  100% {
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), 0 0 0 9px rgb(10 132 255 / 0);
-  }
-}
 .conversation-name {
   display: inline-flex;
   align-items: center;
@@ -1922,6 +1908,9 @@ textarea:focus {
 .conversation-mute {
   grid-column: 3;
   justify-self: end;
+  /* level with the avatar, not the avatar-and-name block */
+  align-self: start;
+  margin-top: 8px;
   color: var(--blue);
 }
 .chat-scroll {
@@ -2315,8 +2304,7 @@ textarea:focus {
     box-shadow 0.18s var(--ease-out);
 }
 .card:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 8px 20px -10px rgb(0 0 0 / 0.6);
+  background: #242426;
 }
 .card:active {
   transform: scale(0.99);
@@ -2687,7 +2675,8 @@ textarea:focus {
     inset: 0;
     width: 100%;
     border-radius: 0;
-    background: rgb(0 0 0 / 0.92);
+    background: #000;
+    box-shadow: none;
     border-left: 0;
     padding-top: env(safe-area-inset-top);
     padding-bottom: env(safe-area-inset-bottom);
@@ -2702,6 +2691,12 @@ textarea:focus {
   .panel-actions .btn {
     width: 34px;
     padding: 0;
+    background: none;
+    box-shadow: none;
+    border: 0;
+    color: var(--fg-2);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   .panel-actions .btn-label {
     display: none;

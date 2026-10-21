@@ -114,16 +114,18 @@ type RecallPick struct {
 	Score float64
 }
 
-// DecideRecall keeps facts whose most probable level is at least minLevel
-// ("loosely related" = 1), best first, capped at max.
-func DecideRecall(candidates []*Fact, answers jev.Answers, max, minLevel int) []RecallPick {
+// DecideRecall keeps facts whose expected relevance level (Jev's score, 0-2) is
+// at least minScore, best first, capped at max. Scoring by the expected level
+// rather than the most probable one drops the coin-flip "loosely related" picks
+// that otherwise ride along on most messages.
+func DecideRecall(candidates []*Fact, answers jev.Answers, max int, minScore float64) []RecallPick {
 	picks := []RecallPick{}
 	for _, c := range candidates {
 		a, ok := answers[fmt.Sprintf("r%d", c.ID)]
 		if !ok {
 			continue
 		}
-		if argmax(a.Probabilities, a.Score) >= minLevel {
+		if a.Score >= minScore {
 			picks = append(picks, RecallPick{Fact: c, Score: a.Score})
 		}
 	}

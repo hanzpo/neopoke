@@ -49,8 +49,9 @@ func NewService(store *Store, o Options) *Service {
 func (s *Service) configured() bool { return s.jev != nil && s.jev.Configured() }
 
 // Recall returns the facts worth injecting for this prompt. Empty when nothing
-// matches or Jev is unavailable.
-func (s *Service) Recall(ctx context.Context, prompt string, recent []Turn) []RecallPick {
+// matches or Jev is unavailable. Facts in skip (already shown to this session)
+// are not candidates.
+func (s *Service) Recall(ctx context.Context, prompt string, recent []Turn, skip map[int64]bool) []RecallPick {
 	// Lexical hits first, then the rest of the live facts (newest first) up to a cap.
 	// Jev judges relevance semantically, so small stores are sent whole.
 	last := recent
@@ -61,7 +62,12 @@ func (s *Service) Recall(ctx context.Context, prompt string, recent []Turn) []Re
 	for i, t := range last {
 		texts[i] = t.Text
 	}
-	candidates := s.candidates(prompt+" "+strings.Join(texts, " "), 60)
+	candidates := []*Fact{}
+	for _, f := range s.candidates(prompt+" "+strings.Join(texts, " "), 60) {
+		if !skip[f.ID] {
+			candidates = append(candidates, f)
+		}
+	}
 	if len(candidates) == 0 {
 		return []RecallPick{}
 	}
@@ -88,7 +94,7 @@ func (s *Service) Recall(ctx context.Context, prompt string, recent []Turn) []Re
 		log.Printf("[memory] recall jev error: %s", err.Error())
 		return []RecallPick{}
 	}
-	picks := DecideRecall(candidates, res.Answers, 5, 1)
+	picks := DecideRecall(candidates, res.Answers, 5, 1.0)
 	picked := make([]int64, len(picks))
 	for i, p := range picks {
 		picked[i] = p.Fact.ID

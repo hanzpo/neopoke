@@ -270,3 +270,33 @@ func TestServiceSearchAndRender(t *testing.T) {
 		t.Fatalf("%q", out)
 	}
 }
+
+func TestRenderRecent(t *testing.T) {
+	if RenderRecent(nil, 100, 1000) != "" {
+		t.Fatal("empty")
+	}
+	turns := []*Turn{
+		{Role: User, Text: "oldest message", TS: "2026-10-20T13:00:00.000Z"},
+		{Role: System, Text: "3 new jobs", TS: "2026-10-20T13:01:00.000Z"},
+		{Role: User, Text: "a  very\nlong message here", TS: "2026-10-20T13:02:00.000Z"},
+		{Role: Assistant, Text: "ok", TS: "2026-10-20T13:03:00.000Z"},
+	}
+	got := RenderRecent(turns, 6, 1000)
+	for _, want := range []string{
+		"[Oct 20, 9:00 AM] Hanz: oldest…",
+		"neo (posted automatically): 3 new …",
+		"Hanz: a very…\n[Oct 20, 9:03 AM] neo: ok\n[/earlier conversation]",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in\n%s", want, got)
+		}
+	}
+	// the budget drops whole turns from the oldest end, never the newest
+	got = RenderRecent(turns, 100, 100)
+	if strings.Contains(got, "jobs") || !strings.Contains(got, "long message here\n[Oct 20, 9:03 AM] neo: ok") {
+		t.Fatal(got)
+	}
+	if got := RenderRecent(turns[3:], 100, 1); !strings.Contains(got, "neo: ok") {
+		t.Fatal(got)
+	}
+}

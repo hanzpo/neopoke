@@ -604,7 +604,7 @@ func (s *swejobs) collect(cat *Catalogue) ([]sourceResult, []string, error) {
 	)
 	now := s.env.Now()
 	specs := []sourceSpec{
-		{name: "simplify", reqs: []Request{{Method: "GET", URL: SimplifyURL}}, parse: ParseSimplify},
+		{name: "simplify", reqs: []Request{{Method: "GET", URL: SimplifyURL}}, parse: func(t string) ([]Posting, error) { return ParseSimplify(t, now) }},
 		{name: "nuft", reqs: []Request{{Method: "GET", URL: NuftURL}}, parse: func(t string) ([]Posting, error) { return ParseNuft(t), nil }},
 	}
 	for _, b := range cat.Boards {
@@ -847,6 +847,9 @@ func (s *swejobs) run(cat *Catalogue) error {
 	seeded := 0
 	for _, r := range results {
 		for _, raw := range r.postings {
+			if !LocationWanted(raw.Location, raw.Title) {
+				continue
+			}
 			p := raw
 			p.Company = b.canonical(raw.Company)
 			key := CanonicalKey(p.URL)

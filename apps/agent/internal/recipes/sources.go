@@ -71,19 +71,20 @@ type Request struct {
 var (
 	// "Intern", "Internship", "Co-op" as whole words ("internal", "international" do not match).
 	internRe = regexp.MustCompile(`(?i)\b(intern(ship)?s?|co-?op)\b`)
-	// Company boards list every discipline; keep software, quant, ML and data roles.
+	// Company boards list every discipline; keep software, quant and ML engineering roles.
 	roleRe = regexp.MustCompile(`(?i)` + strings.Join([]string{
 		"software",
 		`\bswe\b`,
 		"quant",
 		"trad(?:ing|er)",
 		"developer",
+		"programm(?:er|ing)",
 		`machine\s+learning`,
 		`\bml\b`,
 		`\bai\b`,
 		`artificial\s+intelligence`,
-		`data\s+(?:science|scientist|engineer|infrastructure)`,
-		`research\s+(?:engineer|scientist)`,
+		`data\s+(?:engineer|infrastructure)`,
+		`research\s+engineer`,
 		"back.?end",
 		"front.?end",
 		"full.?stack",
@@ -91,22 +92,43 @@ var (
 		`\bsre\b`,
 		"infrastructure",
 		"platform",
-		`security\s+eng`,
 		"compiler",
 		"kernel",
-		`embedded\s+software`,
 		`computer\s+(?:science|vision)`,
 		`\bnlp\b`,
 		"devops",
 		"mobile",
 		`\bios\b`,
 		"android",
-		`engineering\s+intern`,
-		"^engineer",
 		`product\s+engineer`,
+		`production\s+engineer`,
+		`forward\s+deployed`,
+		`member\s+of\s+technical\s+staff`,
 	}, "|"))
-	notRoleRe = regexp.MustCompile(`(?i)\b(hardware|mechanical|electrical|manufacturing|sales|marketing|recruit\w*|legal|accounting|designer|people|operations intern)\b`)
-	yearRe    = regexp.MustCompile(`\b(20\d\d)\b`)
+	// Roles Hanz does not want even when the title also names software or AI.
+	notRoleRe = regexp.MustCompile(`(?i)\b(` + strings.Join([]string{
+		// hardware and other engineering disciplines
+		`hardware`, `mechanical`, `electrical`, `manufacturing`, `firmware`, `asic`, `silicon`, `vlsi`, `fpga`, `rtl`,
+		`cad`, `dft`, `dfx`, `thermal`, `optical`, `photonics`, `display`, `packaging`, `process\s+engineer\w*`,
+		`cell\s+engineer\w*`, `battery`, `materials`, `product\s+design`, `wireless`, `rf`,
+		`analog`, `circuit`, `chemical`, `civil`, `industrial`,
+		// security, testing, data and research science, analytics
+		`security\s+(?:eng\w*|research\w*|analyst|intern)`, `cyber\w*`, `detection`, `penetration`, `appsec`, `quality`, `qa`, `sdet`, `test`, `testing`, `validation`, `verification`,
+		`data\s+scien\w*`, `scientist`, `applied\s+scien\w*`, `(?:data|business|financial|finance|risk|investment|credit|operations|product)\s+analyst`, `analytics`, `analysis`, `business\s+intelligence`,
+		// business and support
+		`sales`, `marketing`, `recruit\w*`, `legal`, `accounting`, `designer`, `ux`, `people`, `operations`, `consult\w*`,
+		`business`, `product\s+(?:owner|manager)`, `program\s+manager`, `project\s+manager`, `brokerage`, `venture`,
+		`solutions?\s+engineer\w*`, `support`, `technical\s+writer`, `trading\s+services`, `high\s+school`, `micro-intern`, `fellow\w*`,
+	}, "|") + `)\b`)
+	// "IT Engineer Intern": case-sensitive, so "it" the word does not match.
+	itRoleRe = regexp.MustCompile(`\bIT\b`)
+	// "Research Intern - Machine Learning" (Microsoft, Meta, Nvidia research labs) is a
+	// PhD role in practice even when the title does not say so.
+	labInternRe = regexp.MustCompile(`(?i)^(?:\d{4}\s+)?(?:research\s+intern|stagiaire en recherche)`)
+	// "Systems Engineer" is hardware unless it is about software systems.
+	systemsEngRe  = regexp.MustCompile(`(?i)\bsystems?\s+engineer`)
+	softSystemsRe = regexp.MustCompile(`(?i)\b(?:software|distributed|backend|infrastructure)\s+systems?\s+engineer`)
+	yearRe        = regexp.MustCompile(`\b(20\d\d)\b`)
 
 	// Hanz is an undergrad. A title that names only graduate degrees ("MS/PhD", "PhD
 	// Research Intern", "Master's Data Science Internship") is closed to him; one that
@@ -132,10 +154,15 @@ func maxYear(s string) (int, bool) {
 	return best, any
 }
 
+func unwantedRole(title string) bool {
+	return notRoleRe.MatchString(title) || itRoleRe.MatchString(title) || labInternRe.MatchString(title) ||
+		systemsEngRe.MatchString(title) && !softSystemsRe.MatchString(title)
+}
+
 // TitleWanted: is this an internship we care about (intern + software/quant role +
 // open to undergrads + not an old cycle)?
 func TitleWanted(title string) bool {
-	if !internRe.MatchString(title) || !roleRe.MatchString(title) || notRoleRe.MatchString(title) || GradOnly(title) {
+	if !internRe.MatchString(title) || !roleRe.MatchString(title) || unwantedRole(title) || GradOnly(title) {
 		return false
 	}
 	y, any := maxYear(title)
@@ -151,16 +178,24 @@ var (
 	degreeOKRe   = regexp.MustCompile(`(?i)bachelor|associate`)
 )
 
+// simplifyFreshDays: Simplify tags many new listings "N/A" or last year's term (Uber's
+// Summer 2027 SWE intern came in as "N/A"). A listing added this recently is for the
+// current cycle whatever its terms say.
+const simplifyFreshDays = identWindowDays
+
 // SimplifyWanted decides one Simplify listing (decoded JSON).
-func SimplifyWanted(x map[string]any) bool {
+func SimplifyWanted(x map[string]any, now time.Time) bool {
 	current := false
 	for _, t := range arr(x["terms"]) {
 		if y, ok := maxYear(strOr(t, "")); ok && y >= 2027 {
 			current = true
 		}
 	}
+	if posted, ok := jsDate(postedISO(x["date_posted"])); ok && now.Sub(posted) < simplifyFreshDays*24*time.Hour {
+		current = true
+	}
 	title := jsString(x["title"], hasKey(x, "title"))
-	if !current || notRoleRe.MatchString(title) || GradOnly(title) {
+	if !current || unwantedRole(title) || GradOnly(title) {
 		return false
 	}
 	// Simplify tags degrees per listing; an untagged one is left to the title check.
@@ -831,7 +866,7 @@ var (
 )
 
 // ParseSimplify reads Simplify's listings.json.
-func ParseSimplify(text string) ([]Posting, error) {
+func ParseSimplify(text string, now time.Time) ([]Posting, error) {
 	d, err := decode(text)
 	if err != nil {
 		return nil, err
@@ -843,7 +878,7 @@ func ParseSimplify(text string) ([]Posting, error) {
 	out := []Posting{}
 	for _, item := range list {
 		x := obj(item)
-		if x == nil || !truthy(x["active"]) || !truthy(x["is_visible"]) || !SimplifyWanted(x) {
+		if x == nil || !truthy(x["active"]) || !truthy(x["is_visible"]) || !SimplifyWanted(x, now) {
 			continue
 		}
 		out = append(out, Posting{

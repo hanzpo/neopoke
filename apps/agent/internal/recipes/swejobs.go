@@ -300,6 +300,7 @@ const swejobsDDL = `
         status text not null  -- seeded | notified | duplicate | below_bar | blocked
       );
       create index if not exists swejobs_postings_ident on swejobs_postings(ident);
+      create table if not exists swejobs_migrations (name text primary key);
       create table if not exists swejobs_companies (
         norm text primary key, name text not null, verdict integer not null, p real,
         decided_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
@@ -342,7 +343,22 @@ func (s *swejobs) open() error {
 			return err
 		}
 	}
-	return nil
+	return s.migrate()
+}
+
+// migrate runs one-time state changes, each once.
+func (s *swejobs) migrate() error {
+	// Simplify listings used to be dropped by their term tags, so the list holds old
+	// listings the bot never recorded. Re-seed it once, quietly and in full, so only
+	// listings added after this are news.
+	res, err := s.db.Exec("insert or ignore into swejobs_migrations (name) values ('simplify-ignores-terms')")
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		_, err = s.db.Exec("update swejobs_sources set seeded_at = null, etag = null where source = 'simplify'")
+	}
+	return err
 }
 
 func (s *swejobs) done() {
@@ -604,7 +620,7 @@ func (s *swejobs) collect(cat *Catalogue) ([]sourceResult, []string, error) {
 	)
 	now := s.env.Now()
 	specs := []sourceSpec{
-		{name: "simplify", reqs: []Request{{Method: "GET", URL: SimplifyURL}}, parse: func(t string) ([]Posting, error) { return ParseSimplify(t, now) }},
+		{name: "simplify", reqs: []Request{{Method: "GET", URL: SimplifyURL}}, parse: ParseSimplify},
 		{name: "nuft", reqs: []Request{{Method: "GET", URL: NuftURL}}, parse: func(t string) ([]Posting, error) { return ParseNuft(t), nil }},
 	}
 	for _, b := range cat.Boards {
@@ -669,9 +685,9 @@ func (s *swejobs) collect(cat *Catalogue) ([]sourceResult, []string, error) {
 				var r fetched
 				var err error
 				for try := 0; ; try++ {
-					var extra [][2]string
+					extra := req.Headers
 					if jar != "" {
-						extra = [][2]string{{"cookie", jar}}
+						extra = append(append([][2]string{}, extra...), [2]string{"cookie", jar})
 					}
 					r, err = s.get(req.URL, cond, req.Method, req.Body, extra)
 					merged := mergeCookies(jar, r.cookies)

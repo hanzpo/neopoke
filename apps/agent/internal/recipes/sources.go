@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"math"
 	"net/url"
 	"regexp"
@@ -35,12 +36,14 @@ type Board struct {
 	Name string `json:"name"`
 	// ATS is greenhouse | lever | ashby | workday | smartrecruiters | amazon | eightfold |
 	// jibe | janestreet | google | sitemap | rss | deshaw | gem | rippling | workable |
-	// atlassian | meta.
+	// atlassian | meta | uber | tiktok | linkedin | avature | shopify | pinpoint.
 	ATS  string `json:"ats"`
 	Slug string `json:"slug,omitempty"`
 	// URL is the endpoint, for boards that are not a slug on a shared host (Workday CXS,
 	// Eightfold, ...).
 	URL string `json:"url,omitempty"`
+	// Path: a sitemap URL that holds this is a job page (default "/details/").
+	Path string `json:"path,omitempty"`
 	// Pages: Workday ranks by relevance, not date, so a new posting can land past page
 	// one; fetch this many pages every run. Eightfold boards sort by date instead
 	// (sort_by=timestamp): Microsoft answered 429 to all eleven of its relevance pages.
@@ -61,9 +64,10 @@ func BackoffMinutes(n int) int {
 
 // Request is one HTTP request a board needs.
 type Request struct {
-	URL    string
-	Method string
-	Body   string
+	URL     string
+	Method  string
+	Body    string
+	Headers [][2]string
 }
 
 // ---- what counts --------------------------------------------------------------
@@ -101,6 +105,7 @@ var (
 		`\bios\b`,
 		"android",
 		`product\s+engineer`,
+		`engineering\s+intern`,
 		`production\s+engineer`,
 		`forward\s+deployed`,
 		`member\s+of\s+technical\s+staff`,
@@ -109,11 +114,11 @@ var (
 	notRoleRe = regexp.MustCompile(`(?i)\b(` + strings.Join([]string{
 		// hardware and other engineering disciplines
 		`hardware`, `mechanical`, `electrical`, `manufacturing`, `firmware`, `asic`, `silicon`, `vlsi`, `fpga`, `rtl`,
-		`cad`, `dft`, `dfx`, `thermal`, `optical`, `photonics`, `display`, `packaging`, `process\s+engineer\w*`,
+		`cad`, `dft`, `dfx`, `thermal`, `optical`, `photonics`, `display`, `packaging`, `process\s+engineer\w*`, `deployment\s+engineer\w*`,
 		`cell\s+engineer\w*`, `battery`, `materials`, `product\s+design`, `wireless`, `rf`,
 		`analog`, `circuit`, `chemical`, `civil`, `industrial`,
 		// security, testing, data and research science, analytics
-		`security\s+(?:eng\w*|research\w*|analyst|intern)`, `cyber\w*`, `detection`, `penetration`, `appsec`, `quality`, `qa`, `sdet`, `test`, `testing`, `validation`, `verification`,
+		`security\s+(?:eng\w*|research\w*|analyst|intern)`, `cyber\w*`, `detection`, `penetration`, `appsec`, `quality`, `qa`, `sdet`, `test\s+(?:engineer\w*|development|automation)`, `in\s+test`, `testing`, `validation`, `verification`,
 		`data\s+scien\w*`, `scientist`, `applied\s+scien\w*`, `(?:data|business|financial|finance|risk|investment|credit|operations|product)\s+analyst`, `analytics`, `analysis`, `business\s+intelligence`,
 		// business and support
 		`sales`, `marketing`, `recruit\w*`, `legal`, `accounting`, `designer`, `ux`, `people`, `operations`, `consult\w*`,
@@ -169,33 +174,21 @@ func TitleWanted(title string) bool {
 	return !any || y >= 2027
 }
 
-// Simplify tags each listing with terms like "Summer 2027" and a category. Its titles
-// often omit "intern" (the whole list is internships), so only the role is checked,
-// and only for the broad data category, which is full of "Analytics Intern" roles.
-var (
-	simplifySWE  = map[string]bool{"Software": true, "Software Engineering": true, "Quant": true, "Quantitative Finance": true}
-	simplifyData = map[string]bool{"AI/ML/Data": true, "Data Science, AI & Machine Learning": true}
-	degreeOKRe   = regexp.MustCompile(`(?i)bachelor|associate`)
-)
+// Simplify's titles often omit "intern" (the whole list is internships), so only the
+// role is checked. Its category and term tags are not trusted: it tags many new listings
+// "N/A" or last year's term (Uber's 2027 SWE intern came in as "N/A"), and the list is
+// polled every minute, so a listing the bot has not seen before is news.
+var degreeOKRe = regexp.MustCompile(`(?i)bachelor|associate`)
 
-// simplifyFreshDays: Simplify tags many new listings "N/A" or last year's term (Uber's
-// Summer 2027 SWE intern came in as "N/A"). A listing added this recently is for the
-// current cycle whatever its terms say.
-const simplifyFreshDays = identWindowDays
+var simplifySWE = map[string]bool{"Software": true, "Software Engineering": true, "Quant": true, "Quantitative Finance": true}
 
 // SimplifyWanted decides one Simplify listing (decoded JSON).
-func SimplifyWanted(x map[string]any, now time.Time) bool {
-	current := false
-	for _, t := range arr(x["terms"]) {
-		if y, ok := maxYear(strOr(t, "")); ok && y >= 2027 {
-			current = true
-		}
-	}
-	if posted, ok := jsDate(postedISO(x["date_posted"])); ok && now.Sub(posted) < simplifyFreshDays*24*time.Hour {
-		current = true
-	}
+func SimplifyWanted(x map[string]any) bool {
 	title := jsString(x["title"], hasKey(x, "title"))
-	if !current || unwantedRole(title) || GradOnly(title) {
+	if unwantedRole(title) || GradOnly(title) {
+		return false
+	}
+	if y, any := maxYear(title); any && y < 2027 {
 		return false
 	}
 	// Simplify tags degrees per listing; an untagged one is left to the title check.
@@ -211,8 +204,7 @@ func SimplifyWanted(x map[string]any, now time.Time) bool {
 			return false
 		}
 	}
-	cat := strOr(x["category"], "")
-	return simplifySWE[cat] || (simplifyData[cat] && roleRe.MatchString(title))
+	return simplifySWE[strOr(x["category"], "")] || roleRe.MatchString(title)
 }
 
 func hasKey(m map[string]any, k string) bool {
@@ -435,7 +427,21 @@ func BoardID(b Board) string {
 	return b.ATS + ":" + slug
 }
 
-var startParamRe = regexp.MustCompile(`([?&]start=)\d+`)
+var (
+	startParamRe     = regexp.MustCompile(`([?&]start=)\d+`)
+	jobOffsetParamRe = regexp.MustCompile(`([?&]jobOffset=)\d+`)
+)
+
+// TikTok's search filters: undergraduate/master's 2027 interns and the Frontier intern
+// programme, in R&D. Without them "intern" matches hundreds of operations roles.
+const tiktokSearch = `"subject_id_list":["7602165701485299973","7626270266902989061"],"job_category_id_list":["6704215862603155720"]`
+
+func setParam(u string, re *regexp.Regexp, n int) string {
+	if loc := re.FindStringSubmatchIndex(u); loc != nil {
+		return u[:loc[0]] + u[loc[2]:loc[3]] + strconv.Itoa(n) + u[loc[1]:]
+	}
+	return u
+}
 
 // BoardRequests is the requests one poll of b makes.
 func BoardRequests(b Board) []Request {
@@ -471,13 +477,28 @@ func BoardRequests(b Board) []Request {
 	case "eightfold":
 		out := make([]Request, pages)
 		for i := range out {
-			u := b.URL
-			if loc := startParamRe.FindStringSubmatchIndex(u); loc != nil {
-				u = u[:loc[0]] + u[loc[2]:loc[3]] + strconv.Itoa(10*i) + u[loc[1]:]
-			}
-			out[i] = Request{Method: "GET", URL: u}
+			out[i] = Request{Method: "GET", URL: setParam(b.URL, startParamRe, 10*i)}
 		}
 		return out
+	case "avature":
+		// Avature lists 12 postings a page, newest first with listFilterMode=1.
+		out := make([]Request, pages)
+		for i := range out {
+			out[i] = Request{Method: "GET", URL: setParam(b.URL, jobOffsetParamRe, 12*i)}
+		}
+		return out
+	case "uber":
+		return get("https://jobs.uber.com/api/jobs/search/?search=intern&pagesize=100")
+	case "tiktok":
+		out := make([]Request, pages)
+		for i := range out {
+			out[i] = Request{Method: "POST", URL: "https://api.lifeattiktok.com/api/v1/public/supplier/search/job/posts",
+				Body:    fmt.Sprintf(`{"keyword":"","limit":100,"offset":%d,%s}`, 100*i, tiktokSearch),
+				Headers: [][2]string{{"website-path", "tiktok"}}}
+		}
+		return out
+	case "pinpoint":
+		return get("https://" + slug + ".pinpointhq.com/postings.json")
 	}
 	return get(b.URL)
 }
@@ -506,12 +527,19 @@ func joinStrings(vals []any, sep string, keep func(any) bool) string {
 }
 
 var (
-	googleRe  = regexp.MustCompile(`AF_initDataCallback\(\{key: 'ds:1', hash: '[^']*', data:([\s\S]*?), sideChannel: \{\}\}\);`)
-	locRe     = regexp.MustCompile(`<loc>([^<]+)</loc>(?:\s*<lastmod>([^<]+)</lastmod>)?`)
-	wordRe    = regexp.MustCompile(`\b\w`)
-	itemRe    = regexp.MustCompile(`<item>([\s\S]*?)</item>`)
-	nextData  = regexp.MustCompile(`<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)</script>`)
-	internAvl = regexp.MustCompile(`(?i)intern|co-?op`)
+	googleRe = regexp.MustCompile(`AF_initDataCallback\(\{key: 'ds:1', hash: '[^']*', data:([\s\S]*?), sideChannel: \{\}\}\);`)
+	locRe    = regexp.MustCompile(`<loc>([^<]+)</loc>(?:\s*<lastmod>([^<]+)</lastmod>)?`)
+	wordRe   = regexp.MustCompile(`\b\w`)
+	itemRe   = regexp.MustCompile(`<item>([\s\S]*?)</item>`)
+	nextData = regexp.MustCompile(`<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)</script>`)
+	// LinkedIn's guest job search: one <li> card per posting.
+	linkedinIDRe    = regexp.MustCompile(`urn:li:jobPosting:(\d+)`)
+	linkedinTitleRe = regexp.MustCompile(`base-search-card__title">\s*([\s\S]*?)\s*<`)
+	linkedinLocRe   = regexp.MustCompile(`job-search-card__location">\s*([\s\S]*?)\s*<`)
+	linkedinDateRe  = regexp.MustCompile(`datetime="([^"]+)"`)
+	avatureCardRe   = regexp.MustCompile(`article__header__text__title[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>\s*([\s\S]*?)\s*</a>[\s\S]*?list-item-location">([^<]*)<`)
+	shopifyCardRe   = regexp.MustCompile(`href="(/careers/[a-z0-9-]+_[0-9a-f-]{36})"><h4[^>]*>([^<]*)</h4>(?:<div[^>]*><img[^>]*/><span[^>]*>([^<]*))?`)
+	internAvl       = regexp.MustCompile(`(?i)intern|co-?op`)
 )
 
 func rssTag(item, t string) string {
@@ -727,6 +755,10 @@ func ParseBoard(b Board, text string, now time.Time) ([]Posting, error) {
 		}
 	case "sitemap":
 		// Citadel's career sitemap: only a URL slug per job, e.g. .../details/software-engineer-intern-us/
+		path := b.Path
+		if path == "" {
+			path = "/details/"
+		}
 		for _, m := range locRe.FindAllStringSubmatch(text, -1) {
 			loc, lastmod := m[1], m[2]
 			slug := ""
@@ -735,7 +767,7 @@ func ParseBoard(b Board, text string, now time.Time) ([]Posting, error) {
 					slug = p
 				}
 			}
-			if !strings.Contains(loc, "/details/") {
+			if !strings.Contains(loc, path) {
 				continue
 			}
 			title := wordRe.ReplaceAllStringFunc(strings.ReplaceAll(slug, "-", " "), strings.ToUpper)
@@ -744,6 +776,72 @@ func ParseBoard(b Board, text string, now time.Time) ([]Posting, error) {
 				posted = lastmod
 			}
 			add(title, loc, "", postedISO(posted))
+		}
+	case "uber":
+		d, err := decode(text)
+		if err != nil {
+			return nil, err
+		}
+		for _, x := range arr(get(d, "jobs")) {
+			var locs []any
+			for _, l := range arr(get(x, "Locations")) {
+				locs = append(locs, get(l, "Address"))
+			}
+			var path any
+			if us := arr(get(x, "Urls")); len(us) > 0 {
+				path = get(us[0], "Url")
+			}
+			add(get(x, "Title"), "https://jobs.uber.com"+strOr(path, "/en/jobs/"+strOr(get(x, "Reference"), "")+"/"), joinStrings(locs, "; ", truthy), postedISO(get(x, "DisplayDate")))
+		}
+	case "tiktok":
+		d, err := decode(text)
+		if err != nil {
+			return nil, err
+		}
+		for _, x := range arr(get(d, "data", "job_post_list")) {
+			// city_info nests city -> state -> country.
+			var parts []any
+			for c := get(x, "city_info"); c != nil; c = get(c, "parent") {
+				parts = append(parts, get(c, "en_name"))
+			}
+			add(get(x, "title"), "https://lifeattiktok.com/search/"+strOr(get(x, "id"), "undefined"), joinStrings(parts, ", ", truthy), "")
+		}
+	case "linkedin":
+		for _, card := range strings.Split(text, "<li>")[1:] {
+			id := linkedinIDRe.FindStringSubmatch(card)
+			title := linkedinTitleRe.FindStringSubmatch(card)
+			if id == nil || title == nil {
+				continue
+			}
+			loc, posted := "", ""
+			if m := linkedinLocRe.FindStringSubmatch(card); m != nil {
+				loc = m[1]
+			}
+			if m := linkedinDateRe.FindStringSubmatch(card); m != nil {
+				posted = postedISO(m[1])
+			}
+			add(html.UnescapeString(title[1]), "https://www.linkedin.com/jobs/view/"+id[1]+"/", html.UnescapeString(loc), posted)
+		}
+	case "avature":
+		for _, m := range avatureCardRe.FindAllStringSubmatch(text, -1) {
+			add(html.UnescapeString(m[2]), m[1], html.UnescapeString(jsTrim(m[3])), "")
+		}
+	case "shopify":
+		for _, m := range shopifyCardRe.FindAllStringSubmatch(text, -1) {
+			add(html.UnescapeString(m[2]), "https://www.shopify.com"+m[1], html.UnescapeString(m[3]), "")
+		}
+	case "pinpoint":
+		d, err := decode(text)
+		if err != nil {
+			return nil, err
+		}
+		for _, x := range arr(get(d, "data")) {
+			title := strOr(get(x, "title"), "")
+			// The employment type can say "Internship" where the title does not.
+			if kind := strOr(get(x, "employment_type_text"), ""); internRe.MatchString(kind) && !internRe.MatchString(title) {
+				title += " (" + kind + ")"
+			}
+			add(title, get(x, "url"), get(x, "location", "name"), "")
 		}
 	case "rss":
 		for _, m := range itemRe.FindAllStringSubmatch(text, -1) {
@@ -866,7 +964,7 @@ var (
 )
 
 // ParseSimplify reads Simplify's listings.json.
-func ParseSimplify(text string, now time.Time) ([]Posting, error) {
+func ParseSimplify(text string) ([]Posting, error) {
 	d, err := decode(text)
 	if err != nil {
 		return nil, err
@@ -878,7 +976,7 @@ func ParseSimplify(text string, now time.Time) ([]Posting, error) {
 	out := []Posting{}
 	for _, item := range list {
 		x := obj(item)
-		if x == nil || !truthy(x["active"]) || !truthy(x["is_visible"]) || !SimplifyWanted(x, now) {
+		if x == nil || !truthy(x["active"]) || !truthy(x["is_visible"]) || !SimplifyWanted(x) {
 			continue
 		}
 		out = append(out, Posting{

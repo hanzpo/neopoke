@@ -173,12 +173,14 @@ are debuggable.
   changes, and mirrors deadlines into Google Calendar.
 - `proactive brief|triage|remind` posts the morning brief, scores new mail with Jev, and
   reminds before timed events.
-- `swejobs` runs every minute: polls ~140 company job boards (Greenhouse, Lever, Ashby,
-  Workday, ...) plus the Simplify and NUFT lists with ETag conditional requests, and posts
+- `swejobs` runs every minute: polls ~200 company job boards (Greenhouse, Lever, Ashby,
+  Workday, and career sites such as Uber, TikTok, LinkedIn, Bloomberg and Shopify) plus the
+  Simplify and NUFT lists with ETag conditional requests, and posts
   each new SWE/quant internship in the US or Canada at a company at the bar (curated list
   in `swejobs-companies.json`, `swejobs.allow`/`swejobs.block`, and Jev for companies it
   has not seen). Security, data science, QA, hardware and business roles are filtered out
-  by title. A board seen for the first time is recorded silently.
+  by title. A Simplify listing is news when the bot has not seen it before; its term and
+  category tags are not trusted. A board seen for the first time is recorded silently.
 
 
 Recipes are separate processes, so they reach the daemon through its API

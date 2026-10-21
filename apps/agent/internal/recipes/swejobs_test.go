@@ -535,3 +535,29 @@ func TestMergeCookies(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// Simplify listings used to be dropped by their term tags. The first run after that
+// changed re-seeds the list, so its backlog is recorded quietly instead of posted.
+func TestSimplifyReseedsOnceAfterTermsStopMattering(t *testing.T) {
+	w := newSwejobsWorld(t)
+	w.runAt(0)
+	if _, err := w.te.DB.Exec("delete from swejobs_migrations"); err != nil {
+		t.Fatal(err)
+	}
+	listing := func(title, url string) map[string]any {
+		return map[string]any{"company_name": "Stripe", "title": title, "url": url, "active": true, "is_visible": true, "terms": []string{"N/A"}, "category": "Software", "locations": []string{"Seattle, WA"}}
+	}
+	old := listing("Software Engineer Intern, Payments", "https://simplify.jobs/p/old")
+	w.b.set(func(b *boards) { b.simplify = mustJSON([]any{old}) })
+	w.runAt(1)
+	if w.status(t, "url:simplify.jobs/p/old") != "seeded" || len(w.te.notices()) != 0 {
+		t.Fatalf("backlog posted: %v", w.te.notices())
+	}
+	w.b.set(func(b *boards) {
+		b.simplify = mustJSON([]any{old, listing("Software Engineer Intern, Billing", "https://simplify.jobs/p/new")})
+	})
+	w.runAt(2)
+	if w.status(t, "url:simplify.jobs/p/new") != "notified" {
+		t.Fatal(w.status(t, "url:simplify.jobs/p/new"))
+	}
+}

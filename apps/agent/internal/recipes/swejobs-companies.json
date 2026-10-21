@@ -9,14 +9,10 @@
     "Nvidia",
     "Netflix",
     "Tesla",
-    "LinkedIn",
     "Salesforce",
     "Adobe",
-    "Uber",
     "DoorDash",
     "Snap",
-    "TikTok",
-    "Bloomberg",
     "Atlassian",
     "Anduril",
     "Retool",
@@ -25,7 +21,6 @@
     "Canva",
     "Mistral AI",
     "Hugging Face",
-    "Shopify",
     "Character.AI",
     "Citadel",
     "Citadel Securities",
@@ -43,12 +38,7 @@
     "Qube Research & Technologies",
     "Headlands Technologies",
     "Aquatic Capital",
-    "Wolverine Trading",
-    "Da Vinci",
-    "Maven Securities",
-    "Hyperliquid",
-    "Groq",
-    "Safe Superintelligence"
+    "Hyperliquid"
   ],
   "aliases": {
     "HRT": "Hudson River Trading",
@@ -1062,6 +1052,59 @@
       "name": "Meta",
       "ats": "meta",
       "every": 30
+    },
+    {
+      "name": "Uber",
+      "ats": "uber"
+    },
+    {
+      "name": "TikTok",
+      "ats": "tiktok",
+      "pages": 2
+    },
+    {
+      "name": "LinkedIn",
+      "ats": "linkedin",
+      "url": "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=intern&f_C=1337&sortBy=DD&start=0",
+      "every": 60
+    },
+    {
+      "name": "Bloomberg",
+      "ats": "avature",
+      "url": "https://bloomberg.avature.net/careers/SearchJobs/?listFilterMode=1&jobOffset=0",
+      "pages": 3
+    },
+    {
+      "name": "Shopify",
+      "ats": "shopify",
+      "url": "https://www.shopify.com/careers",
+      "every": 30
+    },
+    {
+      "name": "Wolverine Trading",
+      "ats": "pinpoint",
+      "slug": "wolve"
+    },
+    {
+      "name": "Da Vinci",
+      "ats": "sitemap",
+      "url": "https://davincitrading.com/job-sitemap.xml",
+      "path": "/job/"
+    },
+    {
+      "name": "Maven Securities",
+      "ats": "greenhouse",
+      "slug": "mavensecuritiesholdingltd"
+    },
+    {
+      "name": "Groq",
+      "ats": "gem",
+      "slug": "groq"
+    },
+    {
+      "name": "Safe Superintelligence",
+      "ats": "ashby",
+      "slug": "ssi"
     }
   ]
 }

@@ -995,7 +995,7 @@ textarea:focus {
 }
 .panel-title.open {
   -webkit-line-clamp: unset;
-  max-height: 35vh;
+  max-height: 6.75em;
   overflow-y: auto;
 }
 .callout {
@@ -1021,7 +1021,17 @@ textarea:focus {
 }
 .callout.compact .callout-body {
   margin-top: 0;
-  max-height: 15vh;
+  max-height: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.callout-link {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
 }
 .callout-body {
   color: var(--fg-strong);
@@ -2076,7 +2086,7 @@ textarea:focus {
 }
 .panel-prompt.open {
   -webkit-line-clamp: unset;
-  max-height: 30vh;
+  max-height: 7.5em;
   overflow-y: auto;
 }
 

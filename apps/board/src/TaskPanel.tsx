@@ -193,12 +193,17 @@ export function TaskPanel({
             </button>
           )}
           {/* The status, the composer and the actions already say what to do; only a
-              blocked task's question is worth the space. */}
-          {task.status === "blocked" && task.progress && (
-            <div className="callout warn compact" title={`${durable ? "Claude" : "The worker"} is waiting on you`}>
+              blocked task's question is worth the space, and only off the conversation tab,
+              where it is already the latest message. One line; clicking it goes to the chat. */}
+          {task.status === "blocked" && task.progress && tab !== "conversation" && (
+            <button
+              className="callout warn compact callout-link"
+              title={`${durable ? "Claude" : "The worker"} is waiting on you`}
+              onClick={() => setTab("conversation")}
+            >
               <Question size={16} weight="fill" />
-              <div className="callout-body">{task.progress.replace(/^waiting on Hanz: /, "")}</div>
-            </div>
+              <div className="callout-body">{task.progress.replace(/^waiting on Hanz: /, "").replace(/\*\*/g, "")}</div>
+            </button>
           )}
           {tabs.length > 1 && (
             <nav className="tabs has-ind" role="tablist" ref={tabsRef}>

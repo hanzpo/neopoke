@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -66,6 +67,10 @@ type room struct {
 	turn *pirpc.Turn
 	// joined are the follow-ups that joined turn, for memory.
 	joined []string
+	// carry: the manager session is new and has not seen the earlier conversation yet.
+	carry bool
+	// shown are the facts already injected into the current manager session.
+	shown map[int64]bool
 }
 
 // relayBriefly is how neo should relay a finished task: the gist, with the full report one tap away.
@@ -1008,14 +1013,21 @@ func (d *Daemon) handle(roomID string, r *room, batch []*matrix.RoomMessage) {
 	r.mu.Lock()
 	r.lastActivity = time.Now()
 	if r.pi == nil {
-		r.pi = d.spawnManager(roomID)
+		d.startManager(r, roomID)
 	}
 	pi := r.pi
+	carry := r.carry
+	r.carry = false
+	shown := maps.Clone(r.shown)
 	priorRecent := append([]session.Turn(nil), r.recent...)
 	r.recent = session.Push(r.recent, session.Turn{Role: "user", Text: body})
 	r.joined = nil
 	thread := r.thread
 	r.mu.Unlock()
+	earlier := ""
+	if carry {
+		earlier = d.earlierConversation(roomID)
+	}
 	// Recorded before the answer, so the apps show the message in order and confirm it at once.
 	for _, in := range ins {
 		d.history.Store.Add(roomID, thread, "user", in.words, 0, in.mediaIDs)
@@ -1032,14 +1044,21 @@ func (d *Daemon) handle(roomID string, r *room, batch []*matrix.RoomMessage) {
 		}
 		var picks []memory.RecallPick
 		if recallMax := d.settings.Int("memory.recall_max"); recallMax > 0 {
-			picks = d.memory.Recall(d.ctx, body, memTurns(priorRecent))
+			picks = d.memory.Recall(d.ctx, body, memTurns(priorRecent), shown)
 			if len(picks) > recallMax {
 				picks = picks[:recallMax]
 			}
 		}
+		r.mu.Lock()
+		if r.pi == pi {
+			for _, p := range picks {
+				r.shown[p.Fact.ID] = true
+			}
+		}
+		r.mu.Unlock()
 		memoryBlock := d.memory.RenderBlock(picks)
 		noticeBlock := d.notices.Take(roomID)
-		prompt := joinNonEmpty(append([]string{memoryBlock, noticeBlock}, prompts...), "\n\n")
+		prompt := joinNonEmpty(append([]string{earlier, memoryBlock, noticeBlock}, prompts...), "\n\n")
 		turn, err := pi.Start(prompt, 0, piImages, func(reply string) {
 			if !isRealReply(reply) || postErr != nil {
 				return
@@ -1145,6 +1164,24 @@ func (d *Daemon) recordArtifact(roomID string, data []byte, name, caption string
 	d.history.Store.Add(roomID, thread, "assistant", joinNonEmpty([]string{"Sent " + name, caption}, "\n\n"), 0, nil)
 }
 
+// startManager gives the room a new manager session; the caller holds r.mu. A
+// new session knows nothing, so its first prompt carries the end of the chat.
+func (d *Daemon) startManager(r *room, roomID string) {
+	r.pi = d.spawnManager(roomID)
+	r.carry = r.pi != nil
+	r.shown = map[int64]bool{}
+}
+
+// earlierConversation is the last memory.recent_turns messages of the room's chat,
+// whatever thread they were in ("" when disabled or empty).
+func (d *Daemon) earlierConversation(roomID string) string {
+	n := d.settings.Int("memory.recent_turns")
+	if n <= 0 {
+		return ""
+	}
+	return history.RenderRecent(d.history.Store.ChatTurns(roomID, n), 500, 8000)
+}
+
 func (d *Daemon) spawnManager(roomID string) *pirpc.Pi {
 	p, err := pirpc.Start(pirpc.Options{
 		Cwd:              d.cfg.Workspace,
@@ -1174,11 +1211,17 @@ func (d *Daemon) relayToManager(roomID, notice string, pushFn func(reply string)
 	r := d.room(roomID)
 	r.mu.Lock()
 	if r.pi == nil {
-		r.pi = d.spawnManager(roomID)
+		d.startManager(r, roomID)
 	}
 	pi := r.pi
+	carry := r.carry
+	r.carry = false
 	r.lastActivity = time.Now()
 	r.mu.Unlock()
+	prompt := notice
+	if carry {
+		prompt = joinNonEmpty([]string{d.earlierConversation(roomID), notice}, "\n\n")
+	}
 	d.mx.SetTyping(d.ctx, roomID, true)
 	defer d.mx.SetTyping(d.ctx, roomID, false)
 	if pi == nil {
@@ -1186,7 +1229,7 @@ func (d *Daemon) relayToManager(roomID, notice string, pushFn func(reply string)
 		d.mx.SendText(d.ctx, roomID, notice) // fall back to raw
 		return
 	}
-	reply, err := pi.Prompt(notice, 0, nil)
+	reply, err := pi.Prompt(prompt, 0, nil)
 	posted := reply
 	if err == nil && task != 0 && isRealReply(reply) {
 		posted = reply + "\n\n" + TaskLink(task, "")

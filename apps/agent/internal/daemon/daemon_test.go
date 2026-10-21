@@ -252,6 +252,20 @@ func TestDaemonEndToEnd(t *testing.T) {
 	hs.say("!dm:test", "@hanz:test", "/new")
 	waitFor(t, "fresh thread", func() bool { return contains(hs.bodies(), "!dm:test|Started a fresh thread.") })
 
+	// The new thread's first prompt carries the end of the chat; the next one does not.
+	hs.say("!dm:test", "@hanz:test", "where were we")
+	waitFor(t, "a reply that saw the earlier conversation", func() bool {
+		for _, b := range hs.bodies() {
+			if strings.HasPrefix(b, "!dm:test|neo heard: [earlier conversation]") && strings.Contains(b, "Hanz: for 4 ppl please") &&
+				strings.Contains(b, "[/earlier conversation]") && strings.HasSuffix(b, "where were we") {
+				return true
+			}
+		}
+		return false
+	})
+	hs.say("!dm:test", "@hanz:test", "and then")
+	waitFor(t, "a plain reply", func() bool { return contains(hs.bodies(), "!dm:test|neo heard: and then") })
+
 	// The manager ran with the room in its environment, and history holds the conversation.
 	b, _ := os.ReadFile(piLog)
 	if !strings.Contains(string(b), `"env_room": "!dm:test"`) {

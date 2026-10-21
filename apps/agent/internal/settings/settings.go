@@ -54,6 +54,7 @@ var Catalogue = []Spec{
 	{Key: "swejobs.jev_threshold", Type: "number", Default: 0.85, Min: f(0), Max: f(1), Description: "Jev P(elite or hot startup) a new company must reach to count as Shopify/Rilla/Kalshi tier"},
 	{Key: "errors.room", Type: "string", Default: "", Description: "Matrix room for errors and the fix tasks they open, the Errors channel (defaults to notify.room)"},
 	{Key: "memory.recall_max", Type: "number", Default: 5.0, Min: f(0), Max: f(20), Description: "Max remembered facts injected per turn (0 disables recall)"},
+	{Key: "memory.recent_turns", Type: "number", Default: 20.0, Min: f(0), Max: f(100), Description: "Messages from the end of the chat given to each new conversation thread (0 disables)"},
 }
 
 // Lookup returns the spec for key.

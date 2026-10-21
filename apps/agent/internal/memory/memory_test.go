@@ -218,7 +218,7 @@ func TestRecallKeepsLooselyRelatedBestFirstCapped(t *testing.T) {
 		"r1": {Score: 0.1, Probabilities: map[string]float64{"0": 0.9, "1": 0.1, "2": 0}},
 		"r2": {Score: 1.9, Probabilities: map[string]float64{"0": 0, "1": 0.1, "2": 0.9}},
 		"r3": {Score: 1.0, Probabilities: map[string]float64{"0": 0.2, "1": 0.7, "2": 0.1}},
-	}, 5, 1)
+	}, 5, 1.0)
 	got := []int64{}
 	for _, p := range picks {
 		got = append(got, p.Fact.ID)
@@ -232,8 +232,13 @@ func TestRecallKeepsLooselyRelatedBestFirstCapped(t *testing.T) {
 	if RenderMemoryBlock(nil) != "" {
 		t.Fatal("empty block")
 	}
-	// no probabilities: the rounded score decides; cap applies
-	picks = DecideRecall(cands, jev.Answers{"r1": {Score: 0.5}, "r2": {Score: 0.4}, "r3": {Score: 2}}, 1, 1)
+	// a lean towards "loosely related" (most probable level 1, expected 0.82) is not enough
+	picks = DecideRecall(cands, jev.Answers{"r1": {Score: 0.82, Probabilities: map[string]float64{"0": 0.33, "1": 0.52, "2": 0.15}}}, 5, 1.0)
+	if len(picks) != 0 {
+		t.Fatal(picks)
+	}
+	// cap applies
+	picks = DecideRecall(cands, jev.Answers{"r1": {Score: 1.2}, "r2": {Score: 0.4}, "r3": {Score: 2}}, 1, 1.0)
 	if len(picks) != 1 || picks[0].Fact.ID != 3 {
 		t.Fatal(picks)
 	}
@@ -381,14 +386,14 @@ func TestServiceRecall(t *testing.T) {
 	j := &fakeJev{}
 	s, _ := newService(t, j, nil)
 	ctx := context.Background()
-	if got := s.Recall(ctx, "anything", nil); len(got) != 0 {
+	if got := s.Recall(ctx, "anything", nil, nil); len(got) != 0 {
 		t.Fatal(got)
 	}
 	for _, txt := range []string{"Hanz uses neovim.", "Hanz has a cat named Miso.", "Hanz lives in Toronto.", "Hanz likes ducks."} {
 		mustInsert(t, s.Store, txt, KindFact, "", 0)
 	}
 	// unconfigured: the first three candidates, FTS hits first
-	got := s.Recall(ctx, "what is my cat called", []Turn{{"user", "x"}})
+	got := s.Recall(ctx, "what is my cat called", []Turn{{"user", "x"}}, nil)
 	if len(got) != 3 || got[0].Fact.Text != "Hanz has a cat named Miso." || got[0].Score != 1 {
 		t.Fatal(got)
 	}
@@ -399,12 +404,22 @@ func TestServiceRecall(t *testing.T) {
 		}
 		return jev.Answers{"r2": {Type: "score", Score: 2, Probabilities: map[string]float64{"2": 1}}}, nil
 	}
-	got = s.Recall(ctx, "what is my cat called", nil)
+	got = s.Recall(ctx, "what is my cat called", nil, nil)
 	if len(got) != 1 || got[0].Fact.ID != 2 {
 		t.Fatal(got)
 	}
+	// facts this session has already seen are not asked about again
+	j.answer = func(state any, q jev.Questions) (jev.Answers, error) {
+		if _, ok := q["r2"]; ok || len(q) != 3 {
+			t.Fatalf("shown fact re-scored: %v", q)
+		}
+		return jev.Answers{}, nil
+	}
+	if got := s.Recall(ctx, "what is my cat called", nil, map[int64]bool{2: true}); len(got) != 0 {
+		t.Fatal(got)
+	}
 	j.answer = func(any, jev.Questions) (jev.Answers, error) { return nil, errors.New("down") }
-	if got := s.Recall(ctx, "cat", nil); len(got) != 0 {
+	if got := s.Recall(ctx, "cat", nil, nil); len(got) != 0 {
 		t.Fatal(got)
 	}
 }

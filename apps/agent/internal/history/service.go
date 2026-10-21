@@ -207,3 +207,39 @@ func sliceUTF16(s string, n int) string {
 	}
 	return s
 }
+
+// RenderRecent renders the end of a room's chat for a fresh manager session,
+// oldest first ("" for none). Each turn is cut to perTurn characters; whole turns
+// are dropped from the oldest end until the block fits in budget.
+func RenderRecent(turns []*Turn, perTurn, budget int) string {
+	lines := []string{}
+	used := 0
+	for i := len(turns) - 1; i >= 0; i-- {
+		t := turns[i]
+		who := "Hanz"
+		switch t.Role {
+		case Assistant:
+			who = "neo"
+		case System:
+			who = "neo (posted automatically)"
+		}
+		text := strings.TrimSpace(squash(t.Text))
+		if cut := sliceUTF16(text, perTurn); cut != text {
+			text = cut + "…"
+		}
+		line := "[" + When(t.TS) + "] " + who + ": " + text
+		if used+len(line) > budget && len(lines) > 0 {
+			break
+		}
+		used += len(line)
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
+		lines[i], lines[j] = lines[j], lines[i]
+	}
+	return "[earlier conversation] The last messages in this chat before this session started, oldest first:\n" +
+		strings.Join(lines, "\n") + "\n[/earlier conversation]"
+}

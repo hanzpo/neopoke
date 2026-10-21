@@ -36,9 +36,16 @@ redirect = RPC `steer`, blocked workers stay alive until answered.
 ## Memory
 
 `internal/memory/`: facts about Hanz in the same SQLite DB (`facts` + FTS5).
-Before each manager turn the daemon recalls: candidates = FTS hits + all live
-facts (cap 60), one Jev call scores each for relevance, the top 5 at
-"loosely related" or better are prepended to the prompt as a `[memory]` block.
+Two blocks go into the manager's prompt. When a manager session is new (a thread
+reset, a restart, a deploy), its first prompt starts with `[earlier conversation]`:
+the last `memory.recent_turns` (20) messages of the room's chat from the history
+store, whatever thread they were in, each cut to 500 characters, 8000 in all. Within
+a thread pi keeps the conversation itself, so this is sent once. Before each manager
+turn the daemon also recalls facts: candidates = FTS hits + all live facts (cap 60)
+minus those already shown to this session, one Jev call scores each for relevance,
+and the top 5 whose expected level is at least "loosely related" (score >= 1, so a
+coin flip between "not relevant" and "loosely" is dropped) are prepended as a
+`[memory]` block.
 After each turn, off the critical path, the daemon ingests: a deterministic
 "remember/note that" check or a Jev gate (`has_fact` >= 0.5, or a confident
 non-none `kind` with >= 0.35) decides whether to run the one generation step,

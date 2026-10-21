@@ -287,23 +287,31 @@ function toBlocks(entries: TranscriptEntry[]): Block[] {
 
 function Conversation({ api, task, onChanged }: { api: Api; task: Task; onChanged: () => void }) {
   const { data, error } = usePoll(() => api.transcript(task.id), 2500, `t${task.id}`);
-  const [pending, setPending] = useState<{ text: string; base: number; pictures: Picture[] }[]>([]);
+  const [pending, setPending] = useState<{ text: string; at: number; pictures: Picture[] }[]>([]);
   const pics = usePictures();
   const [viewing, setViewing] = useState<string | null>(null);
   const closeViewer = useCallback(() => setViewing(null), []);
-  const said = data?.filter((e) => e.role === "user" && e.kind === "text").length ?? 0;
-  // A sent message shows at once, and drops out when the transcript has caught up with it.
-  const shown = pending.filter((p) => said <= p.base);
+  // A sent message shows at once, and drops out when the transcript has it. Matched by text
+  // and time, not by counting: the transcript is only the last 200 entries.
+  const shown = pending.filter((p) => !data?.some((e) => landed(e, p)));
   const blocks = useMemo(() => toBlocks(data ?? []), [data]);
   const working = task.status === "running";
   const durable = task.kind === "durable";
+  // The transcript only has finished messages; the reply being written comes off Claude's screen.
+  const streaming = durable && working;
+  const { data: draftData } = usePoll(
+    () => (streaming ? api.draft(task.id) : Promise.resolve({ text: "" })),
+    1000,
+    `d${task.id}-${streaming}`,
+  );
+  const draft = streaming ? unfinished(draftData?.text ?? "", data ?? []) : "";
   const who = durable ? "Claude" : "The worker";
   // Claude tasks take messages while their window is open; quick jobs only while running or blocked.
   const canSend = durable ? !!task.tmux : task.status === "running" || task.status === "blocked";
 
   return (
     <div className={`convo ${pics.dragging ? "dragging" : ""}`} {...(canSend ? pics.drop : {})}>
-      <StickyScroll watch={`${data?.length}-${shown.length}`} className="convo-scroll">
+      <StickyScroll watch={`${data?.length}-${shown.length}-${draft.length}`} className="convo-scroll">
         {!data && !error && <p className="quiet">Loading the conversation…</p>}
         {error && error !== "auth" && <p className="quiet">{error}</p>}
         {data && !data.length && !shown.length && (
@@ -323,6 +331,14 @@ function Conversation({ api, task, onChanged }: { api: Api; task: Task; onChange
             {p.text && <div className="say-text">{p.text}</div>}
           </div>
         ))}
+        {draft && (
+          <div className="say claude live">
+            <div className="say-who">{who}</div>
+            <div className="say-text">
+              <Md>{draft}</Md>
+            </div>
+          </div>
+        )}
         {working && <div className="thinking-line">{who} is working</div>}
       </StickyScroll>
       {canSend && pics.problemLine}
@@ -346,7 +362,7 @@ function Conversation({ api, task, onChanged }: { api: Api; task: Task; onChange
           }
           onSend={async (text) => {
             const sending = pics.take();
-            const entry = { text, base: said, pictures: sending };
+            const entry = { text, at: Date.now(), pictures: sending };
             setPending((p) => [...p, entry]);
             await api.message(task.id, text, sending.length ? sending.map((x) => x.data) : undefined).catch((e: Error) => {
               setPending((p) => p.filter((x) => x !== entry));
@@ -361,6 +377,24 @@ function Conversation({ api, task, onChanged }: { api: Api; task: Task; onChange
       {viewing && <Lightbox url={viewing} onClose={closeViewer} />}
     </div>
   );
+}
+
+const plain = (s: string) => s.replace(/\s+/g, " ").trim();
+const letters = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/** Whether a transcript entry is the message sent at p.at (a minute's grace for clock skew). */
+function landed(e: TranscriptEntry, p: { text: string; at: number }) {
+  if (e.role !== "user" || e.kind !== "text" || !e.ts || Date.parse(e.ts) < p.at - 60_000) return false;
+  return p.text.trim() ? plain(e.text) === plain(p.text) : !!e.images?.length;
+}
+
+/** The draft, unless the transcript already has it as the latest reply. The screen shows
+ *  markdown rendered, so compare letters only. */
+function unfinished(draft: string, entries: TranscriptEntry[]) {
+  const head = letters(draft).slice(0, 80);
+  if (!head) return "";
+  const last = [...entries].reverse().find((e) => e.role === "assistant" && e.kind === "text");
+  return last && letters(last.text).includes(head) ? "" : draft;
 }
 
 function Say({ e, speaker, api, onOpen }: { e: TranscriptEntry; speaker: string; api: Api; onOpen: (url: string) => void }) {

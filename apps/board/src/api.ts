@@ -87,6 +87,8 @@ export function client(token: string) {
     tasks: () => call<Task[]>("GET", "/api/tasks"),
     task: (id: number) => call<Task & { events: TaskEvent[] }>("GET", `/api/tasks/${id}`),
     transcript: (id: number) => call<TranscriptEntry[]>("GET", `/api/tasks/${id}/transcript`),
+    /** the reply Claude is writing right now ("" when none) */
+    draft: (id: number) => call<{ text: string }>("GET", `/api/tasks/${id}/draft`),
     screen: (id: number, pane: number) => call<{ screen: string }>("GET", `/api/tasks/${id}/screen?pane=${pane}`),
     create: (b: { goal: string; kind?: string; host?: string; cwd?: string }) => call<Task>("POST", "/api/tasks", b),
     /** `images` are base64 strings, at most four */

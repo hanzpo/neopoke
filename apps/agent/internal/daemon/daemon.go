@@ -570,7 +570,8 @@ func (c *boardChat) Mute(roomID string, muted bool) bool {
 	return err == nil && ok
 }
 
-// titleTasks gives untitled tasks a short title for their cards, a few at a time,
+// titleTasks gives untitled tasks a short title for their cards (and long prompts a
+// one-line summary), a few at a time,
 // newest first: a short prompt as it is, a Claude task's own title once it has one,
 // otherwise the cheap `title` model. Also backfills older tasks.
 func (d *Daemon) titleTasks() {
@@ -591,6 +592,12 @@ func (d *Daemon) titleTasks() {
 		}
 		if title := tasks.GenerateTitle("", t.Goal, modelFor("title"), 0); title != "" {
 			d.store.SetTitle(t.ID, title, true)
+		}
+	}
+	// A long prompt also gets a one-line summary, the panel's subtitle.
+	for _, t := range d.store.Unsummarized(10) {
+		if s := tasks.GenerateSummary("", t.Goal, modelFor("title"), 0); s != "" {
+			d.store.SetSummary(t.ID, s)
 		}
 	}
 }

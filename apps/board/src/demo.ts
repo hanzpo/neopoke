@@ -7,6 +7,7 @@ const iso = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
 const base = {
   hidden: 0,
   title: null,
+  summary: null as string | null,
   context: null,
   result: null,
   error: null,
@@ -22,6 +23,7 @@ const tasks: Task[] = [
     ...base,
     id: 71,
     title: "Usage panel for the agents board",
+    summary: "Claude 5-hour and weekly limits plus Go spend, on the board",
     kind: "durable",
     host: "ec2",
     status: "running",

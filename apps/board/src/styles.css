@@ -926,6 +926,8 @@ textarea:focus {
   border-bottom: 1px solid var(--line);
 }
 .panel-key {
+  flex: none;
+  white-space: nowrap;
   font-size: 13px;
   font-weight: 600;
   color: var(--fg-2);
@@ -947,7 +949,7 @@ textarea:focus {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 16px 24px 0;
+  padding: 4px 24px 0;
 }
 .panel.full {
   top: 0;
@@ -1005,9 +1007,7 @@ textarea:focus {
 .panel.full .details {
   display: none;
 }
-.panel.full .panel-main {
-  padding-top: 4px;
-}
+
 .panel.full .tabs {
   margin-top: 0;
 }
@@ -1139,6 +1139,22 @@ textarea:focus {
   margin: 4px 0 0;
   color: var(--fg-strong);
   overflow-wrap: anywhere;
+}
+.details-summary p {
+  margin: 0;
+}
+.details-summary .link {
+  margin: 4px 0 0;
+  padding: 0;
+  font-size: 12.5px;
+}
+.details-summary .details-prompt {
+  margin-top: 8px;
+  max-height: 40vh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  font-size: 13px;
+  color: var(--fg-2);
 }
 .details .with-icon {
   display: flex;
@@ -2756,7 +2772,11 @@ textarea:focus {
     display: none;
   }
   .panel-main {
-    padding: 14px 16px 0;
+    padding: 0 16px;
+  }
+  /* The title gets the bar; the kind and number are in the sidebar's place on a phone: nowhere. */
+  .panel-key {
+    display: none;
   }
   .panel-title {
     font-size: 17px;

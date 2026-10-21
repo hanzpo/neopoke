@@ -25,6 +25,8 @@ export interface Task {
   hidden: number;
   /** short title: Claude's own for Claude tasks, else from the cheap model; null until made */
   title: string | null;
+  /** one short line for a long prompt (the daemon's cheap model); null until written */
+  summary: string | null;
 }
 
 export interface ChatTurn {

@@ -30,6 +30,15 @@ func TestTitleWanted(t *testing.T) {
 		"Machine Learning Engineer Intern (Summer 2027)",
 		"Software Engineering Intern, 2028 Grads",
 		"SWE Co-op - Winter 2027",
+		"Quantitative Trading Analyst Intern",
+		"Software Engineer Intern (Security/Government)",
+		"Distributed Systems Software Engineer Intern - Energy Engineering",
+		"Forward Deployed Engineer Intern",
+		"Data Engineer Intern",
+		"Research Engineer Intern, Frontier Speculative Decoding (Summer 2027)",
+		"Entry-Level C++ Software Engineer Intern",
+		"Machine Learning Research Intern (Summer 2027)",
+		"Production Engineering Intern",
 	} {
 		if !TitleWanted(s) {
 			t.Errorf("want %q", s)
@@ -43,6 +52,29 @@ func TestTitleWanted(t *testing.T) {
 		"Product Designer, Internship",
 		"Marketing Intern",
 		"University Grad | Customer Experience Associate",
+		"Product Security Engineer, Intern (Summer 2027)",
+		"Security Engineer Intern, 2027 Summer U.S.",
+		"Data Scientist Intern, Product Analytics (Summer 2027)",
+		"Summer 2027 - Data Science Intern (R6324)",
+		"Quality & Reliability Engineering Intern",
+		"Software Engineering Intern, AI Agent Test Development - 2027",
+		"Research Scientist Intern, AI Alignment",
+		"Thermal Engineering Intern",
+		"Display Engineering Intern",
+		"ASIC Engineering Intern, Design Verification (Silicon Engineering)",
+		"Firmware Engineering Intern [Winter 2027]",
+		"IT Engineer Intern - Early Careers",
+		"Business Analytics AI Co-op with Drexel University",
+		"Trading Operations Co-op with Drexel University",
+		"Solution Engineering INTERN",
+		"UX Engineering Intern (San Francisco)",
+		"Micro-Intern: Research Technology Developer (IAP)",
+		"High School Internship, Software Engineering",
+		"AI Consulting Associate Program Product Owner Intern",
+		"Research Intern - Machine Learning at MSR NYC",
+		"Stagiaire en recherche - apprentissage automatique; Research Intern - Machine Learning",
+		"Systems Engineer Intern - Autonomous Vehicle Networks & Diagnostics",
+		"Software Engineering Fellowship",
 	} {
 		if TitleWanted(s) {
 			t.Errorf("do not want %q", s)
@@ -95,7 +127,7 @@ func TestParseSimplifyDropsGradOnlyDegrees(t *testing.T) {
 		simplifyBase(map[string]any{"company_name": "Rivian", "title": "Software Engineer Intern Co-op - Applied AI", "url": "https://a.example/1", "degrees": []string{"Master's", "PhD"}}),
 		simplifyBase(map[string]any{"company_name": "Ramp", "title": "Software Engineer Intern", "url": "https://a.example/2", "degrees": []string{"Bachelor's", "Master's"}}),
 		simplifyBase(map[string]any{"company_name": "Hex", "title": "Product Engineer Intern", "url": "https://a.example/3", "degrees": []string{}}),
-	}))
+	}), time.Unix(1790000000, 0).AddDate(0, 1, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +224,7 @@ func TestParseSimplifyCurrentCycleOnly(t *testing.T) {
 		map[string]any{"company_name": "Google", "title": "SWE Intern", "active": false, "is_visible": true, "terms": []string{"Winter 2027"}, "category": "Software", "url": "https://g.co/4"},
 		map[string]any{"company_name": "DraftKings", "title": "Analytics Intern", "active": true, "is_visible": true, "terms": []string{"Summer 2027"}, "category": "AI/ML/Data", "url": "https://d.co/6"},
 		map[string]any{"company_name": "Citadel", "title": "Quant Research Intern", "active": true, "is_visible": true, "terms": []string{"Winter 2027"}, "category": "Quant", "url": "https://c.co/5"},
-	}))
+	}), time.Unix(1790000000, 0).AddDate(0, 1, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,6 +240,81 @@ func TestParseSimplifyCurrentCycleOnly(t *testing.T) {
 	}
 	if rows[0].Location != "NYC" || rows[1].PostedAt != "" {
 		t.Fatalf("%#v", rows)
+	}
+}
+
+func TestParseSimplifyTrustsRecentListingsOverTheirTerms(t *testing.T) {
+	now := time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)
+	rows, err := ParseSimplify(mustJSON([]any{
+		simplifyBase(map[string]any{"company_name": "Uber", "title": "Software Engineer Intern", "terms": []string{"N/A"}, "url": "https://u.co/1", "date_posted": float64(now.Add(-6 * time.Hour).Unix())}),
+		simplifyBase(map[string]any{"company_name": "Meta", "title": "Software Engineer Intern - Machine Learning", "terms": []string{"Summer 2026"}, "url": "https://m.co/1", "date_posted": float64(now.AddDate(0, 0, -13).Unix())}),
+		simplifyBase(map[string]any{"company_name": "Uber", "title": "Software Engineer Intern", "terms": []string{"Fall 2026"}, "url": "https://u.co/old", "date_posted": float64(now.AddDate(0, -5, 0).Unix())}),
+	}), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var urls []string
+	for _, r := range rows {
+		urls = append(urls, r.URL)
+	}
+	if !reflect.DeepEqual(urls, []string{"https://u.co/1", "https://m.co/1"}) {
+		t.Fatal(urls)
+	}
+}
+
+func TestLocationWanted(t *testing.T) {
+	for _, c := range [][2]string{
+		{"Mountain View, CA", ""},
+		{"Toronto, ON, Canada; SF; LA; Singapore", ""},
+		{"US-CA-Menlo Park", ""},
+		{"United States, Washington, Redmond", ""},
+		{"Seattle, Washington, USA", ""},
+		{"Canada, Québec, Montreal", ""},
+		{"Remote in USA", ""},
+		{"San Francisco, CA, US; Remote, US", ""},
+		{"Los Gatos,California,United States of America", ""},
+		{"Cambridge, MA", ""},
+		{"Toronto, ON, CA", ""},
+		{"NYC", ""},
+		{"Lehi", ""},
+		{"Waterloo, ON", ""},
+		{"Remote", "Software Engineer Intern"},
+		{"2 Locations", "Software Engineering Intern, Deep Learning - 2027"},
+		{"In-Office", "Software Engineer Intern (2027) - Austin, TX"},
+		{"", "Software Engineer Intern - US"},
+	} {
+		if !LocationWanted(c[0], c[1]) {
+			t.Errorf("want %q / %q", c[0], c[1])
+		}
+	}
+	for _, c := range [][2]string{
+		{"London, UK", ""},
+		{"Cambridge, UK", ""},
+		{"Taiwan, Taipei", ""},
+		{"Shanghai, China", ""},
+		{"Israel, Tel Aviv, Herzliya", ""},
+		{"Tel Aviv, IL", ""},
+		{"Netherlands, Noord-Holland, Schiphol", ""},
+		{"London, England, GBR", ""},
+		{"Cape Town, Western Cape, ZAF", ""},
+		{"Berlin, Berlin, DEU", ""},
+		{"Berlin, DE", ""},
+		{"Zurich, CH", ""},
+		{"Dublin, IE", ""},
+		{"Dublin; Dublin, Ireland", ""},
+		{"Gdańsk, Pomeranian Voivodeship, Poland; Warszawa, Masovian Voivodeship, Poland", ""},
+		{"Baar, Zug, Switzerland", ""},
+		{"Dubai, United Arab Emirates", ""},
+		{"Hong Kong, Hong Kong", ""},
+		{"Basel", ""},
+		{"Singapore", ""},
+		{"London", "Software Engineer Intern, Agent (London 2027)"},
+		{"In-Office", "Software Engineering Intern (2027 Start) - London"},
+		{"2 Locations", "APAC Ecommerce Backend Intern - 2027"},
+	} {
+		if LocationWanted(c[0], c[1]) {
+			t.Errorf("do not want %q / %q", c[0], c[1])
+		}
 	}
 }
 

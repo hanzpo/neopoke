@@ -175,9 +175,10 @@ are debuggable.
   reminds before timed events.
 - `swejobs` runs every minute: polls ~140 company job boards (Greenhouse, Lever, Ashby,
   Workday, ...) plus the Simplify and NUFT lists with ETag conditional requests, and posts
-  each new SWE/quant internship at a company at the bar (curated list in
-  `swejobs-companies.json`, `swejobs.allow`/`swejobs.block`, and Jev for companies it has
-  not seen). A board seen for the first time is recorded silently.
+  each new SWE/quant internship in the US or Canada at a company at the bar (curated list
+  in `swejobs-companies.json`, `swejobs.allow`/`swejobs.block`, and Jev for companies it
+  has not seen). Security, data science, QA, hardware and business roles are filtered out
+  by title. A board seen for the first time is recorded silently.
 
 
 Recipes are separate processes, so they reach the daemon through its API

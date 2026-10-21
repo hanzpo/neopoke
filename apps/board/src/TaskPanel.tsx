@@ -13,14 +13,16 @@ import {
   Laptop,
   ListBullets,
   Question,
+  SidebarSimple,
   Stop,
   TerminalWindow,
   Wrench,
   X,
 } from "@phosphor-icons/react";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Api, Task, TranscriptEntry } from "./api.ts";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
+import { GAP, stamp } from "./Chat.tsx";
 import { Button, ChatInput, duration, IconButton, Lozenge, Md, StickyScroll, useIndicator, usePoll, usePresence } from "./ui.tsx";
 
 type Tab = "conversation" | "terminal" | "activity";
@@ -33,6 +35,8 @@ function readFull() {
     return false;
   }
 }
+
+const INFO = "neo-panel-info";
 
 // The panel's width, dragged from its left edge; remembered per browser. null is the default.
 const WIDTH = "neo-panel-width";
@@ -95,6 +99,19 @@ export function TaskPanel({
   // Full screen gives the conversation and terminal the whole window; remembered per browser.
   const [full, setFull] = useState(readFull);
   const size = usePanelWidth();
+  // The sidebar is an inspector: shown by default, hidden with its button; remembered.
+  const [info, setInfo] = useState(() => {
+    try {
+      return localStorage.getItem(INFO) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(INFO, info ? "1" : "0");
+    } catch {}
+  }, [info]);
   useEffect(() => {
     try {
       localStorage.setItem(FULL, full ? "1" : "0");
@@ -134,13 +151,13 @@ export function TaskPanel({
   const live = task.status === "running" || task.status === "blocked" || task.status === "queued";
   const tabs: { key: Tab; label: string; icon: ReactNode }[] = durable
     ? [
-        { key: "conversation", label: "Conversation", icon: <ChatCircleText size={16} /> },
-        { key: "terminal", label: "Terminal", icon: <TerminalWindow size={16} /> },
-        { key: "activity", label: "Activity", icon: <ListBullets size={16} /> },
+        { key: "conversation", label: "Chat", icon: <ChatCircleText size={15} /> },
+        { key: "terminal", label: "Terminal", icon: <TerminalWindow size={15} /> },
+        { key: "activity", label: "Activity", icon: <ListBullets size={15} /> },
       ]
     : [
-        { key: "conversation", label: "Conversation", icon: <ChatCircleText size={16} /> },
-        { key: "activity", label: "Activity", icon: <ListBullets size={16} /> },
+        { key: "conversation", label: "Chat", icon: <ChatCircleText size={15} /> },
+        { key: "activity", label: "Activity", icon: <ListBullets size={15} /> },
       ];
   const when = (iso: string | null) =>
     iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
@@ -167,8 +184,18 @@ export function TaskPanel({
           {task.title ?? task.goal}
         </span>
         <Lozenge status={task.status} />
+        {/* The tabs are a segmented control in the bar, as in an Apple toolbar: no second row. */}
+        <nav className="segmented panel-seg has-ind" role="tablist" ref={tabsRef}>
+          {tabs.map((t) => (
+            <button key={t.key} role="tab" aria-selected={tab === t.key} className={tab === t.key ? "on" : ""} onClick={() => setTab(t.key)}>
+              {t.icon}
+              <span className="seg-label">{t.label}</span>
+            </button>
+          ))}
+        </nav>
         <div className="panel-actions">
-          {live && (
+          {/* While it works, the composer's stop button interrupts; the bar's is for the other tabs. */}
+          {live && !(tab === "conversation" && task.status === "running") && (
             <Button onClick={() => void act(api.stop(task.id))}>
               <Stop size={16} />
               <span className="btn-label">{durable ? "Interrupt" : "Stop"}</span>
@@ -206,6 +233,9 @@ export function TaskPanel({
               <Copy size={18} />
             </IconButton>
           )}
+          <IconButton label={info ? "Hide details" : "Show details"} className={`hide-narrow ${info ? "on" : ""}`} onClick={() => setInfo(!info)}>
+            <SidebarSimple size={18} mirrored />
+          </IconButton>
           <IconButton label={full ? "Exit full screen (F)" : "Full screen (F)"} onClick={() => setFull(!full)}>
             {full ? <ArrowsInSimple size={18} /> : <ArrowsOutSimple size={18} />}
           </IconButton>
@@ -220,7 +250,7 @@ export function TaskPanel({
         </div>
       )}
 
-      <div className="panel-grid">
+      <div className={`panel-grid ${info ? "" : "no-info"}`}>
         <div className="panel-main">
           {/* The status, the composer and the actions already say what to do; only a
               blocked task's question is worth the space, and only off the conversation tab,
@@ -235,22 +265,6 @@ export function TaskPanel({
               <div className="callout-body">{task.progress.replace(/^waiting on Hanz: /, "").replace(/\*\*/g, "")}</div>
             </button>
           )}
-          {tabs.length > 1 && (
-            <nav className="tabs has-ind" role="tablist" ref={tabsRef}>
-              {tabs.map((t) => (
-                <button
-                  key={t.key}
-                  role="tab"
-                  aria-selected={tab === t.key}
-                  className={`tab ${tab === t.key ? "on" : ""}`}
-                  onClick={() => setTab(t.key)}
-                >
-                  {t.icon}
-                  {t.label}
-                </button>
-              ))}
-            </nav>
-          )}
           <div className="panel-body">
             {tab === "conversation" && <Conversation api={api} task={task} onChanged={onChanged} onStop={() => void act(api.stop(task.id))} />}
             {tab === "terminal" && <Terminal api={api} task={task} onNote={setNote} onChanged={onChanged} />}
@@ -261,7 +275,7 @@ export function TaskPanel({
         <dl className="details">
           <dt>Summary</dt>
           <dd className="details-summary">
-            <p>{task.summary ?? task.goal}</p>
+            <p>{task.summary ?? task.goal.charAt(0).toUpperCase() + task.goal.slice(1)}</p>
             {(task.summary || task.goal.length > 90) && (
               <>
                 <button className="link" onClick={() => setGoalOpen(!goalOpen)} aria-expanded={goalOpen}>
@@ -271,25 +285,28 @@ export function TaskPanel({
               </>
             )}
           </dd>
-          <dt>Runs as</dt>
-          <dd>{durable ? "Claude Code (durable)" : "Quick job (ephemeral)"}</dd>
-          {durable && (
-            <>
-              <dt>Host</dt>
-              <dd className="with-icon">
+          <dt>Runs</dt>
+          <dd className="with-icon">
+            {durable ? (
+              <>
                 {task.host === "mac" ? <Laptop size={15} /> : <Cloud size={15} />}
-                {task.host === "mac" ? "Mac" : "EC2"}
-              </dd>
+                Claude Code on {task.host === "mac" ? "Mac" : "EC2"}
+              </>
+            ) : (
+              "Quick job"
+            )}
+          </dd>
+          {durable && task.cwd && (
+            <>
               <dt>Folder</dt>
-              <dd className="mono">{task.cwd ?? "—"}</dd>
+              <dd className="mono">{task.cwd}</dd>
             </>
           )}
-          <dt>Created</dt>
-          <dd>{when(task.created_at)}</dd>
-          <dt>Started</dt>
-          <dd>{when(task.started_at)}</dd>
-          <dt>{task.finished_at ? "Finished" : "Running for"}</dt>
-          <dd>{task.finished_at ? when(task.finished_at) : task.started_at ? duration(task.started_at) : "—"}</dd>
+          <dt>{task.finished_at ? "Finished" : task.started_at ? "Started" : "Queued"}</dt>
+          <dd>
+            {when(task.finished_at ?? task.started_at ?? task.created_at)}
+            {!task.finished_at && task.started_at && <span className="muted"> · {duration(task.started_at)}</span>}
+          </dd>
           {task.attach && (
             <>
               <dt>Attach</dt>
@@ -355,23 +372,24 @@ function Conversation({ api, task, onChanged, onStop }: { api: Api; task: Task; 
         {data && !data.length && !shown.length && (
           <p className="quiet">Nothing yet. The conversation shows up once {durable ? "Claude" : "the worker"} has started.</p>
         )}
-        {blocks.map((b, i) =>
-          b.kind === "say" ? (
-            <Say key={i} e={b.e} speaker={durable ? "Claude" : "Worker"} api={api} onOpen={setViewing} />
-          ) : (
-            <Steps key={i} items={b.items} live={working && i === blocks.length - 1} />
-          ),
-        )}
+        {blocks.map((b, i) => {
+          if (b.kind === "steps") return <Steps key={i} items={b.items} live={working && i === blocks.length - 1} />;
+          const top = stampAt(b.e.ts, prevTs(blocks, i));
+          return (
+            <Fragment key={i}>
+              {top && <div className="chat-stamp">{top}</div>}
+              <Say e={b.e} api={api} onOpen={setViewing} />
+            </Fragment>
+          );
+        })}
         {shown.map((p, i) => (
           <div key={`p${i}`} className="say you pending">
-            <div className="say-who">You</div>
             <Pictures api={api} local={p.pictures} onOpen={setViewing} />
             {p.text && <div className="say-text">{p.text}</div>}
           </div>
         ))}
         {draft && (
           <div className="say claude live">
-            <div className="say-who">{who}</div>
             <div className="say-text">
               <Md>{draft}</Md>
             </div>
@@ -438,18 +456,33 @@ function unfinished(draft: string, entries: TranscriptEntry[]) {
   return last && letters(last.text).includes(head) ? "" : draft;
 }
 
-function Say({ e, speaker, api, onOpen }: { e: TranscriptEntry; speaker: string; api: Api; onOpen: (url: string) => void }) {
+/** The previous message's time (steps don't count), for deciding on a stamp. */
+function prevTs(blocks: Block[], i: number): string | null {
+  for (let j = i - 1; j >= 0; j--) {
+    const b = blocks[j];
+    if (b.kind === "say") return b.e.ts;
+  }
+  return null;
+}
+
+/** A centred stamp above a message that starts a new burst, as in Messages. */
+function stampAt(ts: string | null, prev: string | null) {
+  if (!ts) return null;
+  if (prev && Date.parse(ts) - Date.parse(prev) < GAP) return null;
+  return stamp(new Date(ts));
+}
+
+function Say({ e, api, onOpen }: { e: TranscriptEntry; api: Api; onOpen: (url: string) => void }) {
   const [more, setMore] = useState(false);
   const you = e.role === "user";
   // neo's first prompt ends with standing instructions for Claude; the goal is what matters here.
   const text = you ? e.text.replace(/\n+You are durable task #\d+[\s\S]*$/, "") : e.text;
   const long = you && text.length > 700;
   return (
-    <div className={`say ${you ? "you" : "claude"}`}>
-      <div className="say-who">
-        {you ? "You / neo" : speaker}
-        {e.ts && <span className="say-ts">{new Date(e.ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>}
-      </div>
+    <div
+      className={`say ${you ? "you" : "claude"}`}
+      title={e.ts ? new Date(e.ts).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : undefined}
+    >
       <Pictures api={api} ids={e.images} onOpen={onOpen} />
       {(text || !e.images?.length) && (
         <div className="say-text">

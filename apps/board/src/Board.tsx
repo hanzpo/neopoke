@@ -1,7 +1,7 @@
 import { Cloud, Eye, EyeSlash, Laptop } from "@phosphor-icons/react";
 import type { CSSProperties } from "react";
 import type { Status, Task, Usage } from "./api.ts";
-import { ago, IconButton, isFinished, Lozenge, StatusIcon, type HiddenControls } from "./ui.tsx";
+import { ago, IconButton, isFinished, StatusIcon, type HiddenControls } from "./ui.tsx";
 import { UsageCard } from "./UsageCard.tsx";
 
 const COLUMNS: { key: Status; title: string; empty: string; match: (s: Status) => boolean }[] = [
@@ -25,22 +25,8 @@ export function BoardView(p: {
   hidden: HiddenControls;
 }) {
   const { tasks, loaded, failed, filtered, open, onOpen, usage, hidden } = p;
-  const count = (pred: (t: Task) => boolean) => p.all.filter(pred).length;
-  const dayAgo = Date.now() - 86_400_000;
-  const stats = {
-    blocked: count((t) => t.status === "blocked"),
-    running: count((t) => t.status === "running"),
-    awaiting: count((t) => t.status === "awaiting"),
-    doneToday: count((t) => t.status === "done" && !!t.finished_at && Date.parse(t.finished_at) > dayAgo),
-  };
   return (
     <>
-      <section className="stats">
-        <Stat label="Needs you" value={stats.blocked} tone={stats.blocked ? "warn" : undefined} hint="Asked you something" />
-        <Stat label="Working" value={stats.running} hint="Claude and quick jobs" />
-        <Stat label="Awaiting instructions" value={stats.awaiting} hint="Finished a turn, window open" />
-        <Stat label="Done today" value={stats.doneToday} hint="Last 24 hours" />
-      </section>
       <section className="kanban">
         {COLUMNS.map((c) => {
           const items = tasks.filter((t) => c.match(t.status)).slice(0, c.key === "done" ? 30 : 200);
@@ -85,16 +71,6 @@ export function BoardView(p: {
         <UsageCard usage={usage} />
       </details>
     </>
-  );
-}
-
-function Stat({ label, value, hint, tone }: { label: string; value: number; hint: string; tone?: "warn" }) {
-  return (
-    <div className={`stat ${tone ?? ""}`}>
-      <div className="stat-label">{label}</div>
-      <div className="stat-value">{value}</div>
-      <div className="stat-hint">{hint}</div>
-    </div>
   );
 }
 

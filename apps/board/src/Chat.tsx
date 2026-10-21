@@ -46,10 +46,10 @@ function short(iso: string): string {
 }
 
 /** Bursts further apart than this get their own centred timestamp, as in Messages. */
-const GAP = 15 * 60_000;
+export const GAP = 15 * 60_000;
 
 /** The centred line above a burst: the day in bold, then the time. */
-function stamp(d: Date): ReactNode {
+export function stamp(d: Date): ReactNode {
   const day = sameDay(d, new Date())
     ? "Today"
     : yesterday(d)

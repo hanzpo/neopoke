@@ -434,6 +434,26 @@ func TestEmbeddedCatalogueLoads(t *testing.T) {
 	}
 }
 
+// Boards a company has left answer 404 for good, so a stale entry fails every poll.
+func TestCatalogueFollowsMovedBoards(t *testing.T) {
+	cat, err := LoadCatalogue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := map[string]string{"Old Mission": "ashby:old-mission-capital"}
+	for _, b := range cat.Boards {
+		if want, ok := moved[b.Name]; ok {
+			if BoardID(b) != want {
+				t.Errorf("%s is %s, want %s", b.Name, BoardID(b), want)
+			}
+			delete(moved, b.Name)
+		}
+	}
+	for name := range moved {
+		t.Errorf("%s missing from the catalogue", name)
+	}
+}
+
 // A paged Eightfold board ranked by relevance needs every page each poll to catch a new
 // posting, which is the load that got Microsoft's board rate-limited.
 func TestPagedEightfoldBoardsSortByDate(t *testing.T) {

@@ -157,12 +157,12 @@ func (s *Store) RoomTurns(roomID string, limit int) []*Turn {
 
 var tagRe = regexp.MustCompile(`^\[[^\]]+\] `)
 
-// ChatTurns is what the apps show for a room: the conversation plus what recipes
+// ChatTurns is what the apps show for a room: the conversation plus everything recipes
 // and the daemon posted into it (stored as system turns tagged with their source,
-// e.g. "[recipe:swejobs] ..."), tag stripped. The manager's own "[system]"
-// prompts stay out: they were never posted. Oldest first.
+// e.g. "[recipe:swejobs] ..." or "[recipe] ..."), tag stripped. The manager's own
+// "[system]" prompts stay out: they were never posted. Oldest first.
 func (s *Store) ChatTurns(roomID string, limit int) []*Turn {
-	rows := reverse(s.many("select "+columns+" from turns where room_id = ? and (role in ('user','assistant') or (role = 'system' and (text like '[recipe:%' or text like '[daemon] %' or text like '[notice] %'))) order by id desc limit ?", roomID, limit))
+	rows := reverse(s.many("select "+columns+" from turns where room_id = ? and (role in ('user','assistant') or (role = 'system' and text like '[%] %' and text not like '[system]%')) order by id desc limit ?", roomID, limit))
 	for _, t := range rows {
 		if t.Role == System {
 			t.Text = tagRe.ReplaceAllString(t.Text, "")

@@ -132,12 +132,14 @@ func TestChatTurnsShowsPostedSystemTurnsTagStripped(t *testing.T) {
 	add(t, s, "!a", "t", System, "[recipe:swejobs] 3 new jobs", 0, nil)
 	add(t, s, "!a", "t", System, "[daemon] restarted", 0, nil)
 	add(t, s, "!a", "t", System, "[notice] task done", 0, nil)
+	add(t, s, "!a", "t", System, "[recipe] urgent mail", 0, nil)
+	add(t, s, "!a", "t", System, "[durable host] task #3 is waiting", 0, nil)
 	add(t, s, "!a", "t", Assistant, "[not a tag] kept", 0, nil)
 	var got []string
 	for _, t := range s.ChatTurns("!a", 50) {
 		got = append(got, t.Text)
 	}
-	want := []string{"hi", "3 new jobs", "restarted", "task done", "[not a tag] kept"}
+	want := []string{"hi", "3 new jobs", "restarted", "task done", "urgent mail", "task #3 is waiting", "[not a tag] kept"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatal(got)
 	}

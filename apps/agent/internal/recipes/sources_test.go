@@ -39,6 +39,8 @@ func TestTitleWanted(t *testing.T) {
 		"Entry-Level C++ Software Engineer Intern",
 		"Machine Learning Research Intern (Summer 2027)",
 		"Production Engineering Intern",
+		"Software Engineer Intern - Backtesting Platform",
+		"Software Engineer Intern, Test Infrastructure",
 	} {
 		if !TitleWanted(s) {
 			t.Errorf("want %q", s)
@@ -58,6 +60,7 @@ func TestTitleWanted(t *testing.T) {
 		"Summer 2027 - Data Science Intern (R6324)",
 		"Quality & Reliability Engineering Intern",
 		"Software Engineering Intern, AI Agent Test Development - 2027",
+		"Software Development Engineer in Test Intern",
 		"Research Scientist Intern, AI Alignment",
 		"Thermal Engineering Intern",
 		"Display Engineering Intern",
@@ -74,6 +77,8 @@ func TestTitleWanted(t *testing.T) {
 		"Research Intern - Machine Learning at MSR NYC",
 		"Stagiaire en recherche - apprentissage automatique; Research Intern - Machine Learning",
 		"Systems Engineer Intern - Autonomous Vehicle Networks & Diagnostics",
+		"Deployment Engineering Intern",
+		"Production Systems Engineering Intern",
 		"Software Engineering Fellowship",
 	} {
 		if TitleWanted(s) {
@@ -127,7 +132,7 @@ func TestParseSimplifyDropsGradOnlyDegrees(t *testing.T) {
 		simplifyBase(map[string]any{"company_name": "Rivian", "title": "Software Engineer Intern Co-op - Applied AI", "url": "https://a.example/1", "degrees": []string{"Master's", "PhD"}}),
 		simplifyBase(map[string]any{"company_name": "Ramp", "title": "Software Engineer Intern", "url": "https://a.example/2", "degrees": []string{"Bachelor's", "Master's"}}),
 		simplifyBase(map[string]any{"company_name": "Hex", "title": "Product Engineer Intern", "url": "https://a.example/3", "degrees": []string{}}),
-	}), time.Unix(1790000000, 0).AddDate(0, 1, 0))
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,15 +221,15 @@ func TestParseBoardWorkday(t *testing.T) {
 	}
 }
 
-func TestParseSimplifyCurrentCycleOnly(t *testing.T) {
+func TestParseSimplifyActiveVisibleOnly(t *testing.T) {
 	rows, err := ParseSimplify(mustJSON([]any{
 		map[string]any{"company_name": "Google", "title": "Software Engineering Intern", "active": true, "is_visible": true, "terms": []string{"Summer 2027"}, "category": "Software", "url": "https://g.co/1", "locations": []string{"NYC"}, "date_posted": 1790000000},
-		map[string]any{"company_name": "Google", "title": "SWE Intern", "active": true, "is_visible": true, "terms": []string{"Summer 2026"}, "category": "Software", "url": "https://g.co/2"},
+		map[string]any{"company_name": "Google", "title": "SWE Intern", "active": true, "is_visible": false, "terms": []string{"Summer 2027"}, "category": "Software", "url": "https://g.co/2"},
 		map[string]any{"company_name": "Google", "title": "Hardware Intern", "active": true, "is_visible": true, "terms": []string{"Summer 2027"}, "category": "Hardware", "url": "https://g.co/3"},
 		map[string]any{"company_name": "Google", "title": "SWE Intern", "active": false, "is_visible": true, "terms": []string{"Winter 2027"}, "category": "Software", "url": "https://g.co/4"},
 		map[string]any{"company_name": "DraftKings", "title": "Analytics Intern", "active": true, "is_visible": true, "terms": []string{"Summer 2027"}, "category": "AI/ML/Data", "url": "https://d.co/6"},
 		map[string]any{"company_name": "Citadel", "title": "Quant Research Intern", "active": true, "is_visible": true, "terms": []string{"Winter 2027"}, "category": "Quant", "url": "https://c.co/5"},
-	}), time.Unix(1790000000, 0).AddDate(0, 1, 0))
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,13 +248,14 @@ func TestParseSimplifyCurrentCycleOnly(t *testing.T) {
 	}
 }
 
-func TestParseSimplifyTrustsRecentListingsOverTheirTerms(t *testing.T) {
-	now := time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)
+func TestParseSimplifyIgnoresTermsAndCategory(t *testing.T) {
 	rows, err := ParseSimplify(mustJSON([]any{
-		simplifyBase(map[string]any{"company_name": "Uber", "title": "Software Engineer Intern", "terms": []string{"N/A"}, "url": "https://u.co/1", "date_posted": float64(now.Add(-6 * time.Hour).Unix())}),
-		simplifyBase(map[string]any{"company_name": "Meta", "title": "Software Engineer Intern - Machine Learning", "terms": []string{"Summer 2026"}, "url": "https://m.co/1", "date_posted": float64(now.AddDate(0, 0, -13).Unix())}),
-		simplifyBase(map[string]any{"company_name": "Uber", "title": "Software Engineer Intern", "terms": []string{"Fall 2026"}, "url": "https://u.co/old", "date_posted": float64(now.AddDate(0, -5, 0).Unix())}),
-	}), now)
+		simplifyBase(map[string]any{"company_name": "Uber", "title": "Software Engineer Intern", "terms": []string{"N/A"}, "url": "https://u.co/1"}),
+		simplifyBase(map[string]any{"company_name": "Meta", "title": "Software Engineer Intern - Machine Learning", "terms": []string{"Summer 2026"}, "url": "https://m.co/1"}),
+		simplifyBase(map[string]any{"company_name": "Ramp", "title": "Software Engineer Intern", "category": "Product", "url": "https://r.co/1"}),
+		simplifyBase(map[string]any{"company_name": "Ramp", "title": "Product Manager Intern", "category": "Product", "url": "https://r.co/2"}),
+		simplifyBase(map[string]any{"company_name": "TikTok", "title": "Backend Software Engineer Project Intern - 2026 Start", "url": "https://t.co/1"}),
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +263,7 @@ func TestParseSimplifyTrustsRecentListingsOverTheirTerms(t *testing.T) {
 	for _, r := range rows {
 		urls = append(urls, r.URL)
 	}
-	if !reflect.DeepEqual(urls, []string{"https://u.co/1", "https://m.co/1"}) {
+	if !reflect.DeepEqual(urls, []string{"https://u.co/1", "https://m.co/1", "https://r.co/1"}) {
 		t.Fatal(urls)
 	}
 }
@@ -469,5 +475,67 @@ func TestParseBoardOtherShapes(t *testing.T) {
 	}
 	if _, err := ParseBoard(Board{Name: "G", ATS: "greenhouse", Slug: "g"}, "<html>", now); err == nil {
 		t.Fatal("bad JSON accepted")
+	}
+}
+
+func TestParseBoardDirectCareerSites(t *testing.T) {
+	now := time.Now()
+	uber := parse(t, Board{Name: "Uber", ATS: "uber"}, mustJSON(map[string]any{"jobs": []any{
+		map[string]any{"Title": "2027 Software Engineering Intern, US", "Reference": "303922", "DisplayDate": "2026-10-20T22:26:46Z",
+			"Urls":      []any{map[string]any{"Url": "/en/jobs/303922/"}},
+			"Locations": []any{map[string]any{"Address": "San Francisco, CA, USA"}, map[string]any{"Address": "Seattle, WA, USA"}}},
+		map[string]any{"Title": "2027 Sales Intern, Lisbon", "Reference": "303457", "Urls": []any{map[string]any{"Url": "/en/jobs/303457/"}}},
+	}}), now)
+	if !reflect.DeepEqual(uber, []Posting{{Company: "Uber", Title: "2027 Software Engineering Intern, US", Location: "San Francisco, CA, USA; Seattle, WA, USA",
+		URL: "https://jobs.uber.com/en/jobs/303922/", PostedAt: "2026-10-20T22:26:46.000Z", Source: "uber:uber"}}) {
+		t.Fatalf("uber %#v", uber)
+	}
+
+	tiktok := parse(t, Board{Name: "TikTok", ATS: "tiktok"}, mustJSON(map[string]any{"data": map[string]any{"job_post_list": []any{
+		map[string]any{"id": "7667935399050692917", "title": "Software Engineer Intern (TikTok-Social-Friending) - 2027 Summer",
+			"city_info": map[string]any{"en_name": "San Jose", "parent": map[string]any{"en_name": "California", "parent": map[string]any{"en_name": "United States of America"}}}},
+	}}}), now)
+	if len(tiktok) != 1 || tiktok[0].URL != "https://lifeattiktok.com/search/7667935399050692917" || tiktok[0].Location != "San Jose, California, United States of America" {
+		t.Fatalf("tiktok %#v", tiktok)
+	}
+	if reqs := BoardRequests(Board{Name: "TikTok", ATS: "tiktok", Pages: 2}); len(reqs) != 2 || !strings.Contains(reqs[1].Body, `"offset":100`) || reqs[1].Headers[0] != [2]string{"website-path", "tiktok"} {
+		t.Fatalf("tiktok requests %#v", reqs)
+	}
+
+	linkedin := parse(t, Board{Name: "LinkedIn", ATS: "linkedin"}, `<!DOCTYPE html>
+<li><div class="base-card" data-entity-urn="urn:li:jobPosting:4481726850"><h3 class="base-search-card__title">
+  Software Engineer Intern, Undergraduate - Summer 2027 (Mountain View, CA)
+</h3><span class="job-search-card__location">
+  Mountain View, CA
+</span><time class="job-search-card__listdate" datetime="2026-10-20">1 day ago</time></div></li>
+<li><div data-entity-urn="urn:li:jobPosting:1"><h3 class="base-search-card__title">Account Executive</h3></div></li>`, now)
+	if len(linkedin) != 1 || linkedin[0].URL != "https://www.linkedin.com/jobs/view/4481726850/" || linkedin[0].Location != "Mountain View, CA" || linkedin[0].PostedAt != "2026-10-20T00:00:00.000Z" {
+		t.Fatalf("linkedin %#v", linkedin)
+	}
+
+	bloomberg := parse(t, Board{Name: "Bloomberg", ATS: "avature"}, `<article class="article article--result"><div class="article__header"><div class="article__header__text"><h3 class="article__header__text__title title title--04"> <a class="link" href="https://bloomberg.avature.net/careers/JobDetail/2027-Software-Engineering-Intern/45800"> 2027 Software Engineering Intern &amp; Co-op </a> </h3> <div class="article__header__text__subtitle"> <span class="list-item-location">New York, New York, United States of America</span></div></div></div></article>`, now)
+	if len(bloomberg) != 1 || bloomberg[0].Title != "2027 Software Engineering Intern & Co-op" || bloomberg[0].Location != "New York, New York, United States of America" {
+		t.Fatalf("bloomberg %#v", bloomberg)
+	}
+	if reqs := BoardRequests(Board{ATS: "avature", URL: "https://x.avature.net/careers/SearchJobs/?listFilterMode=1&jobOffset=0", Pages: 3}); reqs[2].URL != "https://x.avature.net/careers/SearchJobs/?listFilterMode=1&jobOffset=24" {
+		t.Fatal(reqs[2].URL)
+	}
+
+	shopify := parse(t, Board{Name: "Shopify", ATS: "shopify"}, `<a class="group" href="/careers/data-and-engineering-internships-fall-2027_9b2afa1b-28fa-4ae4-8f69-80ce64059065"><h4 class="font-bold text-xl grow">Data &amp; Engineering Internships - Fall 2027</h4><div class="flex items-center gap-1 location"><img src="x.svg" alt="" width="12" height="12"/><span class="text-sm uppercase">Remote - Canada</span></div></a>`, now)
+	if len(shopify) != 1 || shopify[0].URL != "https://www.shopify.com/careers/data-and-engineering-internships-fall-2027_9b2afa1b-28fa-4ae4-8f69-80ce64059065" || shopify[0].Location != "Remote - Canada" {
+		t.Fatalf("shopify %#v", shopify)
+	}
+
+	wolverine := parse(t, Board{Name: "Wolverine Trading", ATS: "pinpoint", Slug: "wolve"}, mustJSON(map[string]any{"data": []any{
+		map[string]any{"title": "Software Engineer - Summer 2027", "url": "https://careers.wolve.com/en/postings/1", "employment_type_text": "Internship", "location": map[string]any{"name": "Chicago, IL"}},
+		map[string]any{"title": "C++ Software Engineer", "url": "https://careers.wolve.com/en/postings/2", "employment_type_text": "Full Time"},
+	}}), now)
+	if len(wolverine) != 1 || wolverine[0].Title != "Software Engineer - Summer 2027 (Internship)" {
+		t.Fatalf("wolverine %#v", wolverine)
+	}
+
+	davinci := parse(t, Board{Name: "Da Vinci", ATS: "sitemap", Path: "/job/"}, `<url><loc>https://davincitrading.com/job/quant-trading-intern/</loc><lastmod>2026-10-21T05:00:20+00:00</lastmod></url><url><loc>https://davincitrading.com/about/</loc></url>`, now)
+	if len(davinci) != 1 || davinci[0].Title != "Quant Trading Intern" {
+		t.Fatalf("davinci %#v", davinci)
 	}
 }

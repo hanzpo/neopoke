@@ -138,6 +138,29 @@ func TestFailingScheduleOpensAFixTaskAfterTheGrace(t *testing.T) {
 	}
 }
 
+func TestRunCutOffByARestartIsNotAFailure(t *testing.T) {
+	a := newAutofix(t)
+	j, err := a.sched.Store.Add(scheduler.NewJob{Name: "d2l-deadlines-poll", Expression: "15 */3 * * *", Timezone: "UTC", Kind: "script", Payload: `{"path":"d2l-deadlines"}`, RoomID: "!r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.sqlDB.Exec("update schedule_jobs set updated_at = ?", db.ISO(time.Now().Add(-6*time.Hour)))
+	// A deploy landed mid-run of a job that runs every three hours: its next run is
+	// hours away, so the cut-off run stays the latest long past the grace.
+	a.run(t, j.ID, "succeeded", 3*time.Hour+10*time.Minute, "")
+	a.run(t, j.ID, "failed", 10*time.Minute+time.Second, "daemon restarted")
+	a.checkSchedules()
+	if o, _ := a.results(); len(o) != 0 {
+		t.Fatalf("a run cut off by a restart opened %v", o)
+	}
+	// Real failures around it still count, without it.
+	a.run(t, j.ID, "failed", 11*time.Minute, "exited 1")
+	a.checkSchedules()
+	if o, _ := a.results(); len(o) != 1 || !strings.Contains(o[0], "failed 1 run(s) in a row") {
+		t.Fatalf("opened %v", o)
+	}
+}
+
 func TestFailedCIOnMainOpensAFixTask(t *testing.T) {
 	a := newAutofix(t)
 	var calls []string

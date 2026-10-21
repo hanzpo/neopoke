@@ -44,8 +44,8 @@ func (d *Daemon) checkSchedules() {
 }
 
 // failingStreak counts the failed runs since the last success and since since (runs
-// newest first; running and skipped runs are passed over). first is when the streak
-// began.
+// newest first; running and skipped runs are passed over, and so are runs a restart
+// cut off, which say nothing about the job). first is when the streak began.
 func failingStreak(runs []*scheduler.Run, since time.Time) (n int, first time.Time, latest *scheduler.Run) {
 	for _, r := range runs {
 		started, err := time.Parse(time.RFC3339Nano, r.StartedAt)
@@ -54,6 +54,9 @@ func failingStreak(runs []*scheduler.Run, since time.Time) (n int, first time.Ti
 		}
 		switch r.Status {
 		case "failed":
+			if tasks.Str(r.Error) == "daemon restarted" {
+				continue
+			}
 			n++
 			if latest == nil {
 				latest = r

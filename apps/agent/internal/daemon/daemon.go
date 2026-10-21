@@ -1226,7 +1226,10 @@ func (d *Daemon) relayToManager(roomID, notice string, pushFn func(reply string)
 	defer d.mx.SetTyping(d.ctx, roomID, false)
 	if pi == nil {
 		log.Printf("[neopoke:%s] relay error: pi could not be started", roomID)
-		d.mx.SendText(d.ctx, roomID, notice) // fall back to raw
+		// Fall back to the raw notice, recorded as posted so the apps show it too.
+		if _, err := d.mx.SendText(d.ctx, roomID, notice); err == nil {
+			d.history.Store.Add(roomID, d.threadOf(roomID), "system", "[notice] "+strings.TrimPrefix(notice, "[system] "), 0, nil)
+		}
 		return
 	}
 	reply, err := pi.Prompt(prompt, 0, nil)
@@ -1249,7 +1252,10 @@ func (d *Daemon) relayToManager(roomID, notice string, pushFn func(reply string)
 	if err != nil {
 		log.Printf("[neopoke:%s] relay error: %v", roomID, err)
 		d.report("daemon:relay", "neo failed to relay a system notice", fmt.Sprintf("Room %s: %v\n\nNotice:\n%s", roomID, err, tasks.SliceUTF16(notice, 1000)), 2, time.Hour)
-		d.mx.SendText(d.ctx, roomID, notice) // fall back to raw
+		// Fall back to the raw notice, recorded as posted so the apps show it too.
+		if _, err := d.mx.SendText(d.ctx, roomID, notice); err == nil {
+			d.history.Store.Add(roomID, d.threadOf(roomID), "system", "[notice] "+strings.TrimPrefix(notice, "[system] "), 0, nil)
+		}
 		return
 	}
 	r.mu.Lock()

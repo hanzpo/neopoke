@@ -950,8 +950,54 @@ textarea:focus {
   padding: 16px 24px 0;
 }
 .panel.full {
+  top: 0;
+  right: 0;
+  bottom: 0;
   width: 100vw;
+  border-radius: 0;
   border-left: 0;
+}
+/* Full screen keeps a readable column, as Messages does on a wide window. */
+.panel.full .panel-main {
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+}
+.panel.full .panel-head {
+  padding-left: max(24px, calc((100% - 880px) / 2 + 24px));
+  padding-right: 16px;
+}
+/* The left edge drags to resize. */
+.panel-resize {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.panel-resize::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 3px;
+  height: 36px;
+  margin-top: -18px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.22);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.panel-resize:hover::after,
+.panel.resizing .panel-resize::after {
+  opacity: 1;
+}
+.panel.resizing {
+  transition: none;
+  user-select: none;
 }
 .panel.full .panel-grid {
   grid-template-columns: minmax(0, 1fr);
@@ -1440,6 +1486,11 @@ textarea:focus {
 .chat-field .send:not(:disabled):hover {
   background: #3a9dff;
   color: #fff;
+}
+.chat-field .send.stop,
+.chat-field .send.stop:not(:disabled):hover {
+  background: var(--fg-strong);
+  color: #000;
 }
 .chat-field .send:disabled {
   opacity: 1;
@@ -2687,6 +2738,9 @@ textarea:focus {
   }
   .panel-actions {
     gap: 4px;
+  }
+  .panel-resize {
+    display: none;
   }
   .panel-actions .btn {
     width: 34px;

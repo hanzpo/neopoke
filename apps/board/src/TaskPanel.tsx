@@ -34,6 +34,44 @@ function readFull() {
   }
 }
 
+// The panel's width, dragged from its left edge; remembered per browser. null is the default.
+const WIDTH = "neo-panel-width";
+const MIN_WIDTH = 520;
+function readWidth() {
+  try {
+    const w = Number(localStorage.getItem(WIDTH));
+    return w >= MIN_WIDTH ? w : null;
+  } catch {
+    return null;
+  }
+}
+
+function usePanelWidth() {
+  const [width, setWidth] = useState(readWidth);
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => {
+    try {
+      width ? localStorage.setItem(WIDTH, String(width)) : localStorage.removeItem(WIDTH);
+    } catch {}
+  }, [width]);
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDragging(true);
+  };
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragging) return;
+    // The panel hangs 10px in from the window's right edge.
+    setWidth(Math.round(Math.min(Math.max(innerWidth - 10 - e.clientX, MIN_WIDTH), innerWidth - 20)));
+  };
+  const stop = () => setDragging(false);
+  return {
+    width,
+    dragging,
+    handle: { onPointerDown, onPointerMove, onPointerUp: stop, onPointerCancel: stop, onDoubleClick: () => setWidth(null) },
+  };
+}
+
 export function TaskPanel({
   api,
   task,
@@ -56,6 +94,7 @@ export function TaskPanel({
   const [goalOpen, setGoalOpen] = useState(false);
   // Full screen gives the conversation and terminal the whole window; remembered per browser.
   const [full, setFull] = useState(readFull);
+  const size = usePanelWidth();
   useEffect(() => {
     try {
       localStorage.setItem(FULL, full ? "1" : "0");
@@ -107,7 +146,14 @@ export function TaskPanel({
     iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
 
   return (
-    <aside className={`panel ${full ? "full" : ""} ${leaving ? "leaving" : ""}`} aria-label={`Task ${task.id}`}>
+    <aside
+      className={`panel ${full ? "full" : ""} ${leaving ? "leaving" : ""} ${size.dragging ? "resizing" : ""}`}
+      style={!full && size.width ? { width: `min(${size.width}px, calc(100vw - 20px))` } : undefined}
+      aria-label={`Task ${task.id}`}
+    >
+      {!full && (
+        <div className="panel-resize" role="separator" aria-orientation="vertical" title="Drag to resize; double-click to reset" {...size.handle} />
+      )}
       <header className="panel-head">
         <IconButton label="Back" className="mobile-only panel-back" onClick={onClose}>
           <CaretLeft size={20} weight="bold" />
@@ -222,7 +268,7 @@ export function TaskPanel({
             </nav>
           )}
           <div className="panel-body">
-            {tab === "conversation" && <Conversation api={api} task={task} onChanged={onChanged} />}
+            {tab === "conversation" && <Conversation api={api} task={task} onChanged={onChanged} onStop={() => void act(api.stop(task.id))} />}
             {tab === "terminal" && <Terminal api={api} task={task} onNote={setNote} onChanged={onChanged} />}
             {tab === "activity" && <Activity api={api} task={task} />}
           </div>
@@ -285,7 +331,7 @@ function toBlocks(entries: TranscriptEntry[]): Block[] {
   return out;
 }
 
-function Conversation({ api, task, onChanged }: { api: Api; task: Task; onChanged: () => void }) {
+function Conversation({ api, task, onChanged, onStop }: { api: Api; task: Task; onChanged: () => void; onStop: () => void }) {
   const { data, error } = usePoll(() => api.transcript(task.id), 2500, `t${task.id}`);
   const [pending, setPending] = useState<{ text: string; at: number; pictures: Picture[] }[]>([]);
   const pics = usePictures();
@@ -347,6 +393,9 @@ function Conversation({ api, task, onChanged }: { api: Api; task: Task; onChange
         <ChatInput
           ready={pics.pictures.length > 0}
           onPasteFiles={(files) => void pics.attach(files)}
+          // While it works, an empty box offers to interrupt (Esc does too); typing steers instead.
+          onStop={working ? onStop : undefined}
+          stopLabel={durable ? "Interrupt Claude (Esc)" : "Stop the worker (Esc)"}
           above={pics.tray}
           leading={pics.button}
           placeholder={

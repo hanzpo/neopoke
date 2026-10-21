@@ -29,7 +29,7 @@ export function QuickJobsView({
           </Button>
         )}
         {tasks.some((t) => isFinished(t.status) && !t.hidden) && (
-          <Button onClick={hidden.hideAll}>
+          <Button variant="subtle" onClick={hidden.hideAll}>
             <EyeSlash size={16} />
             Hide finished
           </Button>

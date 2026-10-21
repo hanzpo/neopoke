@@ -222,6 +222,9 @@ kbd {
     background-color 0.15s,
     color 0.15s;
 }
+.icon-btn.on {
+  color: var(--fg-strong);
+}
 .icon-btn.small {
   width: 24px;
   height: 24px;
@@ -932,8 +935,17 @@ textarea:focus {
   font-weight: 600;
   color: var(--fg-2);
 }
-.panel-actions {
+/* The tabs, as a segmented control at the bar's right, before the actions. */
+.panel-seg {
+  flex: none;
   margin-left: auto;
+}
+.panel-seg button {
+  height: 26px;
+  padding: 0 11px;
+}
+.panel-actions {
+  margin-left: 4px;
   display: flex;
   gap: 8px;
   align-items: center;
@@ -942,7 +954,7 @@ textarea:focus {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 280px;
+  grid-template-columns: minmax(0, 1fr) 256px;
 }
 .panel-main {
   min-width: 0;
@@ -1001,6 +1013,12 @@ textarea:focus {
   transition: none;
   user-select: none;
 }
+.panel-grid.no-info {
+  grid-template-columns: minmax(0, 1fr);
+}
+.panel-grid.no-info .details {
+  display: none;
+}
 .panel.full .panel-grid {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -1012,6 +1030,7 @@ textarea:focus {
   margin-top: 0;
 }
 .panel-head-title {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1116,9 +1135,12 @@ textarea:focus {
   flex-direction: column;
 }
 
+.details .muted {
+  color: var(--fg-2);
+}
 .details {
   margin: 0;
-  padding: 20px;
+  padding: 16px 18px;
   border-left: 1px solid var(--line);
   background: var(--bg-sidebar);
   display: grid;
@@ -1360,16 +1382,18 @@ textarea:focus {
 }
 
 .steps {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
+}
+.steps.open {
   background: var(--bg-sidebar);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 .steps-head {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: 6px;
+  padding: 4px 6px;
   background: none;
   border: 0;
   font-size: 13px;
@@ -2471,6 +2495,9 @@ textarea:focus {
   .only-narrow {
     display: inline-flex !important;
   }
+  .hide-narrow {
+    display: none;
+  }
 }
 @media (max-width: 860px) {
   /* Phone: a compact top bar, content, and an iOS-style tab bar at the bottom. */
@@ -2745,8 +2772,28 @@ textarea:focus {
     padding-bottom: env(safe-area-inset-bottom);
   }
   .panel-head {
+    flex-wrap: wrap;
     padding: 10px 8px 10px 16px;
     gap: 8px;
+  }
+  /* One row of bar on a phone: the title takes what's left, the status shows as its glyph. */
+  .panel-head-title {
+    flex: 1 1 0;
+  }
+  .panel-head .lozenge {
+    gap: 0;
+    padding: 0 5px;
+    font-size: 0;
+  }
+  /* On a phone the tabs take their own full-width row under the bar, as on iOS. */
+  .panel-seg {
+    order: 10;
+    flex: 1 0 100%;
+    margin: 2px 8px 0 0;
+  }
+  .panel-seg button {
+    flex: 1;
+    justify-content: center;
   }
   .panel-actions {
     gap: 4px;

@@ -24,14 +24,16 @@ const testCatalogue = `{"top":["Google"],"aliases":{"HRT":"Hudson River Trading"
 
 // boards is the fake internet for swejobs: every job board, list and Meta.
 type boards struct {
-	mu         sync.Mutex
-	simplify   string
-	nuft       string
-	greenhouse string
-	workday    int // status
-	metaJobs   string
-	sessions   int // Eightfold sessions handed out
-	srv        *fakeServer
+	mu          sync.Mutex
+	simplify    string
+	nuft        string
+	greenhouse  string
+	workday     int // status
+	metaJobs    string
+	sessions    int    // Eightfold sessions handed out
+	wdSessions  int    // Workday sessions handed out
+	deadSession string // a Workday session cookie the board now refuses
+	srv         *fakeServer
 }
 
 func (b *boards) set(fn func(b *boards)) {
@@ -70,7 +72,16 @@ func newBoards(t *testing.T) *boards {
 			if b.workday != 200 {
 				return b.workday, "slow down", nil
 			}
-			return 200, `{"jobPostings":[{"title":"Software Engineering Intern","externalPath":"/job/X_1","postedOn":"Posted Today"}]}`, nil
+			cookie := r.Header.Get("cookie")
+			if b.deadSession != "" && strings.Contains(cookie, b.deadSession) {
+				return 429, "slow down", nil
+			}
+			var h map[string]string
+			if cookie == "" {
+				b.wdSessions++
+				h = map[string]string{"Set-Cookie": fmt.Sprintf("PLAY_SESSION=w%d; Path=/", b.wdSessions)}
+			}
+			return 200, `{"jobPostings":[{"title":"Software Engineering Intern","externalPath":"/job/X_1","postedOn":"Posted Today"}]}`, h
 		case "community.workday.com/maintenance-page":
 			return 302, "", map[string]string{"Location": "https://static.community.workday.com/maintenance-page.html"}
 		case "static.community.workday.com/maintenance-page.html":
@@ -490,6 +501,28 @@ func TestEightfoldKeepsItsSessionCookieAcrossPolls(t *testing.T) {
 	}
 	if reqs := board(); len(reqs) != 1 || reqs[0].Header.Get("cookie") != "_vs=s1" {
 		t.Fatalf("second poll: %+v", reqs)
+	}
+}
+
+func TestWorkdayStartsANewSessionWhenTheStoredOneIsRefused(t *testing.T) {
+	w := newSwejobsWorld(t)
+	w.b.set(func(b *boards) { b.workday = 200 })
+	session := func() string {
+		return w.te.str(t, "select cookies from swejobs_sources where source = 'workday:nvidia'")
+	}
+	w.runAt(0)
+	if got := session(); got != "PLAY_SESSION=w1" {
+		t.Fatalf("stored cookies after first poll: %q", got)
+	}
+
+	// The board now refuses that session without handing out a new one.
+	w.b.set(func(b *boards) { b.deadSession = "PLAY_SESSION=w1" })
+	w.runAt(1)
+	if got := w.te.str(t, "select coalesce(last_error, 'ok') from swejobs_sources where source = 'workday:nvidia'"); got != "ok" {
+		t.Fatalf("run at +1m: %s", got)
+	}
+	if got := session(); got != "PLAY_SESSION=w2" {
+		t.Fatalf("stored cookies after refused session: %q", got)
 	}
 }
 

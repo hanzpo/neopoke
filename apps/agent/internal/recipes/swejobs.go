@@ -663,6 +663,9 @@ func (s *swejobs) collect(cat *Catalogue) ([]sourceResult, []string, error) {
 				}
 				// A board is polled as one returning visitor: Microsoft's Eightfold answers
 				// 429 to a request without the session cookie it set, and 200 with it.
+				// Salesforce's Workday answered 429 for eight hours to a stored session pinned
+				// to one backend, and 200 to a new visitor; a 429 that hands out no new
+				// session gets one retry without cookies.
 				var r fetched
 				var err error
 				for try := 0; ; try++ {
@@ -673,9 +676,14 @@ func (s *swejobs) collect(cat *Catalogue) ([]sourceResult, []string, error) {
 					r, err = s.get(req.URL, cond, req.Method, req.Body, extra)
 					merged := mergeCookies(jar, r.cookies)
 					fresh := merged != jar
-					jar = merged
-					if r.status != 429 || !fresh || try > 0 {
+					if r.status != 429 || try > 0 || !fresh && jar == "" {
+						jar = merged
 						break
+					}
+					if fresh {
+						jar = merged
+					} else {
+						jar = ""
 					}
 				}
 				if err != nil {

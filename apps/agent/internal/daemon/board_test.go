@@ -68,6 +68,7 @@ func (f *fakeDurable) Capture(int64, int, int) (string, error) {
 	return "screen", nil
 }
 func (f *fakeDurable) Transcript(int64, int) ([]tasks.TranscriptEntry, error) { return nil, nil }
+func (f *fakeDurable) Draft(int64) (string, error)                            { return "", nil }
 
 type fakeRunner struct{ pumped int }
 

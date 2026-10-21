@@ -197,6 +197,17 @@ export function demoClient(): Api {
         { id: 2, ts: iso(12), kind: "progress", text: "Claude is working" },
       ],
     }),
+    // Task 71's reply grows a few words a second, as Claude streams it.
+    draft: async (id) => ({
+      text:
+        id === 71
+          ? "The etag test fails because the mock clock starts at zero, so the first retry lands before the cache entry exists. "
+              .repeat(4)
+              .split(" ")
+              .slice(0, 8 + ((Date.now() / 250) % 60))
+              .join(" ")
+          : "",
+    }),
     transcript: async (id) =>
       id === 71
         ? transcript

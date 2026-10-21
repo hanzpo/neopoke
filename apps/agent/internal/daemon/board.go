@@ -58,6 +58,7 @@ type Durable interface {
 	Close(id int64) string
 	Capture(id int64, pane, lines int) (string, error)
 	Transcript(id int64, limit int) ([]tasks.TranscriptEntry, error)
+	Draft(id int64) (string, error)
 }
 
 // Runner is what the APIs need of the ephemeral worker runner.
@@ -583,6 +584,19 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 		} else {
 			send(200, nonNil(tasks.LogWithPictures(d.Store.Log(id, 400))))
 		}
+		return nil
+	}
+	// The reply Claude is writing right now, off its screen: the transcript only has finished ones.
+	if r.Method == http.MethodGet && action == "draft" {
+		text := ""
+		if durable {
+			s, err := d.Durable.Draft(id)
+			if err != nil {
+				return err
+			}
+			text = s
+		}
+		send(200, map[string]string{"text": text})
 		return nil
 	}
 	if r.Method == http.MethodGet && action == "screen" {

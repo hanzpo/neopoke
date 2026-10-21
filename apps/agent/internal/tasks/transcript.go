@@ -3,6 +3,7 @@ package tasks
 import (
 	"encoding/json"
 	"github.com/hanzpo/neopoke/apps/agent/internal/jsjson"
+	"regexp"
 	"strings"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/media"
@@ -109,6 +110,17 @@ func contentText(raw json.RawMessage) string {
 	return b.String()
 }
 
+// Claude Code keeps a bracketed paste (how neo and the board send messages) wrapped in
+// these tags; the board shows what was said, not the wrapper.
+var pastedRe = regexp.MustCompile(`\n*</?pasted_content id="[^"]*">\n*`)
+
+func unwrapPasted(role, text string) string {
+	if role != "user" || !strings.Contains(text, "<pasted_content") {
+		return text
+	}
+	return strings.TrimSpace(pastedRe.ReplaceAllString(text, "\n"))
+}
+
 // ParseTranscript turns Claude Code's session JSONL into a flat list of messages,
 // tool calls and (clipped) results.
 func ParseTranscript(jsonl string) []TranscriptEntry {
@@ -153,7 +165,7 @@ func ParseTranscript(jsonl string) []TranscriptEntry {
 		var str string
 		if json.Unmarshal(msg.Content, &str) == nil {
 			if jsTrim(str) != "" {
-				out = append(out, WithPictures(TranscriptEntry{TS: ts, Role: role, Kind: "text", Text: str, Model: model}))
+				out = append(out, WithPictures(TranscriptEntry{TS: ts, Role: role, Kind: "text", Text: unwrapPasted(role, str), Model: model}))
 			}
 			continue
 		}
@@ -175,7 +187,7 @@ func ParseTranscript(jsonl string) []TranscriptEntry {
 			thinking, _ := c.Thinking.(string)
 			switch {
 			case c.Type == "text" && jsTrim(text) != "":
-				out = append(out, WithPictures(TranscriptEntry{TS: ts, Role: role, Kind: "text", Text: text, Model: model}))
+				out = append(out, WithPictures(TranscriptEntry{TS: ts, Role: role, Kind: "text", Text: unwrapPasted(role, text), Model: model}))
 			case c.Type == "thinking" && jsTrim(thinking) != "":
 				out = append(out, TranscriptEntry{TS: ts, Role: "assistant", Kind: "thinking", Text: clipUTF16(thinking, 2000), Model: model})
 			case c.Type == "tool_use":

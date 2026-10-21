@@ -61,6 +61,8 @@ type Task struct {
 	Hidden int `json:"hidden"`
 	// Title is short, for cards: Claude's own for durable tasks, else from the cheap model.
 	Title *string `json:"title"`
+	// Summary is one short line under the title, for a prompt too long to show as it is.
+	Summary *string `json:"summary"`
 }
 
 // Str dereferences a nullable column ("" for null).
@@ -95,7 +97,7 @@ type CreateOptions struct {
 	Cwd  string
 }
 
-const columns = "id, room_id, goal, context, status, created_at, started_at, finished_at, result, error, progress, kind, host, tmux, cwd, claude_session, transcript, hook_token, last_hook_at, hidden, title"
+const columns = "id, room_id, goal, context, status, created_at, started_at, finished_at, result, error, progress, kind, host, tmux, cwd, claude_session, transcript, hook_token, last_hook_at, hidden, title, summary"
 
 var laterColumns = []struct{ name, def string }{
 	{"kind", "text not null default 'ephemeral'"},
@@ -108,6 +110,7 @@ var laterColumns = []struct{ name, def string }{
 	{"last_hook_at", "text"},
 	{"hidden", "integer not null default 0"},
 	{"title", "text"},
+	{"summary", "text"},
 }
 
 var active = []string{Queued, Running, Blocked, Awaiting}
@@ -195,7 +198,7 @@ type scanner interface{ Scan(dest ...any) error }
 func scanTask(r scanner) (*Task, error) {
 	var t Task
 	err := r.Scan(&t.ID, &t.RoomID, &t.Goal, &t.Context, &t.Status, &t.CreatedAt, &t.StartedAt, &t.FinishedAt, &t.Result, &t.Error,
-		&t.Progress, &t.Kind, &t.Host, &t.Tmux, &t.Cwd, &t.ClaudeSession, &t.Transcript, &t.HookToken, &t.LastHookAt, &t.Hidden, &t.Title)
+		&t.Progress, &t.Kind, &t.Host, &t.Tmux, &t.Cwd, &t.ClaudeSession, &t.Transcript, &t.HookToken, &t.LastHookAt, &t.Hidden, &t.Title, &t.Summary)
 	if err != nil {
 		return nil, err
 	}
@@ -305,6 +308,17 @@ func (s *Store) SetTitle(id int64, title string, onlyIfEmpty bool) {
 		q += " and title is null"
 	}
 	s.db.Exec(q, SliceUTF16(title, 120), id)
+}
+
+// SetSummary sets a task's one-line summary (120 chars max).
+func (s *Store) SetSummary(id int64, summary string) {
+	s.db.Exec("update tasks set summary = ? where id = ? and summary is null", SliceUTF16(summary, 120), id)
+}
+
+// Unsummarized are recent tasks whose prompt is too long to show as a subtitle and
+// that have no summary yet, newest first.
+func (s *Store) Unsummarized(limit int) []*Task {
+	return s.many("select "+columns+" from tasks where summary is null and length(goal) > ? order by id desc limit ?", SummaryOver, limit)
 }
 
 // Untitled are recent tasks still without a title, newest first.

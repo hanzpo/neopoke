@@ -22,6 +22,14 @@ const titleSystem = `You write a title for a task someone asked an assistant to 
 Output only the title: 3 to 8 words, sentence case, no quotes, no trailing period.
 Name the thing being done, not who asked. Example: "Market analysis for an international student app".`
 
+const summarySystem = `You write a one-line summary of a task someone asked an assistant to do.
+Output only the summary: at most 12 words, sentence case, no quotes, no trailing period.
+Say what is wanted, concretely, without repeating a title. Example: "Limit to US and Canada, drop security, data and QA roles".`
+
+// SummaryOver is how long a prompt has to be (characters) before it gets a summary;
+// shorter ones are shown as they are.
+const SummaryOver = 90
+
 // isJSSpace is JavaScript's whitespace + line terminators (String.prototype.trim, \s).
 func isJSSpace(r rune) bool {
 	switch r {
@@ -107,6 +115,15 @@ func AITitle(jsonl string) string {
 // GenerateTitle asks the cheap model for a title with a toolless `pi -p` (bin "" is
 // "pi"; tests pass a fake). "" on any failure; titles are cosmetic. timeout 0 means 30s.
 func GenerateTitle(bin, goal, model string, timeout time.Duration) string {
+	return generateLine(bin, titleSystem, goal, model, timeout)
+}
+
+// GenerateSummary is GenerateTitle's one-line summary, for the panel's subtitle.
+func GenerateSummary(bin, goal, model string, timeout time.Duration) string {
+	return generateLine(bin, summarySystem, goal, model, timeout)
+}
+
+func generateLine(bin, system, goal, model string, timeout time.Duration) string {
 	if bin == "" {
 		bin = "pi"
 	}
@@ -115,7 +132,7 @@ func GenerateTitle(bin, goal, model string, timeout time.Duration) string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "-p", "--no-tools", "--no-extensions", "--no-session", "--model", model, "--system-prompt", titleSystem, SliceUTF16(goal, 4000))
+	cmd := exec.CommandContext(ctx, bin, "-p", "--no-tools", "--no-extensions", "--no-session", "--model", model, "--system-prompt", system, SliceUTF16(goal, 4000))
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Env = os.Environ()

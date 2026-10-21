@@ -161,7 +161,11 @@ export function TaskPanel({
         <span className="panel-key">
           {durable ? "Claude" : "Quick job"} · #{task.id}
         </span>
-        {full && <span className="panel-head-title">{task.title ?? task.goal}</span>}
+        {/* The title lives in the bar; the summary and prompt in the sidebar. Everything
+            under the tabs is the conversation's. */}
+        <span className="panel-head-title" title={task.goal}>
+          {task.title ?? task.goal}
+        </span>
         <Lozenge status={task.status} />
         <div className="panel-actions">
           {live && (
@@ -218,26 +222,6 @@ export function TaskPanel({
 
       <div className="panel-grid">
         <div className="panel-main">
-          {full ? null : task.title ? (
-            <>
-              <h2 className="panel-title">{task.title}</h2>
-              <button
-                className={`panel-prompt ${goalOpen ? "open" : ""}`}
-                onClick={() => setGoalOpen(!goalOpen)}
-                title={goalOpen ? "Collapse" : "Show the whole prompt"}
-              >
-                {task.goal}
-              </button>
-            </>
-          ) : (
-            <button
-              className={`panel-title ${goalOpen ? "open" : ""}`}
-              onClick={() => setGoalOpen(!goalOpen)}
-              title={goalOpen ? "Collapse" : "Show the whole goal"}
-            >
-              {task.goal}
-            </button>
-          )}
           {/* The status, the composer and the actions already say what to do; only a
               blocked task's question is worth the space, and only off the conversation tab,
               where it is already the latest message. One line; clicking it goes to the chat. */}
@@ -275,9 +259,17 @@ export function TaskPanel({
         </div>
 
         <dl className="details">
-          <dt>Status</dt>
-          <dd>
-            <Lozenge status={task.status} />
+          <dt>Summary</dt>
+          <dd className="details-summary">
+            <p>{task.summary ?? task.goal}</p>
+            {(task.summary || task.goal.length > 90) && (
+              <>
+                <button className="link" onClick={() => setGoalOpen(!goalOpen)} aria-expanded={goalOpen}>
+                  {goalOpen ? "Hide prompt" : "Show prompt"}
+                </button>
+                {goalOpen && <p className="details-prompt">{task.goal}</p>}
+              </>
+            )}
           </dd>
           <dt>Runs as</dt>
           <dd>{durable ? "Claude Code (durable)" : "Quick job (ephemeral)"}</dd>

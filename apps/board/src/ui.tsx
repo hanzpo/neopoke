@@ -1,6 +1,6 @@
 // Shared pieces: buttons, status lozenges, a chat input (enter sends, shift+enter
 // breaks a line), markdown, and polling.
-import { ArrowUp } from "@phosphor-icons/react";
+import { ArrowUp, Square } from "@phosphor-icons/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -160,6 +160,9 @@ export function ChatInput(props: {
   ready?: boolean;
   /** files pasted into the text box */
   onPasteFiles?: (files: File[]) => void;
+  /** something is working: an empty box shows a stop button instead of send, and Esc stops */
+  onStop?: () => void;
+  stopLabel?: string;
 }) {
   const [v, setV] = useState("");
   const [busy, setBusy] = useState(false);
@@ -202,6 +205,12 @@ export function ChatInput(props: {
           props.onPasteFiles(files);
         }}
         onKeyDown={(e) => {
+          if (e.key === "Escape" && props.onStop && !v.trim()) {
+            e.preventDefault();
+            e.stopPropagation();
+            props.onStop();
+            return;
+          }
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             void send();
@@ -209,9 +218,15 @@ export function ChatInput(props: {
         }}
       />
       {props.trailing}
-      <IconButton label="Send (Enter)" className="send" disabled={busy || (!v.trim() && !props.allowEmpty && !props.ready)} onClick={() => void send()}>
-        <ArrowUp size={16} weight="bold" />
-      </IconButton>
+      {props.onStop && !v.trim() && !props.ready ? (
+        <IconButton label={props.stopLabel ?? "Stop (Esc)"} className="send stop" onClick={props.onStop}>
+          <Square size={12} weight="fill" />
+        </IconButton>
+      ) : (
+        <IconButton label="Send (Enter)" className="send" disabled={busy || (!v.trim() && !props.allowEmpty && !props.ready)} onClick={() => void send()}>
+          <ArrowUp size={16} weight="bold" />
+        </IconButton>
+      )}
       </div>
     </div>
   );

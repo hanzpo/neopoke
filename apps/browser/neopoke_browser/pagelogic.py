@@ -78,7 +78,7 @@ def username_for_page(username: str, page_text: str) -> str:
 LOGIN_ERROR_RE = re.compile(r"incorrect user id or password|incorrect password|invalid credentials|access denied|not recognized", re.I)
 TRUST_PROMPT_RE = re.compile(r"yes,? this is my device|trust (this )?browser", re.I)
 PUSH_OFFER_RE = re.compile(r"send me a push|duo push|other options|choose an authentication", re.I)
-PUSH_SENT_RE = re.compile(r"pushed a login request|check your (phone|device)|sent .*push|waiting for", re.I)
+PUSH_SENT_RE = re.compile(r"pushed a login request|check your (phone|device)|check for a (duo )?push|sent .*push|waiting for", re.I)
 
 
 def wants_push(page_text: str) -> bool:

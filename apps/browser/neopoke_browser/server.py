@@ -347,7 +347,7 @@ def keepalive():
             if url not in _keepalive_broken:
                 _keepalive_broken.add(url)
                 host = origin_of(url).split("//")[-1]
-                alert(f"🔐 neo cannot hold its session to {host}: logging in works, but the session is refused straight after. Leaving it alone for an hour.")
+                alert(f"🔐 neo lost its session to {host} and could not get it back. Leaving it alone for an hour.")
 
 
 # ---- screenshots ------------------------------------------------------------------
@@ -441,6 +441,17 @@ def click_matching(session, pattern):
       if (!b) return false; b.click(); return true; })()""" % (json.dumps(pattern), json.dumps(_BTN_SEL)))
 
 
+def click_choice(session, pattern):
+    """Click the innermost visible control whose own text matches. Duo's method list is
+    made of links and list items, which click_matching does not look at."""
+    return js(session, r"""(() => {
+      const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const re = new RegExp(%s, 'i');
+      const hits = [...document.querySelectorAll(%s)].filter(e => vis(e) && re.test(e.innerText || e.value || ''));
+      const inner = hits.filter(e => !hits.some(o => o !== e && e.contains(o)));
+      if (!inner.length) return false; inner[0].click(); return true; })()""" % (json.dumps(pattern), json.dumps(_BTN_SEL + ", a, li, [role=link], [role=option]")))
+
+
 def press_enter(session):
     for kind in ("keyDown", "keyUp"):
         cdp("Input.dispatchKeyEvent", session_id=session, type=kind, key="Enter", code="Enter", windowsVirtualKeyCode=13, **({"text": "\r"} if kind == "keyDown" else {}))
@@ -493,7 +504,9 @@ def fill_credentials(session, page, username, password, done, trail):
 
 
 def handle_duo(session, page, done, trail):
-    """Approve the trusted-device prompt and ask for a push when Duo offers one."""
+    """Approve the trusted-device prompt and ask for a push. Duo opens on the last method
+    used, so when that is a text or a call, go through "Other options" to Duo Push.
+    Returns a reason string when Duo wants something only Hanz can give."""
     duo = duo_session(page)
     if duo is False:
         return False
@@ -508,12 +521,18 @@ def handle_duo(session, page, done, trail):
         done["trust"] += 1
         trail.append("trusted this device")
         return True
-    if wants_push(text) and done["push"] < 2 and click_matching(target, r"send me a push|duo push|push"):
+    if wants_push(text) and done["push"] < 2 and click_choice(target, r"send me a push|duo push"):
         done["push"] += 1
         trail.append("push requested")
         return True
+    if wants_push(text) and not done["push"] and done["other"] < 2 and click_choice(target, r"^\s*other options\s*$"):
+        done["other"] += 1
+        trail.append("asked Duo for other options")
+        return True
     if "duo" in text.lower():
         trail.append(f"duo: {text[:120]}")
+        if done["other"] and not done["push"] and state.get("buttons"):
+            return f"Duo offers no push and asks for something else: {text[:160]}"
     return False
 
 
@@ -543,7 +562,7 @@ def _dump_shots(shots):
 def login_site(start_url, username, password, done_origin, timeout_s=150):
     started = time.time()
     deadline = started + timeout_s
-    trail, done, shots = [], {"username": 0, "password": 0, "push": 0, "trust": 0, "resubmit": 0}, []
+    trail, done, shots = [], {"username": 0, "password": 0, "push": 0, "other": 0, "trust": 0, "resubmit": 0}, []
 
     def failure(error, page=None):
         where = _dump_shots(shots[:8])
@@ -609,6 +628,8 @@ def login_site(start_url, username, password, done_origin, timeout_s=150):
                 continue
             if not acted:
                 acted = handle_duo(session, page, done, trail)
+            if isinstance(acted, str):
+                return failure(acted, page)
             if acted:
                 last_action_at = time.time()
                 continue

@@ -53,6 +53,9 @@ class TestPageLogic(unittest.TestCase):
     def test_push_offer_vs_push_already_sent(self):
         self.assertTrue(wants_push("choose an authentication method: send me a push"))
         self.assertFalse(wants_push("we pushed a login request to your device"))
+        self.assertFalse(wants_push("Check for a Duo Push Verify it's you by approving the notification Other options"))
+        # Duo opened on the text-passcode method: push is reached through Other options.
+        self.assertTrue(wants_push("Send a text passcode Verify it's you by entering the passcode sent in a text Other options"))
         self.assertFalse(wants_push("enter your password"))
 
     def test_browse_bounced_to_sso_vs_followed_a_link(self):

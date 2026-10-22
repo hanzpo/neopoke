@@ -465,11 +465,11 @@ export default function managerTools(pi: ExtensionAPI) {
     name: "site_login",
     label: "Log into site",
     description:
-      "Log neo's browser into a configured website (e.g. 'uwaterloo' for the exam schedule or 'learn.uwaterloo.ca' for D2L) using stored credentials. Hanz gets a Duo push to approve. Use when a worker or recipe reports a site session expired (401/403), or when Hanz asks.",
+      "Log neo's browser into a configured website (e.g. 'uwaterloo' for the exam schedule or 'learn.uwaterloo.ca' for D2L) using stored credentials. Hanz gets a Duo push to approve, so only run it when Hanz asks or agrees. Runs even while automatic logins to the site are paused.",
     promptSnippet: "Re-login to a website whose session expired",
     parameters: Type.Object({ site: Type.String({ description: "site name or host, e.g. uwaterloo or learn.uwaterloo.ca" }) }),
     async execute(_id, p) {
-      const r = await api("POST", "/sites/login", { site: p.site }).catch((e: Error) => ({ ok: false, message: e.message }));
+      const r = await api("POST", "/sites/login", { site: p.site, asked: true }).catch((e: Error) => ({ ok: false, message: e.message }));
       return text(r.message ?? JSON.stringify(r));
     },
   });

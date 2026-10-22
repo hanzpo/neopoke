@@ -130,8 +130,14 @@ neo keeps its own browser sessions (LEARN/D2L today). Two mechanisms, in this or
    `fetch_as_hanz` both go through this, so an expired session self-heals in ~6s.
 
 Hanz is only messaged if a login is still running after 15s, which means Duo is actually
-waiting on him. If a re-login cannot restore the session, he is alerted once and the site
-is skipped for an hour rather than retried every cycle.
+waiting on him. These automatic logins can each send a Duo push, so after one fails the
+daemon tells Hanz why, once, and refuses further automatic logins to that site for 6 hours
+(answering `paused`). A login he asks for through neo (`site_login`, which sends
+`"asked": true`) always runs and lifts the pause when it works.
+
+If Duo opens on another method (a text passcode, a phone call), the scripted login clicks
+"Other options" and picks Duo Push. If Duo offers no push, the login fails at once with
+what Duo asked for instead of waiting out the timeout.
 
 Sites are configured in the `sites.logins` setting: `site|host1,host2|login URL|done origin|optional credential site`. The final field lets separate service-provider sessions (for example, LEARN and the exam schedule) reuse one credential file. A `browse` that gets bounced to a configured site's sign-in page logs in and runs once more.
 

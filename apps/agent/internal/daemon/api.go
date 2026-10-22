@@ -582,20 +582,21 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 				return errMsg(400, "site or host required")
 			}
 			if p(1) == "relogin" {
-				// fire-and-forget for the sidecar's keepalive; failures are alerted
+				// Fire-and-forget for the sidecar. AutoLogin tells Hanz about a failed
+				// login itself, so only an unreadable credential file is alerted here.
 				go func() {
-					res, err := d.Sites.Login(context.WithoutCancel(ctx), key)
-					if err != nil {
-						res.Message = err.Error()
-					}
-					if err != nil || !res.OK {
-						d.Alert("🔐 auto re-login failed: " + res.Message)
+					if _, err := d.Sites.AutoLogin(context.WithoutCancel(ctx), key); err != nil {
+						d.Alert("🔐 auto re-login failed: " + err.Error())
 					}
 				}()
 				send(202, map[string]bool{"started": true})
 				return nil
 			}
-			res, err := d.Sites.Login(ctx, key)
+			login := d.Sites.AutoLogin
+			if b["asked"] == true {
+				login = d.Sites.Login
+			}
+			res, err := login(ctx, key)
 			if err != nil {
 				return err
 			}

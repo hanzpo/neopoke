@@ -229,3 +229,76 @@ func TestQuickLoginStaysQuiet(t *testing.T) {
 		t.Fatal("no Duo hint for a quick login")
 	}
 }
+
+func TestFailedAutoLoginPausesUntilHanzAsks(t *testing.T) {
+	var calls atomic.Int32
+	ok := false
+	var notes []string
+	dir := t.TempDir()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if ok {
+			_, _ = w.Write([]byte(`{"ok":true,"elapsed_s":3}`))
+			return
+		}
+		w.WriteHeader(500)
+		_, _ = w.Write([]byte(`{"ok":false,"error":"Duo offers no push"}`))
+	}))
+	defer srv.Close()
+	now := time.Date(2026, 10, 22, 11, 0, 0, 0, time.UTC)
+	l := New(Options{SecretsDir: dir, Settings: testSites, Sidecar: srv.URL, Client: srv.Client(), AutoPause: time.Hour,
+		Now:    func() time.Time { return now },
+		Notify: func(s string) error { notes = append(notes, s); return nil }})
+	writeCreds(t, dir, "uwaterloo")
+
+	if r, _ := l.AutoLogin(context.Background(), "learn.uwaterloo.ca"); r.OK || r.Paused {
+		t.Fatal(r)
+	}
+	if len(notes) != 1 || notes[0] != "🔐 login to learn.uwaterloo.ca failed: Duo offers no push. neo will not try learn.uwaterloo.ca again on its own until 8:00 AM. Ask neo to log in when you can approve Duo." {
+		t.Fatal(notes)
+	}
+	r, _ := l.AutoLogin(context.Background(), "uwaterloo-learn")
+	if !r.Paused || calls.Load() != 1 || len(notes) != 1 {
+		t.Fatal(r, calls.Load(), notes)
+	}
+	// Other sites are not affected.
+	if r, _ := l.AutoLogin(context.Background(), "uwaterloo"); r.Paused {
+		t.Fatal(r)
+	}
+
+	ok = true
+	if r, _ := l.Login(context.Background(), "learn.uwaterloo.ca"); !r.OK {
+		t.Fatal(r)
+	}
+	if r, _ := l.AutoLogin(context.Background(), "learn.uwaterloo.ca"); !r.OK {
+		t.Fatal("a login Hanz asked for should lift the pause", r)
+	}
+}
+
+func TestAutoLoginPauseEnds(t *testing.T) {
+	l, dir := newLogin(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(500)
+		_, _ = w.Write([]byte(`{"ok":false,"error":"timed out"}`))
+	}, nil)
+	now := time.Now()
+	l.now = func() time.Time { return now }
+	writeCreds(t, dir, "uwaterloo")
+	_, _ = l.AutoLogin(context.Background(), "uwaterloo")
+	if r, _ := l.AutoLogin(context.Background(), "uwaterloo"); !r.Paused {
+		t.Fatal(r)
+	}
+	now = now.Add(l.autoPause + time.Second)
+	if r, _ := l.AutoLogin(context.Background(), "uwaterloo"); r.Paused {
+		t.Fatal(r)
+	}
+}
+
+func TestAutoLoginIsNotPausedBySidecarOutage(t *testing.T) {
+	dir := t.TempDir()
+	writeCreds(t, dir, "uwaterloo")
+	l := New(Options{SecretsDir: dir, Settings: testSites, Sidecar: "http://127.0.0.1:1"})
+	_, _ = l.AutoLogin(context.Background(), "uwaterloo")
+	if r, _ := l.AutoLogin(context.Background(), "uwaterloo"); r.Paused {
+		t.Fatal(r)
+	}
+}

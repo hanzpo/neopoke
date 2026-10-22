@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hanzpo/neopoke/apps/agent/internal/tz"
 )
 
 // Spec is one entry of the sites.logins setting.
@@ -77,6 +79,8 @@ type Settings interface {
 type Result struct {
 	OK      bool   `json:"ok"`
 	Message string `json:"message"`
+	// Paused is set when AutoLogin refused to try because a recent attempt failed.
+	Paused bool `json:"paused,omitempty"`
 }
 
 // Options build a Login.
@@ -91,6 +95,9 @@ type Options struct {
 	Client *http.Client
 	// PushHintAfter is how long a login runs before Hanz hears about a likely Duo push (default 15s).
 	PushHintAfter time.Duration
+	// AutoPause is how long AutoLogin leaves a site alone after a failed attempt (default 6h).
+	AutoPause time.Duration
+	Now       func() time.Time
 }
 
 // Login logs neo into configured sites.
@@ -101,15 +108,24 @@ type Login struct {
 	notify        func(string) error
 	client        *http.Client
 	pushHintAfter time.Duration
+	autoPause     time.Duration
+	now           func() time.Time
 
 	mu       sync.Mutex
 	inflight map[string]*call
+	paused   map[string]pause
+}
+
+type pause struct {
+	until  time.Time
+	reason string
 }
 
 type call struct {
-	done chan struct{}
-	res  Result
-	err  error
+	done    chan struct{}
+	res     Result
+	err     error
+	reached bool
 }
 
 // New is a Login over the given secrets dir and settings.
@@ -121,13 +137,22 @@ func New(o Options) *Login {
 		notify:        o.Notify,
 		client:        o.Client,
 		pushHintAfter: o.PushHintAfter,
+		autoPause:     o.AutoPause,
+		now:           o.Now,
 		inflight:      map[string]*call{},
+		paused:        map[string]pause{},
 	}
 	if l.client == nil {
 		l.client = &http.Client{Timeout: 170 * time.Second}
 	}
 	if l.pushHintAfter == 0 {
 		l.pushHintAfter = 15 * time.Second
+	}
+	if l.autoPause == 0 {
+		l.autoPause = 6 * time.Hour
+	}
+	if l.now == nil {
+		l.now = time.Now
 	}
 	if l.notify == nil {
 		l.notify = func(string) error { return nil }
@@ -167,13 +192,61 @@ func (l *Login) HasCredentials(site string) bool {
 	return err == nil
 }
 
-// Login logs in (deduplicated: concurrent requests for the same site share one
-// attempt). The error is only for an unreadable credential file, which TS let throw.
+// Login logs in because Hanz asked (deduplicated: concurrent requests for the same
+// site share one attempt). The error is only for an unreadable credential file.
 func (l *Login) Login(ctx context.Context, siteOrHost string) (Result, error) {
 	spec, ok := l.Find(siteOrHost)
 	if !ok {
 		return Result{OK: false, Message: fmt.Sprintf("no login configured for %s (sites.logins)", siteOrHost)}, nil
 	}
+	res, _, err := l.attempt(ctx, spec)
+	if err == nil && res.OK {
+		l.mu.Lock()
+		delete(l.paused, spec.Site)
+		l.mu.Unlock()
+	}
+	return res, err
+}
+
+// AutoLogin is a login nobody asked for: a keepalive, a recipe or a fetch that found
+// the session gone. Each attempt can send a Duo push, so after one fails, Hanz hears
+// why once and the site is left alone until the pause ends or he asks for a login.
+func (l *Login) AutoLogin(ctx context.Context, siteOrHost string) (Result, error) {
+	spec, ok := l.Find(siteOrHost)
+	if !ok {
+		return Result{OK: false, Message: fmt.Sprintf("no login configured for %s (sites.logins)", siteOrHost)}, nil
+	}
+	l.mu.Lock()
+	p, isPaused := l.paused[spec.Site]
+	l.mu.Unlock()
+	if isPaused && l.now().Before(p.until) {
+		return Result{OK: false, Paused: true, Message: fmt.Sprintf("automatic login to %s is paused until %s after a failed attempt (%s); ask neo to log in", spec.firstHost(), tz.FmtClock(p.until), p.reason)}, nil
+	}
+	res, reachedSite, err := l.attempt(ctx, spec)
+	if err != nil {
+		return res, err
+	}
+	l.mu.Lock()
+	if res.OK {
+		delete(l.paused, spec.Site)
+		l.mu.Unlock()
+		return res, nil
+	}
+	// A sidecar that is down (a deploy restarting it) says nothing about the site.
+	if !reachedSite {
+		l.mu.Unlock()
+		return res, nil
+	}
+	until := l.now().Add(l.autoPause)
+	l.paused[spec.Site] = pause{until: until, reason: res.Message}
+	l.mu.Unlock()
+	_ = l.notify(fmt.Sprintf("🔐 %s. neo will not try %s again on its own until %s. Ask neo to log in when you can approve Duo.", res.Message, spec.firstHost(), tz.FmtClock(until)))
+	return res, nil
+}
+
+// attempt runs one login per site at a time; reachedSite is whether the sidecar
+// answered, so the failure is about the site rather than the plumbing.
+func (l *Login) attempt(ctx context.Context, spec Spec) (Result, bool, error) {
 	l.mu.Lock()
 	c := l.inflight[spec.Site]
 	if c == nil {
@@ -181,7 +254,7 @@ func (l *Login) Login(ctx context.Context, siteOrHost string) (Result, error) {
 		l.inflight[spec.Site] = c
 		go func() {
 			// Shared by every waiter, so one caller giving up must not cancel it.
-			c.res, c.err = l.run(context.WithoutCancel(ctx), spec)
+			c.res, c.reached, c.err = l.run(context.WithoutCancel(ctx), spec)
 			l.mu.Lock()
 			delete(l.inflight, spec.Site)
 			l.mu.Unlock()
@@ -191,24 +264,24 @@ func (l *Login) Login(ctx context.Context, siteOrHost string) (Result, error) {
 	l.mu.Unlock()
 	select {
 	case <-c.done:
-		return c.res, c.err
+		return c.res, c.reached, c.err
 	case <-ctx.Done():
-		return Result{}, ctx.Err()
+		return Result{}, false, ctx.Err()
 	}
 }
 
-func (l *Login) run(ctx context.Context, spec Spec) (Result, error) {
+func (l *Login) run(ctx context.Context, spec Spec) (Result, bool, error) {
 	file := l.credFile(spec.CredentialsSite)
 	if _, err := os.Stat(file); err != nil {
-		return Result{OK: false, Message: fmt.Sprintf("no credentials for %s: Hanz has to create secrets/site-%s.json", spec.Site, spec.CredentialsSite)}, nil
+		return Result{OK: false, Message: fmt.Sprintf("no credentials for %s: Hanz has to create secrets/site-%s.json", spec.Site, spec.CredentialsSite)}, false, nil
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return Result{}, err
+		return Result{}, false, err
 	}
 	var creds map[string]any
 	if err := json.Unmarshal(data, &creds); err != nil {
-		return Result{}, err
+		return Result{}, false, err
 	}
 	username := present(creds, "username")
 	// Most logins finish in ~5s with no push at all (Duo remembers the device), so stay
@@ -230,13 +303,13 @@ func (l *Login) run(ctx context.Context, spec Spec) (Result, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.sidecar+"/login", bytes.NewReader(body))
 	if err != nil {
 		pushHint.Stop()
-		return Result{OK: false, Message: fmt.Sprintf("login to %s failed: sidecar unreachable (%s)", spec.firstHost(), err.Error())}, nil
+		return Result{OK: false, Message: fmt.Sprintf("login to %s failed: sidecar unreachable (%s)", spec.firstHost(), err.Error())}, false, nil
 	}
 	req.Header.Set("content-type", "application/json")
 	res, err := l.client.Do(req)
 	pushHint.Stop()
 	if err != nil {
-		return Result{OK: false, Message: fmt.Sprintf("login to %s failed: sidecar unreachable (%s)", spec.firstHost(), fetchMessage(err))}, nil
+		return Result{OK: false, Message: fmt.Sprintf("login to %s failed: sidecar unreachable (%s)", spec.firstHost(), fetchMessage(err))}, false, nil
 	}
 	raw, _ := io.ReadAll(res.Body)
 	res.Body.Close()
@@ -254,14 +327,14 @@ func (l *Login) run(ctx context.Context, spec Spec) (Result, error) {
 	elapsed := present(out, "elapsed_s")
 	if resOK && truthy(out["ok"]) {
 		log.Printf("[sites] %s: logged in (%ss)", spec.Site, elapsed)
-		return Result{OK: true, Message: fmt.Sprintf("logged into %s (%ss)", spec.firstHost(), elapsed)}, nil
+		return Result{OK: true, Message: fmt.Sprintf("logged into %s (%ss)", spec.firstHost(), elapsed)}, true, nil
 	}
 	log.Printf("[sites] %s: %s\n  %s", spec.Site, present(out, "error"), strings.Join(logLines, "\n  "))
 	reason := strconv.Itoa(res.StatusCode)
 	if v, ok := out["error"]; ok && v != nil {
 		reason = jsValue(v)
 	}
-	return Result{OK: false, Message: fmt.Sprintf("login to %s failed: %s", spec.firstHost(), reason)}, nil
+	return Result{OK: false, Message: fmt.Sprintf("login to %s failed: %s", spec.firstHost(), reason)}, true, nil
 }
 
 // fetchMessage mirrors the message Node's fetch rejects with.

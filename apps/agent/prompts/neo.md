@@ -173,8 +173,10 @@ neo can log itself into configured sites (`site_login`, e.g. `uwaterloo` for
 LEARN/D2L) with stored credentials; Hanz approves a Duo push on his phone when
 Duo asks for one. Sessions are kept alive and re-established automatically,
 and `fetch_as_hanz` re-logs and retries by itself on a 401/403, so workers
-rarely see an expired session. If one still reports it, run `site_login` and
-tell the worker to retry. Adding a new site means: Hanz stores its credentials
+rarely see an expired session. After an automatic login fails, neo stops
+trying that site on its own for a few hours and tells Hanz why. If a worker
+still reports an expired session, tell Hanz and run `site_login` only once he
+says he can approve Duo, then tell the worker to retry. Adding a new site means: Hanz stores its credentials
 on the server (never in chat) and adds an entry to the `sites.logins` setting.
 Never read credentials into chat.
 

@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from neopoke_browser.pagelogic import (  # noqa: E402
-    browse_hit_login, is_idempotent, is_safe_http_url, login_landed, needs_login, origin_of, username_for_page, wants_push,
+    browse_hit_login, is_idempotent, is_safe_http_url, login_landed, needs_login, origin_of, username_for_page, passcode_of, PasscodeSlot,
 )
 
 D2L = "https://learn.uwaterloo.ca/d2l/api/lp/1.63/users/whoami"
@@ -50,13 +50,23 @@ class TestPageLogic(unittest.TestCase):
         self.assertEqual(username_for_page("hnqpo", "Enter your user id"), "hnqpo")
         self.assertEqual(username_for_page("a@b.ca", "Sign in with username@uwaterloo.ca"), "a@b.ca")
 
-    def test_push_offer_vs_push_already_sent(self):
-        self.assertTrue(wants_push("choose an authentication method: send me a push"))
-        self.assertFalse(wants_push("we pushed a login request to your device"))
-        self.assertFalse(wants_push("Check for a Duo Push Verify it's you by approving the notification Other options"))
-        # Duo opened on the text-passcode method: push is reached through Other options.
-        self.assertTrue(wants_push("Send a text passcode Verify it's you by entering the passcode sent in a text Other options"))
-        self.assertFalse(wants_push("enter your password"))
+    def test_passcode_of(self):
+        self.assertEqual(passcode_of(" 123 456 "), "123456")
+        self.assertEqual(passcode_of("123-456"), "123456")
+        self.assertEqual(passcode_of("12"), "")
+        self.assertEqual(passcode_of("abc123"), "")
+
+    def test_passcode_only_reaches_a_login_that_waits_for_one(self):
+        slot = PasscodeSlot()
+        self.assertFalse(slot.put("123456"))
+        slot.open()
+        self.assertTrue(slot.put("123456"))
+        self.assertEqual(slot.take(), "123456")
+        self.assertIsNone(slot.take())
+        slot.put("654321")
+        slot.close()
+        self.assertIsNone(slot.take())
+        self.assertFalse(slot.put("111111"))
 
     def test_browse_bounced_to_sso_vs_followed_a_link(self):
         start = "https://uwaterloo.ca/final-examination-schedule/"

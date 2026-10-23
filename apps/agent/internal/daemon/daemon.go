@@ -429,18 +429,23 @@ func (d *Daemon) threadOf(roomID string) string {
 
 // notifyRoom posts a notice to the notify room (setting) or, failing that, the first room we know.
 func (d *Daemon) notifyRoom(text string) error {
-	roomID := d.settings.String("notify.room")
-	if roomID == "" {
-		d.mu.Lock()
-		if len(d.order) > 0 {
-			roomID = d.order[0]
-		}
-		d.mu.Unlock()
-	}
+	roomID := d.notifyRoomID()
 	if roomID == "" {
 		return nil
 	}
 	return d.postNotice(roomID, text, "daemon")
+}
+
+func (d *Daemon) notifyRoomID() string {
+	if roomID := d.settings.String("notify.room"); roomID != "" {
+		return roomID
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.order) > 0 {
+		return d.order[0]
+	}
+	return ""
 }
 
 var auditMu sync.Mutex
@@ -878,6 +883,15 @@ var pictureGrace = 1500 * time.Millisecond
 // answer (pi reads it before its next step) instead of waiting to get a reply of its
 // own; otherwise it is queued and the room starts draining if idle.
 func (d *Daemon) enqueue(roomID string, m *matrix.RoomMessage) {
+	// A Duo passcode goes straight to the login waiting for it: neo may be inside that
+	// very login (site_login) and would only read the code after the login gave up.
+	if code := sites.Passcode(m.Body); code != "" && len(m.Images) == 0 && d.sites != nil && d.sites.WaitingForCode() && roomID == d.notifyRoomID() {
+		if m.EventID != "" {
+			d.mx.MarkRead(d.ctx, roomID, m.EventID)
+		}
+		go func() { _ = d.postNotice(roomID, "🔐 "+d.sites.SubmitCode(d.ctx, code), "daemon") }()
+		return
+	}
 	r := d.room(roomID)
 	r.mu.Lock()
 	if t := r.turn; t != nil && !isCommand(m) {

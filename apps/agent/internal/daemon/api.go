@@ -567,6 +567,15 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 			send(200, out)
 			return nil
 		}
+		if r.Method == http.MethodPost && p(1) == "code-sent" {
+			b, err := body()
+			if err != nil {
+				return err
+			}
+			d.Sites.CodeSent(str(b["host"]))
+			send(200, map[string]bool{"ok": true})
+			return nil
+		}
 		if r.Method == http.MethodPost && (p(1) == "login" || p(1) == "relogin") {
 			b, err := body()
 			if err != nil {

@@ -7,6 +7,7 @@
                       session for is readable as Hanz. Self-heals an expired session.
     POST /login       {"url", "username", "password", "done_origin", "timeout_s"?}
                       -> scripted username/password/Duo login, then saves cookies.
+    POST /login/code  {"code"} -> hands the running login the Duo passcode Hanz was texted.
     POST /browse      {"url", "goal", "max_steps"?, "screenshot"?}
                       -> jev-ultrafast drives the page toward a goal.
     POST /screenshot  {"url", "full_page"?, "selector"?}  -> PNG as base64.
@@ -35,6 +36,7 @@ from browser_harness.helpers import cdp
 
 from .pagelogic import (
     LOGIN_ERROR_RE,
+    PasscodeSlot,
     TRUST_PROMPT_RE,
     browse_hit_login,
     is_idempotent,
@@ -42,8 +44,8 @@ from .pagelogic import (
     is_safe_http_url,
     needs_login,
     origin_of,
+    passcode_of,
     username_for_page,
-    wants_push,
 )
 
 # ---- configuration ----------------------------------------------------------------
@@ -256,23 +258,26 @@ def fetch_as_me(url, method="GET", body=None, headers=None):
         raise
 
 
-def ask_daemon_relogin(host, wait=False):
-    """The daemon owns the credentials, so it drives the login (calling /login back here).
-    wait=True blocks until the attempt finished, so the caller must NOT hold LOCK."""
-    try:
-        token = (STATE_DIR / ".api-token").read_text().strip()
-    except OSError:
-        return False
-    path = "/sites/login" if wait else "/sites/relogin"
+def daemon_post(path, payload, timeout):
+    """POST to the daemon's API as the sidecar. Raises on any failure."""
+    token = (STATE_DIR / ".api-token").read_text().strip()
     req = urllib.request.Request(
         DAEMON_URL + path,
-        data=json.dumps({"host": host}).encode(),
+        data=json.dumps(payload).encode(),
         method="POST",
         headers={"authorization": f"Bearer {token}", "content-type": "application/json"},
     )
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.status
+
+
+def ask_daemon_relogin(host, wait=False):
+    """The daemon owns the credentials, so it drives the login (calling /login back here).
+    wait=True blocks until the attempt finished, so the caller must NOT hold LOCK."""
+    path = "/sites/login" if wait else "/sites/relogin"
     try:
-        with urllib.request.urlopen(req, timeout=180 if wait else 10) as r:
-            return r.status < 300
+        # A login can wait minutes for Hanz to send the Duo passcode.
+        return daemon_post(path, {"host": host}, 300 if wait else 10) < 300
     except urllib.error.HTTPError as e:
         # 404 just means neo has no credentials for this host, which is the normal case
         # for any third-party redirect; only a real failure is worth a line.
@@ -503,10 +508,22 @@ def fill_credentials(session, page, username, password, done, trail):
     return False
 
 
-def handle_duo(session, page, done, trail):
-    """Approve the trusted-device prompt and ask for a push. Duo opens on the last method
-    used, so when that is a text or a call, go through "Other options" to Duo Push.
-    Returns a reason string when Duo wants something only Hanz can give."""
+PASSCODE = PasscodeSlot()
+
+_DUO_INPUT = "[...document.querySelectorAll('input')].find(e => !['hidden','checkbox','radio','submit','button'].includes(e.type) && e.getBoundingClientRect().width > 0 && !e.disabled)"
+
+
+def enter_passcode(session, code, trail):
+    type_into(session, _DUO_INPUT, code)
+    if not click_matching(session, r"verify|submit|continue|log ?in"):
+        press_enter(session)
+    trail.append("passcode entered")
+
+
+def handle_duo(session, page, done, trail, site_host):
+    """Approve the trusted-device prompt and get Duo to text Hanz a passcode, which he
+    sends to neo. Duo opens on the last method used; if that is not the text, go through
+    "Other options" to it. Returns a reason string when Duo wants something neo cannot do."""
     duo = duo_session(page)
     if duo is False:
         return False
@@ -521,18 +538,28 @@ def handle_duo(session, page, done, trail):
         done["trust"] += 1
         trail.append("trusted this device")
         return True
-    if wants_push(text) and done["push"] < 2 and click_choice(target, r"send me a push|duo push"):
-        done["push"] += 1
-        trail.append("push requested")
+    # Picking the text from the method list may send it at once and show the code box.
+    texted = done["pick"] and state.get("inputs")
+    if not done["sms"] and (texted or click_choice(target, r"^\s*send a passcode\*?\s*$")):
+        done["sms"] += 1
+        trail.append("text passcode requested")
+        try:
+            daemon_post("/sites/code-sent", {"host": site_host}, 10)
+        except Exception as e:  # noqa: BLE001
+            log(f"could not tell the daemon a passcode was texted: {e}")
         return True
-    if wants_push(text) and not done["push"] and done["other"] < 2 and click_choice(target, r"^\s*other options\s*$"):
+    if not done["sms"] and done["other"] and done["pick"] < 2 and click_choice(target, r"text message passcode"):
+        done["pick"] += 1
+        trail.append("picked the text passcode")
+        return True
+    if not done["sms"] and done["other"] < 2 and click_choice(target, r"^\s*other options\s*$"):
         done["other"] += 1
         trail.append("asked Duo for other options")
         return True
     if "duo" in text.lower():
         trail.append(f"duo: {text[:120]}")
-        if done["other"] and not done["push"] and state.get("buttons"):
-            return f"Duo offers no push and asks for something else: {text[:160]}"
+        if done["other"] and not done["sms"] and state.get("buttons"):
+            return f"Duo offers no text passcode and asks for something else: {text[:160]}"
     return False
 
 
@@ -559,10 +586,10 @@ def _dump_shots(shots):
         return None
 
 
-def login_site(start_url, username, password, done_origin, timeout_s=150):
+def login_site(start_url, username, password, done_origin, timeout_s=240):
     started = time.time()
     deadline = started + timeout_s
-    trail, done, shots = [], {"username": 0, "password": 0, "push": 0, "other": 0, "trust": 0, "resubmit": 0}, []
+    trail, done, shots = [], {"username": 0, "password": 0, "sms": 0, "other": 0, "pick": 0, "trust": 0, "resubmit": 0}, []
 
     def failure(error, page=None):
         where = _dump_shots(shots[:8])
@@ -576,69 +603,87 @@ def login_site(start_url, username, password, done_origin, timeout_s=150):
             out["screenshots"] = where
         return out
 
-    with tab(url="about:blank", background=False) as session:
-        cdp("Page.enable", session_id=session)
-        cdp("Page.navigate", url=start_url, session_id=session)
-        last_signature, last_action_at = None, time.time()
-        left_done_origin, prev_href = False, None
+    PASSCODE.open()
+    try:
+        with tab(url="about:blank", background=False) as session:
+            cdp("Page.enable", session_id=session)
+            cdp("Page.navigate", url=start_url, session_id=session)
+            last_signature, last_action_at = None, time.time()
+            left_done_origin, prev_href = False, None
 
-        while time.time() < deadline:
-            time.sleep(0.7)
-            try:
-                page = js(session, _INSPECT_JS)
-            except Exception as e:  # noqa: BLE001  (navigating; try again next tick)
-                trail.append(f"inspect: {e}")
-                continue
-            if not page:
-                continue
-
-            landed = login_landed(page, start_url, done_origin, left_done_origin, prev_href)
-            left_done_origin = left_done_origin or page["origin"] != done_origin
-            prev_href = page["href"]
-            if landed:
-                trail.append(f"landed on {page['href']}")
-                ORIGIN_TABS.clear()  # warm tabs belong to the previous session
-                save_cookies()
-                return {"ok": True, "url": page["href"], "log": trail, "elapsed_s": round(time.time() - started, 1)}
-
-            signature = _page_signature(page)
-            if signature == last_signature:
-                # Nothing changed since our last action. Nudge the form a couple of times,
-                # then just wait: this is what a pending Duo push looks like.
-                stalled = time.time() - last_action_at > 5
-                if stalled and done["resubmit"] < 2 and (done["username"] or done["password"]) and page["inputs"]:
-                    done["resubmit"] += 1
-                    last_action_at = time.time()
-                    trail.append(f"resubmitted ({submit_form(session)})")
-                continue
-
-            last_signature = signature
-            if len(shots) < 8:
+            while time.time() < deadline:
+                time.sleep(0.7)
                 try:
-                    shots.append(cdp("Page.captureScreenshot", session_id=session, format="png", _response_timeout=10)["data"])
-                except Exception:  # noqa: BLE001
-                    pass
-            trail.append(f"{page['href'][:100]} inputs={[(i['type'], i['name'] or i['id']) for i in page['inputs']]} buttons={[b['text'] or b['id'] for b in page['buttons']][:6]}")
+                    page = js(session, _INSPECT_JS)
+                except Exception as e:  # noqa: BLE001  (navigating; try again next tick)
+                    trail.append(f"inspect: {e}")
+                    continue
+                if not page:
+                    continue
 
-            try:
-                acted = fill_credentials(session, page, username, password, done, trail)
-            except Exception as e:  # noqa: BLE001  (an SSO auto-redirect moved the DOM under us)
-                trail.append(f"skipped: {e}")
-                last_action_at = time.time()
-                continue
-            if not acted:
-                acted = handle_duo(session, page, done, trail)
-            if isinstance(acted, str):
-                return failure(acted, page)
-            if acted:
-                last_action_at = time.time()
-                continue
+                landed = login_landed(page, start_url, done_origin, left_done_origin, prev_href)
+                left_done_origin = left_done_origin or page["origin"] != done_origin
+                prev_href = page["href"]
+                if landed:
+                    trail.append(f"landed on {page['href']}")
+                    ORIGIN_TABS.clear()  # warm tabs belong to the previous session
+                    save_cookies()
+                    return {"ok": True, "url": page["href"], "log": trail, "elapsed_s": round(time.time() - started, 1)}
 
-            if LOGIN_ERROR_RE.search(page["text"]) and done["password"]:
-                trail.append(page["text"][:200])
-                return failure("the site rejected the credentials", page)
+                code = PASSCODE.take() if done["sms"] else None
+                if code:
+                    duo = duo_session(page)
+                    try:
+                        enter_passcode(session if duo in (None, False) else duo, code, trail)
+                    except Exception as e:  # noqa: BLE001
+                        trail.append(f"passcode not entered: {e}")
+                    last_action_at = time.time()
+                    continue
 
-        return failure("timed out waiting for the login to complete (an unapproved Duo push, or an unexpected page)")
+                signature = _page_signature(page)
+                if signature == last_signature:
+                    # Nothing changed since our last action. Nudge the form a couple of times,
+                    # then just wait: this is what waiting on Hanz for the Duo passcode looks like.
+                    stalled = time.time() - last_action_at > 5
+                    if stalled and done["resubmit"] < 2 and (done["username"] or done["password"]) and page["inputs"] and "duosecurity" not in page["href"]:
+                        done["resubmit"] += 1
+                        last_action_at = time.time()
+                        trail.append(f"resubmitted ({submit_form(session)})")
+                    continue
+
+                last_signature = signature
+                if len(shots) < 8:
+                    try:
+                        shots.append(cdp("Page.captureScreenshot", session_id=session, format="png", _response_timeout=10)["data"])
+                    except Exception:  # noqa: BLE001
+                        pass
+                trail.append(f"{page['href'][:100]} inputs={[(i['type'], i['name'] or i['id']) for i in page['inputs']]} buttons={[b['text'] or b['id'] for b in page['buttons']][:6]}")
+
+                try:
+                    # Duo's passcode box is a text field; it must not get the username.
+                    on_duo = "duosecurity" in page["href"]
+                    acted = not on_duo and fill_credentials(session, page, username, password, done, trail)
+                except Exception as e:  # noqa: BLE001  (an SSO auto-redirect moved the DOM under us)
+                    trail.append(f"skipped: {e}")
+                    last_action_at = time.time()
+                    continue
+                if not acted:
+                    acted = handle_duo(session, page, done, trail, origin_of(start_url).split("//")[-1])
+                if isinstance(acted, str):
+                    return failure(acted, page)
+                if acted:
+                    last_action_at = time.time()
+                    continue
+
+                if LOGIN_ERROR_RE.search(page["text"]) and done["password"]:
+                    trail.append(page["text"][:200])
+                    return failure("the site rejected the credentials", page)
+
+            if done["sms"]:
+                return failure("timed out waiting for the Duo passcode")
+            return failure("timed out waiting for the login to complete (an unexpected page)")
+    finally:
+        PASSCODE.close()
 
 
 # ---- jev-ultrafast browsing -------------------------------------------------------
@@ -705,8 +750,17 @@ def route_fetch(body):
 
 def route_login(body):
     with LOCK:
-        result = login_site(body["url"], body["username"], body["password"], body["done_origin"], int(body.get("timeout_s") or 150))
+        result = login_site(body["url"], body["username"], body["password"], body["done_origin"], int(body.get("timeout_s") or 240))
     return (200 if result.get("ok") else 502), result
+
+
+def route_login_code(body):
+    code = passcode_of(str(body["code"]))
+    if not code:
+        return 400, {"error": "a Duo passcode is 4 to 10 digits"}
+    if not PASSCODE.put(code):
+        return 409, {"error": "no login is waiting for a passcode"}
+    return 200, {"ok": True}
 
 
 def route_browse(body):
@@ -744,6 +798,7 @@ def route_cookies_restore(_body):
 ROUTES = {
     "/fetch": (route_fetch, ("url",)),
     "/login": (route_login, ("url", "username", "password", "done_origin")),
+    "/login/code": (route_login_code, ("code",)),
     "/browse": (route_browse, ("url", "goal")),
     "/screenshot": (route_screenshot, ("url",)),
     "/cookies/save": (route_cookies_save, ()),

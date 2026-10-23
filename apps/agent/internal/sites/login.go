@@ -1,6 +1,6 @@
 // Package sites is self-login for websites. The daemon holds the credentials (secrets
-// dir, neo-only) and drives the browser sidecar's scripted /login. Hanz approves the
-// Duo push on his phone.
+// dir, neo-only) and drives the browser sidecar's scripted /login. Duo texts Hanz a
+// passcode, and he sends it to neo.
 package sites
 
 import (
@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -89,11 +90,11 @@ type Options struct {
 	Settings   Settings
 	// Sidecar is the browser sidecar's base URL ($NEOPOKE_BROWSER_URL or http://127.0.0.1:7332).
 	Sidecar string
-	// Notify tells Hanz something (the push hint); errors are ignored.
+	// Notify tells Hanz something (a Duo hint or a passcode request); errors are ignored.
 	Notify func(text string) error
-	// Client defaults to a client with the 170s login timeout.
+	// Client defaults to a client that outlasts the sidecar's login timeout.
 	Client *http.Client
-	// PushHintAfter is how long a login runs before Hanz hears about a likely Duo push (default 15s).
+	// PushHintAfter is how long a login runs before Hanz hears Duo may need him (default 15s).
 	PushHintAfter time.Duration
 	// AutoPause is how long AutoLogin leaves a site alone after a failed attempt (default 6h).
 	AutoPause time.Duration
@@ -114,6 +115,8 @@ type Login struct {
 	mu       sync.Mutex
 	inflight map[string]*call
 	paused   map[string]pause
+	// texted is the site whose running login is waiting for the Duo passcode.
+	texted string
 }
 
 type pause struct {
@@ -143,7 +146,7 @@ func New(o Options) *Login {
 		paused:        map[string]pause{},
 	}
 	if l.client == nil {
-		l.client = &http.Client{Timeout: 170 * time.Second}
+		l.client = &http.Client{Timeout: time.Duration(loginTimeoutS+30) * time.Second}
 	}
 	if l.pushHintAfter == 0 {
 		l.pushHintAfter = 15 * time.Second
@@ -159,6 +162,10 @@ func New(o Options) *Login {
 	}
 	return l
 }
+
+// loginTimeoutS is how long the sidecar gives one login, mostly time for Hanz to read
+// the text and send the code. Callers waiting on a login must outlast it.
+const loginTimeoutS = 240
 
 // Sites are the configured login targets.
 func (l *Login) Sites() []Spec { return ParseSites(l.settings.Strings("sites.logins")) }
@@ -209,7 +216,7 @@ func (l *Login) Login(ctx context.Context, siteOrHost string) (Result, error) {
 }
 
 // AutoLogin is a login nobody asked for: a keepalive, a recipe or a fetch that found
-// the session gone. Each attempt can send a Duo push, so after one fails, Hanz hears
+// the session gone. Each attempt can text Hanz a Duo passcode, so after one fails, Hanz hears
 // why once and the site is left alone until the pause ends or he asks for a login.
 func (l *Login) AutoLogin(ctx context.Context, siteOrHost string) (Result, error) {
 	spec, ok := l.Find(siteOrHost)
@@ -240,7 +247,7 @@ func (l *Login) AutoLogin(ctx context.Context, siteOrHost string) (Result, error
 	until := l.now().Add(l.autoPause)
 	l.paused[spec.Site] = pause{until: until, reason: res.Message}
 	l.mu.Unlock()
-	_ = l.notify(fmt.Sprintf("🔐 %s. neo will not try %s again on its own until %s. Ask neo to log in when you can approve Duo.", res.Message, spec.firstHost(), tz.FmtClock(until)))
+	_ = l.notify(fmt.Sprintf("🔐 %s. neo will not try %s again on its own until %s. Ask neo to log in when you can answer Duo.", res.Message, spec.firstHost(), tz.FmtClock(until)))
 	return res, nil
 }
 
@@ -284,12 +291,15 @@ func (l *Login) run(ctx context.Context, spec Spec) (Result, bool, error) {
 		return Result{}, false, err
 	}
 	username := present(creds, "username")
-	// Most logins finish in ~5s with no push at all (Duo remembers the device), so stay
-	// quiet unless the flow is still going after a while, which means it is waiting on Hanz.
-	pushHint := time.AfterFunc(l.pushHintAfter, func() {
-		_ = l.notify(fmt.Sprintf("🔐 logging into %s as %s. If Duo asks, approve the push on your phone.", spec.firstHost(), username))
+	// Most logins finish in ~5s with no Duo step at all (Duo remembers the device), so stay
+	// quiet unless the flow is still going after a while and no text went out.
+	hint := time.AfterFunc(l.pushHintAfter, func() {
+		if l.waitingFor() != spec.Site {
+			_ = l.notify(fmt.Sprintf("🔐 logging into %s as %s. Duo may need you.", spec.firstHost(), username))
+		}
 	})
-	payload := map[string]any{"url": spec.LoginURL, "done_origin": spec.DoneOrigin, "timeout_s": 150}
+	defer l.stopWaiting(spec.Site)
+	payload := map[string]any{"url": spec.LoginURL, "done_origin": spec.DoneOrigin, "timeout_s": loginTimeoutS}
 	for _, k := range []string{"username", "password"} {
 		if v, ok := creds[k]; ok {
 			payload[k] = v
@@ -302,12 +312,12 @@ func (l *Login) run(ctx context.Context, spec Spec) (Result, bool, error) {
 	body := bytes.TrimRight(buf.Bytes(), "\n")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.sidecar+"/login", bytes.NewReader(body))
 	if err != nil {
-		pushHint.Stop()
+		hint.Stop()
 		return Result{OK: false, Message: fmt.Sprintf("login to %s failed: sidecar unreachable (%s)", spec.firstHost(), err.Error())}, false, nil
 	}
 	req.Header.Set("content-type", "application/json")
 	res, err := l.client.Do(req)
-	pushHint.Stop()
+	hint.Stop()
 	if err != nil {
 		return Result{OK: false, Message: fmt.Sprintf("login to %s failed: sidecar unreachable (%s)", spec.firstHost(), fetchMessage(err))}, false, nil
 	}
@@ -327,6 +337,9 @@ func (l *Login) run(ctx context.Context, spec Spec) (Result, bool, error) {
 	elapsed := present(out, "elapsed_s")
 	if resOK && truthy(out["ok"]) {
 		log.Printf("[sites] %s: logged in (%ss)", spec.Site, elapsed)
+		if l.waitingFor() == spec.Site {
+			_ = l.notify(fmt.Sprintf("🔐 logged into %s.", spec.firstHost()))
+		}
 		return Result{OK: true, Message: fmt.Sprintf("logged into %s (%ss)", spec.firstHost(), elapsed)}, true, nil
 	}
 	log.Printf("[sites] %s: %s\n  %s", spec.Site, present(out, "error"), strings.Join(logLines, "\n  "))
@@ -335,6 +348,72 @@ func (l *Login) run(ctx context.Context, spec Spec) (Result, bool, error) {
 		reason = jsValue(v)
 	}
 	return Result{OK: false, Message: fmt.Sprintf("login to %s failed: %s", spec.firstHost(), reason)}, true, nil
+}
+
+// CodeSent records that Duo texted Hanz a passcode for this host's running login, and
+// asks him for it.
+func (l *Login) CodeSent(host string) {
+	spec, ok := l.Find(host)
+	if !ok {
+		return
+	}
+	l.mu.Lock()
+	l.texted = spec.Site
+	l.mu.Unlock()
+	_ = l.notify(fmt.Sprintf("📱 Duo texted you a passcode to log neo into %s. Send me the code within 4 minutes.", spec.firstHost()))
+}
+
+// WaitingForCode is whether a login is waiting for the passcode Duo texted Hanz.
+func (l *Login) WaitingForCode() bool { return l.waitingFor() != "" }
+
+func (l *Login) waitingFor() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.texted
+}
+
+func (l *Login) stopWaiting(site string) {
+	l.mu.Lock()
+	if l.texted == site {
+		l.texted = ""
+	}
+	l.mu.Unlock()
+}
+
+var passcodeRe = regexp.MustCompile(`^\d{4,10}$`)
+
+// Passcode is the Duo passcode in a chat message ("123 456" too), or "".
+func Passcode(text string) string {
+	code := strings.NewReplacer(" ", "", "-", "").Replace(strings.TrimSpace(text))
+	if passcodeRe.MatchString(code) {
+		return code
+	}
+	return ""
+}
+
+// SubmitCode hands the passcode to the login waiting for it. The message says what
+// happened, for Hanz.
+func (l *Login) SubmitCode(ctx context.Context, code string) string {
+	body, _ := json.Marshal(map[string]string{"code": code})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.sidecar+"/login/code", bytes.NewReader(body))
+	if err != nil {
+		return "could not pass the code on: " + err.Error()
+	}
+	req.Header.Set("content-type", "application/json")
+	c := &http.Client{Timeout: 10 * time.Second}
+	res, err := c.Do(req)
+	if err != nil {
+		return "could not pass the code on: the browser is unreachable"
+	}
+	defer res.Body.Close()
+	var out struct {
+		Error string `json:"error"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&out)
+	if res.StatusCode >= 300 {
+		return "could not pass the code on: " + out.Error
+	}
+	return "entering the code"
 }
 
 // fetchMessage mirrors the message Node's fetch rejects with.

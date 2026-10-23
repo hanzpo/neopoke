@@ -122,7 +122,7 @@ func TestLoginSuccessSendsCredentials(t *testing.T) {
 	if err != nil || r != (Result{OK: true, Message: "logged into learn.uwaterloo.ca (4.2s)"}) {
 		t.Fatal(r, err)
 	}
-	want := map[string]any{"url": "https://learn.uwaterloo.ca/d2l/login", "username": "hpo", "password": "pw", "done_origin": "https://learn.uwaterloo.ca", "timeout_s": float64(150)}
+	want := map[string]any{"url": "https://learn.uwaterloo.ca/d2l/login", "username": "hpo", "password": "pw", "done_origin": "https://learn.uwaterloo.ca", "timeout_s": float64(240)}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatal(got)
 	}
@@ -212,7 +212,7 @@ func TestConcurrentLoginsShareOneAttemptAndHintAboutDuo(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(notes) != 1 || notes[0] != "🔐 logging into learn.uwaterloo.ca as hpo. If Duo asks, approve the push on your phone." {
+	if len(notes) != 1 || notes[0] != "🔐 logging into learn.uwaterloo.ca as hpo. Duo may need you." {
 		t.Fatal(notes)
 	}
 }
@@ -254,7 +254,7 @@ func TestFailedAutoLoginPausesUntilHanzAsks(t *testing.T) {
 	if r, _ := l.AutoLogin(context.Background(), "learn.uwaterloo.ca"); r.OK || r.Paused {
 		t.Fatal(r)
 	}
-	if len(notes) != 1 || notes[0] != "🔐 login to learn.uwaterloo.ca failed: Duo offers no push. neo will not try learn.uwaterloo.ca again on its own until 8:00 AM. Ask neo to log in when you can approve Duo." {
+	if len(notes) != 1 || notes[0] != "🔐 login to learn.uwaterloo.ca failed: Duo offers no push. neo will not try learn.uwaterloo.ca again on its own until 8:00 AM. Ask neo to log in when you can answer Duo." {
 		t.Fatal(notes)
 	}
 	r, _ := l.AutoLogin(context.Background(), "uwaterloo-learn")
@@ -300,5 +300,71 @@ func TestAutoLoginIsNotPausedBySidecarOutage(t *testing.T) {
 	_, _ = l.AutoLogin(context.Background(), "uwaterloo")
 	if r, _ := l.AutoLogin(context.Background(), "uwaterloo"); r.Paused {
 		t.Fatal(r)
+	}
+}
+
+func TestPasscode(t *testing.T) {
+	for in, want := range map[string]string{"123456": "123456", " 123 456 ": "123456", "123-456": "123456", "12": "", "code 123456": "", "": ""} {
+		if got := Passcode(in); got != want {
+			t.Errorf("Passcode(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestTextedPasscodeReachesTheWaitingLogin(t *testing.T) {
+	var mu sync.Mutex
+	var notes []string
+	var l *Login
+	gotCode := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/login":
+			l.CodeSent("learn.uwaterloo.ca")
+			if !l.WaitingForCode() {
+				t.Error("login should be waiting for the code")
+			}
+			<-gotCode
+			_, _ = w.Write([]byte(`{"ok":true,"elapsed_s":30}`))
+		case "/login/code":
+			var b map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&b)
+			gotCode <- b["code"]
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	l = New(Options{SecretsDir: dir, Settings: testSites, Sidecar: srv.URL, Client: srv.Client(), PushHintAfter: time.Hour,
+		Notify: func(s string) error { mu.Lock(); notes = append(notes, s); mu.Unlock(); return nil }})
+	writeCreds(t, dir, "uwaterloo")
+	done := make(chan Result)
+	go func() { r, _ := l.Login(context.Background(), "uwaterloo-learn"); done <- r }()
+	for !l.WaitingForCode() {
+		time.Sleep(time.Millisecond)
+	}
+	if msg := l.SubmitCode(context.Background(), "123456"); msg != "entering the code" {
+		t.Fatal(msg)
+	}
+	if r := <-done; !r.OK {
+		t.Fatal(r)
+	}
+	if l.WaitingForCode() {
+		t.Fatal("a finished login is not waiting for a code")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"📱 Duo texted you a passcode to log neo into learn.uwaterloo.ca. Send me the code within 4 minutes.", "🔐 logged into learn.uwaterloo.ca."}
+	if !reflect.DeepEqual(notes, want) {
+		t.Fatal(notes)
+	}
+}
+
+func TestCodeWithNoLoginWaiting(t *testing.T) {
+	l, _ := newLogin(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(409)
+		_, _ = w.Write([]byte(`{"error":"no login is waiting for a passcode"}`))
+	}, nil)
+	if msg := l.SubmitCode(context.Background(), "123456"); msg != "could not pass the code on: no login is waiting for a passcode" {
+		t.Fatal(msg)
 	}
 }

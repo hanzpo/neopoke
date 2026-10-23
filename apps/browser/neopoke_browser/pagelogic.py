@@ -4,6 +4,7 @@ Kept separate so they can be unit-tested in CI without a browser.
 """
 
 import re
+import threading
 from urllib.parse import urlsplit
 
 AUTH_STATUSES = (401, 403)
@@ -77,10 +78,39 @@ def username_for_page(username: str, page_text: str) -> str:
 
 LOGIN_ERROR_RE = re.compile(r"incorrect user id or password|incorrect password|invalid credentials|access denied|not recognized", re.I)
 TRUST_PROMPT_RE = re.compile(r"yes,? this is my device|trust (this )?browser", re.I)
-PUSH_OFFER_RE = re.compile(r"send me a push|duo push|other options|choose an authentication", re.I)
-PUSH_SENT_RE = re.compile(r"pushed a login request|check your (phone|device)|check for a (duo )?push|sent .*push|waiting for", re.I)
 
 
-def wants_push(page_text: str) -> bool:
-    """Duo is offering a push and has not already sent one."""
-    return bool(PUSH_OFFER_RE.search(page_text)) and not PUSH_SENT_RE.search(page_text)
+def passcode_of(text: str) -> str:
+    """The digits of a Duo passcode as Hanz typed it ("123 456" too); "" if it is not one."""
+    code = re.sub(r"[\s-]", "", text)
+    return code if code.isdigit() and 4 <= len(code) <= 10 else ""
+
+
+class PasscodeSlot:
+    """The Duo passcode Hanz sends to neo, handed from /login/code to the running login.
+    /login holds LOCK for the whole login, so this has its own."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._code = None
+        self.waiting = False
+
+    def open(self):
+        with self._lock:
+            self._code, self.waiting = None, True
+
+    def close(self):
+        with self._lock:
+            self._code, self.waiting = None, False
+
+    def put(self, code):
+        with self._lock:
+            if not self.waiting:
+                return False
+            self._code = code
+            return True
+
+    def take(self):
+        with self._lock:
+            code, self._code = self._code, None
+            return code

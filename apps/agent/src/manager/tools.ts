@@ -460,12 +460,12 @@ export default function managerTools(pi: ExtensionAPI) {
     },
   });
 
-  // ---- site login (neo logs itself into websites; Hanz approves the Duo push) ----
+  // ---- site login (neo logs itself into websites; Hanz sends it the Duo passcode) ----
   pi.registerTool({
     name: "site_login",
     label: "Log into site",
     description:
-      "Log neo's browser into a configured website (e.g. 'uwaterloo' for the exam schedule or 'learn.uwaterloo.ca' for D2L) using stored credentials. Hanz gets a Duo push to approve, so only run it when Hanz asks or agrees. Runs even while automatic logins to the site are paused.",
+      "Log neo's browser into a configured website (e.g. 'uwaterloo' for the exam schedule or 'learn.uwaterloo.ca' for D2L) using stored credentials. Duo texts Hanz a passcode; when he sends the code in chat, the daemon types it in by itself (you never see it). Only run this when Hanz asks or agrees. Runs even while automatic logins to the site are paused.",
     promptSnippet: "Re-login to a website whose session expired",
     parameters: Type.Object({ site: Type.String({ description: "site name or host, e.g. uwaterloo or learn.uwaterloo.ca" }) }),
     async execute(_id, p) {

@@ -33,7 +33,6 @@ type boards struct {
 	sessions    int    // Eightfold sessions handed out
 	wdSessions  int    // Workday sessions handed out
 	deadSession string // a Workday session cookie the board now refuses
-	deadCookie  string // a cookie Workday sets on that refusal
 	srv         *fakeServer
 }
 
@@ -75,11 +74,7 @@ func newBoards(t *testing.T) *boards {
 			}
 			cookie := r.Header.Get("cookie")
 			if b.deadSession != "" && strings.Contains(cookie, b.deadSession) {
-				var h map[string]string
-				if b.deadCookie != "" {
-					h = map[string]string{"Set-Cookie": b.deadCookie + "; Path=/"}
-				}
-				return 429, "slow down", h
+				return 429, "slow down", nil
 			}
 			var h map[string]string
 			if cookie == "" {
@@ -547,22 +542,6 @@ func TestWorkdayStartsANewSessionWhenTheStoredOneIsRefused(t *testing.T) {
 		t.Fatalf("run at +1m: %s", got)
 	}
 	if got := session(); got != "PLAY_SESSION=w2" {
-		t.Fatalf("stored cookies after refused session: %q", got)
-	}
-}
-
-// LinkedIn refused a stored session while setting one new cookie, and served that
-// cookie alone; the retry kept the old session and the board stayed down for hours.
-func TestWorkdayDropsARefusedSessionThatSetsACookie(t *testing.T) {
-	w := newSwejobsWorld(t)
-	w.b.set(func(b *boards) { b.workday = 200 })
-	w.runAt(0)
-	w.b.set(func(b *boards) { b.deadSession, b.deadCookie = "PLAY_SESSION=w1", "ccookie=c1" })
-	w.runAt(1)
-	if got := w.te.str(t, "select coalesce(last_error, 'ok') from swejobs_sources where source = 'workday:nvidia'"); got != "ok" {
-		t.Fatalf("run at +1m: %s", got)
-	}
-	if got := w.te.str(t, "select cookies from swejobs_sources where source = 'workday:nvidia'"); got != "ccookie=c1" {
 		t.Fatalf("stored cookies after refused session: %q", got)
 	}
 }

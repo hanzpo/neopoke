@@ -2016,6 +2016,9 @@ textarea:focus {
 .chat-stamp:first-child {
   margin-top: 4px;
 }
+.chat-older {
+  align-self: center;
+}
 .chat-stamp b {
   font-weight: 600;
 }

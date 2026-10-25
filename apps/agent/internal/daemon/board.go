@@ -93,6 +93,8 @@ type ChatView struct {
 	Room  *string    `json:"room"`
 	Busy  bool       `json:"busy"`
 	Turns []ChatTurn `json:"turns"`
+	// More is true when there are older turns before the first one here.
+	More bool `json:"more"`
 }
 
 // ChannelLast is the newest turn of a channel, for the list.
@@ -114,8 +116,9 @@ type ChannelView struct {
 
 // BoardChat is talking to neo (the gatekeeper) from the board, in the same room as Matrix.
 type BoardChat interface {
-	// Turns are a channel's recent turns; the main channel when room is "" or not a channel.
-	Turns(room string) ChatView
+	// Turns are a channel's recent turns, or those before turn id before when it is not 0;
+	// the main channel when room is "" or not a channel.
+	Turns(room string, before int64) ChatView
 	// Send queues a message; images are the raw bytes the app sent (the daemon checks them).
 	Send(text, room string, images [][]byte) error
 	Media(id string) *media.Image
@@ -469,7 +472,8 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 			return nil
 		}
 		if r.Method == http.MethodGet {
-			send(200, d.Chat.Turns(r.URL.Query().Get("room")))
+			before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+			send(200, d.Chat.Turns(r.URL.Query().Get("room"), before))
 			return nil
 		}
 		if r.Method == http.MethodPost {

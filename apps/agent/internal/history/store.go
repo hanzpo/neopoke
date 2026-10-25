@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"log"
+	"math"
 	"regexp"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
@@ -162,7 +163,15 @@ var tagRe = regexp.MustCompile(`^\[[^\]]+\] `)
 // e.g. "[recipe:swejobs] ..." or "[recipe] ..."), tag stripped. The manager's own
 // "[system]" prompts stay out: they were never posted. Oldest first.
 func (s *Store) ChatTurns(roomID string, limit int) []*Turn {
-	rows := reverse(s.many("select "+columns+" from turns where room_id = ? and (role in ('user','assistant') or (role = 'system' and text like '[%] %' and text not like '[system]%')) order by id desc limit ?", roomID, limit))
+	return s.ChatTurnsBefore(roomID, 0, limit)
+}
+
+// ChatTurnsBefore is ChatTurns ending just before turn id before (0 for the newest).
+func (s *Store) ChatTurnsBefore(roomID string, before int64, limit int) []*Turn {
+	if before <= 0 {
+		before = math.MaxInt64
+	}
+	rows := reverse(s.many("select "+columns+" from turns where room_id = ? and id < ? and (role in ('user','assistant') or (role = 'system' and text like '[%] %' and text not like '[system]%')) order by id desc limit ?", roomID, before, limit))
 	for _, t := range rows {
 		if t.Role == System {
 			t.Text = tagRe.ReplaceAllString(t.Text, "")

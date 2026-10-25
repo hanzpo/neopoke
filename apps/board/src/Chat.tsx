@@ -11,7 +11,7 @@ import {
   WarningOctagon,
 } from "@phosphor-icons/react";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { Api, Channel } from "./api.ts";
+import type { Api, Channel, ChatTurn } from "./api.ts";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
 import { ChatInput, IconButton, Md, StickyScroll, useIndicator, usePoll } from "./ui.tsx";
 
@@ -213,9 +213,32 @@ function Conversation({
   const pics = usePictures();
   const [viewing, setViewing] = useState<string | null>(null);
   const closeViewer = useCallback(() => setViewing(null), []);
-  const turns = data?.turns ?? [];
+  // The poll brings only the newest page. Keep every turn seen, so older pages loaded on the
+  // way up and turns that slid out of that page stay put.
+  const kept = useRef(new Map<number, ChatTurn>());
+  for (const t of data?.turns ?? []) kept.current.set(t.id, t);
+  const turns = [...kept.current.values()].sort((a, b) => a.id - b.id);
+  const [older, setOlder] = useState<{ loading: boolean; more?: boolean }>({ loading: false });
+  const loading = useRef(false);
+  const more = older.more ?? !!data?.more;
+  const loadOlder = () => {
+    if (loading.current || !more || !turns.length) return;
+    loading.current = true;
+    setOlder((o) => ({ ...o, loading: true }));
+    api.chat(room, turns[0]!.id).then(
+      (v) => {
+        for (const t of v.turns) kept.current.set(t.id, t);
+        loading.current = false;
+        setOlder({ loading: false, more: !!v.more });
+      },
+      () => {
+        loading.current = false;
+        setOlder((o) => ({ ...o, loading: false }));
+      },
+    );
+  };
   const lastId = turns.at(-1)?.id ?? 0;
-  const mine = turns.filter((t) => t.role === "user").length;
+  const mine = turns.findLast((t) => t.role === "user")?.id ?? 0;
   // A sent message shows at once and drops out once the daemon has recorded it.
   const shown = pending.filter((p) => mine <= p.after);
   const busy = !!data?.busy || shown.length > 0;
@@ -260,8 +283,9 @@ function Conversation({
           )}
         </header>
       )}
-      <StickyScroll watch={`${lastId}-${shown.length}-${busy}`} className="chat-scroll">
+      <StickyScroll watch={`${lastId}-${shown.length}-${busy}`} head={turns[0]?.id} onTop={loadOlder} className="chat-scroll">
         {!data && !error && <p className="quiet">Loading the conversation…</p>}
+        {older.loading && <p className="quiet chat-older">Loading earlier messages…</p>}
         {error && error !== "auth" && <p className="quiet">{error}</p>}
         {data && !turns.length && !shown.length && (
           <div className="empty-state">

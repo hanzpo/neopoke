@@ -101,8 +101,13 @@ export function client(token: string) {
     close: (id: number) => call<{ message: string }>("POST", `/api/tasks/${id}/close`),
     usage: () => call<Usage>("GET", "/api/usage"),
     pairDevice: (name: string) => call<{ id: number; token: string }>("POST", "/api/devices", { name }),
-    chat: (room?: string) =>
-      call<{ room: string | null; busy: boolean; turns: ChatTurn[] }>("GET", `/api/chat${room ? `?room=${encodeURIComponent(room)}` : ""}`),
+    /** the newest page of turns, or the page before turn id `before`; `more` when older ones exist */
+    chat: (room?: string, before?: number) => {
+      const q = new URLSearchParams();
+      if (room) q.set("room", room);
+      if (before) q.set("before", String(before));
+      return call<{ room: string | null; busy: boolean; turns: ChatTurn[]; more?: boolean }>("GET", `/api/chat${q.size ? `?${q}` : ""}`);
+    },
     /** `images` are base64 strings, at most four */
     say: (text: string, room?: string, images?: string[]) => call<{ ok: boolean }>("POST", "/api/chat", { text, room, images }),
     media: async (id: string): Promise<Blob> => {

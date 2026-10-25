@@ -524,14 +524,22 @@ func (d *Daemon) startBoard() error {
 // boardChat is the board's view of neo's conversations.
 type boardChat struct{ d *Daemon }
 
-func (c *boardChat) Turns(roomArg string) ChatView {
+// chatPage is how many turns the apps get per request.
+const chatPage = 50
+
+func (c *boardChat) Turns(roomArg string, before int64) ChatView {
 	roomID := c.d.channelRoom(roomArg)
 	v := ChatView{Busy: c.d.busy(roomID), Turns: []ChatTurn{}}
 	if roomID == "" {
 		return v
 	}
 	v.Room = &roomID
-	for _, t := range c.d.history.Store.ChatTurns(roomID, 50) {
+	// One extra turn says whether there is an older page.
+	turns := c.d.history.Store.ChatTurnsBefore(roomID, before, chatPage+1)
+	if len(turns) > chatPage {
+		turns, v.More = turns[1:], true
+	}
+	for _, t := range turns {
 		v.Turns = append(v.Turns, chatTurn(t))
 	}
 	return v

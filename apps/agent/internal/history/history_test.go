@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -299,6 +300,30 @@ func TestRenderRecent(t *testing.T) {
 		t.Fatal(got)
 	}
 	if got := RenderRecent(turns[3:], 100, 1); !strings.Contains(got, "neo: ok") {
+		t.Fatal(got)
+	}
+}
+
+func TestChatTurnsBeforePagesBack(t *testing.T) {
+	s := newStore(t)
+	var ids []int64
+	for i := range 5 {
+		ids = append(ids, add(t, s, "!a", "t", User, fmt.Sprint(i), 0, nil).ID)
+		add(t, s, "!b", "t", User, "other room", 0, nil)
+	}
+	texts := func(ts []*Turn) (out []string) {
+		for _, t := range ts {
+			out = append(out, t.Text)
+		}
+		return out
+	}
+	if got := texts(s.ChatTurnsBefore("!a", 0, 2)); !reflect.DeepEqual(got, []string{"3", "4"}) {
+		t.Fatal(got)
+	}
+	if got := texts(s.ChatTurnsBefore("!a", ids[3], 2)); !reflect.DeepEqual(got, []string{"1", "2"}) {
+		t.Fatal(got)
+	}
+	if got := texts(s.ChatTurnsBefore("!a", ids[1], 2)); !reflect.DeepEqual(got, []string{"0"}) {
 		t.Fatal(got)
 	}
 }

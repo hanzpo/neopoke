@@ -261,10 +261,35 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, key: string): { dat
   return { data: fresh ? state.data : null, error: fresh ? state.error : null, refresh };
 }
 
-/** Scroll container that sticks to the bottom unless the reader has scrolled up. */
-export function StickyScroll({ children, watch, className = "" }: { children: ReactNode; watch: unknown; className?: string }) {
+/** Scroll container that sticks to the bottom unless the reader has scrolled up. `onTop`
+ *  fires as the reader nears the top; when `head` (the first item) changes, older items
+ *  went in above and the view stays on what the reader was looking at. */
+export function StickyScroll({
+  children,
+  watch,
+  head,
+  onTop,
+  className = "",
+}: {
+  children: ReactNode;
+  watch: unknown;
+  head?: unknown;
+  onTop?: () => void;
+  className?: string;
+}) {
   const el = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
+  const last = useRef({ head, height: 0, top: 0 });
+  useLayoutEffect(() => {
+    const t = el.current;
+    if (!t) return;
+    if (head !== last.current.head && !stuck.current) {
+      // Browsers with scroll anchoring may have moved it already; Safari has not.
+      const want = last.current.top + t.scrollHeight - last.current.height;
+      if (Math.abs(t.scrollTop - want) > 1) t.scrollTop = want;
+    }
+    last.current = { head, height: t.scrollHeight, top: t.scrollTop };
+  });
   useLayoutEffect(() => {
     if (stuck.current && el.current) el.current.scrollTop = el.current.scrollHeight;
   }, [watch]);
@@ -275,6 +300,8 @@ export function StickyScroll({ children, watch, className = "" }: { children: Re
       onScroll={(e) => {
         const t = e.currentTarget;
         stuck.current = t.scrollHeight - t.scrollTop - t.clientHeight < 48;
+        last.current = { ...last.current, height: t.scrollHeight, top: t.scrollTop };
+        if (t.scrollTop < 400) onTop?.();
       }}
     >
       {children}

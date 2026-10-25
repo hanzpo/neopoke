@@ -77,19 +77,21 @@ func (f *fakeRunner) Message(int64, string, []tasks.Picture) string { return "st
 func (f *fakeRunner) Stop(int64) string                             { return "stopping" }
 
 type fakeChat struct {
-	mu    sync.Mutex
-	media *media.Store
-	sent  []string
-	pics  []string
-	mutes []string
+	mu      sync.Mutex
+	media   *media.Store
+	sent    []string
+	pics    []string
+	mutes   []string
+	befores []int64
 }
 
-func (c *fakeChat) Turns(room string) ChatView {
+func (c *fakeChat) Turns(room string, before int64) ChatView {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if room == "" {
 		room = "!r"
 	}
+	c.befores = append(c.befores, before)
 	v := ChatView{Room: &room, Busy: len(c.sent) > 0, Turns: []ChatTurn{}}
 	for i, s := range c.sent {
 		v.Turns = append(v.Turns, ChatTurn{ID: int64(i), Role: "user", Text: s, TS: "t"})
@@ -238,6 +240,11 @@ func TestBoardSignInListCORSChatPictures(t *testing.T) {
 	json.Unmarshal(body, &view)
 	if view["room"] != "!jobs" {
 		t.Fatal(string(body))
+	}
+	// Scrolling up asks for the page before the oldest turn shown.
+	c.do("GET", "/api/chat?room=!jobs&before=7", auth, nil)
+	if got := chat.befores[len(chat.befores)-1]; got != 7 {
+		t.Fatal(chat.befores)
 	}
 	_, body = c.do("GET", "/api/channels", auth, nil)
 	if !strings.Contains(string(body), `"kind":"main"`) || !strings.Contains(string(body), `"last":null`) {

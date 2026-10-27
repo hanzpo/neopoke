@@ -142,6 +142,13 @@ of only digits in the notify room skips neo and goes to the sidecar (`POST /logi
 which types it into Duo. A login waits up to 4 minutes for the code. If Duo offers no text,
 the login fails at once with what Duo asked for.
 
+The board's **Logins** tab (agents.hanzpo.com/?view=logins) is the other way in. It shows
+each site's session (from the last login, a fetch that found it expired, or a **Check**,
+which opens the login URL without logging in: a live session goes straight through), starts
+a login like `site_login` does, follows a running login step by step with a picture of the
+browser tab every 1.5s, and takes the Duo passcode. The chat request for the code links to it.
+The daemon keeps this state in memory, so it starts empty after a restart.
+
 Sites are configured in the `sites.logins` setting: `site|host1,host2|login URL|done origin|optional credential site`. The final field lets separate service-provider sessions (for example, LEARN and the exam schedule) reuse one credential file. A `browse` that gets bounced to a configured site's sign-in page logs in and runs once more.
 
 ## 9. Logs

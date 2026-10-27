@@ -8,6 +8,10 @@
     POST /login       {"url", "username", "password", "done_origin", "timeout_s"?}
                       -> scripted username/password/Duo login, then saves cookies.
     POST /login/code  {"code"} -> hands the running login the Duo passcode Hanz was texted.
+    GET  /login/status -> what the running (or last) login is doing, for the board.
+    GET  /login/shot   -> the latest JPEG of that login's tab.
+    POST /session     {"url"} -> {"ok", "url"}: does the profile get straight through
+                      this login URL? A read-only probe; never starts a login.
     POST /browse      {"url", "goal", "max_steps"?, "screenshot"?}
                       -> jev-ultrafast drives the page toward a goal.
     POST /screenshot  {"url", "full_page"?, "selector"?}  -> PNG as base64.
@@ -36,6 +40,7 @@ from browser_harness.helpers import cdp
 
 from .pagelogic import (
     LOGIN_ERROR_RE,
+    LoginProgress,
     PasscodeSlot,
     TRUST_PROMPT_RE,
     browse_hit_login,
@@ -496,10 +501,12 @@ def fill_credentials(session, page, username, password, done, trail):
         type_into(session, _VISIBLE_TEXT_INPUT, name)
         done["username"] += 1
         trail.append(f"username typed ({name})")
+        PROGRESS.step(f"Typed the username ({name})", "signing_in")
     if passwords and done["password"] < 3:
         type_into(session, _VISIBLE_PASSWORD, password)
         done["password"] += 1
         trail.append("password typed")
+        PROGRESS.step("Typed the password", "signing_in")
 
     ready = (text_inputs or passwords) and (done["username"] or done["password"])
     if ready and (passwords or not text_inputs or not done["password"]):
@@ -509,6 +516,22 @@ def fill_credentials(session, page, username, password, done, trail):
 
 
 PASSCODE = PasscodeSlot()
+PROGRESS = LoginProgress()
+LIVE_SHOT_EVERY_S = 1.5
+
+
+def live_shot(session):
+    """A small JPEG of the login tab for the board; a failed capture just skips a frame."""
+    try:
+        PROGRESS.shot(cdp("Page.captureScreenshot", session_id=session, format="jpeg", quality=55, _response_timeout=10)["data"])
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def where(href):
+    """host/path of a page, for a progress step."""
+    rest = href.split("//", 1)[-1].split("?", 1)[0]
+    return rest[:80]
 
 _DUO_INPUT = "[...document.querySelectorAll('input')].find(e => !['hidden','checkbox','radio','submit','button'].includes(e.type) && e.getBoundingClientRect().width > 0 && !e.disabled)"
 
@@ -518,6 +541,7 @@ def enter_passcode(session, code, trail):
     if not click_matching(session, r"verify|submit|continue|log ?in"):
         press_enter(session)
     trail.append("passcode entered")
+    PROGRESS.step("Entered the passcode", "verifying")
 
 
 def handle_duo(session, page, done, trail, site_host):
@@ -537,12 +561,14 @@ def handle_duo(session, page, done, trail, site_host):
     if TRUST_PROMPT_RE.search(text) and done["trust"] < 2 and click_matching(target, r"yes,? this is my device|trust"):
         done["trust"] += 1
         trail.append("trusted this device")
+        PROGRESS.step("Told Duo this is a trusted device", "duo")
         return True
     # Picking the text from the method list may send it at once and show the code box.
     texted = done["pick"] and state.get("inputs")
     if not done["sms"] and (texted or click_choice(target, r"^\s*send a passcode\*?\s*$")):
         done["sms"] += 1
         trail.append("text passcode requested")
+        PROGRESS.step("Duo texted Hanz a passcode", "code")
         try:
             daemon_post("/sites/code-sent", {"host": site_host}, 10)
         except Exception as e:  # noqa: BLE001
@@ -551,10 +577,12 @@ def handle_duo(session, page, done, trail, site_host):
     if not done["sms"] and done["other"] and done["pick"] < 2 and click_choice(target, r"text message passcode"):
         done["pick"] += 1
         trail.append("picked the text passcode")
+        PROGRESS.step("Picked the text message passcode", "duo")
         return True
     if not done["sms"] and done["other"] < 2 and click_choice(target, r"^\s*other options\s*$"):
         done["other"] += 1
         trail.append("asked Duo for other options")
+        PROGRESS.step("Asked Duo for other options", "duo")
         return True
     if "duo" in text.lower():
         trail.append(f"duo: {text[:120]}")
@@ -596,6 +624,8 @@ def login_site(start_url, username, password, done_origin, timeout_s=240):
         log(f"login to {origin_of(start_url)} failed: {error}")
         for line in trail:
             debug(f"  {line}")
+        PROGRESS.step(f"Failed: {error}")
+        PROGRESS.finish(False, error)
         out = {"ok": False, "error": error, "log": trail}
         if page:
             out["url"] = page["href"]
@@ -604,15 +634,20 @@ def login_site(start_url, username, password, done_origin, timeout_s=240):
         return out
 
     PASSCODE.open()
+    PROGRESS.start(start_url)
+    PROGRESS.step(f"Opening {where(start_url)}")
     try:
         with tab(url="about:blank", background=False) as session:
             cdp("Page.enable", session_id=session)
             cdp("Page.navigate", url=start_url, session_id=session)
-            last_signature, last_action_at = None, time.time()
+            last_signature, last_action_at, last_shot_at = None, time.time(), 0.0
             left_done_origin, prev_href = False, None
 
             while time.time() < deadline:
                 time.sleep(0.7)
+                if time.time() - last_shot_at >= LIVE_SHOT_EVERY_S:
+                    live_shot(session)
+                    last_shot_at = time.time()
                 try:
                     page = js(session, _INSPECT_JS)
                 except Exception as e:  # noqa: BLE001  (navigating; try again next tick)
@@ -626,8 +661,11 @@ def login_site(start_url, username, password, done_origin, timeout_s=240):
                 prev_href = page["href"]
                 if landed:
                     trail.append(f"landed on {page['href']}")
+                    live_shot(session)
                     ORIGIN_TABS.clear()  # warm tabs belong to the previous session
                     save_cookies()
+                    PROGRESS.step(f"Signed in, on {where(page['href'])}")
+                    PROGRESS.finish(True)
                     return {"ok": True, "url": page["href"], "log": trail, "elapsed_s": round(time.time() - started, 1)}
 
                 code = PASSCODE.take() if done["sms"] else None
@@ -652,6 +690,7 @@ def login_site(start_url, username, password, done_origin, timeout_s=240):
                     continue
 
                 last_signature = signature
+                PROGRESS.step(f"On {where(page['href'])}", "duo" if "duosecurity" in page["href"] else None)
                 if len(shots) < 8:
                     try:
                         shots.append(cdp("Page.captureScreenshot", session_id=session, format="png", _response_timeout=10)["data"])
@@ -682,6 +721,9 @@ def login_site(start_url, username, password, done_origin, timeout_s=240):
             if done["sms"]:
                 return failure("timed out waiting for the Duo passcode")
             return failure("timed out waiting for the login to complete (an unexpected page)")
+    except Exception as e:
+        PROGRESS.finish(False, f"{type(e).__name__}: {e}"[:300])
+        raise
     finally:
         PASSCODE.close()
 
@@ -763,6 +805,21 @@ def route_login_code(body):
     return 200, {"ok": True}
 
 
+def route_session(body):
+    """The board's "check": fetch the login URL without logging in. A live session goes
+    straight through it to the site; a dead one is bounced to the identity provider."""
+    url = body["url"]
+    if not is_safe_http_url(url):
+        return 400, {"error": "url must be HTTP(S)"}
+    if LOCK.locked():
+        return 409, {"error": "the browser is busy (a login or fetch is running)"}
+    try:
+        result = fetch_healing(url, allow_relogin=False)
+    except SessionExpired as e:
+        return 200, {"ok": False, "reason": str(e)}
+    return 200, {"ok": not needs_login(result, url), "url": result.get("url")}
+
+
 def route_browse(body):
     """Browse, and if the site bounced us to its identity provider, log in and browse again.
     The re-login calls /login back here, so LOCK must be released while it runs."""
@@ -799,6 +856,7 @@ ROUTES = {
     "/fetch": (route_fetch, ("url",)),
     "/login": (route_login, ("url", "username", "password", "done_origin")),
     "/login/code": (route_login_code, ("code",)),
+    "/session": (route_session, ("url",)),
     "/browse": (route_browse, ("url", "goal")),
     "/screenshot": (route_screenshot, ("url",)),
     "/cookies/save": (route_cookies_save, ()),
@@ -821,6 +879,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
             return self._json(200, {"ok": True, "busy": LOCK.locked(), "cookie_file": COOKIE_FILE.exists()})
+        if self.path == "/login/status":
+            return self._json(200, {"login": PROGRESS.snapshot()})
+        if self.path == "/login/shot":
+            shot = PROGRESS.image()
+            if not shot:
+                return self._json(404, {"error": "no picture yet"})
+            data = base64.b64decode(shot)
+            self.send_response(200)
+            self.send_header("content-type", "image/jpeg")
+            self.send_header("content-length", str(len(data)))
+            self.send_header("cache-control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         self._json(404, {"error": "not found"})
 
     def do_POST(self):

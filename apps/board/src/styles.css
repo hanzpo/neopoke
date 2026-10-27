@@ -1745,6 +1745,196 @@ textarea:focus {
   display: none;
 }
 
+/* logins: the Duo passcode box, the browser's login as it happens, and each site's session */
+.passcode {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--yellow) 9%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--yellow) 30%, transparent);
+}
+.passcode-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.passcode-head svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--yellow);
+}
+.passcode h2,
+.live h2 {
+  margin: 0;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+.passcode p {
+  margin: 2px 0 0;
+  color: var(--fg-2);
+}
+.passcode .form-error {
+  margin: 0;
+}
+.passcode-row {
+  display: flex;
+  gap: 10px;
+  max-width: 420px;
+}
+.passcode-field {
+  height: 44px;
+  font: 600 22px/1 var(--mono);
+  letter-spacing: 0.12em;
+  font-variant-numeric: tabular-nums;
+}
+.passcode-row .btn {
+  height: 44px;
+}
+.live {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+  min-width: 0;
+}
+.live-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--fg-2);
+}
+.live-time {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.live-body {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(220px, 2fr);
+  gap: 14px;
+  min-width: 0;
+}
+.live-shot {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  max-height: 440px;
+  border-radius: var(--radius-sm);
+  background: var(--term-bg);
+  overflow: hidden;
+}
+.live-shot img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: top;
+}
+.live-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  max-height: 340px;
+  overflow-y: auto;
+  font-size: 13px;
+}
+.live-steps li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  color: var(--fg-2);
+}
+.live-steps li.now {
+  background: rgb(120 120 128 / 0.18);
+  color: var(--fg-strong);
+}
+.live-step-time {
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.live-error {
+  margin: 0;
+}
+.site-list {
+  display: grid;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+  overflow: hidden;
+}
+.site {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+}
+.site + .site {
+  border-top: 1px solid var(--line);
+}
+.site > .status-icon {
+  flex: none;
+  margin-top: 2px;
+}
+.site-main {
+  flex: 1;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.site-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.site-name {
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+.site-sub {
+  font-size: 13px;
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+.site-sub.bad {
+  color: var(--red);
+}
+.site-actions {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+@media (max-width: 860px) {
+  .live-body {
+    grid-template-columns: 1fr;
+  }
+  .live-steps {
+    max-height: 220px;
+  }
+  .site {
+    flex-wrap: wrap;
+  }
+  .site-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
 /* chat: Messages. The conversation list in a glass sidebar beside one conversation; on a
    phone, the list and then a tap into one. */
 .chats {
@@ -2608,7 +2798,7 @@ textarea:focus {
     right: 16px;
     bottom: calc(8px + env(safe-area-inset-bottom));
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     padding: 4px;
     border-radius: 999px;
     background: var(--glass);

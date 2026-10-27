@@ -1,6 +1,6 @@
 // Development only (`vite` with ?demo): a fake API with sample tasks, so the board can
 // be looked at without signing in or reaching the tailnet. Never bundled in production.
-import type { Api, Task, TranscriptEntry } from "./api.ts";
+import type { Api, LiveLogin, Logins, SiteLogin, Task, TranscriptEntry } from "./api.ts";
 
 const now = Date.now();
 const iso = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
@@ -189,6 +189,80 @@ const screen = `╭────────────────────�
 
 const ok = async (message: string) => ({ message });
 
+// One login waiting on the Duo passcode; entering any code lets it finish a few seconds later.
+const sec = (minAgo: number) => (now - minAgo * 60_000) / 1000;
+const sites: SiteLogin[] = [
+  {
+    site: "uwaterloo",
+    hosts: ["uwaterloo.ca"],
+    loginUrl: "https://uwaterloo.ca/final-examination-schedule/saml_login",
+    doneOrigin: "https://uwaterloo.ca",
+    credentialsSite: "uwaterloo",
+    credentials: true,
+    running: null,
+    waitingForCode: false,
+    pausedUntil: null,
+    last: { started: iso(185), finished: iso(184), ok: true, message: "logged into uwaterloo.ca (6.1s)", asked: false },
+    session: { loggedIn: true, at: iso(42), how: "check" },
+  },
+  {
+    site: "uwaterloo-learn",
+    hosts: ["learn.uwaterloo.ca", "outline.uwaterloo.ca"],
+    loginUrl: "https://learn.uwaterloo.ca/d2l/login?target=%2fd2l%2fhome",
+    doneOrigin: "https://learn.uwaterloo.ca",
+    credentialsSite: "uwaterloo",
+    credentials: true,
+    running: iso(0.6),
+    waitingForCode: true,
+    pausedUntil: null,
+    last: { started: iso(400), finished: iso(396), ok: false, message: "login to learn.uwaterloo.ca failed: timed out waiting for the Duo passcode", asked: false },
+    session: { loggedIn: false, at: iso(0.7), how: "expired" },
+  },
+];
+const live: LiveLogin = {
+  site: "uwaterloo-learn",
+  url: sites[1]!.loginUrl,
+  running: true,
+  phase: "code",
+  started_at: sec(0.6),
+  finished_at: null,
+  ok: null,
+  error: null,
+  shot_at: sec(0.05),
+  steps: [
+    { at: sec(0.6), text: "Opening learn.uwaterloo.ca/d2l/login" },
+    { at: sec(0.55), text: "On idp.uwaterloo.ca/idp/profile/SAML2/Redirect/SSO" },
+    { at: sec(0.54), text: "Typed the username (hpo)" },
+    { at: sec(0.5), text: "Typed the password" },
+    { at: sec(0.45), text: "On api-1234.duosecurity.com/frame/v4/auth/prompt" },
+    { at: sec(0.42), text: "Duo texted Hanz a passcode" },
+  ],
+};
+let codeAt = 0;
+function demoLogins(): Logins {
+  if (codeAt && Date.now() - codeAt > 3000) {
+    const s = sites[1]!;
+    Object.assign(s, { running: null, waitingForCode: false, session: { loggedIn: true, at: new Date().toISOString(), how: "login" } });
+    s.last = { started: s.last!.started, finished: new Date().toISOString(), ok: true, message: "logged into learn.uwaterloo.ca (41s)", asked: true };
+    if (live.running) {
+      live.steps.push({ at: Date.now() / 1000, text: "Signed in, on learn.uwaterloo.ca/d2l/home" });
+      Object.assign(live, { running: false, phase: "done", ok: true, finished_at: Date.now() / 1000, shot_at: Date.now() / 1000 });
+    }
+  }
+  return { sites: structuredClone(sites), live: structuredClone(live), browser: true };
+}
+const loginShot = (done: boolean) =>
+  new Blob(
+    [
+      `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" font-family="Helvetica, Arial, sans-serif"><rect width="800" height="600" fill="#f4f5f7"/>` +
+        (done
+          ? `<rect width="800" height="56" fill="#1f2a44"/><text x="24" y="35" fill="#fff" font-size="18">LEARN · Home</text><rect x="24" y="84" width="752" height="120" rx="8" fill="#fff"/><text x="44" y="124" font-size="16" fill="#333">My courses</text><rect x="44" y="144" width="200" height="40" rx="4" fill="#dfe6f3"/><rect x="264" y="144" width="200" height="40" rx="4" fill="#dfe6f3"/>`
+          : `<rect x="200" y="90" width="400" height="400" rx="10" fill="#fff" stroke="#dde1e6"/><text x="400" y="160" text-anchor="middle" font-size="22" fill="#222">Enter your passcode</text><text x="400" y="196" text-anchor="middle" font-size="14" fill="#666">We sent a text to ••• ••• 1234</text><rect x="250" y="236" width="300" height="48" rx="6" fill="#fff" stroke="#9aa3ad"/><rect x="250" y="310" width="300" height="46" rx="6" fill="#1a6ed8"/><text x="400" y="339" text-anchor="middle" font-size="16" fill="#fff">Verify</text><text x="400" y="410" text-anchor="middle" font-size="13" fill="#1a6ed8">Other options</text>`) +
+        `</svg>`,
+    ],
+    { type: "image/svg+xml" },
+  );
+
 export function demoClient(): Api {
   return {
     tasks: async () => tasks,
@@ -277,6 +351,16 @@ export function demoClient(): Api {
         { type: "image/svg+xml" },
       ),
     pairDevice: async () => ({ id: 1, token: "dev_demo" }),
+    logins: async () => demoLogins(),
+    loginShot: async () => loginShot(live.phase === "done"),
+    startLogin: async () => ({ started: true }),
+    checkLogin: async (site) => sites.find((s) => s.site === site)!,
+    enterCode: async () => {
+      codeAt = Date.now();
+      live.phase = "verifying";
+      live.steps.push({ at: Date.now() / 1000, text: "Entered the passcode" });
+      return { ok: true };
+    },
     hide: async () => ({ ok: true }),
     hideFinished: async () => ({ hidden: 2 }),
     usage: async () => ({

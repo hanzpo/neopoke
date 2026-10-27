@@ -1,9 +1,10 @@
-import { ChatsCircle, Kanban, Lightning, MagnifyingGlass, Plus, SignOut, X } from "@phosphor-icons/react";
+import { ChatsCircle, Kanban, Key, Lightning, MagnifyingGlass, Plus, SignOut, X } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Api, Task } from "./api.ts";
 import type { Auth } from "./auth.ts";
 import { BoardView } from "./Board.tsx";
 import { Chat } from "./Chat.tsx";
+import { LoginsView } from "./Logins.tsx";
 import mark from "./logo-mark.svg";
 import { NewTask } from "./NewTask.tsx";
 import { QuickJobsView } from "./QuickJobs.tsx";
@@ -11,9 +12,9 @@ import { TaskPanel } from "./TaskPanel.tsx";
 import { Button, IconButton, useIndicator, usePoll, usePresence, type HiddenControls } from "./ui.tsx";
 import { UsageCard } from "./UsageCard.tsx";
 
-type View = "board" | "quick" | "chat";
-const VIEWS: View[] = ["board", "quick", "chat"];
-const TITLES: Record<View, string> = { board: "Board", quick: "Quick jobs", chat: "Chat" };
+type View = "board" | "quick" | "chat" | "logins";
+const VIEWS: View[] = ["board", "quick", "chat", "logins"];
+const TITLES: Record<View, string> = { board: "Board", quick: "Quick jobs", chat: "Chat", logins: "Logins" };
 type HostFilter = "all" | "ec2" | "mac";
 
 /** The signed-in app: sidebar (or the phone tab bar), toolbar, the current view, and overlays. */
@@ -22,6 +23,12 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   const { data: usage } = usePoll(() => api.usage(), 60_000, "usage");
   const params = new URLSearchParams(location.search);
   const [view, setView] = useState<View>(VIEWS.find((v) => v === params.get("view")) ?? "board");
+  // Polled everywhere so the tab can say when Duo is waiting on a passcode; fast while a login runs.
+  const [loginsFast, setLoginsFast] = useState(false);
+  const logins = usePoll(() => api.logins(), loginsFast ? 1000 : view === "logins" ? 4000 : 10_000, "logins");
+  const loginRunning = !!logins.data?.live?.running || !!logins.data?.sites.some((s) => s.running);
+  useEffect(() => setLoginsFast(loginRunning), [loginRunning]);
+  const codeWanted = logins.data?.sites.filter((s) => s.waitingForCode).length ?? 0;
   const [showHidden, setShowHidden] = useState(() => {
     try {
       return localStorage.getItem("agents-show-hidden") === "1";
@@ -41,8 +48,8 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   const search = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (error === "auth") onExpired();
-  }, [error, onExpired]);
+    if (error === "auth" || logins.error === "auth") onExpired();
+  }, [error, logins.error, onExpired]);
   useEffect(() => {
     const u = new URL(location.href);
     if (open) u.searchParams.set("task", String(open));
@@ -128,8 +135,10 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   const stats = { blocked: count((t) => t.status === "blocked") };
   const quickLive = count((t) => t.kind === "ephemeral" && (t.status === "running" || t.status === "queued" || t.status === "blocked"));
   useEffect(() => {
-    document.title = stats.blocked ? `(${stats.blocked}) Agents` : "Agents";
-  }, [stats.blocked]);
+    const waiting = stats.blocked + codeWanted;
+    document.title = waiting ? `(${waiting}) Agents` : "Agents";
+  }, [stats.blocked, codeWanted]);
+  const problem = error ?? (view === "logins" ? logins.error : null);
   const current = all.find((t) => t.id === open) ?? null;
   // Overlays stay mounted for a beat after closing so they can animate out.
   const panel = usePresence(current);
@@ -165,6 +174,14 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             badge={quickLive || undefined}
           />
           <NavItem icon={<ChatsCircle size={18} />} label="Chat" active={view === "chat"} onClick={() => setView("chat")} />
+          <NavItem
+            icon={<Key size={18} />}
+            label="Logins"
+            active={view === "logins"}
+            onClick={() => setView("logins")}
+            badge={codeWanted || undefined}
+            badgeTone="warn"
+          />
         </nav>
         <div className="sidebar-foot">
           <UsageCard usage={usage} />
@@ -185,7 +202,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
         <header className="toolbar">
           <img src={mark} alt="" className="mark mobile-only-inline" />
           <h1 className="page-title">{TITLES[view]}</h1>
-          {view !== "chat" && (
+          {(view === "board" || view === "quick") && (
             <label className="search">
               <MagnifyingGlass size={16} />
               <input
@@ -229,7 +246,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           </Button>
         </header>
 
-        {error && error !== "auth" && <div className="banner">{error}</div>}
+        {problem && problem !== "auth" && <div className="banner">{problem}</div>}
 
         {/* Keyed by view so each switch replays the content's fade-up. */}
         <div className="content" key={view}>
@@ -254,6 +271,8 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
               onOpen={openTask}
               hidden={hiddenControls("ephemeral")}
             />
+          ) : view === "logins" ? (
+            <LoginsView api={api} data={logins.data} error={logins.error} refresh={logins.refresh} />
           ) : (
             <Chat api={api} />
           )}
@@ -282,6 +301,15 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
         <button className={view === "chat" ? "on" : ""} onClick={() => setView("chat")} aria-current={view === "chat" ? "page" : undefined}>
           <ChatsCircle size={22} weight={view === "chat" ? "fill" : "regular"} />
           Chat
+        </button>
+        <button
+          className={view === "logins" ? "on" : ""}
+          onClick={() => setView("logins")}
+          aria-current={view === "logins" ? "page" : undefined}
+        >
+          <Key size={22} weight={view === "logins" ? "fill" : "regular"} />
+          Logins
+          {codeWanted > 0 && <span className="tab-badge warn">{codeWanted}</span>}
         </button>
       </nav>
 

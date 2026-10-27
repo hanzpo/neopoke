@@ -92,6 +92,8 @@ type Options struct {
 	Sidecar string
 	// Notify tells Hanz something (a Duo hint or a passcode request); errors are ignored.
 	Notify func(text string) error
+	// CodeLink is where Hanz can also type the Duo passcode (the board), "" for chat only.
+	CodeLink string
 	// Client defaults to a client that outlasts the sidecar's login timeout.
 	Client *http.Client
 	// PushHintAfter is how long a login runs before Hanz hears Duo may need him (default 15s).
@@ -107,6 +109,7 @@ type Login struct {
 	settings      Settings
 	sidecar       string
 	notify        func(string) error
+	codeLink      string
 	client        *http.Client
 	pushHintAfter time.Duration
 	autoPause     time.Duration
@@ -115,6 +118,8 @@ type Login struct {
 	mu       sync.Mutex
 	inflight map[string]*call
 	paused   map[string]pause
+	last     map[string]Attempt
+	session  map[string]Session
 	// texted is the site whose running login is waiting for the Duo passcode.
 	texted string
 }
@@ -125,6 +130,8 @@ type pause struct {
 }
 
 type call struct {
+	started time.Time
+	asked   bool
 	done    chan struct{}
 	res     Result
 	err     error
@@ -138,12 +145,15 @@ func New(o Options) *Login {
 		settings:      o.Settings,
 		sidecar:       o.Sidecar,
 		notify:        o.Notify,
+		codeLink:      o.CodeLink,
 		client:        o.Client,
 		pushHintAfter: o.PushHintAfter,
 		autoPause:     o.AutoPause,
 		now:           o.Now,
 		inflight:      map[string]*call{},
 		paused:        map[string]pause{},
+		last:          map[string]Attempt{},
+		session:       map[string]Session{},
 	}
 	if l.client == nil {
 		l.client = &http.Client{Timeout: time.Duration(loginTimeoutS+30) * time.Second}
@@ -206,7 +216,7 @@ func (l *Login) Login(ctx context.Context, siteOrHost string) (Result, error) {
 	if !ok {
 		return Result{OK: false, Message: fmt.Sprintf("no login configured for %s (sites.logins)", siteOrHost)}, nil
 	}
-	res, _, err := l.attempt(ctx, spec)
+	res, _, err := l.attempt(ctx, spec, true)
 	if err == nil && res.OK {
 		l.mu.Lock()
 		delete(l.paused, spec.Site)
@@ -224,12 +234,14 @@ func (l *Login) AutoLogin(ctx context.Context, siteOrHost string) (Result, error
 		return Result{OK: false, Message: fmt.Sprintf("no login configured for %s (sites.logins)", siteOrHost)}, nil
 	}
 	l.mu.Lock()
+	// Something found the session gone; that is why an automatic login runs.
+	l.session[spec.Site] = Session{LoggedIn: false, At: l.now(), How: "expired"}
 	p, isPaused := l.paused[spec.Site]
 	l.mu.Unlock()
 	if isPaused && l.now().Before(p.until) {
 		return Result{OK: false, Paused: true, Message: fmt.Sprintf("automatic login to %s is paused until %s after a failed attempt (%s); ask neo to log in", spec.firstHost(), tz.FmtClock(p.until), p.reason)}, nil
 	}
-	res, reachedSite, err := l.attempt(ctx, spec)
+	res, reachedSite, err := l.attempt(ctx, spec, false)
 	if err != nil {
 		return res, err
 	}
@@ -253,17 +265,25 @@ func (l *Login) AutoLogin(ctx context.Context, siteOrHost string) (Result, error
 
 // attempt runs one login per site at a time; reachedSite is whether the sidecar
 // answered, so the failure is about the site rather than the plumbing.
-func (l *Login) attempt(ctx context.Context, spec Spec) (Result, bool, error) {
+func (l *Login) attempt(ctx context.Context, spec Spec, asked bool) (Result, bool, error) {
 	l.mu.Lock()
 	c := l.inflight[spec.Site]
 	if c == nil {
-		c = &call{done: make(chan struct{})}
+		c = &call{started: l.now(), asked: asked, done: make(chan struct{})}
 		l.inflight[spec.Site] = c
 		go func() {
 			// Shared by every waiter, so one caller giving up must not cancel it.
 			c.res, c.reached, c.err = l.run(context.WithoutCancel(ctx), spec)
 			l.mu.Lock()
 			delete(l.inflight, spec.Site)
+			a := Attempt{Started: c.started, Finished: l.now(), OK: c.res.OK, Message: c.res.Message, Asked: c.asked}
+			if c.err != nil {
+				a.Message = c.err.Error()
+			}
+			l.last[spec.Site] = a
+			if c.reached {
+				l.session[spec.Site] = Session{LoggedIn: c.res.OK, At: a.Finished, How: "login"}
+			}
 			l.mu.Unlock()
 			close(c.done)
 		}()
@@ -360,7 +380,11 @@ func (l *Login) CodeSent(host string) {
 	l.mu.Lock()
 	l.texted = spec.Site
 	l.mu.Unlock()
-	_ = l.notify(fmt.Sprintf("📱 Duo texted you a passcode to log neo into %s. Send me the code within 4 minutes.", spec.firstHost()))
+	where := "Send me the code within 4 minutes."
+	if l.codeLink != "" {
+		where = fmt.Sprintf("Send me the code within 4 minutes, or [enter it on the board](%s).", l.codeLink)
+	}
+	_ = l.notify(fmt.Sprintf("📱 Duo texted you a passcode to log neo into %s. %s", spec.firstHost(), where))
 }
 
 // WaitingForCode is whether a login is waiting for the passcode Duo texted Hanz.
@@ -394,16 +418,24 @@ func Passcode(text string) string {
 // SubmitCode hands the passcode to the login waiting for it. The message says what
 // happened, for Hanz.
 func (l *Login) SubmitCode(ctx context.Context, code string) string {
+	if err := l.EnterCode(ctx, code); err != nil {
+		return "could not pass the code on: " + err.Error()
+	}
+	return "entering the code"
+}
+
+// EnterCode hands the passcode to the login waiting for it; the error is worded for Hanz.
+func (l *Login) EnterCode(ctx context.Context, code string) error {
 	body, _ := json.Marshal(map[string]string{"code": code})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.sidecar+"/login/code", bytes.NewReader(body))
 	if err != nil {
-		return "could not pass the code on: " + err.Error()
+		return err
 	}
 	req.Header.Set("content-type", "application/json")
 	c := &http.Client{Timeout: 10 * time.Second}
 	res, err := c.Do(req)
 	if err != nil {
-		return "could not pass the code on: the browser is unreachable"
+		return errors.New("the browser is unreachable")
 	}
 	defer res.Body.Close()
 	var out struct {
@@ -411,9 +443,9 @@ func (l *Login) SubmitCode(ctx context.Context, code string) string {
 	}
 	_ = json.NewDecoder(res.Body).Decode(&out)
 	if res.StatusCode >= 300 {
-		return "could not pass the code on: " + out.Error
+		return errors.New(out.Error)
 	}
-	return "entering the code"
+	return nil
 }
 
 // fetchMessage mirrors the message Node's fetch rejects with.

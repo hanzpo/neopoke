@@ -13,6 +13,7 @@ const base = {
   error: null,
   finished_at: null,
   tmux: "@3",
+  terminal: null as "rex" | null,
   cwd: null,
   progress: null,
   attach: "ssh neopoke -t 'tmux attach -t neopoke-agent \\; select-window -t task-1'",

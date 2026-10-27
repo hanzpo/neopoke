@@ -63,9 +63,10 @@ type DurableOptions struct {
 	// Picture is a picture the daemon keeps, by id; Mac tasks get a copy of any it names.
 	Picture func(id string) (data []byte, path string, ok bool)
 
-	// For tests: replace the real tmux runner, file reader and picture upload (which
-	// resolves with the copy's path on the host).
+	// For tests: replace the real tmux and Rex runners, file reader and picture upload
+	// (which resolves with the copy's path on the host).
 	Tmux     func(host string) Tmux
+	Rex      func(host string) Tmux
 	ReadFile func(host string) ReadFile
 	Upload   func(host, name string, data []byte) (string, error)
 
@@ -207,6 +208,14 @@ func CdCommand(dir string) string {
 
 // AttachCommand is how Hanz attaches to a task's window.
 func AttachCommand(t *Task) string {
+	// A Rex task (rex.go) is shown in the Rex app instead, which needs Remote Control on.
+	if isRex(t) {
+		cmd := fmt.Sprintf(`rex do session.select session_id="$(rex session inspect %s --json | jq -r .session_id)"`, Session)
+		if w := Str(t.Tmux); w != "" {
+			cmd += " window_id=" + w
+		}
+		return cmd
+	}
 	inside := fmt.Sprintf(`tmux attach -t %s \; select-window -t task-%d`, Session, t.ID)
 	if Str(t.Host) == HostMac {
 		return inside
@@ -298,6 +307,28 @@ func (d *DurableTasks) tmux(host string) Tmux {
 		return d.d.Tmux(host)
 	}
 	return HostTmux(d.d.Hosts[host], 0)
+}
+
+func (d *DurableTasks) rex(host string) Tmux {
+	if d.d.Rex != nil {
+		return d.d.Rex(host)
+	}
+	return HostRex(d.d.Hosts[host], 0)
+}
+
+// term is the task's terminal: Rex if it was started there or Hanz chose it, else tmux.
+func (d *DurableTasks) term(t *Task) Tmux {
+	if isRex(t) {
+		return d.rex(hostOf(t))
+	}
+	return d.tmux(hostOf(t))
+}
+
+func isRex(t *Task) bool {
+	if w := Str(t.Tmux); w != "" {
+		return strings.HasPrefix(w, "window:")
+	}
+	return Str(t.Terminal) == BackendRex
 }
 
 func (d *DurableTasks) reader(host string) ReadFile {
@@ -395,7 +426,7 @@ func (d *DurableTasks) pane(t *Task, n int) (string, error) {
 	if Str(t.Tmux) == "" {
 		return "", fmt.Errorf("task #%d has no tmux window", t.ID)
 	}
-	id, err := paneAt(d.tmux(hostOf(t)), *t.Tmux, n)
+	id, err := paneAt(d.term(t), *t.Tmux, n)
 	if err != nil {
 		return "", err
 	}
@@ -429,7 +460,7 @@ func (d *DurableTasks) Pump() {
 func (d *DurableTasks) start(t *Task) {
 	host := hostOf(t)
 	cfg := d.d.Hosts[host]
-	tm := d.tmux(host)
+	tm := d.term(t)
 	cwd := Str(t.Cwd)
 	if t.Cwd == nil {
 		cwd = cfg.WorkRoot
@@ -783,7 +814,7 @@ func (d *DurableTasks) Message(id int64, text string, pictures []Picture) (strin
 	if err != nil {
 		return "", err
 	}
-	if err := d.paste(d.tmux(host), pane, local); err != nil {
+	if err := d.paste(d.term(t), pane, local); err != nil {
 		return "", err
 	}
 	d.d.Store.Event(id, "steer", text)
@@ -799,7 +830,7 @@ func (d *DurableTasks) Shell(id int64, command string) (string, error) {
 	if t == nil || Str(t.Tmux) == "" {
 		return fmt.Sprintf("task #%d has no live window", id), nil
 	}
-	tm := d.tmux(hostOf(t))
+	tm := d.term(t)
 	shellPane, err := d.pane(t, 1)
 	if err != nil {
 		return "", err
@@ -820,7 +851,7 @@ func (d *DurableTasks) Dev(id int64, command string) (string, error) {
 	if t == nil || Str(t.Tmux) == "" {
 		return fmt.Sprintf("task #%d has no live window", id), nil
 	}
-	tm := d.tmux(hostOf(t))
+	tm := d.term(t)
 	old, err := paneAt(tm, *t.Tmux, 2)
 	if err != nil {
 		return "", err
@@ -868,7 +899,7 @@ func (d *DurableTasks) Capture(id int64, pane, lines int) (string, error) {
 	if t == nil || Str(t.Tmux) == "" {
 		return "", nil
 	}
-	tm := d.tmux(hostOf(t))
+	tm := d.term(t)
 	target, err := paneAt(tm, *t.Tmux, pane)
 	if err != nil || target == "" {
 		return "", err
@@ -892,7 +923,7 @@ func (d *DurableTasks) Stop(id int64) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if _, err := d.tmux(hostOf(t)).Run([]string{"send-keys", "-t", pane, "Escape"}, ""); err != nil {
+		if _, err := d.term(t).Run([]string{"send-keys", "-t", pane, "Escape"}, ""); err != nil {
 			return "", err
 		}
 	}
@@ -908,7 +939,7 @@ func (d *DurableTasks) Close(id int64) string {
 		return fmt.Sprintf("no task #%d", id)
 	}
 	if Str(t.Tmux) != "" {
-		_, _ = d.tmux(hostOf(t)).Run([]string{"kill-window", "-t", *t.Tmux}, "")
+		_, _ = d.term(t).Run([]string{"kill-window", "-t", *t.Tmux}, "")
 	}
 	none := ""
 	d.d.Store.SetDurable(id, DurableFields{Tmux: &none})
@@ -924,16 +955,23 @@ func (d *DurableTasks) Adopt() {
 	live := d.d.Store.LiveDurable()
 	for _, host := range []string{HostEC2, HostMac} {
 		var mine []*Task
+		rex := false
 		for _, t := range live {
 			if hostOf(t) == host {
 				mine = append(mine, t)
+				rex = rex || isRex(t)
 			}
 		}
 		if len(mine) == 0 {
 			continue
 		}
+		// Rex lists its own windows and tmux's.
+		tm := d.tmux(host)
+		if rex {
+			tm = d.rex(host)
+		}
 		windows := map[string]bool{}
-		out, err := d.tmux(host).Run([]string{"list-windows", "-t", Session, "-F", "#{window_id}"}, "")
+		out, err := tm.Run([]string{"list-windows", "-t", Session, "-F", "#{window_id}"}, "")
 		if err != nil {
 			// No session at all means every window is gone; an unreachable Mac is not that.
 			if host == HostMac {

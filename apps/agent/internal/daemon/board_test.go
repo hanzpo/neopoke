@@ -321,6 +321,13 @@ func TestBoardTaskRoutes(t *testing.T) {
 	if res.StatusCode != 201 || created["kind"] != "ephemeral" || created["attach"] != nil || runner.pumped != 1 {
 		t.Fatal(res.StatusCode, string(body))
 	}
+	// The board's Terminal toggle: Rex for a Mac Claude task.
+	_, rexBody := c.do("POST", "/api/tasks", auth, map[string]string{"goal": "in rex", "kind": "durable", "host": "mac", "terminal": "rex"})
+	var inRex map[string]any
+	json.Unmarshal(rexBody, &inRex)
+	if inRex["terminal"] != "rex" || !strings.HasPrefix(fmt.Sprint(inRex["attach"]), "rex do session.select") {
+		t.Fatal(string(rexBody))
+	}
 	id := int64(created["id"].(float64))
 	store.AppendLog(id, "user", "text", "look it up")
 	_, body = c.do("GET", fmt.Sprintf("/api/tasks/%d/transcript", id), auth, nil)

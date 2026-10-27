@@ -109,6 +109,7 @@ function Card({ t, i, active, onOpen }: { t: Task; i: number; active: boolean; o
           {t.host === "mac" ? <Laptop size={13} /> : <Cloud size={13} />}
           {t.host === "mac" ? "Mac" : "EC2"}
         </span>
+        {t.terminal === "rex" && <span className="chip">Rex</span>}
         {where && <span className="chip mono">{where}</span>}
       </div>
     </button>

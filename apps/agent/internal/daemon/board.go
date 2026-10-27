@@ -549,7 +549,7 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 		if kind == "" {
 			kind = d.ChooseKind(ctx, goal, "")
 		}
-		t, err := d.Store.Create(room, goal, optStr(b, "context"), tasks.CreateOptions{Kind: kind, Host: hostOf(b), Cwd: optStr(b, "cwd")})
+		t, err := d.Store.Create(room, goal, optStr(b, "context"), tasks.CreateOptions{Kind: kind, Host: hostOf(b), Cwd: optStr(b, "cwd"), Terminal: optStr(b, "terminal")})
 		if err != nil {
 			return err
 		}

@@ -1,4 +1,4 @@
-import { Cloud, Laptop, X } from "@phosphor-icons/react";
+import { Cloud, Laptop, TerminalWindow, X } from "@phosphor-icons/react";
 import { useEffect, useState, type FormEvent } from "react";
 import type { Api, Task } from "./api.ts";
 import { Button, IconButton } from "./ui.tsx";
@@ -18,6 +18,7 @@ export function NewTask({
   const [goal, setGoal] = useState("");
   const [kind, setKind] = useState<"auto" | "ephemeral" | "durable">("auto");
   const [host, setHost] = useState<"ec2" | "mac">("ec2");
+  const [terminal, setTerminal] = useState<"tmux" | "rex">("tmux");
   const [cwd, setCwd] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -26,7 +27,15 @@ export function NewTask({
     if (!goal.trim() || busy) return;
     setBusy(true);
     try {
-      onCreated(await api.create({ goal: goal.trim(), kind: kind === "auto" ? undefined : kind, host, cwd: cwd.trim() || undefined }));
+      onCreated(
+        await api.create({
+          goal: goal.trim(),
+          kind: kind === "auto" ? undefined : kind,
+          host,
+          cwd: cwd.trim() || undefined,
+          terminal: host === "mac" && terminal === "rex" ? "rex" : undefined,
+        }),
+      );
     } catch (e2) {
       setErr((e2 as Error).message);
       setBusy(false);
@@ -66,7 +75,7 @@ export function NewTask({
                 [
                   ["auto", "Let Jev decide", "Picks from the goal"],
                   ["ephemeral", "Quick job", "Cheap model, minutes"],
-                  ["durable", "Claude", "Claude Code in tmux"],
+                  ["durable", "Claude", "Claude Code in a terminal"],
                 ] as const
               ).map(([k, l, d]) => (
                 <button type="button" key={k} className={`option ${kind === k ? "on" : ""}`} onClick={() => setKind(k)}>
@@ -77,28 +86,45 @@ export function NewTask({
             </div>
           </div>
           {kind !== "ephemeral" && (
-            <div className="form-row">
-              <div className="form-field">
-                <span className="form-label">Host</span>
-                <div className="segmented">
-                  <button type="button" className={host === "ec2" ? "on" : ""} onClick={() => setHost("ec2")}>
-                    <Cloud size={14} /> EC2
-                  </button>
-                  <button type="button" className={host === "mac" ? "on" : ""} onClick={() => setHost("mac")}>
-                    <Laptop size={14} /> Mac
-                  </button>
+            <>
+              <div className="form-row">
+                <div className="form-field">
+                  <span className="form-label">Host</span>
+                  <div className="segmented">
+                    <button type="button" className={host === "ec2" ? "on" : ""} onClick={() => setHost("ec2")}>
+                      <Cloud size={14} /> EC2
+                    </button>
+                    <button type="button" className={host === "mac" ? "on" : ""} onClick={() => setHost("mac")}>
+                      <Laptop size={14} /> Mac
+                    </button>
+                  </div>
                 </div>
+                <label className="form-field grow">
+                  <span className="form-label">Folder (optional)</span>
+                  <input
+                    className="mono"
+                    value={cwd}
+                    onChange={(e) => setCwd(e.target.value)}
+                    placeholder={host === "mac" ? "~/projects/…" : "/home/ubuntu/projects/…"}
+                  />
+                </label>
               </div>
-              <label className="form-field grow">
-                <span className="form-label">Folder (optional)</span>
-                <input
-                  className="mono"
-                  value={cwd}
-                  onChange={(e) => setCwd(e.target.value)}
-                  placeholder={host === "mac" ? "~/projects/…" : "/home/ubuntu/projects/…"}
-                />
-              </label>
-            </div>
+              {host === "mac" && (
+                <div className="form-row">
+                  <div className="form-field">
+                    <span className="form-label">Terminal</span>
+                    <div className="segmented">
+                      <button type="button" className={terminal === "tmux" ? "on" : ""} onClick={() => setTerminal("tmux")}>
+                        tmux
+                      </button>
+                      <button type="button" className={terminal === "rex" ? "on" : ""} onClick={() => setTerminal("rex")}>
+                        <TerminalWindow size={14} /> Rex (beta)
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </>
           )}
           {err && <p className="form-error">{err}</p>}
         </div>

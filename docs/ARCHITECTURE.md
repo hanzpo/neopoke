@@ -146,7 +146,11 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   daemon restarts and deploys; on boot the daemon re-adopts them. A queued task whose host
   cannot be reached (a Mac asleep) stays quietly queued and retries each tick; a host that
   refuses neopoke (an unauthorised key, a moved tmux) is reported to Hanz right away, since
-  retrying will not fix it. Each session's status
+  retrying will not fix it. **Experimental:** a Mac task can run in
+  [Rex](https://www.superlogical.com/rex/docs/) instead of tmux, chosen per task with the board's
+  Terminal toggle (`tasks.terminal = 'rex'`). `rex.go` answers the same tmux commands with the
+  `rex` CLI over the same SSH, so the controller is unchanged; tmux stays the default and the
+  only terminal on EC2. Each session's status
   line (`apps/agent/scripts/claude-statusline.sh`) reports Claude's rate limits to the
   daemon for the board.
 

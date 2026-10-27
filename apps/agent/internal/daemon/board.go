@@ -23,6 +23,7 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/devices"
 	"github.com/hanzpo/neopoke/apps/agent/internal/googleid"
 	"github.com/hanzpo/neopoke/apps/agent/internal/media"
+	"github.com/hanzpo/neopoke/apps/agent/internal/sites"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
 	"github.com/hanzpo/neopoke/apps/agent/internal/usage"
 )
@@ -126,13 +127,23 @@ type BoardChat interface {
 	Mute(room string, muted bool) bool
 }
 
+// Logins is neo's own website logins, for the board's Logins view.
+type Logins interface {
+	Status() []sites.State
+	Start(siteOrHost string) bool
+	Check(ctx context.Context, siteOrHost string) (sites.State, error)
+	EnterCode(ctx context.Context, code string) error
+	Live(ctx context.Context) (map[string]any, error)
+	Shot(ctx context.Context) ([]byte, error)
+}
+
 // Pictures is where pictures sent to tasks are kept.
 type Pictures interface {
 	Save(data []byte, maxBytes int) (*media.Image, error)
 	Path(id string) string
 }
 
-// BoardDeps are the board API's dependencies. Usage, Devices, Chat and Pictures are optional.
+// BoardDeps are the board API's dependencies. Usage, Devices, Chat, Pictures and Logins are optional.
 type BoardDeps struct {
 	Store      *tasks.Store
 	Runner     Runner
@@ -148,6 +159,7 @@ type BoardDeps struct {
 	Devices  *devices.Store
 	Chat     BoardChat
 	Pictures Pictures
+	Logins   Logins
 }
 
 // maxBody leaves room for MaxImages pictures as base64 plus the text.
@@ -504,6 +516,9 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 			return nil
 		}
 	}
+	if p(1) == "logins" && d.Logins != nil {
+		return bd.logins(w, r, cors, send, p, decoded)
+	}
 	if p(1) != "tasks" {
 		send(404, map[string]string{"error": "not found"})
 		return nil
@@ -701,6 +716,80 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 		return nil
 	case "close":
 		send(200, map[string]string{"message": d.Durable.Close(id)})
+		return nil
+	}
+	send(404, map[string]string{"error": "not found"})
+	return nil
+}
+
+// logins serves /api/logins: every site's state plus what the browser's login is doing,
+// the latest picture of it, starting a login or a session check, and the Duo passcode.
+func (bd *Board) logins(w http.ResponseWriter, r *http.Request, cors map[string]string, send func(int, any), p func(int) string, decoded func(int) string) error {
+	d := bd.deps
+	ctx := r.Context()
+	switch {
+	case r.Method == http.MethodGet && p(2) == "":
+		live, err := d.Logins.Live(ctx)
+		out := map[string]any{"sites": d.Logins.Status(), "live": live, "browser": err == nil}
+		send(200, out)
+		return nil
+	case r.Method == http.MethodGet && p(2) == "shot":
+		shot, err := d.Logins.Shot(ctx)
+		if err != nil {
+			send(502, map[string]string{"error": err.Error()})
+			return nil
+		}
+		if shot == nil {
+			send(404, map[string]string{"error": "no picture yet"})
+			return nil
+		}
+		h := w.Header()
+		h.Set("content-type", "image/jpeg")
+		h.Set("content-length", strconv.Itoa(len(shot)))
+		h.Set("cache-control", "no-store")
+		for k, v := range cors {
+			h.Set(k, v)
+		}
+		w.WriteHeader(200)
+		w.Write(shot)
+		return nil
+	case r.Method == http.MethodPost && p(2) == "code":
+		b, err := bd.body(r)
+		if err != nil {
+			return err
+		}
+		code := ""
+		if s, ok := b["code"].(string); ok {
+			code = sites.Passcode(s)
+		}
+		if code == "" {
+			send(400, map[string]string{"error": "a Duo passcode is 4 to 10 digits"})
+			return nil
+		}
+		if err := d.Logins.EnterCode(ctx, code); err != nil {
+			send(409, map[string]string{"error": err.Error()})
+			return nil
+		}
+		send(200, map[string]bool{"ok": true})
+		return nil
+	case r.Method == http.MethodPost && p(3) == "login":
+		if !d.Logins.Start(decoded(2)) {
+			send(404, map[string]string{"error": "no login configured for " + decoded(2)})
+			return nil
+		}
+		send(202, map[string]bool{"started": true})
+		return nil
+	case r.Method == http.MethodPost && p(3) == "check":
+		st, err := d.Logins.Check(ctx, decoded(2))
+		if errors.Is(err, sites.ErrBusy) {
+			send(409, map[string]string{"error": err.Error()})
+			return nil
+		}
+		if err != nil {
+			send(502, map[string]string{"error": err.Error()})
+			return nil
+		}
+		send(200, st)
 		return nil
 	}
 	send(404, map[string]string{"error": "not found"})

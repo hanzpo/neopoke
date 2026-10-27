@@ -63,6 +63,8 @@ type Task struct {
 	Title *string `json:"title"`
 	// Summary is one short line under the title, for a prompt too long to show as it is.
 	Summary *string `json:"summary"`
+	// Terminal is "rex" for a Mac durable task Hanz chose to run in Rex (rex.go); null is tmux.
+	Terminal *string `json:"terminal"`
 }
 
 // Str dereferences a nullable column ("" for null).
@@ -90,14 +92,16 @@ type Event struct {
 	Text   string `json:"text"`
 }
 
-// CreateOptions are a task's kind, host and working directory.
+// CreateOptions are a task's kind, host, working directory and terminal.
 type CreateOptions struct {
 	Kind string
 	Host string
 	Cwd  string
+	// Terminal "rex" runs a Mac durable task in Rex; anything else is tmux.
+	Terminal string
 }
 
-const columns = "id, room_id, goal, context, status, created_at, started_at, finished_at, result, error, progress, kind, host, tmux, cwd, claude_session, transcript, hook_token, last_hook_at, hidden, title, summary"
+const columns = "id, room_id, goal, context, status, created_at, started_at, finished_at, result, error, progress, kind, host, tmux, cwd, claude_session, transcript, hook_token, last_hook_at, hidden, title, summary, terminal"
 
 var laterColumns = []struct{ name, def string }{
 	{"kind", "text not null default 'ephemeral'"},
@@ -111,6 +115,7 @@ var laterColumns = []struct{ name, def string }{
 	{"hidden", "integer not null default 0"},
 	{"title", "text"},
 	{"summary", "text"},
+	{"terminal", "text"},
 }
 
 var active = []string{Queued, Running, Blocked, Awaiting}
@@ -198,7 +203,7 @@ type scanner interface{ Scan(dest ...any) error }
 func scanTask(r scanner) (*Task, error) {
 	var t Task
 	err := r.Scan(&t.ID, &t.RoomID, &t.Goal, &t.Context, &t.Status, &t.CreatedAt, &t.StartedAt, &t.FinishedAt, &t.Result, &t.Error,
-		&t.Progress, &t.Kind, &t.Host, &t.Tmux, &t.Cwd, &t.ClaudeSession, &t.Transcript, &t.HookToken, &t.LastHookAt, &t.Hidden, &t.Title, &t.Summary)
+		&t.Progress, &t.Kind, &t.Host, &t.Tmux, &t.Cwd, &t.ClaudeSession, &t.Transcript, &t.HookToken, &t.LastHookAt, &t.Hidden, &t.Title, &t.Summary, &t.Terminal)
 	if err != nil {
 		return nil, err
 	}
@@ -234,21 +239,28 @@ func (s *Store) Create(roomID, goal, context string, o CreateOptions) (*Task, er
 	if kind == "" {
 		kind = Ephemeral
 	}
-	var host any
+	var host, terminal any
 	if kind == Durable {
 		host = o.Host
 		if o.Host == "" {
 			host = "ec2"
 		}
+		// Rex runs on the Mac only.
+		if host == HostMac && o.Terminal == BackendRex {
+			terminal = BackendRex
+		}
 	}
-	t, err := scanTask(s.db.QueryRow("insert into tasks (room_id, goal, context, kind, host, cwd) values (?, ?, ?, ?, ?, ?) returning "+columns,
-		roomID, goal, db.NullString(context), kind, host, db.NullString(o.Cwd)))
+	t, err := scanTask(s.db.QueryRow("insert into tasks (room_id, goal, context, kind, host, cwd, terminal) values (?, ?, ?, ?, ?, ?, ?) returning "+columns,
+		roomID, goal, db.NullString(context), kind, host, db.NullString(o.Cwd), terminal))
 	if err != nil {
 		return nil, err
 	}
 	msg := "queued"
 	if kind == Durable {
 		msg = fmt.Sprintf("queued (durable, %s)", Str(t.Host))
+		if Str(t.Terminal) == BackendRex {
+			msg = fmt.Sprintf("queued (durable, %s, rex)", Str(t.Host))
+		}
 	}
 	s.Event(t.ID, "status", msg)
 	return t, nil

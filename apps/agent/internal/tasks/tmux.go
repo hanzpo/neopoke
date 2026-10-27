@@ -36,6 +36,8 @@ type HostConfig struct {
 	HookURLFunc func() string
 	// Repo is a neopoke checkout on the host, for the Claude status-line script.
 	Repo string
+	// Rex is the rex binary on the host, for tasks run in Rex (rex.go).
+	Rex string
 }
 
 // HookBase is the hooks' base URL.
@@ -174,6 +176,8 @@ func HostConfigs(lookup func(string) (string, bool), apiPort func() int) map[str
 			Repo:     env("NEOPOKE_DURABLE_MAC_REPO", "~/projects/neopoke"),
 			// The Mac reaches the daemon over the tailnet (tailscale serve, phase 3).
 			HookURL: env("NEOPOKE_TAILNET_URL", "https://neopoke.taila023d5.ts.net"),
+			// The CLI the Rex app ships, which follows its updates.
+			Rex: env("NEOPOKE_DURABLE_MAC_REX", "/Users/hanzp/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"),
 		},
 	}
 }

@@ -291,6 +291,7 @@ export function TaskPanel({
               <>
                 {task.host === "mac" ? <Laptop size={15} /> : <Cloud size={15} />}
                 Claude Code on {task.host === "mac" ? "Mac" : "EC2"}
+                {task.terminal === "rex" && " in Rex"}
               </>
             ) : (
               "Quick job"

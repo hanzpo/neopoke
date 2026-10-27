@@ -13,6 +13,8 @@ export interface Task {
   status: Status;
   kind: "ephemeral" | "durable";
   host: "ec2" | "mac" | null;
+  /** "rex" when a Mac Claude task runs in Rex instead of tmux (experimental); null is tmux */
+  terminal: "rex" | null;
   cwd: string | null;
   tmux: string | null;
   progress: string | null;
@@ -92,7 +94,7 @@ export function client(token: string) {
     /** the reply Claude is writing right now ("" when none) */
     draft: (id: number) => call<{ text: string }>("GET", `/api/tasks/${id}/draft`),
     screen: (id: number, pane: number) => call<{ screen: string }>("GET", `/api/tasks/${id}/screen?pane=${pane}`),
-    create: (b: { goal: string; kind?: string; host?: string; cwd?: string }) => call<Task>("POST", "/api/tasks", b),
+    create: (b: { goal: string; kind?: string; host?: string; cwd?: string; terminal?: "rex" }) => call<Task>("POST", "/api/tasks", b),
     /** `images` are base64 strings, at most four */
     message: (id: number, text: string, images?: string[]) => call<{ message: string }>("POST", `/api/tasks/${id}/message`, { text, images }),
     shell: (id: number, command: string) => call<{ message: string }>("POST", `/api/tasks/${id}/shell`, { command }),

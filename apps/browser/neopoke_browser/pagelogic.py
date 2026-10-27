@@ -5,6 +5,7 @@ Kept separate so they can be unit-tested in CI without a browser.
 
 import re
 import threading
+import time
 from urllib.parse import urlsplit
 
 AUTH_STATUSES = (401, 403)
@@ -114,3 +115,54 @@ class PasscodeSlot:
         with self._lock:
             code, self._code = self._code, None
             return code
+
+
+class LoginProgress:
+    """What the running (or last) scripted login is doing, for the board to watch: a few
+    plain steps and the latest picture of the tab. /login holds LOCK for the whole login
+    while the board reads this from other request threads, so it has its own lock."""
+
+    MAX_STEPS = 40
+
+    def __init__(self, clock=None):
+        self._clock = clock or time.time
+        self._lock = threading.Lock()
+        self._state = None
+        self._shot = None
+
+    def start(self, url):
+        with self._lock:
+            self._state = {"running": True, "url": url, "phase": "starting", "started_at": self._clock(), "finished_at": None, "ok": None, "error": None, "steps": [], "shot_at": None}
+            self._shot = None
+
+    def step(self, text, phase=None):
+        with self._lock:
+            if not self._state:
+                return
+            if phase:
+                self._state["phase"] = phase
+            steps = self._state["steps"]
+            if steps and steps[-1]["text"] == text:
+                return
+            steps.append({"at": self._clock(), "text": text})
+            del steps[: -self.MAX_STEPS]
+
+    def shot(self, jpeg_b64):
+        with self._lock:
+            if self._state:
+                self._shot, self._state["shot_at"] = jpeg_b64, self._clock()
+
+    def finish(self, ok, error=None):
+        with self._lock:
+            if self._state:
+                self._state.update(running=False, ok=ok, error=error, finished_at=self._clock(), phase="done" if ok else "failed")
+
+    def snapshot(self):
+        with self._lock:
+            if not self._state:
+                return None
+            return {**self._state, "steps": list(self._state["steps"])}
+
+    def image(self):
+        with self._lock:
+            return self._shot

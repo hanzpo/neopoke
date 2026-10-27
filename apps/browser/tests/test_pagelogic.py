@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from neopoke_browser.pagelogic import (  # noqa: E402
-    browse_hit_login, is_idempotent, is_safe_http_url, login_landed, needs_login, origin_of, username_for_page, passcode_of, PasscodeSlot,
+    browse_hit_login, is_idempotent, is_safe_http_url, login_landed, needs_login, origin_of, username_for_page, passcode_of, PasscodeSlot, LoginProgress,
 )
 
 D2L = "https://learn.uwaterloo.ca/d2l/api/lp/1.63/users/whoami"
@@ -92,6 +92,33 @@ class TestPageLogic(unittest.TestCase):
         # Back from the identity provider: done at once.
         self.assertTrue(login_landed(home, start, done, True, None))
         self.assertFalse(login_landed({"origin": "https://adfs.uwaterloo.ca", "href": "x", "inputs": []}, start, done, True, None))
+
+
+    def test_login_progress(self):
+        t = [100.0]
+        p = LoginProgress(clock=lambda: t[0])
+        self.assertIsNone(p.snapshot())
+        p.step("ignored before a login starts")
+        p.start("https://learn.example/login")
+        p.step("On learn.example/login", "signing_in")
+        p.step("On learn.example/login")
+        t[0] = 103.0
+        p.step("Duo texted Hanz a passcode", "code")
+        p.shot("abc")
+        s = p.snapshot()
+        self.assertEqual(s["phase"], "code")
+        self.assertEqual([x["text"] for x in s["steps"]], ["On learn.example/login", "Duo texted Hanz a passcode"])
+        self.assertEqual((s["shot_at"], p.image()), (103.0, "abc"))
+        s["steps"].append("mutating the copy")
+        self.assertEqual(len(p.snapshot()["steps"]), 2)
+        p.finish(False, "timed out")
+        s = p.snapshot()
+        self.assertEqual((s["running"], s["ok"], s["phase"], s["error"]), (False, False, "failed", "timed out"))
+        for i in range(60):
+            p.step(f"step {i}")
+        self.assertEqual(len(p.snapshot()["steps"]), LoginProgress.MAX_STEPS)
+        p.start("https://other.example/login")
+        self.assertIsNone(p.image())
 
 
 if __name__ == "__main__":

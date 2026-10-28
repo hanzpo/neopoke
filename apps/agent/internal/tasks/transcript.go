@@ -14,7 +14,7 @@ import (
 type TranscriptEntry struct {
 	TS   *string `json:"ts"`
 	Role string  `json:"role"` // user | assistant
-	Kind string  `json:"kind"` // text | tool | result | thinking
+	Kind string  `json:"kind"` // text | tool | result | thinking | compact
 	Text string  `json:"text"`
 	// Model is the model behind an assistant entry (e.g. "claude-opus-5-5"), so the board can show it.
 	Model string `json:"model,omitempty"`
@@ -133,6 +133,7 @@ func ParseTranscript(jsonl string) []TranscriptEntry {
 			Type      any             `json:"type"`
 			Message   json.RawMessage `json:"message"`
 			IsMeta    any             `json:"isMeta"`
+			Compact   any             `json:"isCompactSummary"`
 			Timestamp any             `json:"timestamp"`
 		}
 		if json.Unmarshal([]byte(line), &e) != nil {
@@ -155,6 +156,11 @@ func ParseTranscript(jsonl string) []TranscriptEntry {
 			Model   any             `json:"model"`
 		}
 		if _, ok := msgAny.(map[string]any); !ok || json.Unmarshal(e.Message, &msg) != nil {
+			continue
+		}
+		// Compaction writes its summary as a user message; the board shows it as a divider.
+		if jsTruthy(e.Compact) {
+			out = append(out, TranscriptEntry{TS: ts, Role: "user", Kind: "compact", Text: jsTrim(contentText(msg.Content))})
 			continue
 		}
 		// Claude Code marks its own canned replies "<synthetic>"; only real models are worth showing.

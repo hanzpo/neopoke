@@ -167,6 +167,12 @@ const transcript: TranscriptEntry[] = [
     kind: "text",
     text: "Two sources:\n\n- **Claude**: the status line receives `rate_limits.five_hour` and `seven_day` on every refresh.\n- **Go**: pi records `usage` per message; summing cost by model gives the month so far.\n\nI'll add a `/usage` endpoint that reads both.",
   },
+  {
+    ts: iso(10),
+    role: "user",
+    kind: "compact",
+    text: "This session is being continued from a previous conversation that ran out of context.\n\nSummary:\n1. **Primary request**: show Claude and Go usage on the board.",
+  },
   { ts: iso(10), role: "assistant", kind: "tool", text: 'Edit {"file_path":"apps/agent/src/daemon/board.ts"}' },
   { ts: iso(10), role: "user", kind: "result", text: "ok" },
   { ts: iso(9), role: "assistant", kind: "tool", text: 'Bash {"command":"pnpm test"}' },

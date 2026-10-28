@@ -38,6 +38,8 @@ type HostConfig struct {
 	Repo string
 	// Rex is the rex binary on the host, for tasks run in Rex (rex.go).
 	Rex string
+	// Cat reads transcripts: EC2's sudoers rule allows /usr/bin/cat, and macOS keeps it in /bin.
+	Cat string
 }
 
 // HookBase is the hooks' base URL.
@@ -157,6 +159,7 @@ func HostConfigs(lookup func(string) (string, bool), apiPort func() int) map[str
 			Tmux:        env("NEOPOKE_DURABLE_EC2_TMUX", "/usr/bin/tmux"),
 			WorkRoot:    env("NEOPOKE_DURABLE_EC2_ROOT", "/home/ubuntu/projects"),
 			Repo:        env("NEOPOKE_REPO", "/opt/neopoke"),
+			Cat:         "/usr/bin/cat",
 			HookURLFunc: func() string { return fmt.Sprintf("http://127.0.0.1:%d", apiPort()) },
 		},
 		HostMac: {
@@ -169,11 +172,13 @@ func HostConfigs(lookup func(string) (string, bool), apiPort func() int) map[str
 				"ConnectTimeout=8",
 				"-o",
 				"StrictHostKeyChecking=accept-new",
-				env("NEOPOKE_DURABLE_MAC_SSH", "hanzp@hanzs-macbook-pro"),
+				// The box resolves names through AWS, not MagicDNS, so the Mac's tailnet IP.
+				env("NEOPOKE_DURABLE_MAC_SSH", "hanzp@100.127.41.61"),
 			},
 			Tmux:     env("NEOPOKE_DURABLE_MAC_TMUX", "/opt/homebrew/bin/tmux"),
 			WorkRoot: env("NEOPOKE_DURABLE_MAC_ROOT", "~/projects"),
 			Repo:     env("NEOPOKE_DURABLE_MAC_REPO", "~/projects/neopoke"),
+			Cat:      "/bin/cat",
 			// The Mac reaches the daemon over the tailnet (tailscale serve, phase 3).
 			HookURL: env("NEOPOKE_TAILNET_URL", "https://neopoke.taila023d5.ts.net"),
 			// The CLI the Rex app ships, which follows its updates.

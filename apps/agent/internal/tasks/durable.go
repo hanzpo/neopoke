@@ -297,7 +297,7 @@ func (d *DurableTasks) reader(host string) ReadFile {
 	}
 	cfg := d.d.Hosts[host]
 	return func(path string) (string, error) {
-		return HostRun(cfg, "/usr/bin/cat", []string{path}, nil, 20*time.Second)
+		return HostRun(cfg, cfg.Cat, []string{path}, nil, 20*time.Second)
 	}
 }
 

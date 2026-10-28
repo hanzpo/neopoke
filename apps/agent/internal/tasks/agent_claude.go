@@ -1,0 +1,120 @@
+package tasks
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/hanzpo/neopoke/apps/agent/internal/jsjson"
+	"github.com/hanzpo/neopoke/apps/agent/internal/usage"
+)
+
+type claudeAgent struct{}
+
+func init() { register(claudeAgent{}) }
+
+func (claudeAgent) ID() string   { return AgentClaude }
+func (claudeAgent) Name() string { return "Claude" }
+
+var hookEvents = []string{"SessionStart", "UserPromptSubmit", "Stop", "Notification", "SubagentStart", "SubagentStop"}
+
+func (claudeAgent) Command(l Launch) string {
+	cmd := "claude --dangerously-skip-permissions --settings " + Shq(HookSettings(l))
+	if l.Model != "" {
+		cmd += " --model " + Shq(l.Model)
+	}
+	return cmd
+}
+
+func HookSettings(l Launch) string {
+	hook := `[{"hooks":[{"type":"command","command":` + jsjson.Quote(hookCurl(l)) + `,"timeout":15}]}]`
+	var b strings.Builder
+	b.WriteString(`{"disableAllHooks":false,"hooks":{`)
+	for i, e := range hookEvents {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(jsjson.Quote(e) + ":" + hook)
+	}
+	b.WriteByte('}')
+	// The status line is the only place Claude Code exposes its rate limits; the script
+	// reports them to the board (throttled) and prints a one-line status.
+	// disableAllHooks: false because Hanz's Mac sets it to true in his own settings, which
+	// would silence these hooks; settings passed on the command line win over his file.
+	if l.Repo != "" {
+		sl := fmt.Sprintf("%s/apps/agent/scripts/claude-statusline.sh %s %d %s", l.Repo, l.Base, l.TaskID, l.Token)
+		b.WriteString(`,"statusLine":{"type":"command","command":` + jsjson.Quote(sl) + `}`)
+	}
+	b.WriteByte('}')
+	return b.String()
+}
+
+const (
+	ScreenReady    = "ready"
+	ScreenTrust    = "trust"
+	ScreenDialog   = "dialog"
+	ScreenStarting = "starting"
+)
+
+var (
+	trustRe  = regexp.MustCompile(`(?i)trust this folder|Yes, I trust`)
+	dialogRe = regexp.MustCompile(`Enter to confirm`)
+	readyRe  = regexp.MustCompile(`bypass permissions on`)
+)
+
+func ScreenState(screen string) string {
+	switch {
+	case trustRe.MatchString(screen):
+		return ScreenTrust
+	case dialogRe.MatchString(screen):
+		return ScreenDialog
+	case readyRe.MatchString(screen):
+		return ScreenReady
+	}
+	return ScreenStarting
+}
+
+func (claudeAgent) Startup(screen string) (bool, []string) {
+	switch ScreenState(screen) {
+	case ScreenReady:
+		return true, nil
+	case ScreenTrust:
+		return false, []string{"Down", "Enter"}
+	case ScreenDialog:
+		return false, []string{"Escape"}
+	}
+	return false, nil
+}
+
+func (claudeAgent) Interrupt() []string                     { return []string{"Escape"} }
+func (claudeAgent) Hook(b HookBody) (HookBody, bool)        { return b, true }
+func (claudeAgent) Transcript(raw string) []TranscriptEntry { return ParseTranscript(raw) }
+func (claudeAgent) Title(raw, _ string, _ ReadFile) string  { return AITitle(raw) }
+func (claudeAgent) Limits(string) *usage.Limits             { return nil }
+func (claudeAgent) LiveReply(screen string) string          { return LiveReply(screen) }
+
+func ClaudeStatusLimits(body []byte) *usage.Limits {
+	var line struct {
+		RateLimits map[string]any `json:"rate_limits"`
+	}
+	if json.Unmarshal(body, &line) != nil {
+		return nil
+	}
+	l := &usage.Limits{Windows: map[string]usage.Window{}}
+	for name, minutes := range map[string]float64{"five_hour": 300, "seven_day": 10080} {
+		o, ok := line.RateLimits[name].(map[string]any)
+		if !ok {
+			continue
+		}
+		used, ok1 := o["used_percentage"].(float64)
+		resets, ok2 := o["resets_at"].(float64)
+		if ok1 && ok2 {
+			l.Windows[name] = usage.Window{UsedPercentage: used, ResetsAt: resets, Minutes: minutes}
+		}
+	}
+	if len(l.Windows) == 0 {
+		return nil
+	}
+	return l
+}

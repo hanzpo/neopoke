@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The daemon opens fix tasks for every other error (apps/agent/internal/incidents), but
-# it can't when it is the thing that's down. Then the watchdog runs this: it starts
-# Claude Code itself, in a tmux window next to the durable tasks', with the evidence.
+# it can't when it is the thing that's down. Then the watchdog runs this: it starts the
+# durable.agent setting's coding agent itself, in a tmux window next to the durable
+# tasks', with the evidence.
 # Runs as neo (sudoers lets neo drive ubuntu's tmux). At most once per 6 hours.
 set -uo pipefail
 STATE="$HOME/.neopoke"
@@ -40,8 +41,20 @@ PROMPT=/tmp/neopoke-autofix-daemon.txt
 } > "$PROMPT"
 chmod 644 "$PROMPT"
 
+AGENT=$(python3 -c 'import json, sqlite3, sys
+try:
+    row = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True).execute("select value from settings where key = ?", ("durable.agent",)).fetchone()
+    print(json.loads(row[0]) if row else "claude")
+except Exception:
+    print("claude")' "$STATE/neopoke.db")
+case "$AGENT" in
+  codex) RUN="codex --dangerously-bypass-approvals-and-sandbox -c check_for_update_on_startup=false" ;;
+  opencode) RUN="opencode --auto --prompt" ;;
+  *) AGENT=claude RUN="claude --dangerously-skip-permissions" ;;
+esac
+
 $TMUX_AS_UBUNTU new-window -d -t "$SESSION" -n "$WINDOW" -c "$REPO_CLONE" || exit 1
 sleep 1
-$TMUX_AS_UBUNTU send-keys -t "$SESSION:$WINDOW" "claude --dangerously-skip-permissions \"\$(cat $PROMPT)\"" Enter
+$TMUX_AS_UBUNTU send-keys -t "$SESSION:$WINDOW" "$RUN \"\$(cat $PROMPT)\"" Enter
 touch "$STAMP"
-echo "started Claude in tmux window $SESSION:$WINDOW"
+echo "started $AGENT in tmux window $SESSION:$WINDOW"

@@ -346,7 +346,7 @@ func TestRexIsChosenPerTaskAndOnlyOnTheMac(t *testing.T) {
 		}
 		store.SetStatus(task.ID, Stopped, StatusFields{})
 	}
-	if ev := store.Events(1, 5); len(ev) == 0 || ev[0].Text != "queued (durable, mac, rex)" {
+	if ev := store.Events(1, 5); len(ev) == 0 || ev[0].Text != "queued (durable, mac, claude, rex)" {
 		t.Fatalf("events = %+v", ev)
 	}
 	// A Mac task left on tmux never touches Rex, beside one that runs there.

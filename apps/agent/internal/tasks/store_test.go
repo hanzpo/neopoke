@@ -96,11 +96,42 @@ func TestHiding(t *testing.T) {
 	}
 }
 
+func TestClaudeSessionColumnIsRenamed(t *testing.T) {
+	d, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	if _, err := d.Exec(`create table tasks (id integer primary key autoincrement, room_id text not null, goal text not null, context text, status text not null default 'queued', created_at text, started_at text, finished_at text, result text, error text, progress text, kind text not null default 'durable', claude_session text);
+		insert into tasks (room_id, goal, claude_session) values ('!r', 'old', 'sess-1')`); err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewStore(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := s.Get(1)
+	if Str(old.AgentSession) != "sess-1" || old.Agent != nil || AgentOf(old).ID() != AgentClaude {
+		t.Fatalf("%+v", old)
+	}
+}
+
 func TestDurableDefaultsAndJSON(t *testing.T) {
 	s := newStore(t)
 	tk, _ := s.Create("!r", "build it", "", CreateOptions{Kind: Durable})
-	if Str(tk.Host) != "ec2" || s.Events(tk.ID, 1)[0].Text != "queued (durable, ec2)" {
+	if Str(tk.Host) != "ec2" || Str(tk.Agent) != AgentClaude || s.Events(tk.ID, 1)[0].Text != "queued (durable, ec2, claude)" {
 		t.Fatal("durable host")
+	}
+	other := newStore(t)
+	cx, _ := other.Create("!r", "g", "", CreateOptions{Kind: Durable, Agent: AgentCodex})
+	if Str(cx.Agent) != AgentCodex || AgentName(cx) != "Codex" {
+		t.Fatal("codex", Str(cx.Agent))
+	}
+	if _, err := other.Create("!r", "g", "", CreateOptions{Kind: Durable, Agent: "gemini"}); err == nil || !strings.Contains(err.Error(), "claude, codex, opencode") {
+		t.Fatal(err)
+	}
+	if q, _ := other.Create("!r", "g", "", CreateOptions{Agent: AgentCodex}); q.Agent != nil || AgentName(q) != "" {
+		t.Fatal("quick jobs have no agent")
 	}
 	tmux := "neopoke-agent:task-1"
 	s.SetDurable(tk.ID, DurableFields{Tmux: &tmux})

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,6 +23,7 @@ type Spec struct {
 	Default     any
 	Description string
 	Min, Max    *float64
+	OneOf       []string
 }
 
 func f(v float64) *float64 { return &v }
@@ -60,6 +62,10 @@ var Catalogue = []Spec{
 	{Key: "cycle.room", Type: "string", Default: "", Description: "Matrix room for cycle reminders, the Cycle channel (defaults to notify.room)"},
 	{Key: "memory.recall_max", Type: "number", Default: 5.0, Min: f(0), Max: f(20), Description: "Max remembered facts injected per turn (0 disables recall)"},
 	{Key: "memory.recent_turns", Type: "number", Default: 20.0, Min: f(0), Max: f(100), Description: "Messages from the end of the chat given to each new conversation thread (0 disables)"},
+	{Key: "durable.agent", Type: "string", Default: "claude", OneOf: []string{"claude", "codex", "opencode"}, Description: "Coding agent for durable tasks that don't name one: claude, codex or opencode"},
+	{Key: "durable.model.claude", Type: "string", Default: "", Description: "Model for Claude Code tasks (blank: Claude Code's default)"},
+	{Key: "durable.model.codex", Type: "string", Default: "", Description: "Model for Codex tasks, e.g. gpt-5.6-luna (blank: Codex's default)"},
+	{Key: "durable.model.opencode", Type: "string", Default: "", Description: "Model for OpenCode tasks as provider/model, e.g. opencode-go/glm-5.3-flash (blank: OpenCode's default)"},
 }
 
 // Lookup returns the spec for key.
@@ -296,7 +302,13 @@ func Coerce(spec Spec, raw any) (any, error) {
 		}
 		return out, nil
 	default:
-		return JSString(raw), nil
+		v := JSString(raw)
+		if len(spec.OneOf) > 0 {
+			if v = strings.TrimSpace(v); !slices.Contains(spec.OneOf, v) {
+				return nil, fmt.Errorf("%s must be one of %s", key, strings.Join(spec.OneOf, ", "))
+			}
+		}
+		return v, nil
 	}
 }
 

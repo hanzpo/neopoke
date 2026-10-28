@@ -74,7 +74,7 @@ type room struct {
 }
 
 // relayBriefly is how neo should relay a finished task: the gist, with the full report one tap away.
-const relayBriefly = "Relay this to Hanz in your own words, briefly: one or two short sentences (under 40 words) on the outcome and anything he must decide. No lists, headings or details; a link to the full report is added after your message, so don't repeat it. If Claude is awaiting instructions, end by asking what's next."
+const relayBriefly = "Relay this to Hanz in your own words, briefly: one or two short sentences (under 40 words) on the outcome and anything he must decide. No lists, headings or details; a link to the full report is added after your message, so don't repeat it. If the agent is awaiting instructions, end by asking what's next."
 
 // Daemon is the running bridge.
 type Daemon struct {
@@ -255,6 +255,8 @@ func New(cfg *matrix.Config) (*Daemon, error) {
 		Log:        d.decide,
 		OnFinished: func(t *tasks.Task) { go d.onTaskFinished(t) },
 		OnBlocked:  func(t *tasks.Task, q string) { go d.onTaskBlocked(t, q) },
+		Model:      func(agent string) string { return d.settings.String("durable.model." + agent) },
+		OnUsage:    d.usage.Report,
 		Picture: func(id string) ([]byte, string, bool) {
 			m := d.media.Read(id)
 			if m == nil {
@@ -316,7 +318,7 @@ func (d *Daemon) notifyErrors(text string) error {
 	return d.notifyRoom(text)
 }
 
-// openFixTask starts a Claude task on the box to fix an incident, in the Errors
+// openFixTask starts a durable task on the box to fix an incident, in the Errors
 // channel, where its progress and questions then go.
 func (d *Daemon) openFixTask(goal, title string) (*tasks.Task, error) {
 	room := d.errorsRoom()
@@ -324,7 +326,7 @@ func (d *Daemon) openFixTask(goal, title string) (*tasks.Task, error) {
 		return nil, fmt.Errorf("no room to report to yet")
 	}
 	cwd := getenv("NEOPOKE_AUTOFIX_CWD", filepath.Join(getenv("NEOPOKE_DURABLE_EC2_ROOT", "/home/ubuntu/projects"), "neopoke"))
-	t, err := d.store.Create(room, goal, "", tasks.CreateOptions{Kind: tasks.Durable, Host: tasks.HostEC2, Cwd: cwd})
+	t, err := d.store.Create(room, goal, "", tasks.CreateOptions{Kind: tasks.Durable, Host: tasks.HostEC2, Cwd: cwd, Agent: d.settings.String("durable.agent")})
 	if err != nil {
 		return nil, err
 	}
@@ -501,19 +503,20 @@ func (d *Daemon) startBoard() error {
 	d.mu.Unlock()
 	port, _ := strconv.Atoi(getenv("NEOPOKE_BOARD_PORT", "7340"))
 	bound, closeFn, err := StartBoard(BoardDeps{
-		Store:       d.store,
-		Runner:      d.runner,
-		Durable:     d.durable,
-		Verifier:    googleid.New(clientID, emails),
-		Usage:       d.usage,
-		Devices:     devs,
-		Chat:        &boardChat{d},
-		ChooseKind:  d.chooseKind,
-		Pictures:    d.media,
-		Logins:      d.sites,
-		DefaultRoom: d.boardRoom,
-		Audit:       d.audit,
-		Origins:     strings.Split(getenv("NEOPOKE_BOARD_ORIGINS", "https://agents.hanzpo.com,http://localhost:5173"), ","),
+		Store:        d.store,
+		Runner:       d.runner,
+		Durable:      d.durable,
+		Verifier:     googleid.New(clientID, emails),
+		Usage:        d.usage,
+		Devices:      devs,
+		Chat:         &boardChat{d},
+		ChooseKind:   d.chooseKind,
+		DefaultAgent: func() string { return d.settings.String("durable.agent") },
+		Pictures:     d.media,
+		Logins:       d.sites,
+		DefaultRoom:  d.boardRoom,
+		Audit:        d.audit,
+		Origins:      strings.Split(getenv("NEOPOKE_BOARD_ORIGINS", "https://agents.hanzpo.com,http://localhost:5173"), ","),
 	}, port)
 	if err != nil {
 		return err
@@ -592,7 +595,7 @@ func (c *boardChat) Mute(roomID string, muted bool) bool {
 
 // titleTasks gives untitled tasks a short title for their cards (and long prompts a
 // one-line summary), a few at a time,
-// newest first: a short prompt as it is, a Claude task's own title once it has one,
+// newest first: a short prompt as it is, a durable task's own title once it has one,
 // otherwise the cheap `title` model. Also backfills older tasks.
 func (d *Daemon) titleTasks() {
 	if !d.titling.TryLock() {
@@ -687,7 +690,7 @@ func (d *Daemon) boardMessage(text, roomID string, raw [][]byte) error {
 	return nil
 }
 
-// chooseKind: Jev picks ephemeral (cheap worker) or durable (Claude Code in tmux) when the manager does not say.
+// chooseKind: Jev picks ephemeral (cheap worker) or durable (a coding agent in tmux) when the manager does not say.
 func (d *Daemon) chooseKind(ctx context.Context, goal, context string) string {
 	if !d.jev.Configured() {
 		return tasks.Ephemeral
@@ -1301,7 +1304,7 @@ func (d *Daemon) onTaskFinished(t *tasks.Task) {
 	d.room(t.RoomID)
 	d.history.Store.Add(t.RoomID, d.threadOf(t.RoomID), "worker",
 		jsTrim(fmt.Sprintf("Task #%d (%s): %s\n\n%s", t.ID, t.Status, t.Goal, firstNonNil(t.Result, t.Error))), t.ID, nil)
-	// Claude tasks report on the board and the app, not through neo's chat (Hanz's call,
+	// Durable tasks report on the board and the app, not through neo's chat (Hanz's call,
 	// 2026-10-06); only a question for him (onTaskBlocked) still goes through neo. The
 	// history entry above lets neo answer if he asks about the task. The phone still
 	// hears that it finished, with a notification that opens the task.
@@ -1355,7 +1358,8 @@ func (d *Daemon) onTaskFinished(t *tasks.Task) {
 	var outcome string
 	switch t.Status {
 	case tasks.Awaiting:
-		outcome = ": Claude finished its turn and is awaiting further instructions (window still open).\n\nClaude's report:\n" + orEmpty(t.Result)
+		name := tasks.AgentName(t)
+		outcome = fmt.Sprintf(": %s finished its turn and is awaiting further instructions (window still open).\n\n%s's report:\n%s", name, name, orEmpty(t.Result))
 	case tasks.Done:
 		outcome = "finished.\n\nWorker report:\n" + orEmpty(t.Result)
 	case tasks.Stopped:
@@ -1370,7 +1374,7 @@ func (d *Daemon) onTaskFinished(t *tasks.Task) {
 	d.relayToManager(t.RoomID, fmt.Sprintf("[system] Task #%d (\"%s\") %s%s\n\n%s", t.ID, tasks.SliceUTF16(t.Goal, 120), outcome, artifactNote, relayBriefly), nil, t.ID)
 }
 
-// durableFinishedPush is the notification for a Claude task that ended its turn. None
+// durableFinishedPush is the notification for a durable task that ended its turn. None
 // for a stop, which Hanz asked for himself.
 func durableFinishedPush(t *tasks.Task) (push.Message, bool) {
 	title := tasks.SliceUTF16(t.Goal, 60)

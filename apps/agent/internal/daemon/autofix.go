@@ -149,7 +149,7 @@ func tailLines(s string, n int) string {
 var digits = regexp.MustCompile(`\d+`)
 
 // reportTaskFailure turns a failed task into an incident. Worker failures recur
-// before they count (one can be the job's own fault); a Claude task that fails failed
+// before they count (one can be the job's own fault); a durable task that fails failed
 // to even start. A fix task that fails goes straight to Hanz, so fixes never loop.
 func (d *Daemon) reportTaskFailure(t *tasks.Task) {
 	if t.Status != tasks.Failed {
@@ -166,7 +166,7 @@ func (d *Daemon) reportTaskFailure(t *tasks.Task) {
 	kind := "worker"
 	threshold, window := 2, 6*time.Hour
 	if t.Kind == tasks.Durable {
-		kind, threshold, window = "claude task", 1, 0
+		kind, threshold, window = tasks.AgentName(t)+" task", 1, 0
 	}
 	key := "task:" + t.Kind + ":" + tasks.SliceUTF16(digits.ReplaceAllString(errText, "N"), 80)
 	detail := fmt.Sprintf("Task #%d (%s) failed: %s\nGoal: %s", t.ID, t.Kind, errText, tasks.SliceUTF16(t.Goal, 500))

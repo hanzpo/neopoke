@@ -1,11 +1,12 @@
-// Durable tasks: Claude Code running interactively in a tmux window, on EC2 or the Mac.
+// Durable tasks: a coding agent (agent.go: Claude Code, Codex or OpenCode) running
+// interactively in a tmux window, on EC2 or the Mac.
 //
 // Window layout (tmux session "neopoke-agent", one window per task, named task-<id>):
-//   pane 0  claude --dangerously-skip-permissions, driven by pasting text into it
+//   pane 0  the agent, in its permissive mode, driven by pasting text into it
 //   pane 1  a shell in the task's directory, for commands the gatekeeper forwards
 //   pane 2  optional dev server (npm run dev etc.), created on demand
 //
-// Claude's hooks (SessionStart, UserPromptSubmit, Stop, Notification) POST to
+// The agent's hooks (SessionStart, UserPromptSubmit, Stop, Notification) POST to
 // /durable/<id>/hook with a per-task token. Hooks say when something happened; Jev
 // says what it means (finished, or needs Hanz). A watchdog asks Jev about sessions that
 // have gone quiet. Hanz can attach to the same window at any time.
@@ -16,9 +17,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
-	"github.com/hanzpo/neopoke/apps/agent/internal/jsjson"
 	"regexp"
 	"sort"
 	"strconv"
@@ -28,6 +27,7 @@ import (
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
 	"github.com/hanzpo/neopoke/apps/agent/internal/jev"
+	"github.com/hanzpo/neopoke/apps/agent/internal/usage"
 )
 
 // Session is the tmux session of neo's windows: its own name, so they never mix with
@@ -38,8 +38,6 @@ const (
 	staleNote  = "Waiting a day for instructions"
 	wrappingUp = "Wrapping up"
 )
-
-var hookEvents = []string{"SessionStart", "UserPromptSubmit", "Stop", "Notification", "SubagentStart", "SubagentStop"}
 
 // DurableOptions are the durable controller's dependencies and callbacks.
 type DurableOptions struct {
@@ -62,6 +60,8 @@ type DurableOptions struct {
 
 	// Picture is a picture the daemon keeps, by id; Mac tasks get a copy of any it names.
 	Picture func(id string) (data []byte, path string, ok bool)
+	Model   func(agent string) string
+	OnUsage func(agent string, l *usage.Limits)
 
 	// For tests: replace the real tmux and Rex runners, file reader and picture upload
 	// (which resolves with the copy's path on the host).
@@ -72,7 +72,7 @@ type DurableOptions struct {
 	// GH runs gh (GHCommand when nil).
 	GH func(ctx context.Context, args ...string) ([]byte, error)
 
-	// ReadyTimeout is how long to wait for Claude to come up (90s); Poll is the pause
+	// ReadyTimeout is how long to wait for the agent to come up (90s); Poll is the pause
 	// between screen polls (2s); PasteDelay the pause before submitting a paste (300ms).
 	ReadyTimeout time.Duration
 	Poll         time.Duration
@@ -83,10 +83,10 @@ type DurableOptions struct {
 	Settle time.Duration
 }
 
-// needsHanz are the notification types that mean Claude is waiting on Hanz.
+// needsHanz are the notification types that mean the agent is waiting on Hanz.
 var needsHanz = map[string]bool{"permission_prompt": true, "worker_permission_prompt": true, "elicitation_dialog": true, "agent_needs_input": true}
 
-// HookBody is what Claude Code's hooks post.
+// HookBody is what an agent's hooks post (Claude Code's shape; agent.go).
 type HookBody struct {
 	HookEventName        string `json:"hook_event_name"`
 	SessionID            string `json:"session_id"`
@@ -95,6 +95,7 @@ type HookBody struct {
 	AgentID              string `json:"agent_id"`
 	Message              string `json:"message"`
 	NotificationType     string `json:"notification_type"`
+	ToolName             string `json:"tool_name"`
 }
 
 var (
@@ -124,34 +125,7 @@ func HostLostHint(msg string) string {
 	return ""
 }
 
-// HookSettings is the --settings JSON that wires a session's hooks to the daemon. No
-// quotes inside the command, so the whole JSON can sit in single quotes on a shell
-// line. repo "" leaves out the status line.
-func HookSettings(baseURL string, taskID int64, token, repo string) string {
-	command := fmt.Sprintf("curl -s -m 10 -o /dev/null -X POST -H content-type:application/json -H x-neopoke-hook:%s --data-binary @- %s/durable/%d/hook", token, baseURL, taskID)
-	hook := `[{"hooks":[{"type":"command","command":` + jsjson.Quote(command) + `,"timeout":15}]}]`
-	var b strings.Builder
-	b.WriteString(`{"disableAllHooks":false,"hooks":{`)
-	for i, e := range hookEvents {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.WriteString(jsjson.Quote(e) + ":" + hook)
-	}
-	b.WriteByte('}')
-	// The status line is the only place Claude Code exposes its rate limits; the script
-	// reports them to the board (throttled) and prints a one-line status.
-	// disableAllHooks: false because Hanz's Mac sets it to true in his own settings, which
-	// would silence these hooks; settings passed on the command line win over his file.
-	if repo != "" {
-		sl := fmt.Sprintf("%s/apps/agent/scripts/claude-statusline.sh %s %d %s", repo, baseURL, taskID, token)
-		b.WriteString(`,"statusLine":{"type":"command","command":` + jsjson.Quote(sl) + `}`)
-	}
-	b.WriteByte('}')
-	return b.String()
-}
-
-// FirstPrompt is what Claude gets as its first prompt.
+// FirstPrompt is what the agent gets as its first prompt.
 func FirstPrompt(t *Task) string {
 	ctx := ""
 	if Str(t.Context) != "" {
@@ -163,33 +137,6 @@ func FirstPrompt(t *Task) string {
 		fmt.Sprintf("\nYou are durable task #%d, started by neo (Hanz's assistant) from his chat. Hanz may attach to this terminal or send follow-ups through neo.", t.ID),
 		"When you are done, say so plainly with a short summary. If you need anything only Hanz can give (a decision, access, a credential), ask him directly and stop.",
 	}, "\n")
-}
-
-// Screen states of Claude Code's startup.
-const (
-	ScreenReady    = "ready"
-	ScreenTrust    = "trust"
-	ScreenDialog   = "dialog"
-	ScreenStarting = "starting"
-)
-
-var (
-	trustRe  = regexp.MustCompile(`(?i)trust this folder|Yes, I trust`)
-	dialogRe = regexp.MustCompile(`Enter to confirm`)
-	readyRe  = regexp.MustCompile(`bypass permissions on`)
-)
-
-// ScreenState classifies Claude Code's startup screen. Known, fixed UI strings, so plain matching.
-func ScreenState(screen string) string {
-	switch {
-	case trustRe.MatchString(screen):
-		return ScreenTrust
-	case dialogRe.MatchString(screen):
-		return ScreenDialog
-	case readyRe.MatchString(screen):
-		return ScreenReady
-	}
-	return ScreenStarting
 }
 
 // ShPath shell-quotes a path but keeps a leading ~/ expandable.
@@ -239,7 +186,7 @@ type DurableTasks struct {
 
 	mu       sync.Mutex
 	starting map[int64]bool
-	// agents are the subagents each task's Claude has running, from SubagentStart/SubagentStop.
+	// agents are the subagents each task's agent has running, from SubagentStart/SubagentStop.
 	agents map[int64]map[string]bool
 	// settling are the stops waiting out the settle period before they are announced.
 	settling map[int64]*settleTimer
@@ -350,8 +297,8 @@ func hostOf(t *Task) string {
 	return *t.Host
 }
 
-// Transcript is the task's Claude conversation so far (empty until SessionStart has
-// reported). limit 0 means 200.
+// Transcript is the task's conversation so far (empty until SessionStart has reported).
+// limit 0 means 200.
 func (d *DurableTasks) Transcript(id int64, limit int) ([]TranscriptEntry, error) {
 	if limit <= 0 {
 		limit = 200
@@ -365,7 +312,7 @@ func (d *DurableTasks) Transcript(id int64, limit int) ([]TranscriptEntry, error
 		return nil, err
 	}
 	d.takeTitle(t, raw)
-	out := ParseTranscript(raw)
+	out := AgentOf(t).Transcript(raw)
 	d.takePR(t, out)
 	if len(out) > limit {
 		out = out[len(out)-limit:]
@@ -373,14 +320,19 @@ func (d *DurableTasks) Transcript(id int64, limit int) ([]TranscriptEntry, error
 	return out, nil
 }
 
-// takeTitle: Claude Code titles its own session; prefer that over any generated title.
+// takeTitle: an agent that titles its own session is preferred over any generated
+// title. Its rate limits come along with the same read.
 func (d *DurableTasks) takeTitle(t *Task, transcript string) {
-	if title := AITitle(transcript); title != "" && title != Str(t.Title) {
+	a := AgentOf(t)
+	if title := a.Title(transcript, Str(t.Transcript), d.reader(hostOf(t))); title != "" && title != Str(t.Title) {
 		d.d.Store.SetTitle(t.ID, title, false)
+	}
+	if l := a.Limits(transcript); l != nil && d.d.OnUsage != nil {
+		d.d.OnUsage(a.ID(), l)
 	}
 }
 
-// RefreshTitle picks up Claude's title and any PR it opened after a turn (one read of
+// RefreshTitle picks up the agent's title and any PR it opened after a turn (one read of
 // the transcript).
 func (d *DurableTasks) RefreshTitle(id int64) {
 	t := d.d.Store.Get(id)
@@ -392,10 +344,10 @@ func (d *DurableTasks) RefreshTitle(id int64) {
 		return
 	}
 	d.takeTitle(t, raw)
-	d.takePR(t, ParseTranscript(raw))
+	d.takePR(t, AgentOf(t).Transcript(raw))
 }
 
-// paneAt is the nth pane of a window (0 Claude, 1 shell, 2 dev) as a pane id. Panes
+// paneAt is the nth pane of a window (0 the agent, 1 shell, 2 dev) as a pane id. Panes
 // are found by position, never by index: a tmux config with pane-base-index 1 (Hanz's
 // Mac) numbers them from 1. "" when the window has fewer panes.
 func paneAt(tm Tmux, windowID string, n int) (string, error) {
@@ -505,15 +457,16 @@ func (d *DurableTasks) start(t *Task) {
 		}
 		return
 	}
+	a := AgentOf(t)
 	token := randomHex(16)
 	d.d.Store.SetDurable(t.ID, DurableFields{Tmux: &windowID, HookToken: &token, Cwd: &cwd})
-	d.d.Store.SetStatus(t.ID, Running, StatusFields{Progress: fmt.Sprintf("Starting Claude in %s on %s", cwd, host)})
+	d.d.Store.SetStatus(t.ID, Running, StatusFields{Progress: fmt.Sprintf("Starting %s in %s on %s", a.Name(), cwd, host)})
 	err = func() error {
 		if _, err := tm.Run([]string{"split-window", "-d", "-v", "-l", "30%", "-t", windowID}, ""); err != nil {
 			return err
 		}
 		cd := CdCommand(cwd)
-		claudePane, err := paneAt(tm, windowID, 0)
+		agentPane, err := paneAt(tm, windowID, 0)
 		if err != nil {
 			return err
 		}
@@ -521,38 +474,61 @@ func (d *DurableTasks) start(t *Task) {
 		if err != nil {
 			return err
 		}
-		claude := fmt.Sprintf("%s && claude --dangerously-skip-permissions --settings %s", cd, Shq(HookSettings(cfg.HookBase(), t.ID, token, cfg.Repo)))
+		launch := Launch{TaskID: t.ID, Base: cfg.HookBase(), Token: token, Repo: cfg.Repo, Model: d.model(a.ID())}
 		for _, args := range [][]string{
 			{"send-keys", "-t", shellPane, "-l", cd},
 			{"send-keys", "-t", shellPane, "Enter"},
-			{"send-keys", "-t", claudePane, "-l", claude},
-			{"send-keys", "-t", claudePane, "Enter"},
+			{"send-keys", "-t", agentPane, "-l", cd + " && " + a.Command(launch)},
+			{"send-keys", "-t", agentPane, "Enter"},
 		} {
 			if _, err := tm.Run(args, ""); err != nil {
 				return err
 			}
 		}
-		if err := d.waitReady(tm, claudePane); err != nil {
+		if err := d.waitReady(tm, agentPane, a, host); err != nil {
 			return err
 		}
 		text, err := d.localize(host, FirstPrompt(t))
 		if err != nil {
 			return err
 		}
-		if err := d.paste(tm, claudePane, text); err != nil {
+		if err := d.paste(tm, agentPane, text); err != nil {
 			return err
 		}
-		d.d.Store.Progress(t.ID, "Claude is working")
+		d.d.Store.Progress(t.ID, working(t))
 		return nil
 	}()
 	if err != nil {
-		d.d.Store.SetStatus(t.ID, Failed, StatusFields{Error: "could not start Claude: " + err.Error()})
+		d.d.Store.SetStatus(t.ID, Failed, StatusFields{Error: fmt.Sprintf("could not start %s: %s", a.Name(), err.Error())})
 		d.finished(t.ID)
 	}
 }
 
-// waitReady gets Claude to its empty prompt: answer the folder-trust question, dismiss popups.
-func (d *DurableTasks) waitReady(tm Tmux, pane string) error {
+func (d *DurableTasks) model(agent string) string {
+	if d.d.Model == nil {
+		return ""
+	}
+	return d.d.Model(agent)
+}
+
+func working(t *Task) string { return AgentOf(t).Name() + " is working" }
+
+var (
+	zshMissingRe  = regexp.MustCompile(`command not found: ([\w.-]+)`)
+	bashMissingRe = regexp.MustCompile(`([\w.-]+): command not found`)
+)
+
+func missingCommand(screen string) string {
+	for _, re := range []*regexp.Regexp{zshMissingRe, bashMissingRe} {
+		if m := re.FindStringSubmatch(screen); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+// waitReady gets the agent to its empty prompt: answer the folder-trust question, dismiss popups.
+func (d *DurableTasks) waitReady(tm Tmux, pane string, a Agent, host string) error {
 	deadline := time.Now().Add(orDefault(d.d.ReadyTimeout, 90*time.Second))
 	poll := orDefault(d.d.Poll, 2*time.Second)
 	for time.Now().Before(deadline) {
@@ -561,14 +537,12 @@ func (d *DurableTasks) waitReady(tm Tmux, pane string) error {
 		if err != nil {
 			return err
 		}
-		var keys []string
-		switch ScreenState(screen) {
-		case ScreenReady:
+		if cmd := missingCommand(screen); cmd != "" {
+			return fmt.Errorf("%s is not installed on %s", cmd, host)
+		}
+		ready, keys := a.Startup(screen)
+		if ready {
 			return nil
-		case ScreenTrust:
-			keys = []string{"Down", "Enter"}
-		case ScreenDialog:
-			keys = []string{"Escape"}
 		}
 		for _, k := range keys {
 			if _, err := tm.Run([]string{"send-keys", "-t", pane, k}, ""); err != nil {
@@ -576,12 +550,12 @@ func (d *DurableTasks) waitReady(tm Tmux, pane string) error {
 			}
 		}
 	}
-	return errors.New("Claude did not reach its prompt within the startup timeout")
+	return fmt.Errorf("%s did not reach its prompt within the startup timeout", a.Name())
 }
 
 var mediaPathRe = regexp.MustCompile(`chat-media/([0-9a-f-]{36}\.(?:png|jpg|gif|webp))`)
 
-// localize: Claude on EC2 opens the daemon's pictures where they are (the ubuntu user
+// localize: an agent on EC2 opens the daemon's pictures where they are (the ubuntu user
 // shares the daemon's group). The Mac can't see them, so each one the text names is
 // copied over SSH and its path swapped for the copy's.
 func (d *DurableTasks) localize(host, text string) (string, error) {
@@ -643,6 +617,10 @@ func (d *DurableTasks) Hook(id int64, token string, body HookBody) bool {
 	if t == nil || !d.Authorize(id, token) {
 		return false
 	}
+	body, keep := AgentOf(t).Hook(body)
+	if !keep {
+		return true
+	}
 	at := db.Now()
 	d.d.Store.SetDurable(id, DurableFields{LastHookAt: &at})
 	ev := body.HookEventName
@@ -652,7 +630,7 @@ func (d *DurableTasks) Hook(id int64, token string, body HookBody) bool {
 		d.cancelSettle(id)
 	}
 	if ev == "SessionStart" {
-		d.d.Store.SetDurable(id, DurableFields{ClaudeSession: &body.SessionID, Transcript: &body.TranscriptPath})
+		d.d.Store.SetDurable(id, DurableFields{AgentSession: &body.SessionID, Transcript: &body.TranscriptPath})
 		return true
 	}
 	if t.Status == Failed {
@@ -660,9 +638,9 @@ func (d *DurableTasks) Hook(id int64, token string, body HookBody) bool {
 	}
 	if ev == "UserPromptSubmit" {
 		// Also revives a stopped or finished task when Hanz types into the window himself, and
-		// fires when Claude resumes on its own after background work finishes.
+		// fires when the agent resumes on its own after background work finishes.
 		if t.Status != Running {
-			d.d.Store.SetStatus(id, Running, StatusFields{Progress: "Claude is working"})
+			d.d.Store.SetStatus(id, Running, StatusFields{Progress: working(t)})
 		}
 		return true
 	}
@@ -682,7 +660,7 @@ func (d *DurableTasks) Hook(id int64, token string, body HookBody) bool {
 		}
 		d.mu.Unlock()
 		if ev == "SubagentStart" && t.Status != Stopped {
-			d.running(id, "Claude is working")
+			d.running(id, working(t))
 		}
 		return true
 	}
@@ -694,7 +672,7 @@ func (d *DurableTasks) Hook(id int64, token string, body HookBody) bool {
 		if needsHanz[body.NotificationType] {
 			msg := body.Message
 			if msg == "" {
-				msg = "Claude is waiting for input"
+				msg = AgentOf(t).Name() + " is waiting for input"
 			}
 			d.block(t, msg)
 		}
@@ -711,7 +689,7 @@ var endsInQuestion = regexp.MustCompile(`\?\s*$`)
 func (d *DurableTasks) onStop(t *Task, last string) {
 	d.cancelSettle(t.ID)
 	go d.RefreshTitle(t.ID)
-	// Claude ends its turn while subagents keep running and resumes when they report back;
+	// An agent ends its turn while subagents keep running and resumes when they report back;
 	// that is still working, not a stop to announce.
 	if n := d.agentCount(t.ID); n > 0 {
 		s := "s"
@@ -747,7 +725,7 @@ func (d *DurableTasks) onStop(t *Task, last string) {
 		d.running(t.ID, "Continuing in the background")
 		return
 	}
-	// Announce only if the stop stands: background work that finishes makes Claude resume
+	// Announce only if the stop stands: background work that finishes makes the agent resume
 	// (UserPromptSubmit) within seconds, and that cancels this.
 	d.running(t.ID, wrappingUp)
 	s := &settleTimer{}
@@ -778,10 +756,10 @@ func (d *DurableTasks) settleStop(t *Task, last, verdict string) {
 		d.block(t, last)
 		return
 	}
-	// Claude finished its turn. Not done: the window waits for more instructions until Hanz marks it done.
+	// The agent finished its turn. Not done: the window waits for more instructions until Hanz marks it done.
 	result := last
 	if result == "" {
-		result = "(Claude stopped without a message)"
+		result = fmt.Sprintf("(%s stopped without a message)", AgentOf(t).Name())
 	}
 	d.d.Store.SetStatus(t.ID, Awaiting, StatusFields{Result: result, Progress: "Finished its turn; awaiting instructions"})
 	d.finished(t.ID)
@@ -799,7 +777,7 @@ func (d *DurableTasks) block(t *Task, question string) {
 	}
 }
 
-// Message types a message to Claude (a follow-up, or Hanz's answer to a blocker), with
+// Message types a message to the agent (a follow-up, or Hanz's answer to a blocker), with
 // markers for any pictures (the daemon's paths; only Path is used).
 func (d *DurableTasks) Message(id int64, text string, pictures []Picture) (string, error) {
 	t := d.d.Store.Get(id)
@@ -824,9 +802,9 @@ func (d *DurableTasks) Message(id int64, text string, pictures []Picture) (strin
 	}
 	d.d.Store.Event(id, "steer", text)
 	if t.Status != Running {
-		d.d.Store.SetStatus(id, Running, StatusFields{Progress: "Claude is working"})
+		d.d.Store.SetStatus(id, Running, StatusFields{Progress: working(t)})
 	}
-	return fmt.Sprintf("sent to Claude in task #%d", id), nil
+	return fmt.Sprintf("sent to %s in task #%d", AgentOf(t).Name(), id), nil
 }
 
 // Shell runs a command in the task's shell pane.
@@ -894,7 +872,7 @@ func (d *DurableTasks) Dev(id int64, command string) (string, error) {
 	return fmt.Sprintf("dev pane running `%s` for task #%d", command, id), nil
 }
 
-// Capture is the last lines of a pane (0 Claude, 1 shell, 2 dev), for status checks
+// Capture is the last lines of a pane (0 the agent, 1 shell, 2 dev), for status checks
 // and the board. lines 0 means 80.
 func (d *DurableTasks) Capture(id int64, pane, lines int) (string, error) {
 	if lines <= 0 {
@@ -912,7 +890,7 @@ func (d *DurableTasks) Capture(id int64, pane, lines int) (string, error) {
 	return tm.Run([]string{"capture-pane", "-p", "-J", "-S", fmt.Sprintf("-%d", lines), "-t", target}, "")
 }
 
-// Stop interrupts Claude's current work. The window stays so Hanz or neo can carry on.
+// Stop interrupts the agent's current work. The window stays so Hanz or neo can carry on.
 func (d *DurableTasks) Stop(id int64) (string, error) {
 	d.cancelSettle(id)
 	t := d.d.Store.Get(id)
@@ -928,12 +906,12 @@ func (d *DurableTasks) Stop(id int64) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if _, err := d.term(t).Run([]string{"send-keys", "-t", pane, "Escape"}, ""); err != nil {
+		if _, err := d.term(t).Run(append([]string{"send-keys", "-t", pane}, AgentOf(t).Interrupt()...), ""); err != nil {
 			return "", err
 		}
 	}
 	d.d.Store.SetStatus(id, Stopped, StatusFields{Progress: "Interrupted; window still open"})
-	return fmt.Sprintf("interrupted Claude in task #%d; the window is still open (close_task to remove it)", id), nil
+	return fmt.Sprintf("interrupted %s in task #%d; the window is still open (close_task to remove it)", AgentOf(t).Name(), id), nil
 }
 
 // Close is Hanz's call that he is done with it: kill the window and mark the task done.
@@ -1085,7 +1063,7 @@ func (d *DurableTasks) Tick(now time.Time) {
 			if len(lines) > 12 {
 				lines = lines[len(lines)-12:]
 			}
-			d.block(t, "Claude looks stuck at a prompt:\n"+strings.Join(lines, "\n"))
+			d.block(t, AgentOf(t).Name()+" looks stuck at a prompt:\n"+strings.Join(lines, "\n"))
 		}
 	}
 }

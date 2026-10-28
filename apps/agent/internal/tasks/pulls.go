@@ -1,7 +1,7 @@
-// Pull requests: a durable task's PR is the one Claude opened from its session, found
+// Pull requests: a durable task's PR is the one the agent opened from its session, found
 // in the transcript (the result of `gh pr create` or GitHub's create_pull_request). The
 // watchdog asks gh for its state each minute until it is merged or closed, and a merge
-// while Claude waits for instructions closes the task: merging is Hanz saying it's done.
+// while the agent waits for instructions closes the task: merging is Hanz saying it's done.
 
 package tasks
 
@@ -57,9 +57,9 @@ func ParsePRURL(url string) (repo string, number int, ok bool) {
 	return m[1], n, true
 }
 
-// FindPR is the URL of the last pull request Claude opened in a transcript, "" if none.
+// FindPR is the URL of the last pull request the agent opened in a transcript, "" if none.
 // Only a PR-creating call's result counts (gh also prints the URL when one already
-// exists for the branch); PRs Claude merely mentions are not the task's.
+// exists for the branch); PRs it merely mentions are not the task's.
 func FindPR(entries []TranscriptEntry) string {
 	url := ""
 	// Calls made together come back as results in the same order.
@@ -149,7 +149,7 @@ func (d *DurableTasks) gh(ctx context.Context, args ...string) ([]byte, error) {
 	return GHCommand(ctx, args...)
 }
 
-// takePR records the PR Claude opened, when it is new, and looks it up.
+// takePR records the PR the agent opened, when it is new, and looks it up.
 func (d *DurableTasks) takePR(t *Task, entries []TranscriptEntry) {
 	url := FindPR(entries)
 	if url == "" || (t.PR != nil && t.PR.URL == url) {
@@ -163,7 +163,7 @@ func (d *DurableTasks) takePR(t *Task, entries []TranscriptEntry) {
 }
 
 // refreshPR asks gh for a task's PR, records it, and closes the task when the PR merged
-// while Claude waits for instructions.
+// while the agent waits for instructions.
 func (d *DurableTasks) refreshPR(id int64) {
 	t := d.d.Store.Get(id)
 	if t == nil || t.PR == nil {
@@ -193,8 +193,8 @@ func (d *DurableTasks) refreshPR(id int64) {
 	d.closeIfMerged(id)
 }
 
-// closeIfMerged closes a task whose PR merged while Claude waits for instructions. Running
-// or blocked, Claude is still on it; it closes once it finishes its turn.
+// closeIfMerged closes a task whose PR merged while the agent waits for instructions. Running
+// or blocked, the agent is still on it; it closes once it finishes its turn.
 func (d *DurableTasks) closeIfMerged(id int64) {
 	t := d.d.Store.Get(id)
 	if t == nil || t.PR == nil || t.PR.State != PRMerged || t.Status != Awaiting || Str(t.Tmux) == "" {
@@ -208,7 +208,7 @@ func (d *DurableTasks) closeIfMerged(id int64) {
 const prWindow = 7 * 24 * time.Hour
 
 // checkPRs looks up every PR that can still change, of tasks live or recently finished,
-// and closes tasks whose PR merged while Claude was still working once it is done.
+// and closes tasks whose PR merged while the agent was still working once it is done.
 func (d *DurableTasks) checkPRs(now time.Time) {
 	for _, t := range d.d.Store.WithPRs(100) {
 		if t.PR.Final() {

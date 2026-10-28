@@ -15,8 +15,8 @@ var (
 	listItemRe = regexp.MustCompile(`^(\s*)([-*•]|\d+[.)]|#+)\s`)
 )
 
-// Draft is the reply Claude is writing right now, read off its pane ("" when it is not
-// writing one).
+// Draft is the reply the agent is writing right now, read off its pane ("" when it is not
+// writing one, or its screen cannot be read that way).
 func (d *DurableTasks) Draft(id int64) (string, error) {
 	t := d.d.Store.Get(id)
 	if t == nil || t.Status != Running {
@@ -26,7 +26,7 @@ func (d *DurableTasks) Draft(id int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return LiveReply(screen), nil
+	return AgentOf(t).LiveReply(screen), nil
 }
 
 // LiveReply is the text of the reply Claude Code is streaming on screen: the last ⏺ block

@@ -153,6 +153,9 @@ func pubTask(t *tasks.Task, extra map[string]any) map[string]any {
 	dec.UseNumber()
 	dec.Decode(&m)
 	delete(m, "hook_token")
+	if name := tasks.AgentName(t); name != "" {
+		m["agent_name"] = name
+	}
 	for k, v := range extra {
 		m[k] = v
 	}

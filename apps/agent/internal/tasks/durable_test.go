@@ -254,7 +254,7 @@ func TestHooksNeedTokenStopGoesThroughJev(t *testing.T) {
 	if !done.d.Hook(task.ID, token, HookBody{HookEventName: "SessionStart", SessionID: "s1", TranscriptPath: "/x.jsonl"}) {
 		t.Fatal("SessionStart refused")
 	}
-	if Str(done.store.Get(task.ID).ClaudeSession) != "s1" {
+	if Str(done.store.Get(task.ID).AgentSession) != "s1" {
 		t.Fatal("claude_session not stored")
 	}
 	done.d.Hook(task.ID, token, HookBody{HookEventName: "Stop", LastAssistantMessage: "All tests pass."})
@@ -544,7 +544,7 @@ func TestHelpersScreenStatesPathQuotingHookSettings(t *testing.T) {
 	if ShPath("~") != "~" || ShPath("/a b") != "'/a b'" || ShPath("/a/b") != "/a/b" {
 		t.Fatal("ShPath")
 	}
-	raw := HookSettings("http://h", 7, "tok", "")
+	raw := HookSettings(Launch{Base: "http://h", TaskID: 7, Token: "tok"})
 	var s struct {
 		DisableAllHooks *bool `json:"disableAllHooks"`
 		Hooks           map[string][]struct {
@@ -571,7 +571,7 @@ func TestHelpersScreenStatesPathQuotingHookSettings(t *testing.T) {
 	if s.StatusLine != nil {
 		t.Fatal("no status line without a repo")
 	}
-	if err := json.Unmarshal([]byte(HookSettings("http://h", 7, "tok", "/opt/neopoke")), &s); err != nil {
+	if err := json.Unmarshal([]byte(HookSettings(Launch{Base: "http://h", TaskID: 7, Token: "tok", Repo: "/opt/neopoke"})), &s); err != nil {
 		t.Fatal(err)
 	}
 	if s.StatusLine.Command != "/opt/neopoke/apps/agent/scripts/claude-statusline.sh http://h 7 tok" {
@@ -579,7 +579,7 @@ func TestHelpersScreenStatesPathQuotingHookSettings(t *testing.T) {
 	}
 	// Byte for byte what JSON.stringify gave.
 	want := `{"disableAllHooks":false,"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"curl -s -m 10 -o /dev/null -X POST -H content-type:application/json -H x-neopoke-hook:tok --data-binary @- http://h/durable/7/hook","timeout":15}]}],"UserPromptSubmit":[{"hooks":[{"type":"command","command":"curl -s -m 10 -o /dev/null -X POST -H content-type:application/json -H x-neopoke-hook:tok --data-binary @- http://h/durable/7/hook","timeout":15}]}],"Stop":[{"hooks":[{"type":"command","command":"curl -s -m 10 -o /dev/null -X POST -H content-type:application/json -H x-neopoke-hook:tok --data-binary @- http://h/durable/7/hook","timeout":15}]}],"Notification":[{"hooks":[{"type":"command","command":"curl -s -m 10 -o /dev/null -X POST -H content-type:application/json -H x-neopoke-hook:tok --data-binary @- http://h/durable/7/hook","timeout":15}]}],"SubagentStart":[{"hooks":[{"type":"command","command":"curl -s -m 10 -o /dev/null -X POST -H content-type:application/json -H x-neopoke-hook:tok --data-binary @- http://h/durable/7/hook","timeout":15}]}],"SubagentStop":[{"hooks":[{"type":"command","command":"curl -s -m 10 -o /dev/null -X POST -H content-type:application/json -H x-neopoke-hook:tok --data-binary @- http://h/durable/7/hook","timeout":15}]}]},"statusLine":{"type":"command","command":"/opt/neopoke/apps/agent/scripts/claude-statusline.sh http://h 7 tok"}}`
-	if got := HookSettings("http://h", 7, "tok", "/opt/neopoke"); got != want {
+	if got := HookSettings(Launch{Base: "http://h", TaskID: 7, Token: "tok", Repo: "/opt/neopoke"}); got != want {
 		t.Fatalf("hook settings =\n%s", got)
 	}
 }

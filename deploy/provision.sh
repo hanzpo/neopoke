@@ -26,7 +26,7 @@ sudo chgrp neopoke "$NEO_HOME"
 
 echo "== sudoers: daemon may run pi as neo-worker, and drive ubuntu's tmux for durable tasks"
 # umask_override: workers create group-readable files (artifacts) the daemon can deliver.
-# The tmux rule is effectively ubuntu's shell (durable tasks run Claude Code as ubuntu);
+# The tmux rule is effectively ubuntu's shell (durable tasks run their coding agent as ubuntu);
 # accepted by Hanz 2026-10-05 (see the security model in docs/ARCHITECTURE.md).
 printf 'Defaults:neo umask_override, umask=0007\nneo ALL=(neo-worker) NOPASSWD:SETENV: /usr/local/bin/pi\nneo ALL=(ubuntu) NOPASSWD: /usr/bin/tmux, /usr/bin/cat\n' | sudo tee /etc/sudoers.d/neopoke >/dev/null
 sudo chmod 440 /etc/sudoers.d/neopoke
@@ -58,6 +58,9 @@ command -v gcc >/dev/null || { sudo apt-get update -q && sudo DEBIAN_FRONTEND=no
 "$REPO/deploy/install-go.sh"
 [ -x /usr/local/bin/uv ] || sudo cp /home/ubuntu/.local/bin/uv /usr/local/bin/uv
 sudo -u neo -H bash -c "cd $REPO && pnpm install --frozen-lockfile -s"
+# Durable tasks can run Codex or OpenCode as well as Claude Code; each still needs its
+# own login as ubuntu (codex login --device-auth, opencode auth login).
+sudo -u ubuntu -i bash -lc "npm i -g --prefix ~/.local --silent @openai/codex@0.165.0 @opencode/cli@2.2.0"
 sudo -u neo -H bash -c "cd $REPO/apps/browser && /usr/local/bin/uv sync --frozen -q"
 
 echo "== state: migrate $OLD_STATE -> $STATE"

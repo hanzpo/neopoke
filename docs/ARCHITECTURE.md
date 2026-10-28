@@ -41,7 +41,7 @@ Jev answers bounded questions with calibrated probabilities. It never generates 
 |---|---|---|
 | Which model answers this turn (only with 2+ providers) | `packages/router/src/decide.ts` | `route` (choice), `complexity` (score) |
 | Ephemeral or durable task | `apps/agent/internal/tasks/judge.go` | `kind` (choice) |
-| Did Claude finish, or does it need Hanz | `apps/agent/internal/tasks/judge.go` | `state` (choice), `waiting` (noul) |
+| Did the agent finish, or does it need Hanz | `apps/agent/internal/tasks/judge.go` | `state` (choice), `waiting` (noul) |
 | Is this a new conversation | `apps/agent/internal/session/policy.go` | `new_task`, `needs_context` (both noul) |
 | Is this worth remembering | `apps/agent/internal/memory/policy.go` | `has_fact`, `kind` |
 | Which past turns answer this | `apps/agent/internal/history/service.go` | relevance per candidate |
@@ -123,30 +123,42 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   the final message: a
   line starting with `BLOCKED:` becomes a question for Hanz, anything else is the result.
   Tasks can be stopped (abort) or redirected mid-run (steer). Concurrency is a setting.
-- **Durable** (`durable.go`): Claude Code running interactively in tmux, for hard or long
-  work. One window per task (`task-<id>` in tmux session `neopoke-agent`): pane 0 runs
-  `claude --dangerously-skip-permissions`, pane 1 is a shell, pane 2 an optional dev
-  server. On EC2 it runs as `ubuntu` (the daemon has one sudoers rule for `ubuntu`'s
-  tmux; working directories live under `/home/ubuntu/projects`, which Claude trusts); on the
-  Mac over SSH. The manager types into Claude, runs shell commands and reads the screen
-  through the API; Hanz can attach to the same window. Claude's hooks POST to
-  `/durable/<id>/hook` with a per-task token: `Stop` carries Claude's last message and
-  Jev decides finished or needs Hanz (`durable.stop`). The stop is announced after 20s
+- **Durable** (`durable.go`): a coding agent running interactively in tmux, for hard or
+  long work. One window per task (`task-<id>` in tmux session `neopoke-agent`): pane 0 runs
+  the agent in its permissive mode, pane 1 is a shell, pane 2 an optional dev server. On
+  EC2 it runs as `ubuntu` (the daemon has one sudoers rule for `ubuntu`'s tmux; working
+  directories live under `/home/ubuntu/projects`); on the Mac over SSH. The manager types
+  into the agent, runs shell commands and reads the screen through the API; Hanz can
+  attach to the same window. The agent's hooks POST to `/durable/<id>/hook` with a
+  per-task token: `Stop` carries its last message and Jev decides finished or needs Hanz
+  (`durable.stop`).
+  **Agents** (`agent.go`, `tasks.agent`): each task runs one of Claude Code
+  (`agent_claude.go`: hooks and status line through `--settings`), Codex
+  (`agent_codex.go`: YOLO mode, its own hooks given with `-c`, transcript and rate limits
+  from its rollout JSONL) or OpenCode (`agent_opencode.go`: a private server with
+  `--auto`, and `apps/agent/opencode/plugins/neopoke.js`, which posts the same hooks and
+  writes the transcript). Each agent supplies its launch command, startup screen,
+  interrupt keys, hook mapping, transcript parser and title; the controller is the same
+  for all of them. The `durable.agent` setting picks the default (the board, the app and
+  neo's `delegate` can name another), and `durable.model.<agent>` overrides an agent's
+  model. Adding an agent is one file that implements `Agent`, plus its id in the
+  `durable.agent` setting's choices. An agent missing on a host fails the task right
+  away ("codex is not installed on ec2"); each one needs its own login there. The stop is announced after 20s
   unless a new prompt or a real subagent starts first; if a restart loses that timer, the
   watchdog announces it a minute later. A watchdog also asks Jev whether a session quiet
   for an hour is stuck at a prompt (`durable.stuck`).
-  A pull request Claude opens (`pulls.go`: the result of `gh pr create` or GitHub's
+  A pull request the agent opens (`pulls.go`: the result of `gh pr create` or GitHub's
   `create_pull_request` in its transcript; PRs it only mentions don't count) becomes the
   task's `pr`. The watchdog asks the daemon's `gh` for its state, checks and branch each
   minute until it is merged or closed, and the board and app show it on the card and in
-  the task. A merge while Claude is awaiting instructions closes the task, since merging is
-  Hanz saying it is done; merged while Claude still works, it closes once Claude finishes.
-  Statuses: queued, running, blocked (Claude asked something), **awaiting** (Claude
+  the task. A merge while the agent is awaiting instructions closes the task, since merging
+  is Hanz saying it is done; merged while the agent still works, it closes once it finishes.
+  Statuses: queued, running, blocked (the agent asked something), **awaiting** (it
   finished its turn; the window stays open for more instructions) and done. Only closing
   the task (Hanz's call, from chat or the board) makes it done. Durable results are not
   relayed through neo's chat: Hanz follows them on the board and the app, and neo only
-  hears about a task when Claude needs him (blocked). The phone gets a notification that
-  opens the task when Claude finishes its turn or the task fails. An awaiting task left for a day is
+  hears about a task when its agent needs him (blocked). The phone gets a notification that
+  opens the task when the agent finishes its turn or the task fails. An awaiting task left for a day is
   marked as such on its card.
   The tmux server runs as its own unit (`neopoke-tmux`, as `ubuntu`), so windows outlive
   daemon restarts and deploys; on boot the daemon re-adopts them. A queued task whose host
@@ -156,9 +168,9 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   [Rex](https://www.superlogical.com/rex/docs/) instead of tmux, chosen per task with the board's
   Terminal toggle (`tasks.terminal = 'rex'`). `rex.go` answers the same tmux commands with the
   `rex` CLI over the same SSH, so the controller is unchanged; tmux stays the default and the
-  only terminal on EC2. Each session's status
-  line (`apps/agent/scripts/claude-statusline.sh`) reports Claude's rate limits to the
-  daemon for the board.
+  only terminal on EC2. Rate limits reach the board's usage card per agent: Claude's from
+  its status line (`apps/agent/scripts/claude-statusline.sh`), Codex's from the token
+  counts in its transcript.
 
 ### Agents board (`apps/board`, `apps/agent/internal/daemon/board.go`)
 
@@ -168,7 +180,7 @@ never through Cloudflare: the daemon serves the board API on loopback :7340 and
 `tailscale serve` publishes it to the tailnet only, at `https://neopoke.<tailnet>.ts.net`.
 Every `/api` request carries a Google ID token for an email in `NEOPOKE_BOARD_EMAILS`.
 It shows durable tasks as a kanban, quick jobs as a table, each task's conversation,
-live tmux panes and activity, and Claude and OpenCode Go usage; Hanz can message Claude,
+live tmux panes and activity, and each agent's and OpenCode Go's usage; Hanz can message the agent,
 run commands, start a dev server, interrupt or close tasks from it. The Logins tab shows neo's
 site sessions, starts logins, follows a running one with the browser's picture and takes the
 Duo passcode (`/api/logins`, backed by `internal/sites` and the sidecar's `/login/status`,
@@ -238,14 +250,15 @@ Everything lives under `~neo/.neopoke`:
 | Chrome profile and cookies | `chrome-profile/`, `cookies.json` |
 | Worker scratch space | `workspace/`, owned by `neo-worker` |
 | Records | `decisions.jsonl`, `audit.jsonl`, `*.log` |
-| Latest Claude usage reading | `claude-usage.json` |
+| Latest rate limits per agent | `agent-usage.json` |
 
 There is no separate database server and no ORM: `node:sqlite` directly.
 
 ### Errors are never left unhandled (`apps/agent/internal/incidents`)
 
 Every error ends with someone working on it. Error sites report to the incident tracker
-under a stable key; once an error is real it opens a durable Claude task on the box
+under a stable key; once an error is real it opens a durable task on the box (with the
+`durable.agent` agent)
 ("Auto-fix: ...", working in `/home/ubuntu/projects/neopoke`) to find the cause, fix it
 with a test and push, and Hanz gets a one-line notice with the task number. Sources:
 
@@ -255,7 +268,7 @@ with a test and push, and Hanz gets a one-line notice with the task number. Sour
 - the daemon itself: a manager turn or relay failing twice in an hour, memory ingest
   three times, Jev five times, the channels failing to set up, and a previous run that
   crashed (the `.running` marker is still there at boot);
-- a worker task failing twice in 6 hours with the same error, or a Claude task that
+- a worker task failing twice in 6 hours with the same error, or a durable task that
   fails to start;
 - recipes, through `POST /incidents` (swejobs: a job board down for an hour).
 
@@ -279,8 +292,8 @@ Fix tasks must not pile up on an error that persists, so:
 
 Whatever is held back, and a fix task that fails itself, goes to Hanz in the Errors
 channel instead, at most once a day per error. Nothing is counted while `.deploying` is fresh. When the
-daemon is down and can't do any of this, the watchdog (`deploy/watch.sh`) starts Claude
-in tmux itself (`deploy/autofix-daemon.sh`, at most once per 6 hours).
+daemon is down and can't do any of this, the watchdog (`deploy/watch.sh`) starts the
+`durable.agent` agent in tmux itself (`deploy/autofix-daemon.sh`, at most once per 6 hours).
 
 ## Security model
 
@@ -306,9 +319,10 @@ gates on health. Commits authored by neo may not touch `deploy/` or `.github/`.
 
 - **pi is the harness.** It already has auth, sessions, extensions and tool calling. Not
   worth rebuilding. Re-checked against opencode on 2026-10-05: still pi.
-- **Cheap OpenCode Go models for the conversation and small jobs, Claude Code for hard
-  ones.** Codex was dropped (2026-10-05). Claude is only ever used through Claude Code
-  itself, never through pi on the subscription login.
+- **Cheap OpenCode Go models for the conversation and small jobs, a coding agent for hard
+  ones.** Claude Code by default; Codex and OpenCode can take its place per task or as the
+  default (2026-10-27), so no single subscription is required. Claude is only ever used
+  through Claude Code itself, never through pi on the subscription login.
 - **Jev for classification, never for prose.** Calibrated probabilities are the point.
 - **The manager does not do work.** It delegates. This is what keeps the chat responsive
   and the privileged surface small.

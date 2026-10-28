@@ -328,6 +328,20 @@ func TestBoardTaskRoutes(t *testing.T) {
 	if inRex["terminal"] != "rex" || !strings.HasPrefix(fmt.Sprint(inRex["attach"]), "rex do session.select") {
 		t.Fatal(string(rexBody))
 	}
+	if inRex["agent"] != "claude" || inRex["agent_name"] != "Claude" || created["agent_name"] != nil {
+		t.Fatal("the default agent, and none for a quick job", string(rexBody), string(body))
+	}
+	_, cxBody := c.do("POST", "/api/tasks", auth, map[string]string{"goal": "in codex", "kind": "durable", "agent": "codex"})
+	if !strings.Contains(string(cxBody), `"agent":"codex"`) || !strings.Contains(string(cxBody), `"agent_name":"Codex"`) {
+		t.Fatal(string(cxBody))
+	}
+	if res, body := c.do("POST", "/api/tasks", auth, map[string]string{"goal": "g", "kind": "durable", "agent": "gemini"}); res.StatusCode != 400 || !strings.Contains(string(body), "unknown agent") {
+		t.Fatal(res.StatusCode, string(body))
+	}
+	_, agents := c.do("GET", "/api/agents", auth, nil)
+	if string(agents) != `[{"default":true,"id":"claude","name":"Claude"},{"default":false,"id":"codex","name":"Codex"},{"default":false,"id":"opencode","name":"OpenCode"}]` {
+		t.Fatal(string(agents))
+	}
 	id := int64(created["id"].(float64))
 	store.AppendLog(id, "user", "text", "look it up")
 	_, body = c.do("GET", fmt.Sprintf("/api/tasks/%d/transcript", id), auth, nil)

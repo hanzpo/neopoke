@@ -18,7 +18,7 @@ func TestBoardLogins(t *testing.T) {
 	sidecar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/login/status":
-			w.Write([]byte(`{"login":{"running":true,"phase":"code","url":"https://learn.test/login","steps":[{"at":1,"text":"Duo texted Hanz a passcode"}]}}`))
+			w.Write([]byte(`{"login":{"running":true,"phase":"code","url":"https://learn.test/login","steps":[{"at":1,"text":"Duo texted you a passcode"}]}}`))
 		case "/login/shot":
 			w.Write([]byte("jpeg"))
 		case "/login/code":

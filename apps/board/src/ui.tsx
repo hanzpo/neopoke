@@ -170,6 +170,11 @@ export function ChatInput(props: {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    // Empty, it keeps its one-row height: measured while hidden (the phone's chat list), it would collapse.
+    if (!v) {
+      el.style.height = "";
+      return;
+    }
     el.style.height = "0px";
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [v]);

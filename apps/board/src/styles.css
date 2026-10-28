@@ -528,11 +528,9 @@ textarea:focus {
   gap: 10px;
 }
 .usage-title {
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--fg-3);
+  color: var(--fg-2);
 }
 .usage-none {
   font-size: 12.5px;
@@ -2357,16 +2355,11 @@ textarea:focus {
 .mobile-only-inline {
   display: none;
 }
-.usage-details > summary {
-  cursor: pointer;
-  color: var(--fg-2);
-  font-weight: 600;
-  font-size: 13px;
-  padding: 8px 0;
-  list-style: none;
+.usage-mobile {
+  margin-top: 24px;
 }
-.usage-details > summary::-webkit-details-marker {
-  display: none;
+.usage-mobile .usage-card {
+  background: var(--surface);
 }
 
 .panel-prompt {
@@ -2737,6 +2730,25 @@ textarea:focus {
   }
   .mobile-only {
     display: block !important;
+  }
+  .quick-table thead {
+    display: none;
+  }
+  .quick-table .cell-status {
+    width: 34px;
+    padding-right: 0;
+  }
+  .quick-table .cell-title {
+    white-space: normal;
+  }
+  .cell-sub {
+    margin-top: 2px;
+    font-size: 12.5px;
+    font-weight: 400;
+    color: var(--fg-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .icon-btn.mobile-only,
   .mobile-only-inline {

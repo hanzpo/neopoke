@@ -1,7 +1,7 @@
 import { Eye, EyeSlash, List } from "@phosphor-icons/react";
 import type { CSSProperties } from "react";
 import type { Task } from "./api.ts";
-import { ago, Button, duration, isFinished, Lozenge, type HiddenControls } from "./ui.tsx";
+import { ago, Button, duration, isFinished, Lozenge, StatusIcon, type HiddenControls } from "./ui.tsx";
 
 /** Quick (ephemeral) jobs as a table, with hide controls above it. */
 export function QuickJobsView({
@@ -51,7 +51,7 @@ function QuickTable(p: { tasks: Task[]; loaded: boolean; filtered: boolean; onOp
     );
   return (
     <div className="table-wrap">
-      <table className="table">
+      <table className="table quick-table">
         <thead>
           <tr>
             <th style={{ width: 130 }}>Status</th>
@@ -75,14 +75,23 @@ function QuickTable(p: { tasks: Task[]; loaded: boolean; filtered: boolean; onOp
               onKeyDown={(e) => e.key === "Enter" && p.onOpen(t.id)}
               style={{ "--i": Math.min(i, 12) } as CSSProperties}
             >
-              <td>
-                <Lozenge key={t.status} status={t.status} />
+              <td className="cell-status">
+                <span className="hide-sm">
+                  <Lozenge key={t.status} status={t.status} />
+                </span>
+                <span className="mobile-only-inline">
+                  <StatusIcon key={t.status} status={t.status} />
+                </span>
               </td>
               <td className="cell-title">
                 <span className="cell-key">#{t.id}</span> {t.title ?? t.goal}
+                {/* On a phone the other columns are gone, so the latest line and time sit under the title. */}
+                <span className="cell-sub mobile-only">
+                  {[latest(t), ago(t.started_at ?? t.created_at)].filter(Boolean).join(" · ")}
+                </span>
               </td>
               <td className="cell-muted hide-sm">
-                <span className="clamp">{t.status === "running" ? (t.progress ?? "") : (t.result ?? t.error ?? "")}</span>
+                <span className="clamp">{latest(t)}</span>
               </td>
               <td className="cell-muted hide-sm">{ago(t.started_at ?? t.created_at)}</td>
               <td className="num cell-muted hide-sm">{duration(t.started_at, t.finished_at)}</td>
@@ -93,3 +102,5 @@ function QuickTable(p: { tasks: Task[]; loaded: boolean; filtered: boolean; onOp
     </div>
   );
 }
+
+const latest = (t: Task) => (t.status === "running" ? (t.progress ?? "") : (t.result ?? t.error ?? ""));

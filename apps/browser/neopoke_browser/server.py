@@ -568,7 +568,7 @@ def handle_duo(session, page, done, trail, site_host):
     if not done["sms"] and (texted or click_choice(target, r"^\s*send a passcode\*?\s*$")):
         done["sms"] += 1
         trail.append("text passcode requested")
-        PROGRESS.step("Duo texted Hanz a passcode", "code")
+        PROGRESS.step("Duo texted you a passcode", "code")
         try:
             daemon_post("/sites/code-sent", {"host": site_host}, 10)
         except Exception as e:  # noqa: BLE001

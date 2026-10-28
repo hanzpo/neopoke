@@ -158,6 +158,7 @@ struct TaskRow: View {
             if task.durable {
                 HStack(spacing: 6) {
                     Chip(text: task.onMac ? "Mac" : "EC2", icon: task.onMac ? "laptopcomputer" : "cloud")
+                    if let pr = task.pr { PRChip(pr: pr) }
                     if let folder = task.folder { Chip(text: folder) }
                 }
             }

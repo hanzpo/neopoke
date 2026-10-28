@@ -23,6 +23,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } f
 import type { Api, Status, Task, TranscriptEntry } from "./api.ts";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
 import { GAP, stamp } from "./Chat.tsx";
+import { PRButton, PRDetails } from "./pr.tsx";
 import { Button, ChatInput, duration, IconButton, Lozenge, Md, STATUS_WORD, StickyScroll, useIndicator, usePoll, usePresence } from "./ui.tsx";
 
 type Tab = "conversation" | "terminal" | "activity";
@@ -220,6 +221,7 @@ export function TaskPanel({
               <span className="btn-label">{task.hidden ? "Unhide" : "Hide"}</span>
             </Button>
           )}
+          {task.pr && <PRButton pr={task.pr} />}
           {durable && task.tmux && (
             <Button
               variant={task.status === "awaiting" ? "primary" : "secondary"}
@@ -298,6 +300,12 @@ export function TaskPanel({
               "Quick job"
             )}
           </dd>
+          {task.pr && (
+            <>
+              <dt>Pull request</dt>
+              <PRDetails pr={task.pr} />
+            </>
+          )}
           {durable && task.cwd && (
             <>
               <dt>Folder</dt>

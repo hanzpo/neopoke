@@ -36,6 +36,7 @@ struct TaskDetailView: View {
                     if t.status == .blocked, !t.durable, let q = t.question {
                         question(q)
                     }
+                    if let pr = t.pr { prBar(pr) }
                     Picker("View", selection: $tab) {
                         Text("Conversation").tag("Conversation")
                         if t.durable { Text("Terminal").tag("Terminal") }
@@ -113,6 +114,9 @@ struct TaskDetailView: View {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 Button("Show prompt", systemImage: "text.quote") { showPrompt = true }
+                if let pr = t.pr {
+                    Link(destination: pr.url) { Label("Open pull request", systemImage: "arrow.triangle.pull") }
+                }
                 if t.status.live {
                     Button(t.durable ? "Interrupt Claude" : "Stop", systemImage: "stop") { act { try await $0.stop(t.id) } }
                 }
@@ -144,6 +148,26 @@ struct TaskDetailView: View {
             let err = await model.run { msg = try await body($0) }
             toast = err ?? msg
         }
+    }
+
+    /// The task's PR, one tap from GitHub.
+    private func prBar(_ pr: PullRequest) -> some View {
+        Link(destination: pr.url) {
+            HStack(spacing: 8) {
+                PRIcon(pr: pr).font(.footnote.weight(.semibold))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(pr.title ?? "\(pr.repo)#\(pr.number)").font(.footnote.weight(.medium)).foregroundStyle(Color.fgStrong).lineLimit(1)
+                    Text(["#\(pr.number)", pr.words, pr.branch].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · "))
+                        .font(.caption2).foregroundStyle(Color.fg2).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                ChecksIcon(pr: pr).font(.caption.weight(.bold))
+                Image(systemName: "arrow.up.right").font(.caption2.weight(.semibold)).foregroundStyle(Color.fg3)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(Color.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .accessibilityLabel("Open pull request \(pr.number), \(pr.words)")
     }
 
     private func question(_ q: String) -> some View {

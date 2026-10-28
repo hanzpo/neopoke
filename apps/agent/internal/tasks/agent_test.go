@@ -88,9 +88,9 @@ func TestOpenCodeLaunchAndDoubleEscape(t *testing.T) {
 	}
 	h.d.Stop(task.ID)
 	calls := h.tmux.snapshot()
-	last := calls[len(calls)-1].args
-	if strings.Join(last, " ") != "send-keys -t %11 Escape Escape" {
-		t.Fatalf("interrupt = %v", last)
+	n := len(calls)
+	if strings.Join(calls[n-2].args, " ") != "send-keys -t %11 Escape" || strings.Join(calls[n-1].args, " ") != "send-keys -t %11 Escape" {
+		t.Fatalf("interrupt = %v %v", calls[n-2].args, calls[n-1].args)
 	}
 }
 

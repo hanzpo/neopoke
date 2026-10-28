@@ -930,8 +930,14 @@ func (d *DurableTasks) Stop(id int64) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if _, err := d.term(t).Run(append([]string{"send-keys", "-t", pane}, AgentOf(t).Interrupt()...), ""); err != nil {
-			return "", err
+		// Keys sent in one write read as a single chord (Escape Escape as Alt+Escape).
+		for i, k := range AgentOf(t).Interrupt() {
+			if i > 0 {
+				time.Sleep(orDefault(d.d.PasteDelay, 300*time.Millisecond))
+			}
+			if _, err := d.term(t).Run([]string{"send-keys", "-t", pane, k}, ""); err != nil {
+				return "", err
+			}
 		}
 	}
 	d.d.Store.SetStatus(id, Stopped, StatusFields{Progress: "Interrupted; window still open"})

@@ -4,6 +4,7 @@ package tasks
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -65,6 +66,8 @@ type Task struct {
 	Summary *string `json:"summary"`
 	// Terminal is "rex" for a Mac durable task Hanz chose to run in Rex (rex.go); null is tmux.
 	Terminal *string `json:"terminal"`
+	// PR is the pull request Claude opened for the task (pulls.go), stored as JSON.
+	PR *PR `json:"pr"`
 }
 
 // Str dereferences a nullable column ("" for null).
@@ -101,7 +104,7 @@ type CreateOptions struct {
 	Terminal string
 }
 
-const columns = "id, room_id, goal, context, status, created_at, started_at, finished_at, result, error, progress, kind, host, tmux, cwd, claude_session, transcript, hook_token, last_hook_at, hidden, title, summary, terminal"
+const columns = "id, room_id, goal, context, status, created_at, started_at, finished_at, result, error, progress, kind, host, tmux, cwd, claude_session, transcript, hook_token, last_hook_at, hidden, title, summary, terminal, pr"
 
 var laterColumns = []struct{ name, def string }{
 	{"kind", "text not null default 'ephemeral'"},
@@ -116,6 +119,7 @@ var laterColumns = []struct{ name, def string }{
 	{"title", "text"},
 	{"summary", "text"},
 	{"terminal", "text"},
+	{"pr", "text"},
 }
 
 var active = []string{Queued, Running, Blocked, Awaiting}
@@ -202,10 +206,14 @@ type scanner interface{ Scan(dest ...any) error }
 
 func scanTask(r scanner) (*Task, error) {
 	var t Task
+	var pr sql.NullString
 	err := r.Scan(&t.ID, &t.RoomID, &t.Goal, &t.Context, &t.Status, &t.CreatedAt, &t.StartedAt, &t.FinishedAt, &t.Result, &t.Error,
-		&t.Progress, &t.Kind, &t.Host, &t.Tmux, &t.Cwd, &t.ClaudeSession, &t.Transcript, &t.HookToken, &t.LastHookAt, &t.Hidden, &t.Title, &t.Summary, &t.Terminal)
+		&t.Progress, &t.Kind, &t.Host, &t.Tmux, &t.Cwd, &t.ClaudeSession, &t.Transcript, &t.HookToken, &t.LastHookAt, &t.Hidden, &t.Title, &t.Summary, &t.Terminal, &pr)
 	if err != nil {
 		return nil, err
+	}
+	if pr.Valid && json.Unmarshal([]byte(pr.String), &t.PR) != nil {
+		t.PR = nil
 	}
 	return &t, nil
 }
@@ -289,6 +297,17 @@ func (s *Store) SetDurable(id int64, f DurableFields) {
 		return
 	}
 	s.db.Exec("update tasks set "+strings.Join(sets, ", ")+" where id = ?", append(args, id)...)
+}
+
+// SetPR records a task's pull request.
+func (s *Store) SetPR(id int64, pr PR) {
+	b, _ := json.Marshal(pr)
+	s.db.Exec("update tasks set pr = ? where id = ?", string(b), id)
+}
+
+// WithPRs are the newest tasks that have a pull request.
+func (s *Store) WithPRs(limit int) []*Task {
+	return s.many("select "+columns+" from tasks where pr is not null order by id desc limit ?", limit)
 }
 
 // Get returns a task, or nil.

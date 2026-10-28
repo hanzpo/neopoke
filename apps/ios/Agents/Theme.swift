@@ -140,6 +140,55 @@ struct Chip: View {
     }
 }
 
+extension PullRequest {
+    var color: Color {
+        switch state {
+        case "open": .gGreen
+        case "merged": .gPurple
+        case "closed": .gRed
+        default: .gGrey
+        }
+    }
+}
+
+/// A pull request's icon, coloured by its state as on GitHub.
+struct PRIcon: View {
+    let pr: PullRequest
+    var body: some View {
+        Image(systemName: pr.merged ? "arrow.triangle.merge" : "arrow.triangle.pull").foregroundStyle(pr.color)
+    }
+}
+
+/// The PR's checks as a shape: tick, cross or clock.
+struct ChecksIcon: View {
+    let pr: PullRequest
+    var body: some View {
+        switch pr.liveChecks {
+        case "passing": Image(systemName: "checkmark").foregroundStyle(Color.gGreen)
+        case "failing": Image(systemName: "xmark").foregroundStyle(Color.gRed)
+        case "pending": Image(systemName: "clock").foregroundStyle(Color.gYellow)
+        default: EmptyView()
+        }
+    }
+}
+
+struct PRChip: View {
+    let pr: PullRequest
+    var body: some View {
+        HStack(spacing: 4) {
+            PRIcon(pr: pr)
+            Text("#\(pr.number)").foregroundStyle(Color.fg)
+            ChecksIcon(pr: pr)
+        }
+        .font(.caption2.weight(.semibold))
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .background(Color(red: 120 / 255, green: 120 / 255, blue: 128 / 255, opacity: 0.24), in: RoundedRectangle(cornerRadius: 6))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Pull request \(pr.number), \(pr.words)")
+    }
+}
+
 /// Claude's and neo's replies are markdown; render inline markdown and keep line breaks.
 func markdown(_ s: String) -> AttributedString {
     (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)

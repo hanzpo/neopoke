@@ -29,6 +29,22 @@ export interface Task {
   title: string | null;
   /** one short line for a long prompt (the daemon's cheap model); null until written */
   summary: string | null;
+  /** the pull request Claude opened for a Claude task, null when none */
+  pr: PullRequest | null;
+}
+
+/** A Claude task's pull request, as GitHub last reported it (looked up each minute until it is merged or closed). */
+export interface PullRequest {
+  url: string;
+  /** owner/name */
+  repo: string;
+  number: number;
+  title?: string;
+  /** missing until GitHub has answered */
+  state?: "open" | "draft" | "merged" | "closed";
+  /** missing when the PR has no checks */
+  checks?: "passing" | "failing" | "pending";
+  branch?: string;
 }
 
 export interface ChatTurn {

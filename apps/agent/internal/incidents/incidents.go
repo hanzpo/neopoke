@@ -1,6 +1,6 @@
 // Package incidents makes sure no error is left unhandled, without letting fix tasks
 // pile up. Every error site reports here under a stable key; once an error is real
-// (it crossed its threshold), a Claude task is opened to find the cause and fix it.
+// (it crossed its threshold), a durable task is opened to find the cause and fix it.
 // What keeps the tasks from piling up on a persistent error:
 //   - one task per error: while it is open, a recurrence is passed to it (at most
 //     hourly) instead of opening another;
@@ -51,7 +51,7 @@ type Report struct {
 // Options wire the service to the daemon.
 type Options struct {
 	Store *tasks.Store
-	// Open starts a fix task (a durable Claude task) and returns it.
+	// Open starts a fix task (a durable task) and returns it.
 	Open func(goal, title string) (*tasks.Task, error)
 	// Message passes a recurrence to an open fix task.
 	Message func(taskID int64, text string) error

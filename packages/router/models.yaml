@@ -18,7 +18,7 @@ roles:
   extract: opencode-go/glm-5.3-flash
   # the browser sidecar's text helper (jev-ultrafast TYPE_TEXT), via the text shim (neopoke textshim)
   text_shim: opencode-go/glm-5.3-flash
-  # short titles for task cards (Claude tasks use Claude's own title once it has one).
+  # short titles for task cards (durable tasks use their agent's own title once it has one).
   # Not GLM: it reasons first and can take a minute for a one-line title; MiMo answers in seconds.
   title: opencode-go/mimo-v2.6-flash
 

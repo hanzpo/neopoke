@@ -87,3 +87,16 @@ func TestBooleanCoercion(t *testing.T) {
 		t.Fatal("accepted maybe")
 	}
 }
+
+func TestOneOf(t *testing.T) {
+	s := open(t)
+	if s.String("durable.agent") != "claude" {
+		t.Fatal("default")
+	}
+	if v, err := s.Set("durable.agent", " codex "); err != nil || v != "codex" {
+		t.Fatal(v, err)
+	}
+	if _, err := s.Set("durable.agent", "gemini"); err == nil || !strings.Contains(err.Error(), "claude, codex, opencode") {
+		t.Fatal(err)
+	}
+}

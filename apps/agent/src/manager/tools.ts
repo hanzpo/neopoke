@@ -56,7 +56,7 @@ export default function managerTools(pi: ExtensionAPI) {
     pi.setActiveTools(MANAGER_TOOLS.filter((n) => have.has(n)));
   });
   const fmt = (t: any) =>
-    `#${t.id} [${t.status}]${t.kind === "durable" ? ` (durable, ${t.host})` : ""} ${t.goal}${t.progress ? ` — ${t.progress}` : ""}`;
+    `#${t.id} [${t.status}]${t.kind === "durable" ? ` (${t.agent_name} on ${t.host})` : ""} ${t.goal}${t.progress ? ` — ${t.progress}` : ""}`;
 
   pi.registerTool({
     name: "delegate",
@@ -73,17 +73,22 @@ export default function managerTools(pi: ExtensionAPI) {
       context: Type.Optional(Type.String({ description: "Relevant details from the conversation, file paths, constraints" })),
       kind: Type.Optional(
         StringEnum(["ephemeral", "durable"] as const, {
-          description: "ephemeral: quick cheap worker. durable: Claude Code in tmux for hard/long work. Omit to let the system pick.",
+          description: "ephemeral: quick cheap worker. durable: a coding agent (Claude Code, Codex or OpenCode) in tmux for hard/long work. Omit to let the system pick.",
         }),
       ),
       host: Type.Optional(StringEnum(["ec2", "mac"] as const, { description: "durable only: where to run. Default ec2 (the server)." })),
       cwd: Type.Optional(Type.String({ description: "durable only: directory to work in, e.g. a repo path" })),
+      agent: Type.Optional(
+        StringEnum(["claude", "codex", "opencode"] as const, {
+          description: "durable only: which coding agent runs it. Only when Hanz names one; omit for his default.",
+        }),
+      ),
     }),
     async execute(_id, p) {
-      const t = await api("POST", "/tasks", { roomId, goal: p.goal, context: p.context, kind: p.kind, host: p.host, cwd: p.cwd });
+      const t = await api("POST", "/tasks", { roomId, goal: p.goal, context: p.context, kind: p.kind, host: p.host, cwd: p.cwd, agent: p.agent });
       if (t.kind === "durable")
         return text(
-          `started durable task #${t.id} (Claude Code on ${t.host}${t.cwd ? ` in ${t.cwd}` : ""}). Attach: ${t.attach}\nTell Hanz it's running and that he can follow it on the agents board; you'll only be told if Claude needs him.`,
+          `started durable task #${t.id} (${t.agent_name} on ${t.host}${t.cwd ? ` in ${t.cwd}` : ""}). Attach: ${t.attach}\nTell Hanz it's running and that he can follow it on the agents board; you'll only be told if ${t.agent_name} needs him.`,
         );
       return text(`started task #${t.id}. Tell Hanz it's running; you'll be told when it finishes.`);
     },
@@ -140,7 +145,7 @@ export default function managerTools(pi: ExtensionAPI) {
   pi.registerTool({
     name: "task_shell",
     label: "Task shell",
-    description: "Run a shell command in a durable task's terminal pane (next to Claude, same directory).",
+    description: "Run a shell command in a durable task's terminal pane (next to its agent, same directory).",
     promptSnippet: "Run a command in a durable task's shell",
     parameters: Type.Object({ id: Type.Number(), command: Type.String() }),
     async execute(_id, p) {
@@ -163,9 +168,9 @@ export default function managerTools(pi: ExtensionAPI) {
   pi.registerTool({
     name: "task_screen",
     label: "Task screen",
-    description: "Show the current screen of a durable task: Claude (pane 0), its shell (1) or the dev server (2).",
+    description: "Show the current screen of a durable task: its agent (pane 0), its shell (1) or the dev server (2).",
     promptSnippet: "Look at what a durable task is showing",
-    parameters: Type.Object({ id: Type.Number(), pane: Type.Optional(Type.Number({ description: "0 Claude (default), 1 shell, 2 dev" })) }),
+    parameters: Type.Object({ id: Type.Number(), pane: Type.Optional(Type.Number({ description: "0 agent (default), 1 shell, 2 dev" })) }),
     async execute(_id, p) {
       const r = await api("GET", `/tasks/${p.id}/screen?pane=${p.pane ?? 0}`);
       return text(r.screen?.trim() ? r.screen : "(empty screen)");

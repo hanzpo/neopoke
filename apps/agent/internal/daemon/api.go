@@ -102,14 +102,14 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 		send(200, map[string]bool{"ok": true})
 		return nil
 	}
-	// Claude Code hooks of a durable task. They hold only that task's token, never the API token.
+	// A durable task's hooks and status line. They hold only that task's token, never the API token.
 	if r.Method == http.MethodPost && p(0) == "durable" && p(2) == "usage" {
 		id, _ := pathID(p(1))
 		if !d.Durable.Authorize(id, r.Header.Get("x-neopoke-hook")) {
 			return errMsg(401, "unauthorized")
 		}
 		b, _ := io.ReadAll(r.Body)
-		d.Usage.ReportClaude(b)
+		d.Usage.Report(tasks.AgentClaude, tasks.ClaudeStatusLimits(b))
 		send(200, map[string]bool{"ok": true})
 		return nil
 	}
@@ -149,11 +149,15 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 				return errMsg(400, "roomId and goal required")
 			}
 			goal, context := str(b["goal"]), optStr(b, "context")
+			agent := agentOf(b, func() string { return d.Settings.String("durable.agent") })
+			if err := tasks.CheckAgent(agent); err != nil {
+				return errMsg(400, err.Error())
+			}
 			kind := kindOf(b)
 			if kind == "" {
 				kind = d.ChooseKind(ctx, goal, context)
 			}
-			t, err := d.Store.Create(str(b["roomId"]), goal, context, tasks.CreateOptions{Kind: kind, Host: hostOf(b), Cwd: optStr(b, "cwd"), Terminal: optStr(b, "terminal")})
+			t, err := d.Store.Create(str(b["roomId"]), goal, context, tasks.CreateOptions{Kind: kind, Host: hostOf(b), Cwd: optStr(b, "cwd"), Terminal: optStr(b, "terminal"), Agent: agent})
 			if err != nil {
 				return err
 			}

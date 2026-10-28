@@ -76,7 +76,7 @@ type Verifier interface {
 
 // Usage is the usage readings for the home page.
 type Usage interface {
-	ReportClaude(body []byte)
+	Report(agent string, l *usage.Limits)
 	Snapshot(ctx context.Context) usage.Snapshot
 }
 
@@ -145,11 +145,12 @@ type Pictures interface {
 
 // BoardDeps are the board API's dependencies. Usage, Devices, Chat, Pictures and Logins are optional.
 type BoardDeps struct {
-	Store      *tasks.Store
-	Runner     Runner
-	Durable    Durable
-	Verifier   Verifier
-	ChooseKind func(ctx context.Context, goal, context string) string
+	Store        *tasks.Store
+	Runner       Runner
+	Durable      Durable
+	Verifier     Verifier
+	ChooseKind   func(ctx context.Context, goal, context string) string
+	DefaultAgent func() string
 	// DefaultRoom is the Matrix room new board-created tasks report back to ("" when none yet).
 	DefaultRoom func() string
 	Audit       func(entry map[string]any)
@@ -307,7 +308,7 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 		}
 		b, _ := io.ReadAll(io.LimitReader(r.Body, maxBody))
 		if d.Usage != nil {
-			d.Usage.ReportClaude(b)
+			d.Usage.Report(tasks.AgentClaude, tasks.ClaudeStatusLimits(b))
 		}
 		send(200, map[string]bool{"ok": true})
 		return nil
@@ -439,6 +440,18 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 			return nil
 		}
 	}
+	if p(1) == "agents" {
+		def := tasks.DefaultAgent
+		if d.DefaultAgent != nil {
+			def = d.DefaultAgent()
+		}
+		out := []map[string]any{}
+		for _, id := range tasks.AgentIDs() {
+			out = append(out, map[string]any{"id": id, "name": tasks.AgentByID(id).Name(), "default": id == def})
+		}
+		send(200, out)
+		return nil
+	}
 	if p(1) == "usage" {
 		if d.Usage != nil {
 			send(200, d.Usage.Snapshot(ctx))
@@ -560,11 +573,16 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 			return nil
 		}
 		goal := str(b["goal"])
+		agent := agentOf(b, d.DefaultAgent)
+		if err := tasks.CheckAgent(agent); err != nil {
+			send(400, map[string]string{"error": err.Error()})
+			return nil
+		}
 		kind := kindOf(b)
 		if kind == "" {
 			kind = d.ChooseKind(ctx, goal, "")
 		}
-		t, err := d.Store.Create(room, goal, optStr(b, "context"), tasks.CreateOptions{Kind: kind, Host: hostOf(b), Cwd: optStr(b, "cwd"), Terminal: optStr(b, "terminal")})
+		t, err := d.Store.Create(room, goal, optStr(b, "context"), tasks.CreateOptions{Kind: kind, Host: hostOf(b), Cwd: optStr(b, "cwd"), Terminal: optStr(b, "terminal"), Agent: agent})
 		if err != nil {
 			return err
 		}
@@ -605,7 +623,7 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 		}
 		return nil
 	}
-	// The reply Claude is writing right now, off its screen: the transcript only has finished ones.
+	// The reply the agent is writing right now, off its screen: the transcript only has finished ones.
 	if r.Method == http.MethodGet && action == "draft" {
 		text := ""
 		if durable {
@@ -816,6 +834,16 @@ func kindOf(b map[string]any) string {
 	return ""
 }
 
+func agentOf(b map[string]any, def func() string) string {
+	if a, ok := b["agent"].(string); ok && a != "" {
+		return a
+	}
+	if def != nil {
+		return def()
+	}
+	return ""
+}
+
 func hostOf(b map[string]any) string {
 	if h, ok := b["host"].(string); ok && (h == tasks.HostMac || h == tasks.HostEC2) {
 		return h
@@ -823,7 +851,7 @@ func hostOf(b map[string]any) string {
 	return ""
 }
 
-// paneOf is the ?pane= query: 1 or 2, else 0 (Claude's pane).
+// paneOf is the ?pane= query: 1 or 2, else 0 (the agent's pane).
 func paneOf(r *http.Request) int {
 	switch intParam(r, "pane", 0) {
 	case 1:

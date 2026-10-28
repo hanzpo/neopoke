@@ -1,6 +1,6 @@
-// Package usage reports usage for the board's home page. Claude's limits come from
-// the status line of durable sessions (only Claude Code sees them); OpenCode Go
-// reports its own.
+// Package usage reports usage for the board's home page: each coding agent's rate
+// limits (Claude's from its status line, Codex's from its transcript) and OpenCode Go's,
+// which it reports itself.
 package usage
 
 import (
@@ -15,17 +15,44 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
 )
 
-// Window is one Claude rate-limit window.
 type Window struct {
 	UsedPercentage float64 `json:"used_percentage"`
 	ResetsAt       float64 `json:"resets_at"`
+	Minutes        float64 `json:"window_minutes,omitempty"`
 }
 
-// ClaudeUsage is the last status-line report.
-type ClaudeUsage struct {
-	FiveHour *Window `json:"five_hour,omitempty"`
-	SevenDay *Window `json:"seven_day,omitempty"`
-	At       string  `json:"at"`
+// Limits are one agent's windows by name ("five_hour", "seven_day", ...) as of At. In
+// JSON the windows sit beside "at": {"five_hour": {...}, "at": "..."}.
+type Limits struct {
+	Windows map[string]Window
+	At      string
+}
+
+func (l Limits) MarshalJSON() ([]byte, error) {
+	m := map[string]any{"at": l.At}
+	for k, w := range l.Windows {
+		m[k] = w
+	}
+	return json.Marshal(m)
+}
+
+func (l *Limits) UnmarshalJSON(b []byte) error {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return err
+	}
+	l.Windows = map[string]Window{}
+	for k, raw := range m {
+		if k == "at" {
+			_ = json.Unmarshal(raw, &l.At)
+			continue
+		}
+		var w Window
+		if json.Unmarshal(raw, &w) == nil {
+			l.Windows[k] = w
+		}
+	}
+	return nil
 }
 
 // GoUsage is OpenCode Go's report. The windows ({percent, resetsAt, ...}) are passed
@@ -37,10 +64,18 @@ type GoUsage struct {
 	At      string          `json:"at"`
 }
 
-// Snapshot is what GET /api/usage returns.
+// Snapshot is what GET /api/usage returns: each agent's limits under its id, and "go".
 type Snapshot struct {
-	Claude *ClaudeUsage `json:"claude"`
-	Go     *GoUsage     `json:"go"`
+	Agents map[string]*Limits
+	Go     *GoUsage
+}
+
+func (s Snapshot) MarshalJSON() ([]byte, error) {
+	m := map[string]any{"go": s.Go}
+	for k, l := range s.Agents {
+		m[k] = l
+	}
+	return json.Marshal(m)
 }
 
 // GoUsageURL is OpenCode Go's usage endpoint.
@@ -71,21 +106,7 @@ func GoKey(getenv func(string) string) string {
 	return k
 }
 
-// window keeps only a well-formed rate_limits window from Claude's status-line JSON.
-func window(w any) *Window {
-	o, ok := w.(map[string]any)
-	if !ok {
-		return nil
-	}
-	used, ok1 := o["used_percentage"].(float64)
-	resets, ok2 := o["resets_at"].(float64)
-	if !ok1 || !ok2 {
-		return nil
-	}
-	return &Window{UsedPercentage: used, ResetsAt: resets}
-}
-
-// Service keeps Claude's last report on disk and caches Go's for a minute.
+// Service keeps each agent's last report on disk and caches Go's for a minute.
 type Service struct {
 	file string
 	// GoURL, HTTP and Getenv are swapped in tests.
@@ -94,49 +115,38 @@ type Service struct {
 	Getenv func(string) string
 
 	mu        sync.Mutex
-	claude    *ClaudeUsage
+	agents    map[string]*Limits
 	goValue   *GoUsage
 	goFetched time.Time
 }
 
-// New loads the last Claude report from home/claude-usage.json.
+// New loads the last reports from home/agent-usage.json.
 func New(home string) *Service {
 	s := &Service{
-		file:   filepath.Join(home, "claude-usage.json"),
+		file:   filepath.Join(home, "agent-usage.json"),
 		GoURL:  GoUsageURL,
 		HTTP:   &http.Client{Timeout: 8 * time.Second},
 		Getenv: os.Getenv,
+		agents: map[string]*Limits{},
 	}
 	if raw, err := os.ReadFile(s.file); err == nil {
-		var c ClaudeUsage
-		if json.Unmarshal(raw, &c) == nil {
-			s.claude = &c
-		}
+		_ = json.Unmarshal(raw, &s.agents)
 	}
 	return s
 }
 
-// ReportClaude takes a status-line report from a durable session (the whole
-// status-line JSON, as the request body). Anything malformed is ignored.
-func (s *Service) ReportClaude(body []byte) {
-	var line struct {
-		RateLimits struct {
-			FiveHour any `json:"five_hour"`
-			SevenDay any `json:"seven_day"`
-		} `json:"rate_limits"`
-	}
-	if json.Unmarshal(body, &line) != nil {
+func (s *Service) Report(agent string, l *Limits) {
+	if l == nil || len(l.Windows) == 0 {
 		return
 	}
-	five, seven := window(line.RateLimits.FiveHour), window(line.RateLimits.SevenDay)
-	if five == nil && seven == nil {
-		return
+	if l.At == "" {
+		l.At = db.ISO(time.Now())
 	}
-	c := &ClaudeUsage{FiveHour: five, SevenDay: seven, At: db.ISO(time.Now())}
 	s.mu.Lock()
-	s.claude = c
+	s.agents[agent] = l
+	raw, err := json.Marshal(s.agents)
 	s.mu.Unlock()
-	if raw, err := json.Marshal(c); err == nil {
+	if err == nil {
 		_ = os.WriteFile(s.file, raw, 0o644)
 	}
 }
@@ -200,10 +210,14 @@ func (s *Service) get(ctx context.Context, key string) (*GoUsage, bool) {
 	return &GoUsage{Rolling: body.Usage.Rolling, Weekly: body.Usage.Weekly, Monthly: body.Usage.Monthly, At: db.ISO(time.Now())}, true
 }
 
-// Snapshot is Claude's last report and Go's (cached for a minute).
+// Snapshot is each agent's last report and Go's (cached for a minute).
 func (s *Service) Snapshot(ctx context.Context) Snapshot {
 	g := s.fetchGo(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Snapshot{Claude: s.claude, Go: g}
+	agents := make(map[string]*Limits, len(s.agents))
+	for k, l := range s.agents {
+		agents[k] = l
+	}
+	return Snapshot{Agents: agents, Go: g}
 }

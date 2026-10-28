@@ -111,6 +111,17 @@ var (
 // which stays transient.
 func PermanentHostError(msg string) bool { return permanentRe.MatchString(msg) }
 
+// "exit null" is HostRun's own timeout killing a command that hung; "exit 255" is ssh
+// failing with nothing on stderr.
+var transientRe = regexp.MustCompile(`(?i): exit (null|255)$|timed out|connection (refused|reset|closed)|closed by remote host|no route to host|network is unreachable|broken pipe|could not resolve hostname|rex server is not running`)
+
+// TransientHostError reports a host error that is the link, not the host: a Mac
+// waking from sleep stalls or drops SSH for a while, and the same command works a
+// minute later.
+func TransientHostError(msg string) bool {
+	return !PermanentHostError(msg) && transientRe.MatchString(msg)
+}
+
 // HostLostHint is what a permanent host error means for Hanz, as a short clause
 // ("" if unknown).
 func HostLostHint(msg string) string {
@@ -438,7 +449,7 @@ func (d *DurableTasks) start(t *Task) {
 	}()
 	if err != nil {
 		// Usually the Mac is asleep or offline: stay queued and try again on the next tick.
-		note := fmt.Sprintf("waiting for %s: %s", host, SliceUTF16(err.Error(), 160))
+		note := waitingNote(host, err)
 		if cur := d.d.Store.Get(t.ID); cur == nil || Str(cur.Progress) != note {
 			d.d.Store.Progress(t.ID, note)
 		}
@@ -498,10 +509,23 @@ func (d *DurableTasks) start(t *Task) {
 		d.d.Store.Progress(t.ID, working(t))
 		return nil
 	}()
+	if err != nil && TransientHostError(err.Error()) {
+		// The link dropped partway through: throw the half-built window away and start
+		// again from scratch on the next tick, as if the host had never answered.
+		_, _ = tm.Run([]string{"kill-window", "-t", windowID}, "")
+		none := ""
+		d.d.Store.SetDurable(t.ID, DurableFields{Tmux: &none, HookToken: &none})
+		d.d.Store.SetStatus(t.ID, Queued, StatusFields{Progress: waitingNote(host, err)})
+		return
+	}
 	if err != nil {
 		d.d.Store.SetStatus(t.ID, Failed, StatusFields{Error: fmt.Sprintf("could not start %s: %s", a.Name(), err.Error())})
 		d.finished(t.ID)
 	}
+}
+
+func waitingNote(host string, err error) string {
+	return fmt.Sprintf("waiting for %s: %s", host, SliceUTF16(err.Error(), 160))
 }
 
 func (d *DurableTasks) model(agent string) string {

@@ -325,13 +325,14 @@ export function TaskPanel({
   );
 }
 
-type Block = { kind: "say"; e: TranscriptEntry } | { kind: "steps"; items: TranscriptEntry[] };
+type Block = { kind: "say"; e: TranscriptEntry } | { kind: "compact"; e: TranscriptEntry } | { kind: "steps"; items: TranscriptEntry[] };
 
 /** Messages stay as messages; runs of tool calls, results and thinking fold into one step group. */
 function toBlocks(entries: TranscriptEntry[]): Block[] {
   const out: Block[] = [];
   for (const e of entries) {
     if (e.kind === "text") out.push({ kind: "say", e });
+    else if (e.kind === "compact") out.push({ kind: "compact", e });
     else {
       const last = out[out.length - 1];
       if (last?.kind === "steps") last.items.push(e);
@@ -375,6 +376,7 @@ function Conversation({ api, task, onChanged, onStop }: { api: Api; task: Task; 
         )}
         {blocks.map((b, i) => {
           if (b.kind === "steps") return <Steps key={i} items={b.items} live={working && i === blocks.length - 1} />;
+          if (b.kind === "compact") return <Compacted key={i} e={b.e} />;
           const top = stampAt(b.e.ts, prevTs(blocks, i));
           return (
             <Fragment key={i}>
@@ -493,6 +495,23 @@ function Say({ e, api, onOpen }: { e: TranscriptEntry; api: Api; onOpen: (url: s
               {more ? "Show less" : "Show all"}
             </button>
           )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Claude Code compacted its context here; its summary opens on click. */
+function Compacted({ e }: { e: TranscriptEntry }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="compacted">
+      <button className="compacted-line" onClick={() => setOpen(!open)} aria-expanded={open}>
+        Conversation compacted{e.ts ? ` · ${new Date(e.ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}
+      </button>
+      {open && (
+        <div className="compacted-text">
+          <Md>{e.text}</Md>
         </div>
       )}
     </div>

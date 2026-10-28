@@ -62,7 +62,7 @@ export interface TaskEvent {
 export interface TranscriptEntry {
   ts: string | null;
   role: "user" | "assistant";
-  kind: "text" | "tool" | "result" | "thinking";
+  kind: "text" | "tool" | "result" | "thinking" | "compact";
   text: string;
   /** ids of pictures sent with a message; fetch each with `media` */
   images?: string[];

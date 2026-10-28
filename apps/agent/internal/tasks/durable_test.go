@@ -866,6 +866,13 @@ func TestTranscriptPictureMarkersBecomeImages(t *testing.T) {
 	}
 }
 
+func TestTranscriptCompactSummaryIsItsOwnKind(t *testing.T) {
+	out := ParseTranscript(`{"type":"user","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"timestamp":"t","message":{"role":"user","content":"This session is being continued…\nSummary: x"}}`)
+	if len(out) != 1 || out[0].Kind != "compact" || out[0].Role != "user" || out[0].Text != "This session is being continued…\nSummary: x" {
+		t.Fatalf("out = %+v", out)
+	}
+}
+
 // From board.test.ts: the transcript parser behind the board.
 func TestTranscriptMessagesToolsResultsSkippingMeta(t *testing.T) {
 	lines := []string{

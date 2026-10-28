@@ -162,6 +162,7 @@ struct TaskDetailView: View {
 /// Messages stay messages; runs of tool calls and results fold into one step group.
 private enum Block: Hashable {
     case say(TranscriptEntry)
+    case compact(TranscriptEntry)
     case steps([TranscriptEntry])
 }
 
@@ -169,6 +170,7 @@ private func blocks(_ entries: [TranscriptEntry]) -> [Block] {
     var out: [Block] = []
     for e in entries {
         if e.kind == "text" { out.append(.say(e)); continue }
+        if e.kind == "compact" { out.append(.compact(e)); continue }
         if case .steps(var items) = out.last {
             items.append(e)
             out[out.count - 1] = .steps(items)
@@ -230,6 +232,7 @@ struct ConversationView: View {
                     ForEach(Array(blocks(entries).enumerated()), id: \.offset) { _, b in
                         switch b {
                         case .say(let e): say(e)
+                        case .compact(let e): CompactedView(entry: e)
                         case .steps(let items): StepsView(items: items)
                         }
                     }
@@ -346,6 +349,32 @@ struct ConversationView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(you ? Color.imsgBlue : Color.imsgGrey, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
+
+/// Claude Code compacted its context here; tapping shows its summary.
+struct CompactedView: View {
+    let entry: TranscriptEntry
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(.snappy) { open.toggle() }
+            } label: {
+                HStack(spacing: 10) {
+                    Rectangle().fill(Color.fg3.opacity(0.4)).frame(height: 0.5)
+                    Text(["Conversation compacted", entry.ts?.date?.formatted(date: .omitted, time: .shortened)].compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption2).foregroundStyle(Color.fg2).fixedSize()
+                    Rectangle().fill(Color.fg3.opacity(0.4)).frame(height: 0.5)
+                }
+            }
+            .buttonStyle(.plain)
+            if open {
+                Text(markdown(entry.text)).font(.footnote).foregroundStyle(Color.fg2).textSelection(.enabled)
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 

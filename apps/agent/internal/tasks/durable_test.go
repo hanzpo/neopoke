@@ -33,6 +33,8 @@ type fakeTmux struct {
 	dev bool
 	// fail, when set, makes every call fail with it.
 	fail error
+	// failOnce fails the next call of a command (its first word) with the error.
+	failOnce map[string]error
 }
 
 func newFakeTmux(screens []string) *fakeTmux {
@@ -47,6 +49,10 @@ func (f *fakeTmux) Run(args []string, input string) (string, error) {
 	defer f.mu.Unlock()
 	if f.fail != nil {
 		return "", f.fail
+	}
+	if err := f.failOnce[args[0]]; err != nil {
+		delete(f.failOnce, args[0])
+		return "", err
 	}
 	f.calls = append(f.calls, tmuxCall{append([]string{}, args...), input})
 	switch args[0] {
@@ -693,6 +699,55 @@ func TestHostLossAsleepStaysQuietRejectedKeyAnnouncesOnce(t *testing.T) {
 	idle()
 	if nLost() != 1 {
 		t.Fatal("no repeat while the cause does not change")
+	}
+}
+
+func TestLinkDropMidStartRequeues(t *testing.T) {
+	h := setupDurable(t, "finished", nil, nil)
+	// A Mac waking from sleep: the window opens, then one SSH call hangs past HostRun's timeout.
+	h.tmux.failOnce = map[string]error{"list-panes": errors.New("tmux list-panes on mac: exit null")}
+	task, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable, Host: HostMac})
+	h.d.Pump()
+	waitFor(func() bool { return h.store.Get(task.ID).Status == Queued && Str(h.store.Get(task.ID).Tmux) == "" })
+	got := h.store.Get(task.ID)
+	if got.Status != Queued || Str(got.Tmux) != "" || Str(got.Progress) != "waiting for mac: tmux list-panes on mac: exit null" {
+		t.Fatalf("a dropped link requeues the task: %+v", got)
+	}
+	killed := false
+	for _, c := range h.tmux.snapshot() {
+		killed = killed || (c.args[0] == "kill-window" && contains(c.args, "@5"))
+	}
+	if !killed {
+		t.Fatal("the half-built window is closed")
+	}
+	waitFor(func() bool { h.d.mu.Lock(); defer h.d.mu.Unlock(); return len(h.d.starting) == 0 })
+	h.d.Pump()
+	waitFor(func() bool { return Str(h.store.Get(task.ID).Progress) == "Claude is working" })
+	if got := h.store.Get(task.ID); got.Status != Running || Str(got.Tmux) != "@5" {
+		t.Fatalf("the next tick starts it: %+v", got)
+	}
+	if n, _ := h.counts(); n != 0 {
+		t.Fatal("never reported as finished")
+	}
+}
+
+func TestTransientHostError(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"tmux list-panes on mac: exit null":                                                   true,
+		"tmux split-window on mac: exit 255":                                                  true,
+		"tmux new-window on mac: ssh: connect to host 100.1.2.3 port 22: Operation timed out": true,
+		"tmux send-keys on mac: Connection closed by 100.1.2.3 port 22":                       true,
+		"tmux capture-pane on mac: client_loop: send disconnect: Broken pipe":                 true,
+		"rex block on mac: the Rex server is not running":                                     true,
+		"tmux list-panes on mac: exit 1":                                                      false,
+		"tmux list-panes on mac: can't find window: @9":                                       false,
+		"codex is not installed on mac":                                                       false,
+		"Codex did not reach its prompt within the startup timeout":                           false,
+		"tmux has-session on mac: hanzp@mac: Permission denied (publickey).":                  false,
+	} {
+		if got := TransientHostError(msg); got != want {
+			t.Errorf("TransientHostError(%q) = %v, want %v", msg, got, want)
+		}
 	}
 }
 

@@ -2,6 +2,9 @@ package google
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,8 +17,9 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/tz"
 )
 
-// Google Calendar on Hanz's main calendar. Events neo creates carry a `neo:` marker in
-// extendedProperties so recipes (deadline sync) can update rather than duplicate.
+// Google Calendar on Hanz's main calendar. Every event neo creates carries neoBy in its
+// private extendedProperties, and recipes add a neoKey so a sync updates rather than
+// duplicates. An event that absorbed others in a merge keeps their keys as aliases.
 
 // CalendarBase is the primary calendar's API root.
 const CalendarBase = "https://www.googleapis.com/calendar/v3/calendars/primary"
@@ -47,6 +51,8 @@ type EventPatch struct {
 	Location        *string   `json:"location,omitempty"`
 	ReminderMinutes []float64 `json:"reminderMinutes,omitempty"`
 	NeoKey          string    `json:"neoKey,omitempty"`
+	// Aliases are keys of events merged into this one; non-nil also marks the event neo's.
+	Aliases []string `json:"-"`
 }
 
 // Patch is the input as a full patch (what adopting an event sends).
@@ -69,6 +75,12 @@ type EventOut struct {
 	Description string  `json:"description"`
 	Link        string  `json:"link"`
 	NeoKey      *string `json:"neoKey"`
+	// Neo is whether neo created or took over the event.
+	Neo       bool `json:"neo"`
+	Recurring bool `json:"recurring"`
+	// Invited is an event someone else organizes.
+	Invited bool   `json:"invited"`
+	Updated string `json:"updated"`
 }
 
 // EventTime is Google's start/end shape.
@@ -80,13 +92,18 @@ type EventTime struct {
 
 // Event is a Google Calendar event resource (the fields neo reads).
 type Event struct {
-	ID                 string     `json:"id"`
-	Summary            *string    `json:"summary"`
-	Start              *EventTime `json:"start"`
-	End                *EventTime `json:"end"`
-	Location           *string    `json:"location"`
-	Description        *string    `json:"description"`
-	HTMLLink           *string    `json:"htmlLink"`
+	ID               string     `json:"id"`
+	Summary          *string    `json:"summary"`
+	Start            *EventTime `json:"start"`
+	End              *EventTime `json:"end"`
+	Location         *string    `json:"location"`
+	Description      *string    `json:"description"`
+	HTMLLink         *string    `json:"htmlLink"`
+	Updated          string     `json:"updated"`
+	RecurringEventID string     `json:"recurringEventId"`
+	Organizer        *struct {
+		Self bool `json:"self"`
+	} `json:"organizer"`
 	ExtendedProperties *struct {
 		Private map[string]string `json:"private"`
 	} `json:"extendedProperties"`
@@ -139,12 +156,26 @@ func NormalizeSummary(summary string) string {
 	return reSpaces.ReplaceAllString(jsTrim(s), " ")
 }
 
+// ParseWhen reads a datetime with no offset as Toronto wall time, so a caller never has
+// to pick between -04:00 and -05:00.
+func ParseWhen(s string) (time.Time, bool) {
+	s = strings.TrimSpace(s)
+	if !isDate(s) && !jsHasOffset.MatchString(s) {
+		for _, l := range localLayout {
+			if t, err := time.ParseInLocation(l, s, tz.Loc); err == nil {
+				return t, true
+			}
+		}
+	}
+	return parseDate(s)
+}
+
 // ToEventTime is a date for all-day events, else a UTC dateTime in Toronto's zone.
 func ToEventTime(s string) (EventTime, error) {
 	if isDate(s) {
 		return EventTime{Date: s}, nil
 	}
-	t, ok := parseDate(s)
+	t, ok := ParseWhen(s)
 	if !ok {
 		return EventTime{}, fmt.Errorf("bad datetime: %s", s)
 	}
@@ -156,7 +187,7 @@ func DefaultEnd(start string) (string, error) {
 	if isDate(start) {
 		return start, nil
 	}
-	t, ok := parseDate(start)
+	t, ok := ParseWhen(start)
 	if !ok {
 		return "", errInvalidTime
 	}
@@ -217,10 +248,15 @@ func ToOut(e *Event) EventOut {
 		Link:        deref(e.HTMLLink, ""),
 	}
 	if e.ExtendedProperties != nil {
-		if k, ok := e.ExtendedProperties.Private["neoKey"]; ok {
+		p := e.ExtendedProperties.Private
+		if k, ok := p["neoKey"]; ok {
 			out.NeoKey = &k
 		}
+		out.Neo = out.NeoKey != nil || p["neoBy"] != ""
 	}
+	out.Recurring = e.RecurringEventID != ""
+	out.Invited = e.Organizer != nil && !e.Organizer.Self
+	out.Updated = e.Updated
 	return out
 }
 
@@ -235,11 +271,21 @@ func reminders(mins []float64) *Reminders {
 	return r
 }
 
-func neoProps(key string) *ExtendedProperties {
-	if key == "" {
-		return nil
+func neoProps(key string, aliases []string) *ExtendedProperties {
+	p := map[string]string{"neoBy": "neo"}
+	if key != "" {
+		p["neoKey"] = key
 	}
-	return &ExtendedProperties{Private: map[string]string{"neoKey": key}}
+	for _, a := range aliases {
+		p[AliasProp(a)] = "1"
+	}
+	return &ExtendedProperties{Private: p}
+}
+
+// AliasProp is the private property marking a key merged into another event.
+func AliasProp(key string) string {
+	h := sha256.Sum256([]byte(key))
+	return "neoAlias" + hex.EncodeToString(h[:12])
 }
 
 // ToBody is the create body for an input.
@@ -266,7 +312,7 @@ func ToBody(in EventInput) (EventBody, error) {
 		Description:        in.Description,
 		Location:           in.Location,
 		Reminders:          reminders(in.ReminderMinutes),
-		ExtendedProperties: neoProps(in.NeoKey),
+		ExtendedProperties: neoProps(in.NeoKey, nil),
 	}, nil
 }
 
@@ -363,7 +409,9 @@ func (c *Calendar) Update(ctx context.Context, id string, patch EventPatch) (Eve
 		body.End = &t
 	}
 	body.Reminders = reminders(patch.ReminderMinutes)
-	body.ExtendedProperties = neoProps(patch.NeoKey)
+	if patch.NeoKey != "" || patch.Aliases != nil {
+		body.ExtendedProperties = neoProps(patch.NeoKey, patch.Aliases)
+	}
 	var e Event
 	if err := c.auth.API(ctx, "PATCH", c.eventURL(id), body, &e); err != nil {
 		return EventOut{}, err
@@ -394,48 +442,54 @@ func (c *Calendar) Remove(ctx context.Context, id string) error {
 	return nil
 }
 
-// FindByKey is the event neo created under this key, if any (used by recipes for
-// idempotent sync). nil when there is none.
+// FindByKey is the event neo created under this key, or the event it was merged into.
+// nil when there is none.
 func (c *Calendar) FindByKey(ctx context.Context, neoKey string) (*EventOut, error) {
-	p := params{{"privateExtendedProperty", "neoKey=" + neoKey}, {"singleEvents", "true"}, {"maxResults", "2"}, {"showDeleted", "false"}}
-	var r struct {
-		Items []*Event `json:"items"`
-	}
-	if err := c.auth.API(ctx, "GET", c.Base+"/events?"+p.String(), nil, &r); err != nil {
-		return nil, err
-	}
-	if len(r.Items) == 0 || r.Items[0] == nil {
-		return nil, nil
-	}
-	out := ToOut(r.Items[0])
-	return &out, nil
-}
-
-// AdoptWindowDays is how far either side of start FindAdoptable looks.
-const AdoptWindowDays = 5
-
-// FindAdoptable finds an entry Hanz made himself that means the same thing as one neo
-// is about to add. Without this, neo's copy lands next to his and he gets two reminders
-// at two different times for one deadline, which is what happened with CS 240
-// Assignment 1.
-func (c *Calendar) FindAdoptable(ctx context.Context, summary, start string, windowDays int) (*EventOut, error) {
-	at, ok := parseDate(start)
-	if !ok {
-		return nil, errInvalidTime
-	}
-	window := time.Duration(windowDays) * 24 * time.Hour
-	from, to := isoString(at.Add(-window)), isoString(at.Add(window))
-	wanted := NormalizeSummary(summary)
-	candidates, err := c.List(ctx, from, to, "", 100)
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range candidates {
-		if e.NeoKey == nil && NormalizeSummary(e.Summary) == wanted {
-			return &e, nil
+	for _, prop := range []string{"neoKey=" + neoKey, AliasProp(neoKey) + "=1"} {
+		p := params{{"privateExtendedProperty", prop}, {"singleEvents", "true"}, {"maxResults", "2"}, {"showDeleted", "false"}}
+		var r struct {
+			Items []*Event `json:"items"`
+		}
+		if err := c.auth.API(ctx, "GET", c.Base+"/events?"+p.String(), nil, &r); err != nil {
+			return nil, err
+		}
+		if len(r.Items) > 0 && r.Items[0] != nil {
+			out := ToOut(r.Items[0])
+			return &out, nil
 		}
 	}
 	return nil, nil
+}
+
+// GetRaw is an event exactly as Google returns it, for snapshots.
+func (c *Calendar) GetRaw(ctx context.Context, id string) (json.RawMessage, error) {
+	var raw json.RawMessage
+	if err := c.auth.API(ctx, "GET", c.eventURL(id), nil, &raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+// Restore puts a snapshot back: over the live event, or, once deleted, by undeleting it
+// in place and failing that as a new copy.
+func (c *Calendar) Restore(ctx context.Context, id string, snapshot json.RawMessage) error {
+	var body map[string]any
+	if err := json.Unmarshal(snapshot, &body); err != nil {
+		return err
+	}
+	body["status"] = "confirmed"
+	if err := c.auth.API(ctx, "PUT", c.eventURL(id), body, nil); err == nil {
+		return nil
+	}
+	for _, k := range []string{"id", "iCalUID", "etag", "htmlLink", "created", "updated", "creator", "organizer", "sequence"} {
+		delete(body, k)
+	}
+	return c.auth.API(ctx, "POST", c.Base+"/events", body, nil)
+}
+
+// IsGone is a Google error for an event that no longer exists.
+func IsGone(err error) bool {
+	return err != nil && (strings.HasPrefix(err.Error(), "google api 404") || strings.HasPrefix(err.Error(), "google api 410"))
 }
 
 // Upsert actions.
@@ -443,16 +497,12 @@ const (
 	Created   = "created"
 	Updated   = "updated"
 	Unchanged = "unchanged"
-	Adopted   = "adopted"
-	Duplicate = "duplicate"
 )
 
 // UpsertResult is the event and whether it changed.
 type UpsertResult struct {
-	Event       EventOut `json:"event"`
-	Action      string   `json:"action"`
-	Previous    *string  `json:"previous,omitempty"`
-	DuplicateID *string  `json:"duplicateId,omitempty"`
+	Event  EventOut `json:"event"`
+	Action string   `json:"action"`
 }
 
 // Upsert creates or updates by in.NeoKey (which must be set).
@@ -464,31 +514,7 @@ func (c *Calendar) Upsert(ctx context.Context, in EventInput) (UpsertResult, err
 	if err != nil {
 		return UpsertResult{}, err
 	}
-	if existing != nil {
-		// Hanz may have added his own copy next to neo's; say so rather than deleting his.
-		rival, err := c.FindAdoptable(ctx, in.Summary, in.Start, AdoptWindowDays)
-		if err != nil {
-			return UpsertResult{}, err
-		}
-		if rival != nil {
-			prev, id := rival.Start, rival.ID
-			return UpsertResult{Event: *existing, Action: Duplicate, Previous: &prev, DuplicateID: &id}, nil
-		}
-	}
 	if existing == nil {
-		his, err := c.FindAdoptable(ctx, in.Summary, in.Start, AdoptWindowDays)
-		if err != nil {
-			return UpsertResult{}, err
-		}
-		if his != nil {
-			// Take over his entry instead of adding a second one beside it.
-			previous := his.Start
-			ev, err := c.Update(ctx, his.ID, in.Patch())
-			if err != nil {
-				return UpsertResult{}, err
-			}
-			return UpsertResult{Event: ev, Action: Adopted, Previous: &previous}, nil
-		}
 		ev, err := c.Create(ctx, in)
 		if err != nil {
 			return UpsertResult{}, err
@@ -522,7 +548,11 @@ func (c *Calendar) Upsert(ctx context.Context, in EventInput) (UpsertResult, err
 	if cur.Summary != nil && *cur.Summary == in.Summary && deref(cur.Description, "") == deref(in.Description, "") && curStart == wantStart {
 		return UpsertResult{Event: *existing, Action: Unchanged}, nil
 	}
-	ev, err := c.Update(ctx, existing.ID, in.Patch())
+	patch := in.Patch()
+	if existing.NeoKey == nil || *existing.NeoKey != in.NeoKey {
+		patch.NeoKey = ""
+	}
+	ev, err := c.Update(ctx, existing.ID, patch)
 	if err != nil {
 		return UpsertResult{}, err
 	}

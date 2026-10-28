@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanzpo/neopoke/apps/agent/internal/calmerge"
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
 	"github.com/hanzpo/neopoke/apps/agent/internal/google"
 	"github.com/hanzpo/neopoke/apps/agent/internal/history"
@@ -46,6 +48,7 @@ type APIDeps struct {
 	Google     *google.Auth
 	Gmail      *google.Gmail
 	Calendar   *google.Calendar
+	Merges     *calmerge.Store
 	Sites      *sites.Login
 	// Alert posts an operator alert to the Errors channel.
 	Alert func(text string)
@@ -517,6 +520,65 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 				return err
 			}
 			send(200, map[string]string{"removed": id})
+			return nil
+		case r.Method == http.MethodGet && p(1) == "similar":
+			start, ok := google.ParseWhen(q.Get("start"))
+			if q.Get("summary") == "" || !ok {
+				return errMsg(400, "summary and start required")
+			}
+			near, err := d.Calendar.List(ctx, db.ISO(start.Add(-calmerge.Window)), db.ISO(start.Add(calmerge.Window)), "", 250)
+			if err != nil {
+				return err
+			}
+			send(200, nonNil(calmerge.Similar(q.Get("summary"), start, near)))
+			return nil
+		case r.Method == http.MethodGet && p(1) == "merges" && p(2) == "":
+			status := q.Get("status")
+			if status == "" {
+				status = calmerge.Pending
+			}
+			res, err := d.Merges.List(status)
+			if err != nil {
+				return err
+			}
+			send(200, res)
+			return nil
+		case r.Method == http.MethodPost && p(1) == "merges" && p(2) == "":
+			var plan calmerge.Plan
+			if err := json.NewDecoder(r.Body).Decode(&plan); err != nil {
+				return errMsg(400, "bad plan: "+err.Error())
+			}
+			m, err := d.Merges.Propose(ctx, d.Calendar, plan)
+			if err != nil {
+				return errMsg(409, err.Error())
+			}
+			send(201, m)
+			return nil
+		case r.Method == http.MethodPost && p(1) == "merges" && p(2) != "" && p(3) != "":
+			id, err := strconv.ParseInt(p(2), 10, 64)
+			if err != nil {
+				return errMsg(400, "bad merge id")
+			}
+			var m calmerge.Merge
+			switch p(3) {
+			case "apply":
+				m, err = d.Merges.Apply(ctx, d.Calendar, id)
+			case "undo":
+				m, err = d.Merges.Undo(ctx, d.Calendar, id)
+			case "reject":
+				if err = d.Merges.Reject(id); err == nil {
+					m, err = d.Merges.Get(id)
+				}
+			default:
+				return errMsg(404, "apply, undo or reject")
+			}
+			if errors.Is(err, calmerge.ErrNotFound) {
+				return errMsg(404, err.Error())
+			}
+			if err != nil {
+				return err
+			}
+			send(200, m)
 			return nil
 		}
 	case "incidents":

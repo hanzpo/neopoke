@@ -23,7 +23,8 @@ file/shell tools (`--no-builtin-tools`). Its tools come from
 session start: task control (`delegate`, `tasks`, `stop_task`, `message_task`),
 `schedules`, memory (`remember`, `recall`, `forget`, `search_history`),
 `settings`, email (`email_search`, `email_read`, `email_draft`), calendar
-(`calendar_events`, `calendar_add`, `calendar_update`, `calendar_delete`) and
+(`calendar_events`, `calendar_add`, `calendar_update`, `calendar_delete`,
+`calendar_merges`, `calendar_merge`) and
 `site_login`. All of them call the daemon's loopback HTTP API
 (`internal/daemon/api.go`, port 7331). Real work runs as **workers**: one
 `pi --mode rpc` per task with full tools in the shared workspace

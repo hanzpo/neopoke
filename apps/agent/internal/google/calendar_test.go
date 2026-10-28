@@ -51,14 +51,14 @@ func TestToBodyCarriesRemindersAndKey(t *testing.T) {
 	}
 	out, _ := marshalJS(b)
 	want := `{"summary":"Quiz 1","start":{"dateTime":"2026-09-30T03:59:00.000Z","timeZone":"America/Toronto"},"end":{"dateTime":"2026-09-30T04:59:00.000Z","timeZone":"America/Toronto"},` +
-		`"reminders":{"useDefault":false,"overrides":[{"method":"popup","minutes":1440},{"method":"popup","minutes":60}]},"extendedProperties":{"private":{"neoKey":"d2l:ECON371:q1"}}}`
+		`"reminders":{"useDefault":false,"overrides":[{"method":"popup","minutes":1440},{"method":"popup","minutes":60}]},"extendedProperties":{"private":{"neoBy":"neo","neoKey":"d2l:ECON371:q1"}}}`
 	if string(out) != want {
 		t.Fatalf("%s", out)
 	}
 	// All-day, with description/location, no reminders or key.
 	b, _ = ToBody(EventInput{Summary: "", Start: "2026-10-01", Description: sp(""), Location: sp("MC")})
 	out, _ = marshalJS(b)
-	if string(out) != `{"summary":"","start":{"date":"2026-10-01"},"end":{"date":"2026-10-01"},"description":"","location":"MC"}` {
+	if string(out) != `{"summary":"","start":{"date":"2026-10-01"},"end":{"date":"2026-10-01"},"description":"","location":"MC","extendedProperties":{"private":{"neoBy":"neo"}}}` {
 		t.Fatalf("%s", out)
 	}
 	// An empty reminder list still overrides the default, as `[]` was truthy.
@@ -92,7 +92,7 @@ func TestToOutAllDayAndDefaults(t *testing.T) {
 	_ = json.Unmarshal([]byte(`{"id":"e2","start":{"date":"2026-10-07"},"end":{"date":"2026-10-08"}}`), &e)
 	o := ToOut(&e)
 	b, _ := json.Marshal(o)
-	want := `{"id":"e2","summary":"(no title)","start":"2026-10-07","end":"2026-10-08","startAt":"2026-10-07T04:00:00.000Z","endAt":"2026-10-08T04:00:00.000Z","allDay":true,"location":"","description":"","link":"","neoKey":null}`
+	want := `{"id":"e2","summary":"(no title)","start":"2026-10-07","end":"2026-10-08","startAt":"2026-10-07T04:00:00.000Z","endAt":"2026-10-08T04:00:00.000Z","allDay":true,"location":"","description":"","link":"","neoKey":null,"neo":false,"recurring":false,"invited":false,"updated":""}`
 	if string(b) != want {
 		t.Fatalf("%s", b)
 	}
@@ -162,7 +162,8 @@ func (f *fakeCalendar) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, k := range ids {
 			e := f.events[k]
 			if p := q.Get("privateExtendedProperty"); p != "" {
-				if fmt.Sprint("neoKey=", neoKeyOf(e)) != p {
+				k, v, _ := strings.Cut(p, "=")
+				if fmt.Sprint(privateOf(e)[k]) != v {
 					continue
 				}
 			} else {
@@ -200,6 +201,14 @@ func (f *fakeCalendar) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		for k, v := range body {
+			if k == "extendedProperties" {
+				merged := privateOf(e)
+				for pk, pv := range v.(map[string]any)["private"].(map[string]any) {
+					merged[pk] = pv
+				}
+				e[k] = map[string]any{"private": merged}
+				continue
+			}
 			e[k] = v
 		}
 		writeJSON(w, e)
@@ -212,6 +221,18 @@ func (f *fakeCalendar) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.deleted = append(f.deleted, id)
 		w.WriteHeader(204)
 	}
+}
+
+func privateOf(e map[string]any) map[string]any {
+	out := map[string]any{}
+	if ep, ok := e["extendedProperties"].(map[string]any); ok {
+		if p, ok := ep["private"].(map[string]any); ok {
+			for k, v := range p {
+				out[k] = v
+			}
+		}
+	}
+	return out
 }
 
 func neoKeyOf(e map[string]any) string {
@@ -256,10 +277,6 @@ func TestUpsertIsIdempotent(t *testing.T) {
 	if err != nil || r.Action != Unchanged || r.Event.ID != id {
 		t.Fatalf("%+v %v", r, err)
 	}
-	b, _ := json.Marshal(r)
-	if strings.Contains(string(b), "previous") || strings.Contains(string(b), "duplicateId") {
-		t.Fatalf("%s", b)
-	}
 	// Same start written another way is still unchanged.
 	in2 := in
 	in2.Start = "2026-09-30T03:59:00Z"
@@ -285,43 +302,51 @@ func TestUpsertIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestUpsertAdoptsHanzsOwnEntry(t *testing.T) {
+func TestUpsertFindsAMergedEventByAlias(t *testing.T) {
 	c, f := newFakeCalendar(t)
 	ctx := context.Background()
-	f.events["his"] = map[string]any{"id": "his", "summary": "cs240 assignment 1", "start": map[string]any{"dateTime": "2026-09-29T14:00:00Z"}, "end": map[string]any{"dateTime": "2026-09-29T15:00:00Z"}}
-	r, err := c.Upsert(ctx, EventInput{Summary: "CS 240: Assignment 1 due", Start: "2026-09-30T03:59:00Z", NeoKey: "d2l:CS240:a1"})
-	if err != nil || r.Action != Adopted || r.Event.ID != "his" || r.Previous == nil || *r.Previous != "Tue, Sep 29, 10:00 a.m." {
-		t.Fatalf("%+v %v", r, err)
+	f.events["kept"] = map[string]any{"id": "kept", "summary": "CS 240: Assignment 1 due", "start": map[string]any{"dateTime": "2026-09-30T03:44:00Z"}, "end": map[string]any{"dateTime": "2026-09-30T03:59:00Z"},
+		"extendedProperties": map[string]any{"private": map[string]any{"neoKey": "deadline:CS 240:dropbox:1", "neoBy": "neo"}}}
+	if _, err := c.Update(ctx, "kept", EventPatch{Aliases: []string{"mail:m1:0"}}); err != nil {
+		t.Fatal(err)
 	}
-	if neoKeyOf(f.events["his"]) != "d2l:CS240:a1" || len(f.events) != 1 {
-		t.Fatal(f.events)
+	e, err := c.FindByKey(ctx, "mail:m1:0")
+	if err != nil || e == nil || e.ID != "kept" || !e.Neo {
+		t.Fatalf("%+v %v", e, err)
 	}
-	// From now on it is neo's: the next run is unchanged.
-	r, _ = c.Upsert(ctx, EventInput{Summary: "CS 240: Assignment 1 due", Start: "2026-09-30T03:59:00Z", NeoKey: "d2l:CS240:a1"})
-	if r.Action != Unchanged {
-		t.Fatal(r.Action)
+	r, err := c.Upsert(ctx, EventInput{Summary: "STAT A1", Start: "2026-09-30T03:59:00Z", NeoKey: "mail:m1:0"})
+	if err != nil || r.Action != Updated || r.Event.ID != "kept" || neoKeyOf(f.events["kept"]) != "deadline:CS 240:dropbox:1" || len(f.events) != 1 {
+		t.Fatalf("%+v %v %v", r, err, f.events)
 	}
 }
 
-func TestUpsertReportsDuplicateRatherThanDeleting(t *testing.T) {
+func TestCreateMarksEventsAsNeosAndToOutReadsOwnership(t *testing.T) {
 	c, f := newFakeCalendar(t)
-	ctx := context.Background()
-	in := EventInput{Summary: "CS 240: Assignment 1 due", Start: "2026-09-30T03:59:00Z", NeoKey: "d2l:CS240:a1"}
-	if r, _ := c.Upsert(ctx, in); r.Action != Created {
-		t.Fatal(r.Action)
+	e, err := c.Create(context.Background(), EventInput{Summary: "dinner", Start: "2026-11-01T19:00"})
+	if err != nil || !e.Neo || e.StartAt != "2026-11-02T00:00:00.000Z" {
+		t.Fatalf("%+v %v", e, err)
 	}
-	f.events["his"] = map[string]any{"id": "his", "summary": "CS240 Assignment 1", "start": map[string]any{"date": "2026-09-28"}, "end": map[string]any{"date": "2026-09-28"}}
-	r, err := c.Upsert(ctx, in)
-	if err != nil || r.Action != Duplicate || *r.DuplicateID != "his" || *r.Previous != "2026-09-28" || r.Event.ID != "ev1" {
-		t.Fatalf("%+v %v", r, err)
+	if neoKeyOf(f.events[e.ID]) != "\x00none" {
+		t.Fatal("no key without one asked for")
 	}
-	if len(f.events) != 2 || len(f.deleted) != 0 {
-		t.Fatal("nothing should be deleted")
+	out := ToOut(&Event{ID: "x", RecurringEventID: "r", Updated: "u", Organizer: &struct {
+		Self bool `json:"self"`
+	}{false}})
+	if out.Neo || !out.Recurring || !out.Invited || out.Updated != "u" {
+		t.Fatalf("%+v", out)
 	}
-	// Outside the window it is not a rival.
-	f.events["his"]["start"] = map[string]any{"date": "2026-10-20"}
-	if r, _ = c.Upsert(ctx, in); r.Action != Unchanged {
-		t.Fatal(r.Action)
+}
+
+func TestNaiveTimesAreTorontoWallTimeAcrossDST(t *testing.T) {
+	for in, want := range map[string]string{
+		"2026-11-01T23:59": "2026-11-02T04:59:00.000Z",
+		"2026-10-31T23:59": "2026-11-01T03:59:00.000Z",
+		"2026-03-08T12:00": "2026-03-08T16:00:00.000Z",
+	} {
+		got, err := ToEventTime(in)
+		if err != nil || got.DateTime != want {
+			t.Errorf("%s: %+v %v", in, got, err)
+		}
 	}
 }
 
@@ -370,6 +395,7 @@ func TestQueryStringsMatchURLSearchParams(t *testing.T) {
 	c.Base = srv.URL
 	ctx := context.Background()
 	_, _ = c.FindByKey(ctx, "d2l:CS 240~*")
+	queries = queries[:1]
 	_, _ = c.List(ctx, "2026-10-07T00:00:00-04:00", "2026-10-08", "quiz & exam", 900)
 	want := []string{
 		"privateExtendedProperty=neoKey%3Dd2l%3ACS+240%7E*&singleEvents=true&maxResults=2&showDeleted=false",

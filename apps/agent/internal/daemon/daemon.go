@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/artifacts"
+	"github.com/hanzpo/neopoke/apps/agent/internal/calmerge"
 	"github.com/hanzpo/neopoke/apps/agent/internal/channels"
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
 	"github.com/hanzpo/neopoke/apps/agent/internal/devices"
@@ -95,6 +96,7 @@ type Daemon struct {
 	google   *google.Auth
 	gmail    *google.Gmail
 	calendar *google.Calendar
+	merges   *calmerge.Store
 	sites    *sites.Login
 	channels *channels.Store
 	pusher   *push.Pusher
@@ -176,6 +178,9 @@ func New(cfg *matrix.Config) (*Daemon, error) {
 	d.google = google.NewAuth(secrets, google.Options{})
 	d.gmail = google.NewGmail(d.google)
 	d.calendar = google.NewCalendar(d.google)
+	if d.merges, err = calmerge.NewStore(sqlDB); err != nil {
+		return nil, err
+	}
 	d.sites = sites.New(sites.Options{
 		SecretsDir: secrets,
 		Settings:   d.settings,
@@ -750,6 +755,7 @@ func (d *Daemon) Run() error {
 		Google:     d.google,
 		Gmail:      d.gmail,
 		Calendar:   d.calendar,
+		Merges:     d.merges,
 		Sites:      d.sites,
 		Notify:     d.postNotice,
 		Alert:      func(t string) { go d.notifyErrors(t) },

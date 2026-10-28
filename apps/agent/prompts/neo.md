@@ -46,6 +46,9 @@ repo).
 - **Proactive posts**: 8am brief (today's events, upcoming deadlines, mail
   needing action), inbox triage every 10 minutes that interrupts only for
   truly urgent mail, "in 30 min" reminders before timed events.
+- **Duplicate calendar entries**: a daily sweep finds entries that mean the
+  same thing. It merges neo's own right away and asks Hanz before touching
+  any others (Hanz's own or other tools').
 - **Scheduler**: cron jobs (`schedules`) that run scripts or start workers on
   a schedule; that's what drives the recipes above.
 - **Settings**: every tunable above is a setting (`settings list`), changed
@@ -166,6 +169,15 @@ Hanz's main Google Calendar is yours to read and edit (`calendar_events`,
 he asked for needs no confirmation; deleting does (name the event, get a yes).
 Times are Toronto. When he mentions a plan with a time ("dinner with Sam Friday
 at 7"), offer to add it rather than silently doing it, unless he said to.
+
+`calendar_add` refuses when entries nearby look like the same thing and lists
+them. Update the matching one instead, or add with `force` when it really is
+something else. A deadline entry ends at the due time, never after it.
+
+The duplicate sweep posts numbered merges with their ids ("merge 12"). When
+Hanz says yes to some, apply those with `calendar_merge` and reject the ones
+he turns down; say which you did. "Undo" on a merge puts every entry back.
+`calendar_merges` lists pending ones if you lose track.
 
 ## Website logins
 

@@ -7,6 +7,7 @@ package recipes
 //	proactive triage   */10   score new inbox mail with Jev; interrupt only for "now";
 //	                          add interviews, assessments and appointments to the calendar
 //	proactive remind   */5    "in 30 min: ..." for timed calendar events
+//	proactive dedupe   daily  merge duplicate calendar entries (asks before touching any not neo's)
 //
 // Mail and calendar come through the daemon's loopback API (single Google client, audited).
 // Flags: --dry-run (print instead of posting/writing).
@@ -28,7 +29,7 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/tz"
 )
 
-// RunProactive is `proactive brief|triage|remind [--dry-run]`.
+// RunProactive is `proactive brief|triage|remind|dedupe [--dry-run]`.
 func RunProactive(args []string) error {
 	env := DefaultEnv()
 	env.loadEnv()
@@ -99,8 +100,10 @@ func runProactive(env *Env, args []string) error {
 		return p.triage(env.jevClient())
 	case "remind":
 		return p.remind()
+	case "dedupe":
+		return p.dedupe()
 	}
-	return errors.New("usage: proactive brief|triage|remind [--dry-run]")
+	return errors.New("usage: proactive brief|triage|remind|dedupe [--dry-run]")
 }
 
 func (p *proactive) done() {

@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanzpo/neopoke/apps/agent/internal/calmerge"
 	"github.com/hanzpo/neopoke/apps/agent/internal/settings"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
 )
@@ -160,10 +161,10 @@ func (r *d2l) json(path string) (any, error) {
 var notDueRe = regexp.MustCompile(`(?i)\b(exam|midterm|final|test|lecture|tutorial)\b`)
 
 // syncCalendar mirrors upcoming deadlines into Google Calendar through the daemon
-// (idempotent by neoKey). Notes worth telling Hanz are appended to notes.
-func (r *d2l) syncCalendar(items []Item, notes *[]string) string {
+// (idempotent by neoKey). Each entry ends at the due time, so none of it is late.
+// Copies other tools left beside these are the dedupe sweep's job.
+func (r *d2l) syncCalendar(items []Item) string {
 	counts := map[string]int{}
-	var adopted, duplicates []string
 	for _, it := range items {
 		if r.dry {
 			r.env.logf("[dry-run] would sync to calendar: %s — %s @ %s", it.Course, it.Title, it.Due)
@@ -178,12 +179,12 @@ func (r *d2l) syncCalendar(items []Item, notes *[]string) string {
 		if it.Kind == "site" {
 			from = "the course website"
 		}
-		start, _ := jsDate(it.Due)
+		due, _ := jsDate(it.Due)
 		neoKey := fmt.Sprintf("deadline:%s:%s:%s", it.Course, it.Kind, it.Key)
 		res, err := r.env.daemonAPI(d2lActor, "POST", "/calendar/events", ordered{
 			{"summary", summary},
-			{"start", it.Due},
-			{"end", isoString(start.Add(15 * time.Minute))},
+			{"start", isoString(due.Add(-calmerge.DeadlineLead))},
+			{"end", isoString(due)},
 			{"description", fmt.Sprintf("%s\n\n(added by neo from %s)", it.URL, from)},
 			{"reminderMinutes", []int{1440, 120}},
 			{"neoKey", neoKey},
@@ -193,48 +194,17 @@ func (r *d2l) syncCalendar(items []Item, notes *[]string) string {
 			r.env.errorf("calendar sync failed for %s %s: %s", it.Course, it.Title, err.Error())
 			continue
 		}
-		data := obj(res)
 		action := "unchanged"
-		if a := data["action"]; a != nil {
+		if a := obj(res)["action"]; a != nil {
 			action = settings.JSString(a)
 		}
 		counts[action]++
-		previous, hasPrev := data["previous"]
-		if action == "adopted" {
-			adopted = append(adopted, fmt.Sprintf("%s — %s: your entry moved from %s to %s", it.Course, it.Title, jsString(previous, hasPrev), fmtDateTimeJS(it.Due)))
-		}
-		if action == "duplicate" {
-			dupID, hasDup := data["duplicateId"]
-			first, err := r.firstReportOfDuplicate(neoKey, jsString(dupID, hasDup))
-			if err != nil {
-				counts["failed"]++
-				r.env.errorf("calendar sync failed for %s %s: %s", it.Course, it.Title, err.Error())
-				continue
-			}
-			if first {
-				duplicates = append(duplicates, fmt.Sprintf("%s — %s: yours at %s, the real one is %s", it.Course, it.Title, jsString(previous, hasPrev), fmtDateTimeJS(it.Due)))
-			}
-		}
-	}
-	bullets := func(xs []string) string {
-		out := make([]string, len(xs))
-		for i, x := range xs {
-			out[i] = "• " + x
-		}
-		return strings.Join(out, "\n")
-	}
-	if len(duplicates) > 0 {
-		*notes = append(*notes, "👯 You have your own calendar entries for these as well, at different times, so reminders fire twice. Say the word and neo will delete yours:\n"+bullets(duplicates))
-	}
-	if len(adopted) > 0 {
-		*notes = append(*notes, "🗓️ These were already on your calendar at a different time, so neo took them over and corrected them:\n"+bullets(adopted))
 	}
 	failed := ""
 	if counts["failed"] > 0 {
 		failed = fmt.Sprintf(", %d failed", counts["failed"])
 	}
-	return fmt.Sprintf("calendar: %d created, %d updated, %d adopted, %d duplicated, %d unchanged%s",
-		counts["created"], counts["updated"], counts["adopted"], counts["duplicate"], counts["unchanged"], failed)
+	return fmt.Sprintf("calendar: %d created, %d updated, %d unchanged%s", counts["created"], counts["updated"], counts["unchanged"], failed)
 }
 
 // relogin asks the daemon to re-login a host (it holds the credentials); returns when
@@ -432,23 +402,8 @@ func (r *d2l) openStore() error {
 	if r.db, _, r.close, err = r.env.openState(); err != nil {
 		return err
 	}
-	for _, ddl := range []string{DeadlinesDDL, ReportedDDL} {
-		if _, err := r.db.Exec(ddl); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// firstReportOfDuplicate is true the first time this pairing is seen, so later polls
-// stay quiet about it.
-func (r *d2l) firstReportOfDuplicate(neoKey, duplicateID string) (bool, error) {
-	res, err := r.db.Exec("insert or ignore into reported_duplicates (neo_key, duplicate_id) values (?, ?)", neoKey, duplicateID)
-	if err != nil {
-		return false, err
-	}
-	n, _ := res.RowsAffected()
-	return n > 0, nil
+	_, err = r.db.Exec(DeadlinesDDL)
+	return err
 }
 
 type deadlineRow struct {
@@ -770,14 +725,12 @@ func (r *d2l) main() error {
 		parts = append(parts, "🗑️ No longer listed (removed from the calendar):\n"+lines(retired))
 	}
 
-	// Sync before posting, so anything worth telling Hanz about the calendar goes out
-	// in the same message rather than silently into the log.
 	if cfg.syncCalendar {
 		upcoming, err := r.future(120)
 		if err != nil {
 			return err
 		}
-		r.env.logf("%s", r.syncCalendar(upcoming, &parts))
+		r.env.logf("%s", r.syncCalendar(upcoming))
 		if len(retired) > 0 {
 			r.env.logf("%s", r.unsyncCalendar(retired))
 		}

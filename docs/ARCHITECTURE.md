@@ -163,7 +163,10 @@ never through Cloudflare: the daemon serves the board API on loopback :7340 and
 Every `/api` request carries a Google ID token for an email in `NEOPOKE_BOARD_EMAILS`.
 It shows durable tasks as a kanban, quick jobs as a table, each task's conversation,
 live tmux panes and activity, and Claude and OpenCode Go usage; Hanz can message Claude,
-run commands, start a dev server, interrupt or close tasks from it. The same listener
+run commands, start a dev server, interrupt or close tasks from it. The Logins tab shows neo's
+site sessions, starts logins, follows a running one with the browser's picture and takes the
+Duo passcode (`/api/logins`, backed by `internal/sites` and the sidecar's `/login/status`,
+`/login/shot` and `/session`). The same listener
 takes hook reports from the Mac, which has no loopback path to the daemon.
 
 ### Scheduler and recipes (`apps/agent/internal/scheduler`, `apps/agent/internal/recipes`)

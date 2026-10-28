@@ -120,6 +120,18 @@ export function client(token: string) {
     },
     channels: () => call<Channel[]>("GET", "/api/channels"),
     mute: (room: string, muted: boolean) => call<{ ok: boolean }>("POST", `/api/channels/${encodeURIComponent(room)}/mute`, { muted }),
+    logins: () => call<Logins>("GET", "/api/logins"),
+    /** the latest picture of the browser's login tab, null when there is none */
+    loginShot: async (): Promise<Blob | null> => {
+      const res = await fetch(`${API}/api/logins/shot`, { headers: { authorization: `Bearer ${token}` }, cache: "no-store" });
+      if (res.status === 401) throw new AuthError("signed out");
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(`${res.status}`);
+      return res.blob();
+    },
+    startLogin: (site: string) => call<{ started: boolean }>("POST", `/api/logins/${encodeURIComponent(site)}/login`),
+    checkLogin: (site: string) => call<SiteLogin>("POST", `/api/logins/${encodeURIComponent(site)}/check`),
+    enterCode: (code: string) => call<{ ok: boolean }>("POST", "/api/logins/code", { code }),
     hide: (id: number, hidden: boolean) => call<{ ok: boolean }>("POST", `/api/tasks/${id}/hide`, { hidden }),
     hideFinished: (kind?: "durable" | "ephemeral") => call<{ hidden: number }>("POST", "/api/tasks/hide-finished", { kind }),
   };
@@ -138,4 +150,48 @@ export interface GoWindow {
 export interface Window {
   used_percentage: number;
   resets_at: number;
+}
+
+/** A site neo logs itself into (the sites.logins setting) and what it knows about it. */
+export interface SiteLogin {
+  site: string;
+  hosts: string[];
+  loginUrl: string;
+  doneOrigin: string;
+  credentialsSite: string;
+  /** whether secrets/site-<credentialsSite>.json exists */
+  credentials: boolean;
+  /** when the running login started, null when none is running */
+  running: string | null;
+  /** Duo texted Hanz a passcode and this site's login is waiting for it */
+  waitingForCode: boolean;
+  /** automatic logins are paused after a failure until then */
+  pausedUntil: string | null;
+  pauseReason?: string;
+  last: { started: string; finished: string; ok: boolean; message: string; asked: boolean } | null;
+  /** how: "login" (an attempt finished), "expired" (a fetch found it gone) or "check" */
+  session: { loggedIn: boolean; at: string; how: "login" | "expired" | "check" } | null;
+}
+
+export type LoginPhase = "starting" | "signing_in" | "duo" | "code" | "verifying" | "done" | "failed";
+
+/** What the browser's running (or last) login is doing. Times are epoch seconds. */
+export interface LiveLogin {
+  site?: string;
+  url: string;
+  running: boolean;
+  phase: LoginPhase;
+  started_at: number;
+  finished_at: number | null;
+  ok: boolean | null;
+  error: string | null;
+  steps: { at: number; text: string }[];
+  shot_at: number | null;
+}
+
+export interface Logins {
+  sites: SiteLogin[];
+  live: LiveLogin | null;
+  /** false when the browser sidecar did not answer */
+  browser: boolean;
 }

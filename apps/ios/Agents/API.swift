@@ -49,12 +49,16 @@ struct AgentTask: Codable, Identifiable, Hashable {
     let finishedAt: String?
     let attach: String?
     let hidden: Int
-    /// Short title (Claude's own for Claude tasks, else from the cheap model); nil until made.
+    /// Short title (the agent's own for agent tasks, else from the cheap model); nil until made.
     let title: String?
-    /// The pull request Claude opened for a Claude task.
+    /// The pull request the agent opened for a durable task.
     let pr: PullRequest?
+    /// The coding agent a durable task runs, e.g. "codex"; nil for quick jobs.
+    let agent: String?
+    let agentName: String?
 
     var heading: String { title ?? goal }
+    var agentLabel: String { agentName ?? "Claude" }
 
     var durable: Bool { kind == "durable" }
     /// The task's folder relative to the projects root; nil when it is the root itself.
@@ -119,7 +123,7 @@ struct TranscriptEntry: Codable, Hashable {
     let role: String
     let kind: String
     let text: String
-    /// the model behind a Claude reply, e.g. "claude-opus-5-5"
+    /// the model behind an agent's reply, e.g. "claude-opus-5-5"
     let model: String?
     /// ids of pictures sent with a message; fetch each with `API.media`
     let images: [String]?
@@ -127,6 +131,7 @@ struct TranscriptEntry: Codable, Hashable {
 
 /// "claude-opus-5-5" or "claude-sonnet-4-5-20250929" as "Opus 5.5" / "Sonnet 4.5".
 func prettyModel(_ id: String) -> String {
+    guard id.hasPrefix("claude-") else { return String(id.split(separator: "/").last ?? Substring(id)) }
     let parts = id.split(separator: "-").map(String.init).filter { $0 != "claude" && !($0.count == 8 && Int($0) != nil) }
     guard let family = parts.first(where: { Int($0) == nil }) else { return id }
     let version = parts.filter { Int($0) != nil }.joined(separator: ".")
@@ -148,13 +153,53 @@ struct ChatState: Codable {
     let turns: [ChatTurn]
 }
 
-struct Usage: Codable {
-    struct ClaudeWindow: Codable { let usedPercentage: Double; let resetsAt: Double }
-    struct Claude: Codable { let fiveHour: ClaudeWindow?; let sevenDay: ClaudeWindow?; let at: String? }
+/// A coding agent a durable task can run.
+struct AgentKind: Codable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let `default`: Bool
+}
+
+/// One entry per agent that has reported its limits, plus OpenCode Go.
+struct Usage: Decodable {
+    struct Window: Decodable {
+        let usedPercentage: Double
+        let resetsAt: Double
+        let windowMinutes: Int
+
+        var label: String {
+            switch windowMinutes {
+            case 1440: "Day"
+            case 10080: "Week"
+            case 43200: "Month"
+            case let m where m % 1440 == 0: "\(m / 1440) days"
+            case let m where m >= 60: "\(Int((Double(m) / 60).rounded())) hours"
+            case let m: "\(m) minutes"
+            }
+        }
+    }
+    struct Agent { let id: String; let windows: [Window]; let at: String? }
     struct GoWindow: Codable { let percent: Double; let resetsAt: String }
     struct Go: Codable { let rolling: GoWindow?; let weekly: GoWindow?; let monthly: GoWindow? }
-    let claude: Claude?
+    let agents: [Agent]
     let go: Go?
+
+    private struct Key: CodingKey {
+        let stringValue: String
+        init(stringValue: String) { self.stringValue = stringValue }
+        var intValue: Int? { nil }
+        init?(intValue: Int) { nil }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        go = try? c.decodeIfPresent(Go.self, forKey: Key(stringValue: "go"))
+        agents = c.allKeys.filter { $0.stringValue != "go" }.compactMap { key in
+            guard let a = try? c.nestedContainer(keyedBy: Key.self, forKey: key) else { return nil }
+            let windows = a.allKeys.compactMap { try? a.decode(Window.self, forKey: $0) }.sorted { $0.windowMinutes < $1.windowMinutes }
+            return Agent(id: key.stringValue, windows: windows, at: try? a.decode(String.self, forKey: Key(stringValue: "at")))
+        }
+    }
 }
 
 /// A conversation the Chat tab lists: main neo, or a room a recipe posts into.
@@ -230,6 +275,7 @@ struct API {
         return s.screen
     }
     func usage() async throws -> Usage { try await call("GET", "api/usage") }
+    func agents() async throws -> [AgentKind] { try await call("GET", "api/agents") }
     func registerPush(_ token: String, sandbox: Bool) async throws {
         let _: [String: Bool] = try await call("POST", "api/devices/push", ["token": token, "sandbox": sandbox])
     }
@@ -260,8 +306,8 @@ struct API {
         s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? s
     }
 
-    func create(goal: String, kind: String?, host: String, cwd: String?) async throws -> AgentTask {
-        try await call("POST", "api/tasks", ["goal": goal, "kind": kind, "host": host, "cwd": cwd])
+    func create(goal: String, kind: String?, host: String, cwd: String?, agent: String?) async throws -> AgentTask {
+        try await call("POST", "api/tasks", ["goal": goal, "kind": kind, "host": host, "cwd": cwd, "agent": agent])
     }
     /// `images` are JPEG, PNG, GIF or WebP bytes, at most four.
     func message(_ id: Int, _ text: String, images: [Data] = []) async throws -> String {

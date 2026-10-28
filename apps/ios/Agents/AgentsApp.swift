@@ -97,7 +97,7 @@ struct SignInView: View {
                 .frame(width: 60, height: 60)
                 .clipShape(.rect(cornerRadius: 14, style: .continuous))
             Text("Sign in to agents").font(.title2.weight(.semibold)).foregroundStyle(Color.fgStrong)
-            Text("Everything neo and Claude are working on. Sign in with the Google account neo knows. The phone needs Tailscale on to reach neo.")
+            Text("Everything neo and its agents are working on. Sign in with the Google account neo knows. The phone needs Tailscale on to reach neo.")
                 .foregroundStyle(Color.fg2)
             Button {
                 model.signIn()

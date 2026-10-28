@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Durable (Claude) tasks grouped by status, what needs Hanz first.
+/// Durable (agent) tasks grouped by status, what needs Hanz first.
 struct BoardView: View {
     @Environment(AppModel.self) private var model
     @State private var creating = false
@@ -54,7 +54,7 @@ struct BoardView: View {
                     }
                 }
                 if model.loaded && model.durable.isEmpty {
-                    Text("No Claude tasks yet. Ask neo for something hard, or start one with +.").foregroundStyle(Color.fg3)
+                    Text("No agent tasks yet. Ask neo for something hard, or start one with +.").foregroundStyle(Color.fg3)
                         .listRowBackground(Color.clear)
                 }
             }
@@ -170,15 +170,26 @@ struct TaskRow: View {
 struct UsageView: View {
     @Environment(AppModel.self) private var model
 
+    private var agents: [Usage.Agent] {
+        let order = model.agents.map(\.id)
+        return (model.usage?.agents ?? []).filter { !$0.windows.isEmpty }.sorted {
+            (order.firstIndex(of: $0.id) ?? .max, $0.id) < (order.firstIndex(of: $1.id) ?? .max, $1.id)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             List {
-                Section("Claude") {
-                    if let c = model.usage?.claude {
-                        meter("5 hours", c.fiveHour?.usedPercentage, c.fiveHour.map { Date(timeIntervalSince1970: $0.resetsAt) })
-                        meter("Week", c.sevenDay?.usedPercentage, c.sevenDay.map { Date(timeIntervalSince1970: $0.resetsAt) })
-                    } else {
-                        Text("Shows up once a Claude session reports it.").foregroundStyle(Color.fg3)
+                if agents.isEmpty {
+                    Section("Agents") {
+                        Text("Shows up once an agent reports its limits.").foregroundStyle(Color.fg3)
+                    }
+                }
+                ForEach(agents, id: \.id) { a in
+                    Section(model.agentName(a.id)) {
+                        ForEach(Array(a.windows.enumerated()), id: \.offset) { _, w in
+                            meter(w.label, w.usedPercentage, Date(timeIntervalSince1970: w.resetsAt))
+                        }
                     }
                 }
                 if let g = model.usage?.go {
@@ -192,6 +203,7 @@ struct UsageView: View {
                     Button("Sign out", role: .destructive) { model.signOut() }
                 }
             }
+            .task { await model.loadAgents() }
             .navigationTitle("Usage")
             .navigationBarTitleDisplayMode(.inline)
         }

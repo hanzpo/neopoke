@@ -208,7 +208,7 @@ func TestTriageScoresPersistsAndInterrupts(t *testing.T) {
 
 func TestProactiveUsageAndDryRun(t *testing.T) {
 	te := newTestEnv(t, func(seen) (int, string, map[string]string) { return 200, "[]", nil })
-	if err := runProactive(te.Env, []string{"nope"}); err == nil || err.Error() != "usage: proactive brief|triage|remind [--dry-run]" {
+	if err := runProactive(te.Env, []string{"nope"}); err == nil || err.Error() != "usage: proactive brief|triage|remind|dedupe [--dry-run]" {
 		t.Fatal(err)
 	}
 	te.Now = func() time.Time { return briefNow }

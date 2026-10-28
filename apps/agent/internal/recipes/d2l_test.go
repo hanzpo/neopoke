@@ -192,8 +192,8 @@ func TestD2LFirstRunAnnouncesSyncsAndReminds(t *testing.T) {
 	if len(posts) != 4 {
 		t.Fatalf("calendar posts = %d", len(posts))
 	}
-	end, _ := jsDate(inHours(20))
-	wantBody := `{"summary":"CS 240: Quiz 1 due","start":"` + inHours(20) + `","end":"` + isoString(end.Add(15*time.Minute)) +
+	due, _ := jsDate(inHours(20))
+	wantBody := `{"summary":"CS 240: Quiz 1 due","start":"` + isoString(due.Add(-15*time.Minute)) + `","end":"` + isoString(due) +
 		`","description":"` + D2LBase + `/d2l/lms/quizzing/user/quiz_summary.d2l?ou=111&qi=9\n\n(added by neo from D2L)","reminderMinutes":[1440,120],"neoKey":"deadline:CS 240:quiz:9"}`
 	if posts[0].Body != wantBody {
 		t.Fatalf("body\n%s\nwant\n%s", posts[0].Body, wantBody)
@@ -204,13 +204,13 @@ func TestD2LFirstRunAnnouncesSyncsAndReminds(t *testing.T) {
 	if !strings.Contains(posts[3].Body, `"summary":"CS 240: Midterm"`) || !strings.Contains(posts[1].Body, "(added by neo from the course website)") && !strings.Contains(posts[2].Body, "(added by neo from the course website)") {
 		t.Fatal("summary/description rules")
 	}
-	if got := outLines(te.out.String()); got[0] != "calendar: 4 created, 0 updated, 0 adopted, 0 duplicated, 0 unchanged" ||
+	if got := outLines(te.out.String()); got[0] != "calendar: 4 created, 0 updated, 0 unchanged" ||
 		got[1] != "scanned 1 D2L course(s) + 1 site(s): 5 dated item(s), 4 new, 0 changed, 1 due soon" {
 		t.Fatal(got)
 	}
 }
 
-func TestD2LSecondRunDiffsRetiresAndReportsDuplicatesOnce(t *testing.T) {
+func TestD2LSecondRunDiffsAndRetires(t *testing.T) {
 	w := newD2LWorld(t)
 	te := w.te
 	if err := runD2L(te.Env, nil); err != nil {
@@ -222,8 +222,6 @@ func TestD2LSecondRunDiffsRetiresAndReportsDuplicatesOnce(t *testing.T) {
 		defer w.lock()()
 		w.dropbox = jsonString([]any{map[string]any{"Id": 5, "Name": "A1", "DueDate": inHours(120)}})
 		w.siteHTML = siteTable(map[string]string{"Assignment 2": siteDue(170)})
-		w.calendar["deadline:CS 240:dropbox:5"] = `{"action":"duplicate","duplicateId":"ev9","previous":"Mon, Oct 5, 9:00 AM"}`
-		w.calendar["deadline:CS 240:calendar:80"] = `{"action":"adopted","previous":"Tue, Oct 6, 1:00 PM"}`
 	}()
 	if err := runD2L(te.Env, nil); err != nil {
 		t.Fatal(err)
@@ -238,12 +236,6 @@ func TestD2LSecondRunDiffsRetiresAndReportsDuplicatesOnce(t *testing.T) {
 		"",
 		"🗑️ No longer listed (removed from the calendar):",
 		"• **CS 341** — Assignment 1 — " + fmtDateTimeJS(siteISO(150)),
-		"",
-		"👯 You have your own calendar entries for these as well, at different times, so reminders fire twice. Say the word and neo will delete yours:",
-		"• CS 240 — A1: yours at Mon, Oct 5, 9:00 AM, the real one is " + fmtDateTimeJS(inHours(120)),
-		"",
-		"🗓️ These were already on your calendar at a different time, so neo took them over and corrected them:",
-		"• CS 240 — Midterm: your entry moved from Tue, Oct 6, 1:00 PM to " + fmtDateTimeJS(inHours(200)),
 	}, "\n")
 	if text != want {
 		t.Fatalf("notice:\n%s\nwant:\n%s", text, want)
@@ -260,15 +252,11 @@ func TestD2LSecondRunDiffsRetiresAndReportsDuplicatesOnce(t *testing.T) {
 	if te.str(t, "select retired_at from deadlines where key='assignment-1'") == "" {
 		t.Fatal("not retired")
 	}
-	if got := outLines(te.out.String()); got[0] != "calendar: 2 created, 0 updated, 1 adopted, 1 duplicated, 0 unchanged" || got[1] != "calendar: 1 removed" {
+	if got := outLines(te.out.String()); got[0] != "calendar: 4 created, 0 updated, 0 unchanged" || got[1] != "calendar: 1 removed" {
 		t.Fatal(got)
 	}
 
-	// Third run: nothing changed, the duplicate is not reported again, the reminder is not repeated.
-	func() {
-		defer w.lock()()
-		delete(w.calendar, "deadline:CS 240:calendar:80") // the daemon adopts once
-	}()
+	// Third run: nothing changed and the reminder is not repeated.
 	te.daemon.reset()
 	if err := runD2L(te.Env, nil); err != nil {
 		t.Fatal(err)

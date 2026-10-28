@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/hanzpo/neopoke/apps/agent/internal/calmerge"
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
 	"github.com/hanzpo/neopoke/apps/agent/internal/settings"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
@@ -24,7 +25,7 @@ import (
 // MailEvent is one calendar entry read out of an email.
 type MailEvent struct {
 	Summary  string
-	Start    string // RFC 3339 with an offset, or YYYY-MM-DD for an all-day entry
+	Start    string // RFC 3339, or YYYY-MM-DD for an all-day entry
 	End      string // optional, same format as Start
 	Location string
 	// Deadline is a due time (an assessment's cutoff) rather than something he attends.
@@ -39,7 +40,7 @@ const mailEventPrompt = `You read one email and list what it puts on Hanz's cale
 
 Answer with JSON: {"events":[{"summary":"...","start":"...","end":"...","location":"...","deadline":false}]}
 - summary: short, what it is and with whom, like "Ramp interview (Hireflix)" or "Decagon online assessment due".
-- start: when it happens, or when it is due. ISO 8601 with a UTC offset (convert other time zones to Toronto's), or YYYY-MM-DD when the email gives a day but no time.
+- start: when it happens, or when it is due, as Toronto wall-clock time YYYY-MM-DDTHH:MM with no UTC offset (convert other time zones to Toronto's), or YYYY-MM-DD when the email gives a day but no time.
 - end: only if the email says when it ends. Same format.
 - location: a place or a meeting link, only if the email gives one.
 - deadline: true when start is a cutoff to finish something by, false when it is something he attends.
@@ -77,15 +78,24 @@ func (e *Env) textModel(system, user string) (string, error) {
 	return out.Choices[0].Message.Content, nil
 }
 
-var dayOnlyRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+var (
+	dayOnlyRe   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	wallClockRe = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})`)
+)
 
-// parseEventTime takes RFC 3339 or a bare date (Toronto midnight).
+// parseEventTime takes a bare date (Toronto midnight) or a Toronto wall-clock time.
+// Any offset the model adds is dropped: it picks -04:00 or -05:00 by today's date, which
+// is an hour off for a date across a DST change.
 func parseEventTime(s string) (time.Time, bool, bool) {
 	if dayOnlyRe.MatchString(s) {
 		t, err := time.ParseInLocation("2006-01-02", s, tz.Loc)
 		return t, true, err == nil
 	}
-	t, err := time.Parse(time.RFC3339, s)
+	m := wallClockRe.FindStringSubmatch(s)
+	if m == nil {
+		return time.Time{}, false, false
+	}
+	t, err := time.ParseInLocation("2006-01-02 15:04", m[1]+" "+m[2], tz.Loc)
 	return t, false, err == nil
 }
 
@@ -123,6 +133,10 @@ func ValidateMailEvents(raw string, now time.Time) ([]MailEvent, error) {
 		if (allDay && at.Before(today)) || (!allDay && at.Before(now)) {
 			continue
 		}
+		start = at.Format("2006-01-02")
+		if !allDay {
+			start = at.Format(time.RFC3339)
+		}
 		// Google's all-day end is exclusive; the daemon's default gets it right.
 		if end = strings.TrimSpace(end); allDay {
 			end = ""
@@ -130,12 +144,14 @@ func ValidateMailEvents(raw string, now time.Time) ([]MailEvent, error) {
 			until, endAllDay, ok := parseEventTime(end)
 			if !ok || endAllDay || !until.After(at) || until.Sub(at) > 24*time.Hour {
 				end = ""
+			} else {
+				end = until.Format(time.RFC3339)
 			}
 		}
 		if location = strings.TrimSpace(location); utf8.RuneCountInString(location) > 300 {
 			location = ""
 		}
-		out = append(out, MailEvent{Summary: summary, Start: strings.TrimSpace(start), End: end, Location: location, Deadline: deadline})
+		out = append(out, MailEvent{Summary: summary, Start: start, End: end, Location: location, Deadline: deadline})
 		if len(out) == 3 {
 			break
 		}
@@ -230,16 +246,18 @@ func (p *proactive) calendarOne(r mailRow, now time.Time) ([]string, error) {
 			p.env.logf("[dry-run] would add to calendar: %s @ %s", ev.Summary, when)
 			continue
 		}
-		body := ordered{{"summary", ev.Summary}, {"start", ev.Start}}
+		body := ordered{{"summary", ev.Summary}}
 		reminders := []int{1440, 60}
 		if ev.Deadline {
 			reminders = []int{1440, 120}
 		}
 		switch {
-		case ev.End != "":
-			body = append(body, kv{"end", ev.End})
 		case ev.Deadline && !allDay:
-			body = append(body, kv{"end", at.Add(15 * time.Minute).Format(time.RFC3339)})
+			body = append(body, kv{"start", at.Add(-calmerge.DeadlineLead).Format(time.RFC3339)}, kv{"end", ev.Start})
+		case ev.End != "":
+			body = append(body, kv{"start", ev.Start}, kv{"end", ev.End})
+		default:
+			body = append(body, kv{"start", ev.Start})
 		}
 		description := fmt.Sprintf("From %s: %s\nhttps://mail.google.com/mail/u/0/#all/%s\n\n(added by neo from your email)", r.from, r.subject, r.thread)
 		body = append(body, kv{"description", description})
@@ -253,7 +271,7 @@ func (p *proactive) calendarOne(r mailRow, now time.Time) ([]string, error) {
 		}
 		action := settings.JSString(obj(res)["action"])
 		p.env.logf("calendar from mail: %s @ %s (%s)", ev.Summary, when, action)
-		if action == "created" || action == "adopted" {
+		if action == "created" {
 			lines = append(lines, fmt.Sprintf("🗓️ **added to your calendar** — %s, %s", ev.Summary, when))
 		}
 	}

@@ -173,13 +173,24 @@ takes hook reports from the Mac, which has no loopback path to the daemon.
 
 Cron jobs in SQLite, ticking every 15s. Two kinds of job: run an approved script from
 `~/.neopoke/scripts`, or start a worker with a goal. Recipes are the scripts, and they are
-deliberately deterministic: no model, so their behaviour is reviewable and their failures
-are debuggable.
+deterministic where they can be, so their behaviour is reviewable and their failures are
+debuggable. Where one asks a model (dates in mail, duplicate calendar entries), code checks
+the answer before anything is written.
 
 - `d2l-deadlines` polls D2L and public course pages, diffs against last run, posts
   changes, and mirrors deadlines into Google Calendar.
 - `proactive brief|triage|remind` posts the morning brief, scores new mail with Jev, and
   reminds before timed events.
+- `proactive dedupe` runs daily and folds calendar entries that mean the same thing into
+  one (`internal/calmerge`). Neo, Hanz and other AI tools all add entries, so one deadline
+  can show up three times. A text model groups candidates and picks the time; code then
+  holds it to two rules. The merged entry is never later than what the entries claim,
+  unless a D2L row, course-site row or email states the later time and the model quotes
+  it word for word. Nothing merges across a different course, numbered item, recurring
+  series, someone else's invite, or a week's gap. A second model call has to agree.
+  Merges of neo's own entries apply at once; anything touching other entries waits for
+  Hanz's yes in chat. Every merge snapshots the entries first and can be undone, and the
+  kept entry carries the removed entries' neo keys so the D2L sync still finds it.
 - `swejobs` runs every minute: polls ~200 company job boards (Greenhouse, Lever, Ashby,
   Workday, and career sites such as Uber, TikTok, LinkedIn, Bloomberg and Shopify) plus the
   Simplify and NUFT lists with ETag conditional requests, and posts

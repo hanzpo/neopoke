@@ -18,7 +18,7 @@ func TestValidateMailEventsDropsWhatItCannotTrust(t *testing.T) {
 		{"summary":"Decagon online assessment due","start":"2026-10-19","end":"2026-10-19","deadline":true},
 		{"summary":"already happened","start":"2026-10-11T15:00:00-04:00"},
 		{"summary":"","start":"2026-10-15T15:00:00-04:00"},
-		{"summary":"no zone","start":"2026-10-15T15:00:00"},
+		{"summary":"no time","start":"soon"},
 		{"summary":"a year out","start":"2027-11-01"},
 		{"summary":"bad end","start":"2026-10-16T09:00:00-04:00","end":"2026-10-15T09:00:00-04:00"},
 		{"summary":"one too many","start":"2026-10-20"}]}`, mailNow)
@@ -40,6 +40,11 @@ func TestValidateMailEventsDropsWhatItCannotTrust(t *testing.T) {
 	}
 	if _, err := ValidateMailEvents("sure! here you go", mailNow); err == nil {
 		t.Fatal("prose accepted")
+	}
+	// The offset is the model's guess from today's date; the wall time is what the email said.
+	got, _ = ValidateMailEvents(`{"events":[{"summary":"A1 due","start":"2026-11-01T23:59:00-04:00","end":"2026-11-02T00:30","deadline":true}]}`, mailNow)
+	if len(got) != 1 || got[0].Start != "2026-11-01T23:59:00-05:00" || got[0].End != "2026-11-02T00:30:00-05:00" {
+		t.Fatalf("%#v", got)
 	}
 	// Today's all-day entry still counts.
 	if got, _ := ValidateMailEvents(`{"events":[{"summary":"x","start":"2026-10-12"}]}`, mailNow); len(got) != 1 {

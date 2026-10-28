@@ -51,6 +51,8 @@ final class AppModel {
     /// instead of an empty list that fills in a moment later.
     var tasks: [AgentTask] = LastSeen.load("tasks") ?? []
     var usage: Usage?
+    /// The coding agents durable tasks can run, from the daemon.
+    var agents: [AgentKind] = []
     var error: String?
     var loaded = LastSeen.load("tasks", as: [AgentTask].self) != nil
     /// the selected tab; a notification tap can switch it
@@ -117,6 +119,7 @@ final class AppModel {
         token = nil
         tasks = []
         usage = nil
+        agents = []
         loaded = false
         LastSeen.clear()
     }
@@ -138,6 +141,15 @@ final class AppModel {
             self.error = error.localizedDescription
         }
         usage = try? await api.usage()
+    }
+
+    func loadAgents() async {
+        guard agents.isEmpty, let api, let a = try? await api.agents() else { return }
+        agents = a
+    }
+
+    func agentName(_ id: String) -> String {
+        agents.first { $0.id == id }?.name ?? ["claude": "Claude", "codex": "Codex", "opencode": "OpenCode"][id] ?? id.capitalized
     }
 
     /// Run `body` and refresh; returns the error text, if any, for a toast.

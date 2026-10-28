@@ -6,6 +6,7 @@ struct NewTaskView: View {
     @State private var goal = ""
     @State private var kind = "auto"
     @State private var host = "ec2"
+    @State private var agent: String?
     @State private var cwd = ""
     @State private var error: String?
     @State private var busy = false
@@ -20,10 +21,18 @@ struct NewTaskView: View {
                     Picker("Run as", selection: $kind) {
                         Text("Let Jev decide").tag("auto")
                         Text("Quick job").tag("ephemeral")
-                        Text("Claude").tag("durable")
+                        Text("Agent").tag("durable")
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
+                }
+                if kind == "durable" && !model.agents.isEmpty {
+                    Section("Agent") {
+                        Picker("Agent", selection: $agent) {
+                            ForEach(model.agents) { Text($0.name).tag(Optional($0.id)) }
+                        }
+                        .pickerStyle(.segmented)
+                    }
                 }
                 if kind != "ephemeral" {
                     Section("Where") {
@@ -42,6 +51,10 @@ struct NewTaskView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Color.bg)
+            .task {
+                await model.loadAgents()
+                if agent == nil { agent = model.agents.first { $0.default }?.id }
+            }
             .navigationTitle("New task")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -63,7 +76,8 @@ struct NewTaskView: View {
                     goal: goal.trimmingCharacters(in: .whitespacesAndNewlines),
                     kind: kind == "auto" ? nil : kind,
                     host: host,
-                    cwd: cwd.isEmpty ? nil : cwd
+                    cwd: cwd.isEmpty ? nil : cwd,
+                    agent: kind == "durable" ? agent : nil
                 )
             }
             busy = false

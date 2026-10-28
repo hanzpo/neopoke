@@ -189,7 +189,7 @@ struct PRChip: View {
     }
 }
 
-/// Claude's and neo's replies are markdown; render inline markdown and keep line breaks.
+/// Agents' and neo's replies are markdown; render inline markdown and keep line breaks.
 func markdown(_ s: String) -> AttributedString {
     (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
 }

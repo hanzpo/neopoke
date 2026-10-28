@@ -8,7 +8,7 @@ struct TaskDetailView: View {
     @State private var toast: String?
     @State private var confirmClose = false
     @State private var showPrompt = false
-    /// The model Claude is answering with, read off its transcript (the cached one at first,
+    /// The model the agent is answering with, read off its transcript (the cached one at first,
     /// so the subtitle doesn't grow a beat after the page opens).
     @State private var modelName: String?
 
@@ -31,7 +31,7 @@ struct TaskDetailView: View {
                 // conversation, terminal and activity. The prompt is one tap away in the menu.
                 VStack(alignment: .leading, spacing: 8) {
                     // The status, composer and Done button already say what to do. A blocked
-                    // Claude task's question is just its last message, already in view; only a
+                    // agent task's question is just its last message, already in view; only a
                     // quick job's question isn't in the conversation.
                     if t.status == .blocked, !t.durable, let q = t.question {
                         question(q)
@@ -61,7 +61,7 @@ struct TaskDetailView: View {
             .background(Color.bg)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { actions(t) }
-            // Feel it when Claude finishes or gets stuck while you're watching.
+            // Feel it when the agent finishes or gets stuck while you're watching.
             .sensoryFeedback(trigger: t.status) { _, new in
                 new == .done ? .success : new == .blocked ? .warning : nil
             }
@@ -118,7 +118,7 @@ struct TaskDetailView: View {
                     Link(destination: pr.url) { Label("Open pull request", systemImage: "arrow.triangle.pull") }
                 }
                 if t.status.live {
-                    Button(t.durable ? "Interrupt Claude" : "Stop", systemImage: "stop") { act { try await $0.stop(t.id) } }
+                    Button(t.durable ? "Interrupt \(t.agentLabel)" : "Stop", systemImage: "stop") { act { try await $0.stop(t.id) } }
                 }
                 if t.durable && t.tmux != nil {
                     Button(t.status == .done ? "Close window" : "Mark done", systemImage: "checkmark.circle") { confirmClose = true }
@@ -242,7 +242,7 @@ struct ConversationView: View {
     private var said: Int { entries.filter { $0.role == "user" && $0.kind == "text" }.count }
 
     private var canSend: Bool { task.durable ? task.tmux != nil : (task.status == .running || task.status == .blocked) }
-    private var who: String { task.durable ? "Claude" : "Worker" }
+    private var who: String { task.durable ? task.agentLabel : "Worker" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -251,7 +251,7 @@ struct ConversationView: View {
                 // built yet and shows blank until the next scroll. The transcript is capped.
                 VStack(alignment: .leading, spacing: 12) {
                     if loaded && entries.isEmpty && pending.isEmpty {
-                        Text("Nothing yet. The conversation shows up once \(who.lowercased()) has started.").font(.footnote).foregroundStyle(Color.fg3)
+                        Text("Nothing yet. The conversation shows up once \(task.durable ? task.agentLabel : "the worker") has started.").font(.footnote).foregroundStyle(Color.fg3)
                     }
                     ForEach(Array(blocks(entries).enumerated()), id: \.offset) { _, b in
                         switch b {
@@ -274,7 +274,7 @@ struct ConversationView: View {
                     if task.status == .running {
                         HStack(spacing: 6) {
                             StatusIcon(status: .running, size: 11)
-                            Text("\(task.durable ? "Claude" : "The worker") is working").font(.footnote).foregroundStyle(Color.fg2)
+                            Text("\(task.durable ? task.agentLabel : "The worker") is working").font(.footnote).foregroundStyle(Color.fg2)
                         }
                     }
                 }
@@ -297,7 +297,7 @@ struct ConversationView: View {
             // however the keyboard, tab bar and composer height change around it.
             if canSend {
                 Composer(
-                    placeholder: task.status == .blocked ? "Answer \(who)…" : task.status == .awaiting ? "Tell Claude what to do next…" : task.durable ? "Message Claude…" : "Steer the worker…",
+                    placeholder: task.status == .blocked ? "Answer \(who)…" : task.status == .awaiting ? "Tell \(who) what to do next…" : task.durable ? "Message \(who)…" : "Steer the worker…",
                     text: $draft,
                     tray: photos.isEmpty ? nil : AnyView(PhotoTray(photos: $photos)),
                     leading: AnyView(AttachPhotos(photos: $photos, toast: $toast)),
@@ -376,7 +376,7 @@ struct ConversationView: View {
     }
 }
 
-/// Claude Code compacted its context here; tapping shows its summary.
+/// The agent compacted its context here; tapping shows its summary.
 struct CompactedView: View {
     let entry: TranscriptEntry
     @State private var open = false
@@ -451,7 +451,7 @@ struct TerminalView: View {
     var body: some View {
         VStack(spacing: 10) {
             Picker("Pane", selection: $pane) {
-                Text("Claude").tag(0)
+                Text(task.agentLabel).tag(0)
                 Text("Shell").tag(1)
                 Text("Dev server").tag(2)
             }
@@ -475,7 +475,7 @@ struct TerminalView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if task.tmux != nil {
-                Composer(placeholder: ["Message Claude…", "Run a command…", "Start a dev server, e.g. npm run dev…"][pane], text: $draft, mono: pane != 0) { text in
+                Composer(placeholder: ["Message \(task.agentLabel)…", "Run a command…", "Start a dev server, e.g. npm run dev…"][pane], text: $draft, mono: pane != 0) { text in
                     Task {
                         var msg = ""
                         let err = await model.run { api in

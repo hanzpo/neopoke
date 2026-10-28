@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/hanzpo/neopoke/apps/agent/internal/calmerge"
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
 	"github.com/hanzpo/neopoke/apps/agent/internal/google"
 	"github.com/hanzpo/neopoke/apps/agent/internal/history"
@@ -42,6 +43,7 @@ func newAPI(t *testing.T) *apiFixture {
 	ms, _ := memory.NewStore(d)
 	hs, _ := history.NewStore(d)
 	ss, _ := scheduler.NewStore(d)
+	merges, _ := calmerge.NewStore(d)
 	home := t.TempDir()
 	auth := google.NewAuth(filepath.Join(home, "secrets"), google.Options{})
 	srv := httptest.NewServer(NewAPI(APIDeps{
@@ -53,7 +55,7 @@ func newAPI(t *testing.T) *apiFixture {
 		History:    history.NewService(hs, nil, nil),
 		Settings:   st,
 		Scheduler:  scheduler.New(ss, f.store, f.runner, t.TempDir(), nil),
-		Google:     auth, Gmail: google.NewGmail(auth), Calendar: google.NewCalendar(auth),
+		Google:     auth, Gmail: google.NewGmail(auth), Calendar: google.NewCalendar(auth), Merges: merges,
 		Sites: sites.New(sites.Options{SecretsDir: filepath.Join(home, "secrets"), Settings: st, Sidecar: "http://127.0.0.1:1"}),
 		Alert: func(string) {},
 		Notify: func(room, text, source string) error {

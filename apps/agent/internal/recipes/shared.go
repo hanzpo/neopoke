@@ -40,16 +40,6 @@ const DeadlinesDDL = `
     unique(course, kind, key)
   );`
 
-// ReportedDDL holds duplicates Hanz already knows about, so a 3-hourly poll does not
-// repeat itself.
-const ReportedDDL = `
-  create table if not exists reported_duplicates (
-    neo_key text not null,
-    duplicate_id text not null,
-    reported_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-    primary key (neo_key, duplicate_id)
-  );`
-
 // Env is everything a recipe touches outside itself. RunX builds it from the process
 // environment; tests point the URLs and the HTTP client at httptest servers.
 type Env struct {

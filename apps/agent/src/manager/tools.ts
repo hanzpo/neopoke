@@ -49,6 +49,8 @@ export default function managerTools(pi: ExtensionAPI) {
     "calendar_add",
     "calendar_update",
     "calendar_delete",
+    "calendar_merges",
+    "calendar_merge",
     "site_login",
   ];
   pi.on("session_start", async () => {
@@ -410,21 +412,30 @@ export default function managerTools(pi: ExtensionAPI) {
   pi.registerTool({
     name: "calendar_add",
     label: "Add event",
-    description: "Create an event on Hanz's main calendar.",
+    description:
+      "Create an event on Hanz's main calendar. If entries nearby look like the same thing, nothing is added and they are listed: update one of those instead, or call again with force if this really is something else.",
     promptSnippet: "Put something on Hanz's calendar",
     promptGuidelines: [
-      "Use ISO datetimes with the -04:00/-05:00 Toronto offset, or YYYY-MM-DD for all-day. If Hanz gave a time, don't make it all-day.",
+      "Give times as Toronto wall-clock time without an offset (2026-11-01T23:59), or YYYY-MM-DD for all-day. If Hanz gave a time, don't make it all-day.",
+      "A deadline entry ends at the due time: start 15 minutes before it, end at it.",
     ],
     parameters: Type.Object({
       summary: Type.String(),
-      start: Type.String({ description: "ISO datetime with offset, or YYYY-MM-DD for all-day" }),
+      start: Type.String({ description: "Toronto wall-clock datetime without offset, or YYYY-MM-DD for all-day" }),
       end: Type.Optional(Type.String({ description: "default: start + 1h" })),
       location: Type.Optional(Type.String()),
       description: Type.Optional(Type.String()),
       reminderMinutes: Type.Optional(Type.Array(Type.Number(), { description: "popup reminders, minutes before start" })),
+      force: Type.Optional(Type.Boolean({ description: "add even though similar entries exist" })),
     }),
     async execute(_id, p) {
-      const e = await api("POST", "/calendar/events", p);
+      const { force, ...event } = p;
+      if (!force) {
+        const qs = new URLSearchParams({ summary: event.summary, start: event.start });
+        const near = await api("GET", `/calendar/similar?${qs}`);
+        if (near.length) return text(`not added; these may be the same thing:\n${near.map(fmtEv).join("\n")}`);
+      }
+      const e = await api("POST", "/calendar/events", event);
       return text(`added: ${fmtEv(e)}\n${e.link}`);
     },
   });
@@ -457,6 +468,50 @@ export default function managerTools(pi: ExtensionAPI) {
     async execute(_id, p) {
       await api("DELETE", `/calendar/events/${encodeURIComponent(p.id)}`);
       return text(`deleted event ${p.id}`);
+    },
+  });
+
+  const fmtMerge = (m: any) => {
+    const p = m.plan;
+    const lines = p.events.map(
+      (e: any) => `   ${e.id === p.keep ? "keeps" : "removes"} ${e.summary} (${e.start})${e.neo ? "" : " [not neo's]"}`,
+    );
+    return `merge ${m.id} [${m.status}] ${p.summary}, ${p.deadline ? `due ${p.end}` : p.start}${m.note ? ` (${m.note})` : ""}\n${lines.join("\n")}`;
+  };
+  pi.registerTool({
+    name: "calendar_merges",
+    label: "Calendar merges",
+    description: "List duplicate-entry merges: pending ones wait for Hanz's yes, applied ones can be undone.",
+    promptSnippet: "See proposed or applied calendar merges",
+    parameters: Type.Object({
+      status: Type.Optional(
+        Type.Union([
+          Type.Literal("pending"),
+          Type.Literal("applied"),
+          Type.Literal("rejected"),
+          Type.Literal("undone"),
+          Type.Literal("stale"),
+        ]),
+      ),
+    }),
+    async execute(_id, p) {
+      const list = await api("GET", `/calendar/merges?status=${p.status ?? "pending"}`);
+      return text(list.length ? list.map(fmtMerge).join("\n") : `no ${p.status ?? "pending"} merges`);
+    },
+  });
+  pi.registerTool({
+    name: "calendar_merge",
+    label: "Merge calendar entries",
+    description:
+      "Apply a pending merge once Hanz says yes to it, reject it when Hanz says no (it is never proposed again), or undo an applied one. A merge that comes back stale changed since it was proposed and is left alone.",
+    promptSnippet: "Apply, reject or undo a calendar merge",
+    parameters: Type.Object({
+      id: Type.Number(),
+      action: Type.Union([Type.Literal("apply"), Type.Literal("reject"), Type.Literal("undo")]),
+    }),
+    async execute(_id, p) {
+      const m = await api("POST", `/calendar/merges/${p.id}/${p.action}`);
+      return text(fmtMerge(m));
     },
   });
 

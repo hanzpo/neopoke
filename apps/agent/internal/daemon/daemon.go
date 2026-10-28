@@ -181,6 +181,7 @@ func New(cfg *matrix.Config) (*Daemon, error) {
 		Settings:   d.settings,
 		Sidecar:    getenv("NEOPOKE_BROWSER_URL", "http://127.0.0.1:7332"),
 		Notify:     func(t string) error { return d.notifyRoom(t) },
+		CodeLink:   BoardURL + "/?view=logins",
 	})
 	memStore, err := memory.NewStore(sqlDB)
 	if err != nil {
@@ -509,6 +510,7 @@ func (d *Daemon) startBoard() error {
 		Chat:        &boardChat{d},
 		ChooseKind:  d.chooseKind,
 		Pictures:    d.media,
+		Logins:      d.sites,
 		DefaultRoom: d.boardRoom,
 		Audit:       d.audit,
 		Origins:     strings.Split(getenv("NEOPOKE_BOARD_ORIGINS", "https://agents.hanzpo.com,http://localhost:5173"), ","),

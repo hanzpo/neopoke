@@ -3,7 +3,13 @@ import Foundation
 /// The daemon's board API, reached over the tailnet. Same endpoints as agents.hanzpo.com;
 /// the app signs in with a paired device token instead of a Google ID token.
 enum Config {
-    static let api = URL(string: "https://neopoke.taila023d5.ts.net")!
+    static let api: URL = {
+        #if DEBUG
+        // Simulator testing: `-apiURL http://localhost:7399` talks to a stub instead.
+        if let s = UserDefaults.standard.string(forKey: "apiURL"), let u = URL(string: s) { return u }
+        #endif
+        return URL(string: "https://neopoke.taila023d5.ts.net")!
+    }()
     static let board = URL(string: "https://agents.hanzpo.com")!
 }
 
@@ -45,6 +51,8 @@ struct AgentTask: Codable, Identifiable, Hashable {
     let hidden: Int
     /// Short title (Claude's own for Claude tasks, else from the cheap model); nil until made.
     let title: String?
+    /// The pull request Claude opened for a Claude task.
+    let pr: PullRequest?
 
     var heading: String { title ?? goal }
 
@@ -60,6 +68,39 @@ struct AgentTask: Codable, Identifiable, Hashable {
     var onMac: Bool { host == "mac" }
     /// What a blocked task is asking, without the "waiting on Hanz:" prefix.
     var question: String? { progress.map { $0.replacingOccurrences(of: "waiting on Hanz: ", with: "") } }
+}
+
+/// A Claude task's pull request, as GitHub last reported it.
+struct PullRequest: Codable, Hashable {
+    let url: URL
+    let repo: String
+    let number: Int
+    let title: String?
+    /// open, draft, merged or closed; nil until GitHub has answered
+    let state: String?
+    /// passing, failing or pending; nil when the PR has no checks
+    let checks: String?
+    let branch: String?
+
+    var merged: Bool { state == "merged" }
+    /// Checks only matter while the PR can still merge.
+    var liveChecks: String? { state == "merged" || state == "closed" ? nil : checks }
+    var words: String {
+        let st: String? = switch state {
+        case "open": "Open"
+        case "draft": "Draft"
+        case "merged": "Merged"
+        case "closed": "Closed"
+        default: nil
+        }
+        let ch: String? = switch liveChecks {
+        case "passing": "Checks passing"
+        case "failing": "Checks failing"
+        case "pending": "Checks running"
+        default: nil
+        }
+        return [st, ch].compactMap { $0 }.joined(separator: " · ")
+    }
 }
 
 struct TaskEvent: Codable, Identifiable, Hashable {

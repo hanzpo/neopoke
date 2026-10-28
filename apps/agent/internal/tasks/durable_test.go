@@ -156,6 +156,7 @@ func setupDurable(t *testing.T, answer string, screens []string, extra func(*Dur
 		},
 		Tmux:         func(string) Tmux { return h.tmux },
 		ReadFile:     func(string) ReadFile { return func(string) (string, error) { return "", nil } },
+		GH:           func(context.Context, ...string) ([]byte, error) { return nil, errors.New("no gh in tests") },
 		Poll:         time.Millisecond,
 		ReadyTimeout: 500 * time.Millisecond,
 		Settle:       5 * time.Millisecond,

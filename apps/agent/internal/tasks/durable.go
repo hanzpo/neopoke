@@ -69,6 +69,8 @@ type DurableOptions struct {
 	Rex      func(host string) Tmux
 	ReadFile func(host string) ReadFile
 	Upload   func(host, name string, data []byte) (string, error)
+	// GH runs gh (GHCommand when nil).
+	GH func(ctx context.Context, args ...string) ([]byte, error)
 
 	// ReadyTimeout is how long to wait for Claude to come up (90s); Poll is the pause
 	// between screen polls (2s); PasteDelay the pause before submitting a paste (300ms).
@@ -364,6 +366,7 @@ func (d *DurableTasks) Transcript(id int64, limit int) ([]TranscriptEntry, error
 	}
 	d.takeTitle(t, raw)
 	out := ParseTranscript(raw)
+	d.takePR(t, out)
 	if len(out) > limit {
 		out = out[len(out)-limit:]
 	}
@@ -377,7 +380,8 @@ func (d *DurableTasks) takeTitle(t *Task, transcript string) {
 	}
 }
 
-// RefreshTitle picks up Claude's title after a turn (cheap: one read of the transcript).
+// RefreshTitle picks up Claude's title and any PR it opened after a turn (one read of
+// the transcript).
 func (d *DurableTasks) RefreshTitle(id int64) {
 	t := d.d.Store.Get(id)
 	if t == nil || Str(t.Transcript) == "" {
@@ -385,9 +389,10 @@ func (d *DurableTasks) RefreshTitle(id int64) {
 	}
 	raw, err := d.reader(hostOf(t))(*t.Transcript)
 	if err != nil {
-		raw = ""
+		return
 	}
 	d.takeTitle(t, raw)
+	d.takePR(t, ParseTranscript(raw))
 }
 
 // paneAt is the nth pane of a window (0 Claude, 1 shell, 2 dev) as a pane id. Panes
@@ -1012,6 +1017,7 @@ func parseTime(s *string) (time.Time, bool) {
 // Tick is the watchdog, every minute: start queued tasks, and look at sessions that went quiet.
 func (d *DurableTasks) Tick(now time.Time) {
 	d.Pump()
+	d.checkPRs(now)
 	// Hooks catch nearly every stop; this screen read is the rare fallback, so it only looks
 	// after an hour of silence (each look is a Jev call).
 	quiet := orDefault(d.d.Quiet, time.Hour)

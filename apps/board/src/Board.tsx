@@ -1,6 +1,7 @@
 import { Cloud, Eye, EyeSlash, Laptop } from "@phosphor-icons/react";
 import type { CSSProperties } from "react";
 import type { Status, Task, Usage } from "./api.ts";
+import { PRChip } from "./pr.tsx";
 import { ago, IconButton, isFinished, StatusIcon, type HiddenControls } from "./ui.tsx";
 import { UsageCard } from "./UsageCard.tsx";
 
@@ -109,6 +110,7 @@ function Card({ t, i, active, onOpen }: { t: Task; i: number; active: boolean; o
           {t.host === "mac" ? "Mac" : "EC2"}
         </span>
         {t.terminal === "rex" && <span className="chip">Rex</span>}
+        {t.pr && <PRChip pr={t.pr} />}
         {where && <span className="chip mono">{where}</span>}
       </div>
     </button>

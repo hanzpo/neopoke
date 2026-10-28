@@ -135,6 +135,12 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   unless a new prompt or a real subagent starts first; if a restart loses that timer, the
   watchdog announces it a minute later. A watchdog also asks Jev whether a session quiet
   for an hour is stuck at a prompt (`durable.stuck`).
+  A pull request Claude opens (`pulls.go`: the result of `gh pr create` or GitHub's
+  `create_pull_request` in its transcript; PRs it only mentions don't count) becomes the
+  task's `pr`. The watchdog asks the daemon's `gh` for its state, checks and branch each
+  minute until it is merged or closed, and the board and app show it on the card and in
+  the task. A merge while Claude is awaiting instructions closes the task, since merging is
+  Hanz saying it is done; merged while Claude still works, it closes once Claude finishes.
   Statuses: queued, running, blocked (Claude asked something), **awaiting** (Claude
   finished its turn; the window stays open for more instructions) and done. Only closing
   the task (Hanz's call, from chat or the board) makes it done. Durable results are not

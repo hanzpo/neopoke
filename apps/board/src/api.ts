@@ -13,8 +13,10 @@ export interface Task {
   status: Status;
   kind: "ephemeral" | "durable";
   host: "ec2" | "mac" | null;
-  /** "rex" when a Mac Claude task runs in Rex instead of tmux (experimental); null is tmux */
+  /** "rex" when a Mac task runs in Rex instead of tmux (experimental); null is tmux */
   terminal: "rex" | null;
+  agent: string | null;
+  agent_name?: string;
   cwd: string | null;
   tmux: string | null;
   progress: string | null;
@@ -25,7 +27,7 @@ export interface Task {
   finished_at: string | null;
   attach: string | null;
   hidden: number;
-  /** short title: Claude's own for Claude tasks, else from the cheap model; null until made */
+  /** short title: the agent's own for durable tasks, else from the cheap model; null until made */
   title: string | null;
   /** one short line for a long prompt (the daemon's cheap model); null until written */
   summary: string | null;
@@ -107,10 +109,11 @@ export function client(token: string) {
     tasks: () => call<Task[]>("GET", "/api/tasks"),
     task: (id: number) => call<Task & { events: TaskEvent[] }>("GET", `/api/tasks/${id}`),
     transcript: (id: number) => call<TranscriptEntry[]>("GET", `/api/tasks/${id}/transcript`),
-    /** the reply Claude is writing right now ("" when none) */
+    /** the reply the agent is writing right now ("" when none) */
     draft: (id: number) => call<{ text: string }>("GET", `/api/tasks/${id}/draft`),
     screen: (id: number, pane: number) => call<{ screen: string }>("GET", `/api/tasks/${id}/screen?pane=${pane}`),
-    create: (b: { goal: string; kind?: string; host?: string; cwd?: string; terminal?: "rex" }) => call<Task>("POST", "/api/tasks", b),
+    create: (b: { goal: string; kind?: string; host?: string; cwd?: string; terminal?: "rex"; agent?: string }) => call<Task>("POST", "/api/tasks", b),
+    agents: () => call<Agent[]>("GET", "/api/agents"),
     /** `images` are base64 strings, at most four */
     message: (id: number, text: string, images?: string[]) => call<{ message: string }>("POST", `/api/tasks/${id}/message`, { text, images }),
     shell: (id: number, command: string) => call<{ message: string }>("POST", `/api/tasks/${id}/shell`, { command }),
@@ -155,9 +158,19 @@ export function client(token: string) {
 
 export type Api = ReturnType<typeof client>;
 
-export interface Usage {
-  claude?: { five_hour?: Window; seven_day?: Window; at?: string } | null;
-  go?: { rolling?: GoWindow; weekly?: GoWindow; monthly?: GoWindow; at?: string } | null;
+export interface Agent {
+  id: string;
+  name: string;
+  default: boolean;
+}
+
+export type Usage = { go?: GoUsage | null } & { [agent: string]: AgentLimits | GoUsage | null | undefined };
+export type AgentLimits = { at?: string } & { [window: string]: Window | string | undefined };
+export interface GoUsage {
+  rolling?: GoWindow;
+  weekly?: GoWindow;
+  monthly?: GoWindow;
+  at?: string;
 }
 export interface GoWindow {
   percent: number;
@@ -166,6 +179,7 @@ export interface GoWindow {
 export interface Window {
   used_percentage: number;
   resets_at: number;
+  window_minutes?: number;
 }
 
 /** A site neo logs itself into (the sites.logins setting) and what it knows about it. */

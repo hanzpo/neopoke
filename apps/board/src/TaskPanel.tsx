@@ -177,7 +177,7 @@ export function TaskPanel({
           <CaretLeft size={20} weight="bold" />
         </IconButton>
         <span className="panel-key">
-          {durable ? "Claude" : "Quick job"} · #{task.id}
+          {durable ? agentName(task) : "Quick job"} · #{task.id}
         </span>
         {/* The title lives in the bar; the summary and prompt in the sidebar. Everything
             under the tabs is the conversation's. */}
@@ -196,7 +196,7 @@ export function TaskPanel({
         </nav>
         <div className="panel-actions">
           {/* While it works, the composer's stop button interrupts; the bar's is for the other tabs.
-              A blocked Claude is only waiting on an answer, so there is nothing to interrupt. */}
+              A blocked agent is only waiting on an answer, so there is nothing to interrupt. */}
           {live && !(tab === "conversation" && task.status === "running") && !(durable && task.status === "blocked") && (
             <Button onClick={() => void act(api.stop(task.id))}>
               <Stop size={16} />
@@ -261,7 +261,7 @@ export function TaskPanel({
           {task.status === "blocked" && task.progress && tab !== "conversation" && (
             <button
               className="callout warn compact callout-link"
-              title={`${durable ? "Claude" : "The worker"} is waiting on you`}
+              title={`${durable ? agentName(task) : "The worker"} is waiting on you`}
               onClick={() => setTab("conversation")}
             >
               <Question size={16} weight="fill" />
@@ -293,7 +293,7 @@ export function TaskPanel({
             {durable ? (
               <>
                 {task.host === "mac" ? <Laptop size={15} /> : <Cloud size={15} />}
-                Claude Code on {task.host === "mac" ? "Mac" : "EC2"}
+                {agentName(task)} on {task.host === "mac" ? "Mac" : "EC2"}
                 {task.terminal === "rex" && " in Rex"}
               </>
             ) : (
@@ -363,7 +363,7 @@ function Conversation({ api, task, onChanged, onStop }: { api: Api; task: Task; 
   const blocks = useMemo(() => toBlocks(data ?? []), [data]);
   const working = task.status === "running";
   const durable = task.kind === "durable";
-  // The transcript only has finished messages; the reply being written comes off Claude's screen.
+  // The transcript only has finished messages; the reply being written comes off the agent's screen.
   const streaming = durable && working;
   const { data: draftData } = usePoll(
     () => (streaming ? api.draft(task.id) : Promise.resolve({ text: "" })),
@@ -371,8 +371,8 @@ function Conversation({ api, task, onChanged, onStop }: { api: Api; task: Task; 
     `d${task.id}-${streaming}`,
   );
   const draft = streaming ? unfinished(draftData?.text ?? "", data ?? []) : "";
-  const who = durable ? "Claude" : "The worker";
-  // Claude tasks take messages while their window is open; quick jobs only while running or blocked.
+  const who = durable ? agentName(task) : "The worker";
+  // Durable tasks take messages while their window is open; quick jobs only while running or blocked.
   const canSend = durable ? !!task.tmux : task.status === "running" || task.status === "blocked";
 
   return (
@@ -381,7 +381,7 @@ function Conversation({ api, task, onChanged, onStop }: { api: Api; task: Task; 
         {!data && !error && <p className="quiet">Loading the conversation…</p>}
         {error && error !== "auth" && <p className="quiet">{error}</p>}
         {data && !data.length && !shown.length && (
-          <p className="quiet">Nothing yet. The conversation shows up once {durable ? "Claude" : "the worker"} has started.</p>
+          <p className="quiet">Nothing yet. The conversation shows up once {durable ? agentName(task) : "the worker"} has started.</p>
         )}
         {blocks.map((b, i) => {
           if (b.kind === "steps") return <Steps key={i} items={b.items} live={working && i === blocks.length - 1} />;
@@ -417,7 +417,7 @@ function Conversation({ api, task, onChanged, onStop }: { api: Api; task: Task; 
           onPasteFiles={(files) => void pics.attach(files)}
           // While it works, an empty box offers to interrupt (Esc does too); typing steers instead.
           onStop={working ? onStop : undefined}
-          stopLabel={durable ? "Interrupt Claude (Esc)" : "Stop the worker (Esc)"}
+          stopLabel={durable ? `Interrupt ${who} (Esc)` : "Stop the worker (Esc)"}
           above={pics.tray}
           leading={pics.button}
           placeholder={
@@ -426,10 +426,10 @@ function Conversation({ api, task, onChanged, onStop }: { api: Api; task: Task; 
                 ? "Answer the worker…"
                 : "Steer the worker…"
               : task.status === "blocked"
-                ? "Answer Claude…"
+                ? `Answer ${who}…`
                 : task.status === "awaiting"
-                  ? "Tell Claude what to do next…"
-                  : "Message Claude…"
+                  ? `Tell ${who} what to do next…`
+                  : `Message ${who}…`
           }
           onSend={async (text) => {
             const sending = pics.take();
@@ -487,7 +487,7 @@ function stampAt(ts: string | null, prev: string | null) {
 function Say({ e, api, onOpen }: { e: TranscriptEntry; api: Api; onOpen: (url: string) => void }) {
   const [more, setMore] = useState(false);
   const you = e.role === "user";
-  // neo's first prompt ends with standing instructions for Claude; the goal is what matters here.
+  // neo's first prompt ends with standing instructions for the agent; the goal is what matters here.
   const text = you ? e.text.replace(/\n+You are durable task #\d+[\s\S]*$/, "") : e.text;
   const long = you && text.length > 700;
   return (
@@ -510,7 +510,7 @@ function Say({ e, api, onOpen }: { e: TranscriptEntry; api: Api; onOpen: (url: s
   );
 }
 
-/** Claude Code compacted its context here; its summary opens on click. */
+/** The agent compacted its context here; its summary opens on click. */
 function Compacted({ e }: { e: TranscriptEntry }) {
   const [open, setOpen] = useState(false);
   return (
@@ -569,11 +569,14 @@ function Step({ s }: { s: TranscriptEntry }) {
   );
 }
 
-const PANES = [
-  { n: 0, label: "Claude", hint: "Message Claude…" },
-  { n: 1, label: "Shell", hint: "Run a command in the task's shell…" },
-  { n: 2, label: "Dev server", hint: "Start a dev server, e.g. npm run dev…" },
-] as const;
+export const agentName = (t: Task) => t.agent_name ?? "Claude";
+
+const panes = (t: Task) =>
+  [
+    { n: 0, label: agentName(t), hint: `Message ${agentName(t)}…` },
+    { n: 1, label: "Shell", hint: "Run a command in the task's shell…" },
+    { n: 2, label: "Dev server", hint: "Start a dev server, e.g. npm run dev…" },
+  ] as const;
 
 function Terminal({ api, task, onNote, onChanged }: { api: Api; task: Task; onNote: (s: string) => void; onChanged: () => void }) {
   const [pane, setPane] = useState(0);
@@ -594,7 +597,7 @@ function Terminal({ api, task, onNote, onChanged }: { api: Api; task: Task; onNo
   return (
     <div className="term">
       <div className="segmented has-ind" role="tablist" ref={panesRef}>
-        {PANES.map((p) => (
+        {panes(task).map((p) => (
           <button key={p.n} role="tab" aria-selected={pane === p.n} className={pane === p.n ? "on" : ""} onClick={() => setPane(p.n)}>
             {p.label}
           </button>
@@ -607,7 +610,7 @@ function Terminal({ api, task, onNote, onChanged }: { api: Api; task: Task; onNo
         <ChatInput
           key={pane}
           mono
-          placeholder={PANES[pane]!.hint}
+          placeholder={panes(task)[pane]!.hint}
           onSend={send}
           trailing={
             pane === 2 && screen ? (

@@ -91,7 +91,7 @@ function SignIn({ auth }: { auth: Auth | null }) {
         <img src={mark} alt="" className="mark-lg" />
         <h1>Sign in to agents</h1>
         <p>
-          Everything neo and Claude are working on. Use the Google account neo knows; the board only works from devices on your tailnet.
+          Everything neo and its agents are working on. Use the Google account neo knows; the board only works from devices on your tailnet.
         </p>
         <div ref={el} className="gbutton" />
       </div>

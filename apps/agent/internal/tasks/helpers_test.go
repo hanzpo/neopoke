@@ -21,8 +21,9 @@ func TestHostConfigsDefaultsAndEnv(t *testing.T) {
 	if ec2.HookBase() != "http://127.0.0.1:7331" {
 		t.Fatal(ec2.HookBase())
 	}
-	if strings.Join(mac.Prefix, " ") != "ssh -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new hanzp@hanzs-macbook-pro" ||
-		mac.Tmux != "/opt/homebrew/bin/tmux" || mac.WorkRoot != "~/projects" || mac.Repo != "~/projects/neopoke" || mac.HookBase() != "https://neopoke.taila023d5.ts.net" {
+	if strings.Join(mac.Prefix, " ") != "ssh -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new hanzp@100.127.41.61" ||
+		mac.Tmux != "/opt/homebrew/bin/tmux" || mac.WorkRoot != "~/projects" || mac.Repo != "~/projects/neopoke" || mac.HookBase() != "https://neopoke.taila023d5.ts.net" ||
+		ec2.Cat != "/usr/bin/cat" || mac.Cat != "/bin/cat" {
 		t.Fatalf("mac = %+v", mac)
 	}
 	env := map[string]string{

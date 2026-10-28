@@ -708,7 +708,7 @@ func TestLinkDropMidStartRequeues(t *testing.T) {
 	h.tmux.failOnce = map[string]error{"list-panes": errors.New("tmux list-panes on mac: exit null")}
 	task, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable, Host: HostMac})
 	h.d.Pump()
-	waitFor(func() bool { return h.store.Get(task.ID).Status == Queued && Str(h.store.Get(task.ID).Tmux) == "" })
+	waitFor(func() bool { return Str(h.store.Get(task.ID).Progress) == "waiting for mac: tmux list-panes on mac: exit null" })
 	got := h.store.Get(task.ID)
 	if got.Status != Queued || Str(got.Tmux) != "" || Str(got.Progress) != "waiting for mac: tmux list-panes on mac: exit null" {
 		t.Fatalf("a dropped link requeues the task: %+v", got)

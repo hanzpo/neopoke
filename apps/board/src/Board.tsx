@@ -9,7 +9,7 @@ const COLUMNS: { key: Status; title: string; empty: string; match: (s: Status) =
   { key: "running", title: "Working", empty: "Nothing running.", match: (s) => s === "running" },
   { key: "blocked", title: "Needs you", empty: "Nothing is waiting on you.", match: (s) => s === "blocked" },
   { key: "awaiting", title: "Awaiting instructions", empty: "Nothing finished its turn.", match: (s) => s === "awaiting" },
-  { key: "done", title: "Done", empty: "Nothing finished yet.", match: (s) => s === "done" || s === "failed" || s === "stopped" },
+  { key: "done", title: "Finished", empty: "Nothing finished yet.", match: (s) => s === "done" || s === "failed" || s === "stopped" },
 ];
 
 /** The kanban of Claude (durable) tasks, with the stat tiles above it. */
@@ -66,10 +66,9 @@ export function BoardView(p: {
           );
         })}
       </section>
-      <details className="mobile-only usage-details">
-        <summary>Usage</summary>
+      <div className="mobile-only usage-mobile">
         <UsageCard usage={usage} />
-      </details>
+      </div>
     </>
   );
 }

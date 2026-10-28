@@ -132,12 +132,13 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
     hideAll: () => void api.hideFinished(kind).then(refresh, () => {}),
   });
   const count = (pred: (t: Task) => boolean) => all.filter(pred).length;
-  const stats = { blocked: count((t) => t.status === "blocked") };
+  const stats = { blocked: count((t) => t.kind === "durable" && t.status === "blocked") };
+  const quickBlocked = count((t) => t.kind === "ephemeral" && t.status === "blocked");
   const quickLive = count((t) => t.kind === "ephemeral" && (t.status === "running" || t.status === "queued" || t.status === "blocked"));
   useEffect(() => {
-    const waiting = stats.blocked + codeWanted;
+    const waiting = stats.blocked + quickBlocked + codeWanted;
     document.title = waiting ? `(${waiting}) Agents` : "Agents";
-  }, [stats.blocked, codeWanted]);
+  }, [stats.blocked, quickBlocked, codeWanted]);
   const problem = error ?? (view === "logins" ? logins.error : null);
   const current = all.find((t) => t.id === open) ?? null;
   // Overlays stay mounted for a beat after closing so they can animate out.
@@ -171,7 +172,8 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             label="Quick jobs"
             active={view === "quick"}
             onClick={() => setView("quick")}
-            badge={quickLive || undefined}
+            badge={quickBlocked || quickLive || undefined}
+            badgeTone={quickBlocked ? "warn" : undefined}
           />
           <NavItem icon={<ChatsCircle size={18} />} label="Chat" active={view === "chat"} onClick={() => setView("chat")} />
           <NavItem
@@ -296,7 +298,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
         >
           <Lightning size={22} weight={view === "quick" ? "fill" : "regular"} />
           Quick jobs
-          {quickLive > 0 && <span className="tab-badge">{quickLive}</span>}
+          {quickBlocked > 0 && <span className="tab-badge warn">{quickBlocked}</span>}
         </button>
         <button className={view === "chat" ? "on" : ""} onClick={() => setView("chat")} aria-current={view === "chat" ? "page" : undefined}>
           <ChatsCircle size={22} weight={view === "chat" ? "fill" : "regular"} />
@@ -327,7 +329,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           onCreated={(t) => {
             setCreating(false);
             refresh();
-            setOpen(t.id);
+            openTask(t.id);
           }}
         />
       )}

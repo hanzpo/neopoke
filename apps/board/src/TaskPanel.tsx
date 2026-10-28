@@ -20,10 +20,10 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import type { Api, Task, TranscriptEntry } from "./api.ts";
+import type { Api, Status, Task, TranscriptEntry } from "./api.ts";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
 import { GAP, stamp } from "./Chat.tsx";
-import { Button, ChatInput, duration, IconButton, Lozenge, Md, StickyScroll, useIndicator, usePoll, usePresence } from "./ui.tsx";
+import { Button, ChatInput, duration, IconButton, Lozenge, Md, STATUS_WORD, StickyScroll, useIndicator, usePoll, usePresence } from "./ui.tsx";
 
 type Tab = "conversation" | "terminal" | "activity";
 
@@ -194,11 +194,12 @@ export function TaskPanel({
           ))}
         </nav>
         <div className="panel-actions">
-          {/* While it works, the composer's stop button interrupts; the bar's is for the other tabs. */}
-          {live && !(tab === "conversation" && task.status === "running") && (
+          {/* While it works, the composer's stop button interrupts; the bar's is for the other tabs.
+              A blocked Claude is only waiting on an answer, so there is nothing to interrupt. */}
+          {live && !(tab === "conversation" && task.status === "running") && !(durable && task.status === "blocked") && (
             <Button onClick={() => void act(api.stop(task.id))}>
               <Stop size={16} />
-              <span className="btn-label">{durable ? "Interrupt" : "Stop"}</span>
+              <span className="btn-label">{task.status === "queued" ? "Cancel" : durable ? "Interrupt" : "Stop"}</span>
             </Button>
           )}
           {(task.status === "done" || task.status === "failed" || task.status === "stopped") && (
@@ -236,7 +237,7 @@ export function TaskPanel({
           <IconButton label={info ? "Hide details" : "Show details"} className={`hide-narrow ${info ? "on" : ""}`} onClick={() => setInfo(!info)}>
             <SidebarSimple size={18} mirrored />
           </IconButton>
-          <IconButton label={full ? "Exit full screen (F)" : "Full screen (F)"} onClick={() => setFull(!full)}>
+          <IconButton label={full ? "Exit full screen (F)" : "Full screen (F)"} className="hide-sm" onClick={() => setFull(!full)}>
             {full ? <ArrowsInSimple size={18} /> : <ArrowsOutSimple size={18} />}
           </IconButton>
           <IconButton label="Close (Esc)" className="hide-sm" onClick={onClose}>
@@ -392,7 +393,7 @@ function Conversation({ api, task, onChanged, onStop }: { api: Api; task: Task; 
           </div>
         ))}
         {draft && (
-          <div className="say claude live">
+          <div className="say claude">
             <div className="say-text">
               <Md>{draft}</Md>
             </div>
@@ -615,6 +616,8 @@ function Terminal({ api, task, onNote, onChanged }: { api: Api; task: Task; onNo
   );
 }
 
+const EVENT_WORD: Record<string, string> = { status: "Status", progress: "Progress", steer: "You / neo", message: "Note" };
+
 function Activity({ api, task }: { api: Api; task: Task }) {
   const { data } = usePoll(() => api.task(task.id), 3000, `a${task.id}`);
   const events = data?.events ?? [];
@@ -631,8 +634,8 @@ function Activity({ api, task }: { api: Api; task: Task }) {
           {events.map((e) => (
             <li key={e.id}>
               <span className="ev-ts">{new Date(e.ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
-              <span className="ev-kind">{e.kind}</span>
-              <span className="ev-text">{e.text}</span>
+              <span className="ev-kind">{EVENT_WORD[e.kind] ?? e.kind}</span>
+              <span className="ev-text">{e.kind === "status" ? (STATUS_WORD[e.text as Status] ?? e.text) : e.text}</span>
             </li>
           ))}
         </ol>

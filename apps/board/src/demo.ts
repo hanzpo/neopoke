@@ -242,7 +242,7 @@ const live: LiveLogin = {
     { at: sec(0.54), text: "Typed the username (hpo)" },
     { at: sec(0.5), text: "Typed the password" },
     { at: sec(0.45), text: "On api-1234.duosecurity.com/frame/v4/auth/prompt" },
-    { at: sec(0.42), text: "Duo texted Hanz a passcode" },
+    { at: sec(0.42), text: "Duo texted you a passcode" },
   ],
 };
 let codeAt = 0;

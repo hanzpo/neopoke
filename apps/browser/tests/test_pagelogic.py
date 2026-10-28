@@ -103,11 +103,11 @@ class TestPageLogic(unittest.TestCase):
         p.step("On learn.example/login", "signing_in")
         p.step("On learn.example/login")
         t[0] = 103.0
-        p.step("Duo texted Hanz a passcode", "code")
+        p.step("Duo texted you a passcode", "code")
         p.shot("abc")
         s = p.snapshot()
         self.assertEqual(s["phase"], "code")
-        self.assertEqual([x["text"] for x in s["steps"]], ["On learn.example/login", "Duo texted Hanz a passcode"])
+        self.assertEqual([x["text"] for x in s["steps"]], ["On learn.example/login", "Duo texted you a passcode"])
         self.assertEqual((s["shot_at"], p.image()), (103.0, "abc"))
         s["steps"].append("mutating the copy")
         self.assertEqual(len(p.snapshot()["steps"]), 2)

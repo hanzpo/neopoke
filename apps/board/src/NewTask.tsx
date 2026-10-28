@@ -73,7 +73,7 @@ export function NewTask({
             <div className="options">
               {(
                 [
-                  ["auto", "Let Jev decide", "Picks from the goal"],
+                  ["auto", "Automatic", "Picks from the goal"],
                   ["ephemeral", "Quick job", "Cheap model, minutes"],
                   ["durable", "Claude", "Claude Code in a terminal"],
                 ] as const

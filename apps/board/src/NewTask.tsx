@@ -1,6 +1,6 @@
 import { Cloud, Laptop, TerminalWindow, X } from "@phosphor-icons/react";
 import { useEffect, useState, type FormEvent } from "react";
-import type { Api, Task } from "./api.ts";
+import type { Agent, Api, Task } from "./api.ts";
 import { Button, IconButton } from "./ui.tsx";
 
 export function NewTask({
@@ -20,6 +20,8 @@ export function NewTask({
   const [host, setHost] = useState<"ec2" | "mac">("ec2");
   const [terminal, setTerminal] = useState<"tmux" | "rex">("tmux");
   const [cwd, setCwd] = useState("");
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [agent, setAgent] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submit = async (e?: FormEvent) => {
@@ -34,6 +36,7 @@ export function NewTask({
           host,
           cwd: cwd.trim() || undefined,
           terminal: host === "mac" && terminal === "rex" ? "rex" : undefined,
+          agent: agent ?? undefined,
         }),
       );
     } catch (e2) {
@@ -41,6 +44,15 @@ export function NewTask({
       setBusy(false);
     }
   };
+  useEffect(() => {
+    api.agents().then(
+      (list) => {
+        setAgents(list);
+        setAgent((a) => a ?? list.find((x) => x.default)?.id ?? null);
+      },
+      () => {},
+    );
+  }, [api]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     addEventListener("keydown", k);
@@ -75,7 +87,7 @@ export function NewTask({
                 [
                   ["auto", "Automatic", "Picks from the goal"],
                   ["ephemeral", "Quick job", "Cheap model, minutes"],
-                  ["durable", "Claude", "Claude Code in a terminal"],
+                  ["durable", "Agent", "A coding agent in a terminal"],
                 ] as const
               ).map(([k, l, d]) => (
                 <button type="button" key={k} className={`option ${kind === k ? "on" : ""}`} onClick={() => setKind(k)}>
@@ -87,6 +99,20 @@ export function NewTask({
           </div>
           {kind !== "ephemeral" && (
             <>
+              {agents.length > 1 && (
+                <div className="form-row">
+                  <div className="form-field">
+                    <span className="form-label">Agent</span>
+                    <div className="segmented">
+                      {agents.map((a) => (
+                        <button type="button" key={a.id} className={agent === a.id ? "on" : ""} onClick={() => setAgent(a.id)}>
+                          {a.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
               <div className="form-row">
                 <div className="form-field">
                   <span className="form-label">Host</span>

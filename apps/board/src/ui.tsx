@@ -81,7 +81,7 @@ export function StatusIcon({ status, size = 14 }: { status: Status; size?: numbe
   );
 }
 
-/** Kept for places that only want a hint of state (the "Claude is working" line). */
+/** Kept for places that only want a hint of state (the "is working" line). */
 export function Dot({ status }: { status: Status }) {
   return <StatusIcon status={status} size={12} />;
 }

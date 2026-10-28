@@ -21,6 +21,8 @@ type HostFilter = "all" | "ec2" | "mac";
 export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpired: () => void }) {
   const { data: tasks, error, refresh } = usePoll(() => api.tasks(), 3000, "tasks");
   const { data: usage } = usePoll(() => api.usage(), 60_000, "usage");
+  const { data: agents } = usePoll(() => api.agents(), 600_000, "agents");
+  const names = Object.fromEntries((agents ?? []).map((a) => [a.id, a.name]));
   const params = new URLSearchParams(location.search);
   const [view, setView] = useState<View>(VIEWS.find((v) => v === params.get("view")) ?? "board");
   // Polled everywhere so the tab can say when Duo is waiting on a passcode; fast while a login runs.
@@ -186,7 +188,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           />
         </nav>
         <div className="sidebar-foot">
-          <UsageCard usage={usage} />
+          <UsageCard usage={usage} names={names} />
           <button
             className="nav-item"
             onClick={() => {
@@ -262,6 +264,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
               open={open}
               onOpen={openTask}
               usage={usage}
+              names={names}
               hidden={hiddenControls("durable")}
             />
           ) : view === "quick" ? (

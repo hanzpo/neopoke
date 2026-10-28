@@ -13,7 +13,7 @@ const COLUMNS: { key: Status; title: string; empty: string; match: (s: Status) =
   { key: "done", title: "Finished", empty: "Nothing finished yet.", match: (s) => s === "done" || s === "failed" || s === "stopped" },
 ];
 
-/** The kanban of Claude (durable) tasks, with the stat tiles above it. */
+/** The kanban of durable tasks, with the stat tiles above it. */
 export function BoardView(p: {
   tasks: Task[];
   all: Task[];
@@ -23,9 +23,10 @@ export function BoardView(p: {
   open: number | null;
   onOpen: (id: number) => void;
   usage: Usage | null;
+  names: Record<string, string>;
   hidden: HiddenControls;
 }) {
-  const { tasks, loaded, failed, filtered, open, onOpen, usage, hidden } = p;
+  const { tasks, loaded, failed, filtered, open, onOpen, usage, names, hidden } = p;
   return (
     <>
       <section className="kanban">
@@ -68,7 +69,7 @@ export function BoardView(p: {
         })}
       </section>
       <div className="mobile-only usage-mobile">
-        <UsageCard usage={usage} />
+        <UsageCard usage={usage} names={names} />
       </div>
     </>
   );

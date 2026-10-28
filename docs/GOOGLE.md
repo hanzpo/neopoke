@@ -32,7 +32,7 @@ Scopes: `gmail.readonly`, `gmail.compose`, `calendar.events`. neo never sends ma
 | client id/secret | `/home/neo/.neopoke/secrets/google-client.json` | `neo` only |
 | refresh token (+ cached access token) | `/home/neo/.neopoke/secrets/google-token.json` | `neo` only |
 | code | `apps/agent/internal/google/{auth,gmail,calendar,consent}.go` | |
-| calendar API | `GET /calendar/events?from=&to=&q=`, `GET/PATCH/DELETE /calendar/events/:id`, `POST /calendar/events` (with `neoKey` → idempotent upsert) | manager, recipes |
+| calendar API | `GET /calendar/events?from=&to=&q=`, `GET/PATCH/DELETE /calendar/events/:id`, `POST /calendar/events` (with `neoKey` → idempotent upsert), `GET /calendar/similar?summary=&start=`, `GET/POST /calendar/merges`, `POST /calendar/merges/:id/{apply,reject,undo}` | manager, recipes |
 | email API | `GET /email/status`, `GET /email/search?q=`, `GET /email/messages/:id`, `GET /email/threads/:id`, `POST /email/drafts` (bearer token; drafts are audited) | manager only |
 
 Workers never hold Google tokens. If a worker needs mail, the manager reads it and passes the

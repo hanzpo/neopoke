@@ -32,8 +32,8 @@ func (openCodeAgent) Startup(screen string) (bool, []string) {
 	return openCodeReadyRe.MatchString(screen), nil
 }
 
-// Interrupt: the first Escape only arms it ("esc again to interrupt").
-func (openCodeAgent) Interrupt() []string { return []string{"Escape", "Escape"} }
+// Interrupt: the first escape only arms it ("esc again to interrupt").
+func (openCodeAgent) Interrupt() []string { return []string{"escape", "escape"} }
 
 func (openCodeAgent) Hook(b HookBody) (HookBody, bool) { return b, true }
 

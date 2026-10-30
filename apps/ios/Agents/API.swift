@@ -40,7 +40,7 @@ struct AgentTask: Codable, Identifiable, Hashable {
     let kind: String
     let host: String?
     let cwd: String?
-    let tmux: String?
+    let window: String?
     let progress: String?
     let result: String?
     let error: String?

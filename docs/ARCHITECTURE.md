@@ -123,11 +123,13 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   the final message: a
   line starting with `BLOCKED:` becomes a question for Hanz, anything else is the result.
   Tasks can be stopped (abort) or redirected mid-run (steer). Concurrency is a setting.
-- **Durable** (`durable.go`): a coding agent running interactively in tmux, for hard or
-  long work. One window per task (`task-<id>` in tmux session `neopoke-agent`): pane 0 runs
-  the agent in its permissive mode, pane 1 is a shell, pane 2 an optional dev server. On
-  EC2 it runs as `ubuntu` (the daemon has one sudoers rule for `ubuntu`'s tmux; working
-  directories live under `/home/ubuntu/projects`); on the Mac over SSH. The manager types
+- **Durable** (`durable.go`): a coding agent running interactively in
+  [Rex](https://www.superlogical.com/rex/docs/), for hard or long work. One window per task
+  (`task-<id>` in Rex session `neopoke-agent`): block 0 runs the agent in its permissive mode,
+  block 1 is a shell, block 2 an optional dev server. `rex.go` drives it with the `rex` CLI. On
+  EC2 it runs as `ubuntu` (the daemon has one sudoers rule for `ubuntu`'s `rex`; working
+  directories live under `/home/ubuntu/projects`); on the Mac over SSH, against the Rex app's
+  own server. The manager types
   into the agent, runs shell commands and reads the screen through the API; Hanz can
   attach to the same window. The agent's hooks POST to `/durable/<id>/hook` with a
   per-task token: `Stop` carries its last message and Jev decides finished or needs Hanz
@@ -160,15 +162,14 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   hears about a task when its agent needs him (blocked). The phone gets a notification that
   opens the task when the agent finishes its turn or the task fails. An awaiting task left for a day is
   marked as such on its card.
-  The tmux server runs as its own unit (`neopoke-tmux`, as `ubuntu`), so windows outlive
-  daemon restarts and deploys; on boot the daemon re-adopts them. A queued task whose host
-  cannot be reached (a Mac asleep) stays quietly queued and retries each tick; a host that
-  refuses neopoke (an unauthorised key, a moved tmux) is reported to Hanz right away, since
-  retrying will not fix it. **Experimental:** a Mac task can run in
-  [Rex](https://www.superlogical.com/rex/docs/) instead of tmux, chosen per task with the board's
-  Terminal toggle (`tasks.terminal = 'rex'`). `rex.go` answers the same tmux commands with the
-  `rex` CLI over the same SSH, so the controller is unchanged; tmux stays the default and the
-  only terminal on EC2. Rate limits reach the board's usage card per agent: Claude's from
+  On EC2 the Rex server runs as its own unit (`neopoke-rex`, as `ubuntu`, on
+  `/run/neopoke-rex/server.sock`), so windows outlive daemon restarts and deploys; on boot the
+  daemon re-adopts them. It also joins the tailnet as `neopoke-rex`, so the Rex app on the Mac
+  can open its sessions once it is added as the host `neopoke`. The daemon never starts a Rex
+  server itself: a Mac whose Rex app is not running counts as asleep. A queued task whose host
+  cannot be reached stays quietly queued and retries each tick; a host that refuses neopoke (an
+  unauthorised key, a missing `rex`) is reported to Hanz right away, since retrying will not
+  fix it. Rate limits reach the board's usage card per agent: Claude's from
   its status line (`apps/agent/scripts/claude-statusline.sh`), Codex's from the token
   counts in its transcript.
 
@@ -180,7 +181,7 @@ never through Cloudflare: the daemon serves the board API on loopback :7340 and
 `tailscale serve` publishes it to the tailnet only, at `https://neopoke.<tailnet>.ts.net`.
 Every `/api` request carries a Google ID token for an email in `NEOPOKE_BOARD_EMAILS`.
 It shows durable tasks as a kanban, quick jobs as a table, each task's conversation,
-live tmux panes and activity, and each agent's and OpenCode Go's usage; Hanz can message the agent,
+live terminal blocks and activity, and each agent's and OpenCode Go's usage; Hanz can message the agent,
 run commands, start a dev server, interrupt or close tasks from it. The Logins tab shows neo's
 site sessions, starts logins, follows a running one with the browser's picture and takes the
 Duo passcode (`/api/logins`, backed by `internal/sites` and the sidecar's `/login/status`,
@@ -289,13 +290,13 @@ Fix tasks must not pile up on an error that persists, so:
 Whatever is held back, and a fix task that fails itself, goes to Hanz in the Errors
 channel instead, at most once a day per error. Nothing is counted while `.deploying` is fresh. When the
 daemon is down and can't do any of this, the watchdog (`deploy/watch.sh`) starts the
-`durable.agent` agent in tmux itself (`deploy/autofix-daemon.sh`, at most once per 6 hours).
+`durable.agent` agent in Rex itself (`deploy/autofix-daemon.sh`, at most once per 6 hours).
 
 ## Security model
 
 Three principals on the box: `neo` runs the services and holds the secrets, `neo-worker`
 runs worker sessions and holds nothing, `ubuntu` is the CI login. The sudoers rules are
-`neo` running `pi` as `neo-worker`, and `neo` running `tmux` as `ubuntu` for durable tasks
+`neo` running `pi` as `neo-worker`, and `neo` running `rex` as `ubuntu` for durable tasks
 (which makes `neo` as powerful as `ubuntu`; Hanz accepted that on 2026-10-05: a session
 talked into something by injected content has root on the box). The loopback API needs a bearer token generated per
 boot, which workers never see. Every mutating call and every worker tool call is appended

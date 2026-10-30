@@ -1,6 +1,6 @@
-// tmux on either host, for durable tasks. On EC2 the daemon (user neo) drives the
-// `ubuntu` user's tmux through one sudoers rule; on the Mac it goes over SSH through
-// Tailscale. Everything else (Claude, the shell, a dev server) runs inside the panes.
+// The hosts durable tasks run on. On EC2 the daemon (user neo) drives the `ubuntu`
+// user's Rex server through one sudoers rule; on the Mac it goes over SSH through
+// Tailscale. Everything else (Claude, the shell, a dev server) runs inside Rex's blocks.
 
 package tasks
 
@@ -24,10 +24,12 @@ const (
 
 // HostConfig is how the daemon reaches one host.
 type HostConfig struct {
-	// Prefix is how to run a command on the host: argv prefix before "tmux ...".
+	// Prefix is how to run a command on the host: argv prefix before "rex ...".
 	Prefix []string
-	// Tmux is the tmux binary on the host.
-	Tmux string
+	// Rex is the rex binary on the host (rex.go).
+	Rex string
+	// RexServer is the Rex server's socket, for a host whose server is not the default one.
+	RexServer string
 	// WorkRoot is the default working directory for new tasks (must be trusted by Claude Code).
 	WorkRoot string
 	// HookURL is the base URL the host's hooks use to reach the daemon. HookURLFunc,
@@ -36,8 +38,6 @@ type HostConfig struct {
 	HookURLFunc func() string
 	// Repo is a neopoke checkout on the host, for the Claude status-line script.
 	Repo string
-	// Rex is the rex binary on the host, for tasks run in Rex (rex.go).
-	Rex string
 	// Cat reads transcripts: EC2's sudoers rule allows /usr/bin/cat, and macOS keeps it in /bin.
 	Cat string
 }
@@ -49,17 +49,6 @@ func (c HostConfig) HookBase() string {
 	}
 	return c.HookURL
 }
-
-// Tmux runs tmux commands on one host.
-type Tmux interface {
-	Run(args []string, input string) (string, error)
-}
-
-// TmuxFunc adapts a function to Tmux.
-type TmuxFunc func(args []string, input string) (string, error)
-
-// Run calls f.
-func (f TmuxFunc) Run(args []string, input string) (string, error) { return f(args, input) }
 
 // ReadFile reads a file on the host as the durable-task user (Claude's transcript lives in its home).
 type ReadFile func(path string) (string, error)
@@ -131,13 +120,6 @@ func HostRun(cfg HostConfig, bin string, args []string, input []byte, timeout ti
 	return "", fmt.Errorf("%s %s on %s: %s", bin[strings.LastIndex(bin, "/")+1:], first, where, msg)
 }
 
-// HostTmux runs tmux on the host. timeout 0 means 15s.
-func HostTmux(cfg HostConfig, timeout time.Duration) Tmux {
-	return TmuxFunc(func(args []string, input string) (string, error) {
-		return HostRun(cfg, cfg.Tmux, args, []byte(input), timeout)
-	})
-}
-
 // HostConfigs are the host settings from the environment (os.LookupEnv in the
 // daemon), with defaults for Hanz's two machines.
 func HostConfigs(lookup func(string) (string, bool), apiPort func() int) map[string]HostConfig {
@@ -155,8 +137,10 @@ func HostConfigs(lookup func(string) (string, bool), apiPort func() int) map[str
 	}
 	return map[string]HostConfig{
 		HostEC2: {
-			Prefix:      prefix,
-			Tmux:        env("NEOPOKE_DURABLE_EC2_TMUX", "/usr/bin/tmux"),
+			Prefix: prefix,
+			Rex:    env("NEOPOKE_DURABLE_EC2_REX", "/usr/bin/rex"),
+			// neopoke-rex.service's server (deploy/systemd).
+			RexServer:   env("NEOPOKE_DURABLE_EC2_REX_SERVER", "/run/neopoke-rex/server.sock"),
 			WorkRoot:    env("NEOPOKE_DURABLE_EC2_ROOT", "/home/ubuntu/projects"),
 			Repo:        env("NEOPOKE_REPO", "/opt/neopoke"),
 			Cat:         "/usr/bin/cat",
@@ -175,7 +159,6 @@ func HostConfigs(lookup func(string) (string, bool), apiPort func() int) map[str
 				// The box resolves names through AWS, not MagicDNS, so the Mac's tailnet IP.
 				env("NEOPOKE_DURABLE_MAC_SSH", "hanzp@100.127.41.61"),
 			},
-			Tmux:     env("NEOPOKE_DURABLE_MAC_TMUX", "/opt/homebrew/bin/tmux"),
 			WorkRoot: env("NEOPOKE_DURABLE_MAC_ROOT", "~/projects"),
 			Repo:     env("NEOPOKE_DURABLE_MAC_REPO", "~/projects/neopoke"),
 			Cat:      "/bin/cat",

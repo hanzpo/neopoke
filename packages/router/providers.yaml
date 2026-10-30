@@ -12,7 +12,7 @@
 default: gatekeeper
 
 # One provider since Codex was cancelled (2026-10-05): the gatekeeper answers every
-# turn, and hard reasoning or coding becomes a durable task (a coding agent in tmux)
+# turn, and hard reasoning or coding becomes a durable task (a coding agent in Rex)
 # instead of a model switch inside the conversation. Add a provider back here only
 # when there is a real choice to route between; with one, the router skips Jev.
 providers:

@@ -208,10 +208,10 @@ func TestTaskFailures(t *testing.T) {
 	}
 	// The fix task itself failing goes to Hanz, not to another fix task.
 	fix := a.store.Get(int64(len(a.store.Recent(50))))
-	a.store.SetStatus(fix.ID, tasks.Failed, tasks.StatusFields{Error: "tmux: no server"})
+	a.store.SetStatus(fix.ID, tasks.Failed, tasks.StatusFields{Error: "rex: no server"})
 	a.reportTaskFailure(a.store.Get(fix.ID))
 	o, n := a.results()
-	if len(o) != 1 || len(n) != 2 || !strings.Contains(n[1], fmt.Sprintf("Fix task #%d failed (tmux: no server)", fix.ID)) {
+	if len(o) != 1 || len(n) != 2 || !strings.Contains(n[1], fmt.Sprintf("Fix task #%d failed (rex: no server)", fix.ID)) {
 		t.Fatalf("opened %d notices %v", len(o), n)
 	}
 }

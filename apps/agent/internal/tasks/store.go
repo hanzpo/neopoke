@@ -23,7 +23,7 @@ const (
 	Stopped  = "stopped"
 )
 
-// Kinds. ephemeral: a headless pi worker on a cheap model. durable: a coding agent in tmux.
+// Kinds. ephemeral: a headless pi worker on a cheap model. durable: a coding agent in Rex.
 const (
 	Ephemeral = "ephemeral"
 	Durable   = "durable"
@@ -45,10 +45,10 @@ type Task struct {
 	// Progress is the last progress line, for status queries.
 	Progress *string `json:"progress"`
 	Kind     string  `json:"kind"`
-	// Host is where a durable task's tmux window lives ("ec2" or "mac").
+	// Host is where a durable task's Rex window lives ("ec2" or "mac").
 	Host *string `json:"host"`
-	// Tmux is the tmux target of a durable task's window, e.g. "neo:task-42".
-	Tmux *string `json:"tmux"`
+	// Window is the Rex ID of a durable task's window, e.g. "window:01a…".
+	Window *string `json:"window"`
 	// Cwd is the working directory the agent runs in.
 	Cwd *string `json:"cwd"`
 	// AgentSession and Transcript come from the agent's SessionStart hook.
@@ -64,8 +64,6 @@ type Task struct {
 	Title *string `json:"title"`
 	// Summary is one short line under the title, for a prompt too long to show as it is.
 	Summary *string `json:"summary"`
-	// Terminal is "rex" for a Mac durable task Hanz chose to run in Rex (rex.go); null is tmux.
-	Terminal *string `json:"terminal"`
 	// PR is the pull request Claude opened for the task (pulls.go), stored as JSON.
 	PR    *PR     `json:"pr"`
 	Agent *string `json:"agent"`
@@ -96,22 +94,20 @@ type Event struct {
 	Text   string `json:"text"`
 }
 
-// CreateOptions are a task's kind, host, working directory, terminal and agent.
+// CreateOptions are a task's kind, host, working directory and agent.
 type CreateOptions struct {
-	Kind string
-	Host string
-	Cwd  string
-	// Terminal "rex" runs a Mac durable task in Rex; anything else is tmux.
-	Terminal string
-	Agent    string
+	Kind  string
+	Host  string
+	Cwd   string
+	Agent string
 }
 
-const columns = "id, room_id, goal, context, status, created_at, started_at, finished_at, result, error, progress, kind, host, tmux, cwd, agent_session, transcript, hook_token, last_hook_at, hidden, title, summary, terminal, agent, pr"
+const columns = "id, room_id, goal, context, status, created_at, started_at, finished_at, result, error, progress, kind, host, window, cwd, agent_session, transcript, hook_token, last_hook_at, hidden, title, summary, agent, pr"
 
 var laterColumns = []struct{ name, def string }{
 	{"kind", "text not null default 'ephemeral'"},
 	{"host", "text"},
-	{"tmux", "text"},
+	{"window", "text"},
 	{"cwd", "text"},
 	{"agent_session", "text"},
 	{"transcript", "text"},
@@ -120,7 +116,6 @@ var laterColumns = []struct{ name, def string }{
 	{"hidden", "integer not null default 0"},
 	{"title", "text"},
 	{"summary", "text"},
-	{"terminal", "text"},
 	{"pr", "text"},
 	{"agent", "text"},
 }
@@ -201,6 +196,17 @@ func NewStore(d *sql.DB) (*Store, error) {
 		}
 		have["agent_session"] = true
 	}
+	if have["tmux"] {
+		if _, err := d.Exec("alter table tasks rename column tmux to window"); err != nil {
+			return nil, err
+		}
+		have["window"] = true
+	}
+	if have["terminal"] {
+		if _, err := d.Exec("alter table tasks drop column terminal"); err != nil {
+			return nil, err
+		}
+	}
 	for _, c := range laterColumns {
 		if !have[c.name] {
 			if _, err := d.Exec(fmt.Sprintf("alter table tasks add column %s %s", c.name, c.def)); err != nil {
@@ -217,7 +223,7 @@ func scanTask(r scanner) (*Task, error) {
 	var t Task
 	var pr sql.NullString
 	err := r.Scan(&t.ID, &t.RoomID, &t.Goal, &t.Context, &t.Status, &t.CreatedAt, &t.StartedAt, &t.FinishedAt, &t.Result, &t.Error,
-		&t.Progress, &t.Kind, &t.Host, &t.Tmux, &t.Cwd, &t.AgentSession, &t.Transcript, &t.HookToken, &t.LastHookAt, &t.Hidden, &t.Title, &t.Summary, &t.Terminal, &t.Agent, &pr)
+		&t.Progress, &t.Kind, &t.Host, &t.Window, &t.Cwd, &t.AgentSession, &t.Transcript, &t.HookToken, &t.LastHookAt, &t.Hidden, &t.Title, &t.Summary, &t.Agent, &pr)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +262,7 @@ func (s *Store) Create(roomID, goal, context string, o CreateOptions) (*Task, er
 	if kind == "" {
 		kind = Ephemeral
 	}
-	var host, terminal, agent any
+	var host, agent any
 	if kind == Durable {
 		if err := CheckAgent(o.Agent); err != nil {
 			return nil, err
@@ -269,22 +275,15 @@ func (s *Store) Create(roomID, goal, context string, o CreateOptions) (*Task, er
 		if o.Host == "" {
 			host = "ec2"
 		}
-		// Rex runs on the Mac only.
-		if host == HostMac && o.Terminal == BackendRex {
-			terminal = BackendRex
-		}
 	}
-	t, err := scanTask(s.db.QueryRow("insert into tasks (room_id, goal, context, kind, host, cwd, terminal, agent) values (?, ?, ?, ?, ?, ?, ?, ?) returning "+columns,
-		roomID, goal, db.NullString(context), kind, host, db.NullString(o.Cwd), terminal, agent))
+	t, err := scanTask(s.db.QueryRow("insert into tasks (room_id, goal, context, kind, host, cwd, agent) values (?, ?, ?, ?, ?, ?, ?) returning "+columns,
+		roomID, goal, db.NullString(context), kind, host, db.NullString(o.Cwd), agent))
 	if err != nil {
 		return nil, err
 	}
 	msg := "queued"
 	if kind == Durable {
 		msg = fmt.Sprintf("queued (durable, %s, %s)", Str(t.Host), Str(t.Agent))
-		if Str(t.Terminal) == BackendRex {
-			msg = fmt.Sprintf("queued (durable, %s, %s, rex)", Str(t.Host), Str(t.Agent))
-		}
 	}
 	s.Event(t.ID, "status", msg)
 	return t, nil
@@ -293,17 +292,17 @@ func (s *Store) Create(roomID, goal, context string, o CreateOptions) (*Task, er
 // DurableFields are the durable bookkeeping columns SetDurable may write. A nil
 // field is left alone; a pointer to "" writes NULL.
 type DurableFields struct {
-	Tmux, AgentSession, Transcript, HookToken, LastHookAt, Cwd *string
+	Window, AgentSession, Transcript, HookToken, LastHookAt, Cwd *string
 }
 
-// SetDurable writes tmux target, agent session, hook token, last hook time.
+// SetDurable writes window, agent session, hook token, last hook time.
 func (s *Store) SetDurable(id int64, f DurableFields) {
 	var sets []string
 	var args []any
 	for _, c := range []struct {
 		col string
 		v   *string
-	}{{"tmux", f.Tmux}, {"agent_session", f.AgentSession}, {"transcript", f.Transcript}, {"hook_token", f.HookToken}, {"last_hook_at", f.LastHookAt}, {"cwd", f.Cwd}} {
+	}{{"window", f.Window}, {"agent_session", f.AgentSession}, {"transcript", f.Transcript}, {"hook_token", f.HookToken}, {"last_hook_at", f.LastHookAt}, {"cwd", f.Cwd}} {
 		if c.v != nil {
 			sets = append(sets, c.col+" = ?")
 			args = append(args, db.NullString(*c.v))
@@ -423,7 +422,7 @@ func (s *Store) Queued(kind string) []*Task {
 
 // LiveDurable are durable tasks with a live window (running, blocked, awaiting, or done but not closed).
 func (s *Store) LiveDurable() []*Task {
-	return s.many("select " + columns + " from tasks where kind = 'durable' and tmux is not null and status in ('running','blocked','awaiting','done') order by id")
+	return s.many("select " + columns + " from tasks where kind = 'durable' and window is not null and status in ('running','blocked','awaiting','done') order by id")
 }
 
 // CountRunning counts running tasks of a kind.
@@ -514,7 +513,7 @@ func (s *Store) Events(taskID int64, limit int) []Event {
 }
 
 // FailOrphans marks running/blocked ephemeral tasks failed after a restart.
-// Durable tasks live in tmux and are re-adopted instead.
+// Durable tasks live in Rex and are re-adopted instead.
 func (s *Store) FailOrphans(reason string) int {
 	r, err := s.db.Exec("update tasks set status = 'failed', error = ?, finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') where status in ('running','blocked') and kind = 'ephemeral'", reason)
 	if err != nil {

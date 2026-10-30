@@ -35,7 +35,7 @@ $tail
 check: journalctl -u neopoke -n 20"
   # Nothing is left unhandled: with the daemon down, the watchdog starts the fix itself.
   if out=$("${NEOPOKE_REPO:-/opt/neopoke}/deploy/autofix-daemon.sh" "$(IFS='; '; echo "${problems[*]}")" 2>&1); then
-    case "$out" in started*) "$ALERT" "🔧 Started a coding agent in tmux (neopoke-agent:autofix-daemon) to get the daemon back up." --force ;; esac
+    case "$out" in started*) "$ALERT" "🔧 Started a coding agent in Rex (neopoke-agent:autofix-daemon) to get the daemon back up." --force ;; esac
   else
     "$ALERT" "⚠️ Couldn't start an auto-fix for the daemon: $out" --force
   fi

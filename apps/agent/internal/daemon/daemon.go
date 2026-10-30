@@ -201,7 +201,7 @@ func New(cfg *matrix.Config) (*Daemon, error) {
 	log.Printf("[neopoke] memory: %d live fact(s), history: %d turn(s)", d.memory.Store.Count(), histStore.Count())
 
 	for _, t := range d.store.List("", true) {
-		// Only ephemeral workers die with the daemon; durable tasks live in tmux and are re-adopted.
+		// Only ephemeral workers die with the daemon; durable tasks live in Rex and are re-adopted.
 		if t.Kind != tasks.Ephemeral || (t.Status != tasks.Running && t.Status != tasks.Blocked) {
 			continue
 		}
@@ -690,7 +690,7 @@ func (d *Daemon) boardMessage(text, roomID string, raw [][]byte) error {
 	return nil
 }
 
-// chooseKind: Jev picks ephemeral (cheap worker) or durable (a coding agent in tmux) when the manager does not say.
+// chooseKind: Jev picks ephemeral (cheap worker) or durable (a coding agent in Rex) when the manager does not say.
 func (d *Daemon) chooseKind(ctx context.Context, goal, context string) string {
 	if !d.jev.Configured() {
 		return tasks.Ephemeral
@@ -766,7 +766,7 @@ func (d *Daemon) Run() error {
 	d.apiPort = port
 	log.Printf("[neopoke] task api on %s", d.apiURL)
 	d.runner.Pump()
-	// Durable tasks live in tmux and survive restarts: re-adopt, then keep a watchdog going.
+	// Durable tasks live in Rex and survive restarts: re-adopt, then keep a watchdog going.
 	d.durable.Adopt()
 	d.every(time.Minute, func() { d.durable.Tick(time.Now()) })
 	d.durable.Pump()

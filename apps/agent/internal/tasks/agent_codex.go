@@ -40,14 +40,14 @@ var (
 func (codexAgent) Startup(screen string) (bool, []string) {
 	switch {
 	case codexTrustRe.MatchString(screen):
-		return false, []string{"Enter"}
+		return false, []string{"enter"}
 	case codexReadyRe.MatchString(screen):
 		return true, nil
 	}
 	return false, nil
 }
 
-func (codexAgent) Interrupt() []string { return []string{"Escape"} }
+func (codexAgent) Interrupt() []string { return []string{"escape"} }
 
 func (codexAgent) Hook(b HookBody) (HookBody, bool) {
 	if b.HookEventName == "PermissionRequest" {

@@ -157,7 +157,7 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 			if kind == "" {
 				kind = d.ChooseKind(ctx, goal, context)
 			}
-			t, err := d.Store.Create(str(b["roomId"]), goal, context, tasks.CreateOptions{Kind: kind, Host: hostOf(b), Cwd: optStr(b, "cwd"), Terminal: optStr(b, "terminal"), Agent: agent})
+			t, err := d.Store.Create(str(b["roomId"]), goal, context, tasks.CreateOptions{Kind: kind, Host: hostOf(b), Cwd: optStr(b, "cwd"), Agent: agent})
 			if err != nil {
 				return err
 			}

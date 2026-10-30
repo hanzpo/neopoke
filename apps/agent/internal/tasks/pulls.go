@@ -197,7 +197,7 @@ func (d *DurableTasks) refreshPR(id int64) {
 // or blocked, the agent is still on it; it closes once it finishes its turn.
 func (d *DurableTasks) closeIfMerged(id int64) {
 	t := d.d.Store.Get(id)
-	if t == nil || t.PR == nil || t.PR.State != PRMerged || t.Status != Awaiting || Str(t.Tmux) == "" {
+	if t == nil || t.PR == nil || t.PR.State != PRMerged || t.Status != Awaiting || Str(t.Window) == "" {
 		return
 	}
 	d.Close(id)

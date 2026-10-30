@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # The daemon opens fix tasks for every other error (apps/agent/internal/incidents), but
 # it can't when it is the thing that's down. Then the watchdog runs this: it starts the
-# durable.agent setting's coding agent itself, in a tmux window next to the durable
+# durable.agent setting's coding agent itself, in a Rex window next to the durable
 # tasks', with the evidence.
-# Runs as neo (sudoers lets neo drive ubuntu's tmux). At most once per 6 hours.
+# Runs as neo (sudoers lets neo drive ubuntu's Rex). At most once per 6 hours.
 set -uo pipefail
 STATE="$HOME/.neopoke"
 STAMP="$STATE/.autofix-daemon"
-TMUX_AS_UBUNTU="sudo -n -u ubuntu /usr/bin/tmux"
+rex() { sudo -n -u ubuntu /usr/bin/rex "$@" --autostart=false -S /run/neopoke-rex/server.sock; }
 SESSION=neopoke-agent
 WINDOW=autofix-daemon
 REPO_CLONE="${NEOPOKE_AUTOFIX_CWD:-/home/ubuntu/projects/neopoke}"
@@ -16,8 +16,8 @@ WHY="${1:-the daemon is unhealthy}"
 if [ -f "$STAMP" ] && [ $(( $(date +%s) - $(stat -c %Y "$STAMP") )) -lt 21600 ]; then
   echo "autofix already started in the last 6h"; exit 0
 fi
-$TMUX_AS_UBUNTU has-session -t "$SESSION" 2>/dev/null || $TMUX_AS_UBUNTU new-session -d -s "$SESSION" -n home -x 200 -y 50 || exit 1
-if $TMUX_AS_UBUNTU list-windows -t "$SESSION" -F '#W' | grep -qx "$WINDOW"; then
+rex session inspect "$SESSION" --json >/dev/null 2>&1 || rex new "$SESSION" --window home --json >/dev/null || exit 1
+if rex window ls -s "$SESSION" --json | python3 -c 'import json, sys; sys.exit(0 if any(w.get("label") == sys.argv[1] for w in json.load(sys.stdin)["windows"]) else 1)' "$WINDOW"; then
   echo "autofix window already open"; exit 0
 fi
 
@@ -53,8 +53,6 @@ case "$AGENT" in
   *) AGENT=claude RUN="claude --dangerously-skip-permissions" ;;
 esac
 
-$TMUX_AS_UBUNTU new-window -d -t "$SESSION" -n "$WINDOW" -c "$REPO_CLONE" || exit 1
-sleep 1
-$TMUX_AS_UBUNTU send-keys -t "$SESSION:$WINDOW" "$RUN \"\$(cat $PROMPT)\"" Enter
+rex window new -s "$SESSION" "$WINDOW" -c "$REPO_CLONE" --focus=false --keep-open -- sh -c "$RUN \"\$(cat $PROMPT)\"" >/dev/null || exit 1
 touch "$STAMP"
-echo "started $AGENT in tmux window $SESSION:$WINDOW"
+echo "started $AGENT in Rex window $SESSION:$WINDOW"

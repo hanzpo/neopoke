@@ -52,9 +52,23 @@ sudo cp "$REPO_DIR/deploy/logrotate.conf" /etc/logrotate.d/neopoke
 # only restarted when its unit file actually changed.
 CHROME_CHANGED=0
 if ! cmp -s "$REPO_DIR/deploy/systemd/neopoke-chrome.service" /etc/systemd/system/neopoke-chrome.service; then CHROME_CHANGED=1; fi
-# Same for tmux: restarting it would kill every durable task's Claude session.
-TMUX_CHANGED=0
-if ! cmp -s "$REPO_DIR/deploy/systemd/neopoke-tmux.service" /etc/systemd/system/neopoke-tmux.service; then TMUX_CHANGED=1; fi
+# Same for Rex: restarting it would kill every durable task's agent session.
+if ! /usr/bin/rex server --help >/dev/null 2>&1; then
+  curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh && echo "installed rex"
+fi
+REX_CHANGED=0
+if ! cmp -s "$REPO_DIR/deploy/systemd/neopoke-rex.service" /etc/systemd/system/neopoke-rex.service; then REX_CHANGED=1; fi
+# sudoers: the daemon may run pi as neo-worker, and drive ubuntu's Rex for durable tasks.
+# umask_override: workers create group-readable files (artifacts) the daemon can deliver.
+# The rex rule is effectively ubuntu's shell (durable tasks run their coding agent as ubuntu);
+# accepted by Hanz 2026-10-05 (see the security model in docs/ARCHITECTURE.md).
+printf 'Defaults:neo umask_override, umask=0007\nneo ALL=(neo-worker) NOPASSWD:SETENV: /usr/local/bin/pi\nneo ALL=(ubuntu) NOPASSWD: /usr/bin/rex, /usr/bin/cat\n' | sudo tee /etc/sudoers.d/neopoke.new >/dev/null
+sudo chmod 440 /etc/sudoers.d/neopoke.new
+sudo visudo -cf /etc/sudoers.d/neopoke.new >/dev/null && sudo mv /etc/sudoers.d/neopoke.new /etc/sudoers.d/neopoke
+if [ -f /etc/systemd/system/neopoke-tmux.service ]; then
+  sudo systemctl disable --now neopoke-tmux >/dev/null 2>&1 || true
+  sudo rm -f /etc/systemd/system/neopoke-tmux.service && echo "removed neopoke-tmux"
+fi
 sudo cp "$REPO_DIR"/deploy/systemd/*.service "$REPO_DIR"/deploy/systemd/*.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now neopoke-watch.timer >/dev/null 2>&1 || true
@@ -64,11 +78,11 @@ if [ "$CHROME_CHANGED" = "1" ] || [ "$(systemctl is-active neopoke-chrome)" != "
 else
   echo "neopoke-chrome left running (sessions preserved)"
 fi
-sudo systemctl enable neopoke-tmux >/dev/null 2>&1 || true
-if [ "$TMUX_CHANGED" = "1" ] || [ "$(systemctl is-active neopoke-tmux)" != "active" ]; then
-  sudo systemctl restart neopoke-tmux && echo "restarted neopoke-tmux (unit changed or was down)"
+sudo systemctl enable neopoke-rex >/dev/null 2>&1 || true
+if [ "$REX_CHANGED" = "1" ] || [ "$(systemctl is-active neopoke-rex)" != "active" ]; then
+  sudo systemctl restart neopoke-rex && echo "restarted neopoke-rex (unit changed or was down)"
 else
-  echo "neopoke-tmux left running (durable tasks preserved)"
+  echo "neopoke-rex left running (durable tasks preserved)"
 fi
 for u in neopoke-textshim neopoke-browser; do
   sudo systemctl enable "$u" >/dev/null 2>&1 || true
@@ -76,7 +90,7 @@ for u in neopoke-textshim neopoke-browser; do
 done
 
 # Drain: only genuinely running ephemeral workers hold a deploy (queued haven't started, blocked
-# wait on Hanz, durable tasks live in tmux and survive the restart).
+# wait on Hanz, durable tasks live in Rex and survive the restart).
 for i in $(seq 1 90); do
   TOKEN=$(sudo -u neo cat "$STATE_DIR/.api-token" 2>/dev/null || true)
   ACTIVE=$(curl -fsS -m 3 -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:7331/tasks?active=1" 2>/dev/null | python3 -c "import json,sys; print(sum(1 for t in json.load(sys.stdin) if t['status']=='running' and t.get('kind','ephemeral')=='ephemeral'))" 2>/dev/null || echo 0)

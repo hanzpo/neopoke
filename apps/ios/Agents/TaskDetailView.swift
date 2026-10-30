@@ -120,7 +120,7 @@ struct TaskDetailView: View {
                 if t.status.live {
                     Button(t.durable ? "Interrupt \(t.agentLabel)" : "Stop", systemImage: "stop") { act { try await $0.stop(t.id) } }
                 }
-                if t.durable && t.tmux != nil {
+                if t.durable && t.window != nil {
                     Button(t.status == .done ? "Close window" : "Mark done", systemImage: "checkmark.circle") { confirmClose = true }
                 }
                 if t.status.finished {
@@ -241,7 +241,7 @@ struct ConversationView: View {
 
     private var said: Int { entries.filter { $0.role == "user" && $0.kind == "text" }.count }
 
-    private var canSend: Bool { task.durable ? task.tmux != nil : (task.status == .running || task.status == .blocked) }
+    private var canSend: Bool { task.durable ? task.window != nil : (task.status == .running || task.status == .blocked) }
     private var who: String { task.durable ? task.agentLabel : "Worker" }
 
     var body: some View {
@@ -474,7 +474,7 @@ struct TerminalView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if task.tmux != nil {
+            if task.window != nil {
                 Composer(placeholder: ["Message \(task.agentLabel)…", "Run a command…", "Start a dev server, e.g. npm run dev…"][pane], text: $draft, mono: pane != 0) { text in
                     Task {
                         var msg = ""

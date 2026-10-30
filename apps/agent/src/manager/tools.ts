@@ -73,7 +73,7 @@ export default function managerTools(pi: ExtensionAPI) {
       context: Type.Optional(Type.String({ description: "Relevant details from the conversation, file paths, constraints" })),
       kind: Type.Optional(
         StringEnum(["ephemeral", "durable"] as const, {
-          description: "ephemeral: quick cheap worker. durable: a coding agent (Claude Code, Codex or OpenCode) in tmux for hard/long work. Omit to let the system pick.",
+          description: "ephemeral: quick cheap worker. durable: a coding agent (Claude Code, Codex or OpenCode) in Rex for hard/long work. Omit to let the system pick.",
         }),
       ),
       host: Type.Optional(StringEnum(["ec2", "mac"] as const, { description: "durable only: where to run. Default ec2 (the server)." })),
@@ -180,7 +180,7 @@ export default function managerTools(pi: ExtensionAPI) {
   pi.registerTool({
     name: "close_task",
     label: "Close task",
-    description: "Mark a durable task done and kill its tmux window. Only when Hanz says he is done with it.",
+    description: "Mark a durable task done and close its Rex window. Only when Hanz says he is done with it.",
     promptSnippet: "Close a durable task's window",
     parameters: Type.Object({ id: Type.Number() }),
     async execute(_id, p) {

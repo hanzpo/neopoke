@@ -1,10 +1,10 @@
 // Durable tasks: a coding agent (agent.go: Claude Code, Codex or OpenCode) running
-// interactively in a tmux window, on EC2 or the Mac.
+// interactively in a Rex window (rex.go), on EC2 or the Mac.
 //
-// Window layout (tmux session "neopoke-agent", one window per task, named task-<id>):
-//   pane 0  the agent, in its permissive mode, driven by pasting text into it
-//   pane 1  a shell in the task's directory, for commands the gatekeeper forwards
-//   pane 2  optional dev server (npm run dev etc.), created on demand
+// Window layout (Rex session "neopoke-agent", one window per task, named task-<id>):
+//   block 0  the agent, in its permissive mode, driven by pasting text into it
+//   block 1  a shell in the task's directory, for commands the gatekeeper forwards
+//   block 2  optional dev server (npm run dev etc.), created on demand
 //
 // The agent's hooks (SessionStart, UserPromptSubmit, Stop, Notification) POST to
 // /durable/<id>/hook with a per-task token. Hooks say when something happened; Jev
@@ -19,8 +19,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
-	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,8 +28,8 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/usage"
 )
 
-// Session is the tmux session of neo's windows: its own name, so they never mix with
-// Hanz's tmux sessions (on the Mac it shares his tmux server).
+// Session is the Rex session of neo's windows: its own name, so they never mix with
+// Hanz's sessions (on the Mac it shares his Rex server).
 const Session = "neopoke-agent"
 
 const (
@@ -54,7 +52,7 @@ type DurableOptions struct {
 	// Stale defaults to 24h.
 	Stale time.Duration
 	// OnHostLost: a queued durable task hit a host problem that retrying will not fix
-	// (an unauthorised key, a moved tmux); called once per distinct cause, and the task
+	// (an unauthorised key, a missing rex); called once per distinct cause, and the task
 	// stays queued meanwhile.
 	OnHostLost func(t *Task, note string)
 
@@ -63,10 +61,9 @@ type DurableOptions struct {
 	Model   func(agent string) string
 	OnUsage func(agent string, l *usage.Limits)
 
-	// For tests: replace the real tmux and Rex runners, file reader and picture upload
-	// (which resolves with the copy's path on the host).
-	Tmux     func(host string) Tmux
-	Rex      func(host string) Tmux
+	// For tests: replace the real rex CLI, file reader and picture upload (which resolves
+	// with the copy's path on the host).
+	Rex      func(host string) RexRunner
 	ReadFile func(host string) ReadFile
 	Upload   func(host, name string, data []byte) (string, error)
 	// GH runs gh (GHCommand when nil).
@@ -107,7 +104,7 @@ var (
 
 // PermanentHostError reports a host error that retrying cannot fix: the machine is up
 // but refuses neopoke (its sshd rejected our key, the host key changed, the remote
-// tmux binary is gone). A Mac that is merely asleep or offline times out instead,
+// rex binary is gone). A Mac that is merely asleep or offline times out instead,
 // which stays transient.
 func PermanentHostError(msg string) bool { return permanentRe.MatchString(msg) }
 
@@ -166,21 +163,20 @@ func CdCommand(dir string) string {
 	return fmt.Sprintf("mkdir -p %s && cd %s", ShPath(dir), ShPath(dir))
 }
 
-// AttachCommand is how Hanz attaches to a task's window.
+// EC2RexHost is the label of EC2's Rex server among Hanz's Rex hosts (rex hosts add).
+const EC2RexHost = "neopoke"
+
+// AttachCommand is how Hanz opens a task's window in the Rex app on his Mac.
 func AttachCommand(t *Task) string {
-	// A Rex task (rex.go) is shown in the Rex app instead, which needs Remote Control on.
-	if isRex(t) {
-		cmd := fmt.Sprintf(`rex do session.select session_id="$(rex session inspect %s --json | jq -r .session_id)"`, Session)
-		if w := Str(t.Tmux); w != "" {
-			cmd += " window_id=" + w
-		}
-		return cmd
+	server := ""
+	if hostOf(t) == HostEC2 {
+		server = "-S " + EC2RexHost + " "
 	}
-	inside := fmt.Sprintf(`tmux attach -t %s \; select-window -t task-%d`, Session, t.ID)
-	if Str(t.Host) == HostMac {
-		return inside
+	cmd := fmt.Sprintf(`rex do session.select session_id="$(rex %ssession inspect %s --json | jq -r .session_id)"`, server, Session)
+	if w := Str(t.Window); w != "" {
+		cmd += " window_id=" + w
 	}
-	return fmt.Sprintf("ssh neopoke -t '%s'", inside)
+	return cmd
 }
 
 func randomHex(n int) string {
@@ -262,34 +258,14 @@ func (d *DurableTasks) finished(id int64) {
 	}
 }
 
-func (d *DurableTasks) tmux(host string) Tmux {
-	if d.d.Tmux != nil {
-		return d.d.Tmux(host)
-	}
-	return HostTmux(d.d.Hosts[host], 0)
-}
-
-func (d *DurableTasks) rex(host string) Tmux {
+func (d *DurableTasks) rex(host string) *Rex {
 	if d.d.Rex != nil {
-		return d.d.Rex(host)
+		return NewRex(d.d.Rex(host))
 	}
 	return HostRex(d.d.Hosts[host], 0)
 }
 
-// term is the task's terminal: Rex if it was started there or Hanz chose it, else tmux.
-func (d *DurableTasks) term(t *Task) Tmux {
-	if isRex(t) {
-		return d.rex(hostOf(t))
-	}
-	return d.tmux(hostOf(t))
-}
-
-func isRex(t *Task) bool {
-	if w := Str(t.Tmux); w != "" {
-		return strings.HasPrefix(w, "window:")
-	}
-	return Str(t.Terminal) == BackendRex
-}
+func (d *DurableTasks) term(t *Task) *Rex { return d.rex(hostOf(t)) }
 
 func (d *DurableTasks) reader(host string) ReadFile {
 	if d.d.ReadFile != nil {
@@ -358,48 +334,26 @@ func (d *DurableTasks) RefreshTitle(id int64) {
 	d.takePR(t, AgentOf(t).Transcript(raw))
 }
 
-// paneAt is the nth pane of a window (0 the agent, 1 shell, 2 dev) as a pane id. Panes
-// are found by position, never by index: a tmux config with pane-base-index 1 (Hanz's
-// Mac) numbers them from 1. "" when the window has fewer panes.
-func paneAt(tm Tmux, windowID string, n int) (string, error) {
-	out, err := tm.Run([]string{"list-panes", "-t", windowID, "-F", "#{pane_index} #{pane_id}"}, "")
-	if err != nil {
+// blockAt is the nth block of a window (0 the agent, 1 shell, 2 dev), "" when the
+// window has fewer.
+func blockAt(rx *Rex, window string, n int) (string, error) {
+	blocks, err := rx.Blocks(window)
+	if err != nil || n >= len(blocks) {
 		return "", err
 	}
-	type pane struct {
-		idx float64
-		id  string
-	}
-	var panes []pane
-	for _, l := range strings.Split(out, "\n") {
-		if l == "" {
-			continue
-		}
-		parts := strings.Split(l, " ")
-		p := pane{}
-		p.idx, _ = strconv.ParseFloat(parts[0], 64)
-		if len(parts) > 1 {
-			p.id = parts[1]
-		}
-		panes = append(panes, p)
-	}
-	sort.SliceStable(panes, func(i, j int) bool { return panes[i].idx < panes[j].idx })
-	if n < len(panes) {
-		return panes[n].id, nil
-	}
-	return "", nil
+	return blocks[n], nil
 }
 
-func (d *DurableTasks) pane(t *Task, n int) (string, error) {
-	if Str(t.Tmux) == "" {
-		return "", fmt.Errorf("task #%d has no tmux window", t.ID)
+func (d *DurableTasks) blockOf(t *Task, n int) (string, error) {
+	if Str(t.Window) == "" {
+		return "", fmt.Errorf("task #%d has no window", t.ID)
 	}
-	id, err := paneAt(d.term(t), *t.Tmux, n)
+	id, err := blockAt(d.term(t), *t.Window, n)
 	if err != nil {
 		return "", err
 	}
 	if id == "" {
-		return "", fmt.Errorf("task #%d has no pane %d", t.ID, n)
+		return "", fmt.Errorf("task #%d has no block %d", t.ID, n)
 	}
 	return id, nil
 }
@@ -428,24 +382,16 @@ func (d *DurableTasks) Pump() {
 func (d *DurableTasks) start(t *Task) {
 	host := hostOf(t)
 	cfg := d.d.Hosts[host]
-	tm := d.term(t)
+	rx := d.term(t)
 	cwd := Str(t.Cwd)
 	if t.Cwd == nil {
 		cwd = cfg.WorkRoot
 	}
 	windowID, err := func() (string, error) {
-		if _, err := tm.Run([]string{"has-session", "-t", Session}, ""); err != nil {
-			if _, err := tm.Run([]string{"new-session", "-d", "-s", Session, "-n", "home", "-x", "200", "-y", "50"}, ""); err != nil {
-				return "", err
-			}
-		}
-		// Detached windows default to 80x24, which cramps Claude's UI and the board's screen view.
-		// default-size applies while nobody is attached; an attached terminal still resizes it.
-		if _, err := tm.Run([]string{"set-option", "-t", Session, "default-size", "200x50"}, ""); err != nil {
+		if err := rx.EnsureSession(); err != nil {
 			return "", err
 		}
-		out, err := tm.Run([]string{"new-window", "-d", "-P", "-F", "#{window_id}", "-t", Session + ":", "-n", fmt.Sprintf("task-%d", t.ID)}, "")
-		return jsTrim(out), err
+		return rx.NewWindow(fmt.Sprintf("task-%d", t.ID))
 	}()
 	if err != nil {
 		// Usually the Mac is asleep or offline: stay queued and try again on the next tick.
@@ -453,7 +399,7 @@ func (d *DurableTasks) start(t *Task) {
 		if cur := d.d.Store.Get(t.ID); cur == nil || Str(cur.Progress) != note {
 			d.d.Store.Progress(t.ID, note)
 		}
-		// But a host that refuses neopoke (bad key, missing tmux) does not start working by
+		// But a host that refuses neopoke (bad key, missing rex) does not start working by
 		// itself: say so once, and keep retrying so the task can start unattended once fixed.
 		if PermanentHostError(err.Error()) && d.d.OnHostLost != nil {
 			d.mu.Lock()
@@ -470,40 +416,43 @@ func (d *DurableTasks) start(t *Task) {
 	}
 	a := AgentOf(t)
 	token := randomHex(16)
-	d.d.Store.SetDurable(t.ID, DurableFields{Tmux: &windowID, HookToken: &token, Cwd: &cwd})
+	d.d.Store.SetDurable(t.ID, DurableFields{Window: &windowID, HookToken: &token, Cwd: &cwd})
 	d.d.Store.SetStatus(t.ID, Running, StatusFields{Progress: fmt.Sprintf("Starting %s in %s on %s", a.Name(), cwd, host)})
 	err = func() error {
-		if _, err := tm.Run([]string{"split-window", "-d", "-v", "-l", "30%", "-t", windowID}, ""); err != nil {
+		blocks, err := rx.Blocks(windowID)
+		if err != nil {
 			return err
+		}
+		if len(blocks) == 0 {
+			return fmt.Errorf("rex window %s has no blocks", windowID)
+		}
+		agentBlock := blocks[0]
+		if err := rx.Split(agentBlock, "below", 30); err != nil {
+			return err
+		}
+		shellBlock, err := blockAt(rx, windowID, 1)
+		if err != nil {
+			return err
+		}
+		if shellBlock == "" {
+			return fmt.Errorf("rex window %s has no shell block", windowID)
 		}
 		cd := CdCommand(cwd)
-		agentPane, err := paneAt(tm, windowID, 0)
-		if err != nil {
-			return err
-		}
-		shellPane, err := paneAt(tm, windowID, 1)
-		if err != nil {
-			return err
-		}
 		launch := Launch{TaskID: t.ID, Base: cfg.HookBase(), Token: token, Repo: cfg.Repo, Model: d.model(a.ID())}
-		for _, args := range [][]string{
-			{"send-keys", "-t", shellPane, "-l", cd},
-			{"send-keys", "-t", shellPane, "Enter"},
-			{"send-keys", "-t", agentPane, "-l", cd + " && " + a.Command(launch)},
-			{"send-keys", "-t", agentPane, "Enter"},
-		} {
-			if _, err := tm.Run(args, ""); err != nil {
-				return err
-			}
+		if err := d.run(rx, shellBlock, cd); err != nil {
+			return err
 		}
-		if err := d.waitReady(tm, agentPane, a, host); err != nil {
+		if err := d.run(rx, agentBlock, cd+" && "+a.Command(launch)); err != nil {
+			return err
+		}
+		if err := d.waitReady(rx, agentBlock, a, host); err != nil {
 			return err
 		}
 		text, err := d.localize(host, FirstPrompt(t))
 		if err != nil {
 			return err
 		}
-		if err := d.paste(tm, agentPane, text); err != nil {
+		if err := d.paste(rx, agentBlock, text); err != nil {
 			return err
 		}
 		d.d.Store.Progress(t.ID, working(t))
@@ -512,9 +461,9 @@ func (d *DurableTasks) start(t *Task) {
 	if err != nil && TransientHostError(err.Error()) {
 		// The link dropped partway through: throw the half-built window away and start
 		// again from scratch on the next tick, as if the host had never answered.
-		_, _ = tm.Run([]string{"kill-window", "-t", windowID}, "")
+		_ = rx.CloseWindow(windowID)
 		none := ""
-		d.d.Store.SetDurable(t.ID, DurableFields{Tmux: &none, HookToken: &none})
+		d.d.Store.SetDurable(t.ID, DurableFields{Window: &none, HookToken: &none})
 		d.d.Store.SetStatus(t.ID, Queued, StatusFields{Progress: waitingNote(host, err)})
 		return
 	}
@@ -552,12 +501,12 @@ func missingCommand(screen string) string {
 }
 
 // waitReady gets the agent to its empty prompt: answer the folder-trust question, dismiss popups.
-func (d *DurableTasks) waitReady(tm Tmux, pane string, a Agent, host string) error {
+func (d *DurableTasks) waitReady(rx *Rex, block string, a Agent, host string) error {
 	deadline := time.Now().Add(orDefault(d.d.ReadyTimeout, 90*time.Second))
 	poll := orDefault(d.d.Poll, 2*time.Second)
 	for time.Now().Before(deadline) {
 		time.Sleep(poll)
-		screen, err := tm.Run([]string{"capture-pane", "-p", "-t", pane}, "")
+		screen, err := rx.Capture(block, 0)
 		if err != nil {
 			return err
 		}
@@ -569,7 +518,7 @@ func (d *DurableTasks) waitReady(tm Tmux, pane string, a Agent, host string) err
 			return nil
 		}
 		for _, k := range keys {
-			if _, err := tm.Run([]string{"send-keys", "-t", pane, k}, ""); err != nil {
+			if err := rx.Keys(block, k); err != nil {
 				return err
 			}
 		}
@@ -615,18 +564,21 @@ func (d *DurableTasks) upload(host, name string, data []byte) (string, error) {
 	return HostRun(d.d.Hosts[host], "/bin/sh", []string{"-c", script, "sh", name}, data, 60*time.Second)
 }
 
-// paste pastes text into a pane as one bracketed paste (multi-line safe), then submits it.
-func (d *DurableTasks) paste(tm Tmux, pane, text string) error {
-	buf := "neo-" + randomHex(4)
-	if _, err := tm.Run([]string{"load-buffer", "-b", buf, "-"}, text); err != nil {
-		return err
-	}
-	if _, err := tm.Run([]string{"paste-buffer", "-p", "-d", "-b", buf, "-t", pane}, ""); err != nil {
+// paste pastes text into a block as one bracketed paste (multi-line safe), then submits it.
+func (d *DurableTasks) paste(rx *Rex, block, text string) error {
+	if err := rx.Paste(block, text); err != nil {
 		return err
 	}
 	time.Sleep(orDefault(d.d.PasteDelay, 300*time.Millisecond))
-	_, err := tm.Run([]string{"send-keys", "-t", pane, "Enter"}, "")
-	return err
+	return rx.Keys(block, "enter")
+}
+
+// run types a command line into a block and presses enter.
+func (d *DurableTasks) run(rx *Rex, block, command string) error {
+	if err := rx.Type(block, command); err != nil {
+		return err
+	}
+	return rx.Keys(block, "enter")
 }
 
 // Authorize reports whether token is this durable task's hook token.
@@ -805,7 +757,7 @@ func (d *DurableTasks) block(t *Task, question string) {
 // markers for any pictures (the daemon's paths; only Path is used).
 func (d *DurableTasks) Message(id int64, text string, pictures []Picture) (string, error) {
 	t := d.d.Store.Get(id)
-	if t == nil || Str(t.Tmux) == "" {
+	if t == nil || Str(t.Window) == "" {
 		return fmt.Sprintf("task #%d has no live window", id), nil
 	}
 	if t.Status == Queued {
@@ -813,7 +765,7 @@ func (d *DurableTasks) Message(id int64, text string, pictures []Picture) (strin
 	}
 	host := hostOf(t)
 	text = withMarkers(text, pictures)
-	pane, err := d.pane(t, 0)
+	block, err := d.blockOf(t, 0)
 	if err != nil {
 		return "", err
 	}
@@ -821,7 +773,7 @@ func (d *DurableTasks) Message(id int64, text string, pictures []Picture) (strin
 	if err != nil {
 		return "", err
 	}
-	if err := d.paste(d.term(t), pane, local); err != nil {
+	if err := d.paste(d.term(t), block, local); err != nil {
 		return "", err
 	}
 	d.d.Store.Event(id, "steer", text)
@@ -831,54 +783,50 @@ func (d *DurableTasks) Message(id int64, text string, pictures []Picture) (strin
 	return fmt.Sprintf("sent to %s in task #%d", AgentOf(t).Name(), id), nil
 }
 
-// Shell runs a command in the task's shell pane.
+// Shell runs a command in the task's shell block.
 func (d *DurableTasks) Shell(id int64, command string) (string, error) {
 	t := d.d.Store.Get(id)
-	if t == nil || Str(t.Tmux) == "" {
+	if t == nil || Str(t.Window) == "" {
 		return fmt.Sprintf("task #%d has no live window", id), nil
 	}
-	tm := d.term(t)
-	shellPane, err := d.pane(t, 1)
+	shellBlock, err := d.blockOf(t, 1)
 	if err != nil {
 		return "", err
 	}
-	if _, err := tm.Run([]string{"send-keys", "-t", shellPane, "-l", command}, ""); err != nil {
-		return "", err
-	}
-	if _, err := tm.Run([]string{"send-keys", "-t", shellPane, "Enter"}, ""); err != nil {
+	if err := d.run(d.term(t), shellBlock, command); err != nil {
 		return "", err
 	}
 	d.d.Store.Event(id, "message", "shell: "+command)
 	return fmt.Sprintf("running in task #%d's shell", id), nil
 }
 
-// Dev starts (or replaces) the dev-server pane with a command, or stops it with "".
+// Dev starts (or replaces) the dev-server block with a command, or stops it with "".
 func (d *DurableTasks) Dev(id int64, command string) (string, error) {
 	t := d.d.Store.Get(id)
-	if t == nil || Str(t.Tmux) == "" {
+	if t == nil || Str(t.Window) == "" {
 		return fmt.Sprintf("task #%d has no live window", id), nil
 	}
-	tm := d.term(t)
-	old, err := paneAt(tm, *t.Tmux, 2)
+	rx := d.term(t)
+	old, err := blockAt(rx, *t.Window, 2)
 	if err != nil {
 		return "", err
 	}
 	if old != "" {
-		if _, err := tm.Run([]string{"kill-pane", "-t", old}, ""); err != nil {
+		if err := rx.CloseBlock(old); err != nil {
 			return "", err
 		}
 	}
 	if command == "" {
 		return fmt.Sprintf("dev pane stopped for task #%d", id), nil
 	}
-	shellPane, err := d.pane(t, 1)
+	shellBlock, err := d.blockOf(t, 1)
 	if err != nil {
 		return "", err
 	}
-	if _, err := tm.Run([]string{"split-window", "-d", "-h", "-t", shellPane}, ""); err != nil {
+	if err := rx.Split(shellBlock, "right", 50); err != nil {
 		return "", err
 	}
-	devPane, err := d.pane(t, 2)
+	devBlock, err := d.blockOf(t, 2)
 	if err != nil {
 		return "", err
 	}
@@ -886,32 +834,29 @@ func (d *DurableTasks) Dev(id int64, command string) (string, error) {
 	if t.Cwd == nil {
 		cwd = d.d.Hosts[hostOf(t)].WorkRoot
 	}
-	if _, err := tm.Run([]string{"send-keys", "-t", devPane, "-l", CdCommand(cwd) + " && " + command}, ""); err != nil {
-		return "", err
-	}
-	if _, err := tm.Run([]string{"send-keys", "-t", devPane, "Enter"}, ""); err != nil {
+	if err := d.run(rx, devBlock, CdCommand(cwd)+" && "+command); err != nil {
 		return "", err
 	}
 	d.d.Store.Event(id, "message", "dev: "+command)
 	return fmt.Sprintf("dev pane running `%s` for task #%d", command, id), nil
 }
 
-// Capture is the last lines of a pane (0 the agent, 1 shell, 2 dev), for status checks
-// and the board. lines 0 means 80.
-func (d *DurableTasks) Capture(id int64, pane, lines int) (string, error) {
+// Capture is a block's screen and the lines of history above it (block 0 the agent, 1
+// shell, 2 dev), for status checks and the board. lines 0 means 80.
+func (d *DurableTasks) Capture(id int64, block, lines int) (string, error) {
 	if lines <= 0 {
 		lines = 80
 	}
 	t := d.d.Store.Get(id)
-	if t == nil || Str(t.Tmux) == "" {
+	if t == nil || Str(t.Window) == "" {
 		return "", nil
 	}
-	tm := d.term(t)
-	target, err := paneAt(tm, *t.Tmux, pane)
+	rx := d.term(t)
+	target, err := blockAt(rx, *t.Window, block)
 	if err != nil || target == "" {
 		return "", err
 	}
-	return tm.Run([]string{"capture-pane", "-p", "-J", "-S", fmt.Sprintf("-%d", lines), "-t", target}, "")
+	return rx.Capture(target, lines)
 }
 
 // Stop interrupts the agent's current work. The window stays so Hanz or neo can carry on.
@@ -925,8 +870,8 @@ func (d *DurableTasks) Stop(id int64) (string, error) {
 		d.d.Store.SetStatus(id, Stopped, StatusFields{})
 		return fmt.Sprintf("task #%d removed from queue", id), nil
 	}
-	if Str(t.Tmux) != "" {
-		pane, err := d.pane(t, 0)
+	if Str(t.Window) != "" {
+		block, err := d.blockOf(t, 0)
 		if err != nil {
 			return "", err
 		}
@@ -935,7 +880,7 @@ func (d *DurableTasks) Stop(id int64) (string, error) {
 			if i > 0 {
 				time.Sleep(orDefault(d.d.PasteDelay, 300*time.Millisecond))
 			}
-			if _, err := d.term(t).Run([]string{"send-keys", "-t", pane, k}, ""); err != nil {
+			if err := d.term(t).Keys(block, k); err != nil {
 				return "", err
 			}
 		}
@@ -951,11 +896,11 @@ func (d *DurableTasks) Close(id int64) string {
 	if t == nil {
 		return fmt.Sprintf("no task #%d", id)
 	}
-	if Str(t.Tmux) != "" {
-		_, _ = d.term(t).Run([]string{"kill-window", "-t", *t.Tmux}, "")
+	if Str(t.Window) != "" {
+		_ = d.term(t).CloseWindow(*t.Window)
 	}
 	none := ""
-	d.d.Store.SetDurable(id, DurableFields{Tmux: &none})
+	d.d.Store.SetDurable(id, DurableFields{Window: &none})
 	switch t.Status {
 	case Queued, Running, Blocked, Awaiting:
 		d.d.Store.SetStatus(id, Done, StatusFields{Progress: "closed"})
@@ -968,46 +913,36 @@ func (d *DurableTasks) Adopt() {
 	live := d.d.Store.LiveDurable()
 	for _, host := range []string{HostEC2, HostMac} {
 		var mine []*Task
-		rex := false
 		for _, t := range live {
 			if hostOf(t) == host {
 				mine = append(mine, t)
-				rex = rex || isRex(t)
 			}
 		}
 		if len(mine) == 0 {
 			continue
 		}
-		// Rex lists its own windows and tmux's.
-		tm := d.tmux(host)
-		if rex {
-			tm = d.rex(host)
-		}
 		windows := map[string]bool{}
-		out, err := tm.Run([]string{"list-windows", "-t", Session, "-F", "#{window_id}"}, "")
+		ids, err := d.rex(host).Windows()
 		if err != nil {
 			// No session at all means every window is gone; an unreachable Mac is not that.
 			if host == HostMac {
 				continue
 			}
-		} else {
-			for _, w := range strings.Split(out, "\n") {
-				if w != "" {
-					windows[w] = true
-				}
-			}
+		}
+		for _, w := range ids {
+			windows[w] = true
 		}
 		for _, t := range mine {
-			if windows[Str(t.Tmux)] {
+			if windows[Str(t.Window)] {
 				continue
 			}
 			none := ""
-			d.d.Store.SetDurable(t.ID, DurableFields{Tmux: &none})
+			d.d.Store.SetDurable(t.ID, DurableFields{Window: &none})
 			// A task that was only waiting for instructions has nothing left to lose.
 			if t.Status == Awaiting {
 				d.d.Store.SetStatus(t.ID, Done, StatusFields{Progress: "window gone"})
 			} else if t.Status != Done {
-				d.d.Store.SetStatus(t.ID, Failed, StatusFields{Error: "its tmux window is gone"})
+				d.d.Store.SetStatus(t.ID, Failed, StatusFields{Error: "its Rex window is gone"})
 			}
 		}
 	}

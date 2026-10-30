@@ -26,10 +26,8 @@ func startAgent(t *testing.T, h *harness, agent, host string) *Task {
 }
 
 func launched(h *harness) string {
-	for _, c := range h.tmux.snapshot() {
-		if c.args[0] == "send-keys" && c.args[2] == "%11" && contains(c.args, "-l") {
-			return c.args[len(c.args)-1]
-		}
+	if typed := h.rex.typed(agent1); len(typed) > 0 {
+		return typed[0]
 	}
 	return ""
 }
@@ -54,14 +52,9 @@ func TestCodexStartsTrustsFolderAndTakesTheModel(t *testing.T) {
 			t.Fatalf("missing %q in\n%s", want, cmd)
 		}
 	}
-	entered := false
-	for _, c := range h.tmux.snapshot() {
-		if c.args[0] == "send-keys" && c.args[2] == "%11" && c.args[len(c.args)-1] == "Enter" && !contains(c.args, "-l") {
-			entered = true
-		}
-	}
-	if !entered {
-		t.Fatal("trust answered with Enter")
+	// After the command line, the trust question and the paste.
+	if n := len(h.rex.find("send-key -s neopoke-agent -b " + agent1 + " enter")); n != 3 {
+		t.Fatalf("trust answered with enter: %d enters", n)
 	}
 
 	h.d.Hook(task.ID, Str(task.HookToken), HookBody{HookEventName: "PermissionRequest", ToolName: "shell"})
@@ -87,9 +80,9 @@ func TestOpenCodeLaunchAndDoubleEscape(t *testing.T) {
 		t.Fatal("the plugin the command points at", err)
 	}
 	h.d.Stop(task.ID)
-	calls := h.tmux.snapshot()
+	calls := h.rex.snapshot()
 	n := len(calls)
-	if strings.Join(calls[n-2].args, " ") != "send-keys -t %11 Escape" || strings.Join(calls[n-1].args, " ") != "send-keys -t %11 Escape" {
+	if strings.Join(calls[n-2].args, " ") != "send-key -s neopoke-agent -b "+agent1+" escape" || strings.Join(calls[n-1].args, " ") != "send-key -s neopoke-agent -b "+agent1+" escape" {
 		t.Fatalf("interrupt = %v %v", calls[n-2].args, calls[n-1].args)
 	}
 }

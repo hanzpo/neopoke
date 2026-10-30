@@ -24,14 +24,6 @@ sudo usermod -aG neopoke ubuntu
 sudo chmod 750 "$NEO_HOME" "$WORKER_HOME"
 sudo chgrp neopoke "$NEO_HOME"
 
-echo "== sudoers: daemon may run pi as neo-worker, and drive ubuntu's tmux for durable tasks"
-# umask_override: workers create group-readable files (artifacts) the daemon can deliver.
-# The tmux rule is effectively ubuntu's shell (durable tasks run their coding agent as ubuntu);
-# accepted by Hanz 2026-10-05 (see the security model in docs/ARCHITECTURE.md).
-printf 'Defaults:neo umask_override, umask=0007\nneo ALL=(neo-worker) NOPASSWD:SETENV: /usr/local/bin/pi\nneo ALL=(ubuntu) NOPASSWD: /usr/bin/tmux, /usr/bin/cat\n' | sudo tee /etc/sudoers.d/neopoke >/dev/null
-sudo chmod 440 /etc/sudoers.d/neopoke
-sudo visudo -cf /etc/sudoers.d/neopoke >/dev/null
-
 echo "== github cli auth for both users (needed for self-improvement pushes)"
 if [ -f /home/ubuntu/.config/gh/hosts.yml ]; then
   for u in neo neo-worker; do

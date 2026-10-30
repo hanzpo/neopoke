@@ -1,4 +1,4 @@
-import { Cloud, Laptop, TerminalWindow, X } from "@phosphor-icons/react";
+import { Cloud, Laptop, X } from "@phosphor-icons/react";
 import { useEffect, useState, type FormEvent } from "react";
 import type { Agent, Api, Task } from "./api.ts";
 import { Button, IconButton } from "./ui.tsx";
@@ -18,7 +18,6 @@ export function NewTask({
   const [goal, setGoal] = useState("");
   const [kind, setKind] = useState<"auto" | "ephemeral" | "durable">("auto");
   const [host, setHost] = useState<"ec2" | "mac">("ec2");
-  const [terminal, setTerminal] = useState<"tmux" | "rex">("tmux");
   const [cwd, setCwd] = useState("");
   const [agents, setAgents] = useState<Agent[]>([]);
   const [agent, setAgent] = useState<string | null>(null);
@@ -35,7 +34,6 @@ export function NewTask({
           kind: kind === "auto" ? undefined : kind,
           host,
           cwd: cwd.trim() || undefined,
-          terminal: host === "mac" && terminal === "rex" ? "rex" : undefined,
           agent: agent ?? undefined,
         }),
       );
@@ -135,21 +133,6 @@ export function NewTask({
                   />
                 </label>
               </div>
-              {host === "mac" && (
-                <div className="form-row">
-                  <div className="form-field">
-                    <span className="form-label">Terminal</span>
-                    <div className="segmented">
-                      <button type="button" className={terminal === "tmux" ? "on" : ""} onClick={() => setTerminal("tmux")}>
-                        tmux
-                      </button>
-                      <button type="button" className={terminal === "rex" ? "on" : ""} onClick={() => setTerminal("rex")}>
-                        <TerminalWindow size={14} /> Rex (beta)
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
             </>
           )}
           {err && <p className="form-error">{err}</p>}

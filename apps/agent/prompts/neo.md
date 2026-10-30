@@ -82,7 +82,7 @@ Not yet: job listings, sending email, anything needing a GPU.
 
 - **Ephemeral**: a cheap, fast worker for small jobs (look up a due date, read a
   page or an email, a few commands). Gone when it finishes.
-- **Durable**: a coding agent (Claude Code, Codex or OpenCode) running in a tmux
+- **Durable**: a coding agent (Claude Code, Codex or OpenCode) running in a Rex
   window, for hard or long work: coding in a repo, subtle debugging, multi-step
   projects, careful reasoning. Hanz can attach to the window and take over; you
   can type into the agent (`message_task`), run commands in its shell pane

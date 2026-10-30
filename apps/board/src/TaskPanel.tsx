@@ -222,7 +222,7 @@ export function TaskPanel({
             </Button>
           )}
           {task.pr && <PRButton pr={task.pr} />}
-          {durable && task.tmux && (
+          {durable && task.window && (
             <Button
               variant={task.status === "awaiting" ? "primary" : "secondary"}
               onClick={() => confirm(`Mark task #${task.id} done and close its window?`) && void act(api.close(task.id))}
@@ -294,7 +294,6 @@ export function TaskPanel({
               <>
                 {task.host === "mac" ? <Laptop size={15} /> : <Cloud size={15} />}
                 {agentName(task)} on {task.host === "mac" ? "Mac" : "EC2"}
-                {task.terminal === "rex" && " in Rex"}
               </>
             ) : (
               "Quick job"
@@ -373,7 +372,7 @@ function Conversation({ api, task, onChanged, onStop }: { api: Api; task: Task; 
   const draft = streaming ? unfinished(draftData?.text ?? "", data ?? []) : "";
   const who = durable ? agentName(task) : "The worker";
   // Durable tasks take messages while their window is open; quick jobs only while running or blocked.
-  const canSend = durable ? !!task.tmux : task.status === "running" || task.status === "blocked";
+  const canSend = durable ? !!task.window : task.status === "running" || task.status === "blocked";
 
   return (
     <div className={`convo ${pics.dragging ? "dragging" : ""}`} {...(canSend ? pics.drop : {})}>
@@ -606,7 +605,7 @@ function Terminal({ api, task, onNote, onChanged }: { api: Api; task: Task; onNo
       <StickyScroll watch={screen} className="term-screen">
         <pre>{error ? error : data ? screen || (pane === 2 ? "No dev server running." : "(blank)") : "…"}</pre>
       </StickyScroll>
-      {task.tmux ? (
+      {task.window ? (
         <ChatInput
           key={pane}
           mono

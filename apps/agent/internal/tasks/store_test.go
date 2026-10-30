@@ -133,13 +133,13 @@ func TestDurableDefaultsAndJSON(t *testing.T) {
 	if q, _ := other.Create("!r", "g", "", CreateOptions{Agent: AgentCodex}); q.Agent != nil || AgentName(q) != "" {
 		t.Fatal("quick jobs have no agent")
 	}
-	tmux := "neopoke-agent:task-1"
-	s.SetDurable(tk.ID, DurableFields{Tmux: &tmux})
-	if Str(s.Get(tk.ID).Tmux) != tmux || len(s.LiveDurable()) != 0 {
-		t.Fatal("tmux")
+	window := "window:01a0001"
+	s.SetDurable(tk.ID, DurableFields{Window: &window})
+	if Str(s.Get(tk.ID).Window) != window || len(s.LiveDurable()) != 0 {
+		t.Fatal("window")
 	}
 	b, _ := json.Marshal(s.Get(tk.ID))
-	for _, want := range []string{`"room_id":"!r"`, `"context":null`, `"hidden":0`, `"kind":"durable"`, `"tmux":"neopoke-agent:task-1"`} {
+	for _, want := range []string{`"room_id":"!r"`, `"context":null`, `"hidden":0`, `"kind":"durable"`, `"window":"window:01a0001"`} {
 		if !strings.Contains(string(b), want) {
 			t.Fatal(want, string(b))
 		}

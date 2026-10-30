@@ -169,8 +169,8 @@ func (c client) do(method, path string, headers map[string]string, body any) (*h
 func TestBoardSignInListCORSChatPictures(t *testing.T) {
 	store := newTaskStore(t)
 	tk, _ := store.Create("!r", "g", "", tasks.CreateOptions{Kind: tasks.Durable})
-	secret, tmux := "secret", "@1"
-	store.SetDurable(tk.ID, tasks.DurableFields{HookToken: &secret, Tmux: &tmux})
+	secret, window := "secret", "window:01a0001"
+	store.SetDurable(tk.ID, tasks.DurableFields{HookToken: &secret, Window: &window})
 	durable := &fakeDurable{}
 	chat := &fakeChat{media: media.New(t.TempDir())}
 	srv := httptest.NewServer(NewBoard(BoardDeps{
@@ -198,7 +198,7 @@ func TestBoardSignInListCORSChatPictures(t *testing.T) {
 	if _, has := list[0]["hook_token"]; has {
 		t.Fatal("hook token leaked")
 	}
-	if !strings.Contains(fmt.Sprint(list[0]["attach"]), "tmux attach") {
+	if !strings.HasSuffix(fmt.Sprint(list[0]["attach"]), "window_id=window:01a0001") || list[0]["window"] != "window:01a0001" {
 		t.Fatal(list[0]["attach"])
 	}
 	pre, _ := c.do("OPTIONS", "/api/tasks", map[string]string{"origin": "https://agents.hanzpo.com"}, nil)
@@ -321,11 +321,10 @@ func TestBoardTaskRoutes(t *testing.T) {
 	if res.StatusCode != 201 || created["kind"] != "ephemeral" || created["attach"] != nil || runner.pumped != 1 {
 		t.Fatal(res.StatusCode, string(body))
 	}
-	// The board's Terminal toggle: Rex for a Mac Claude task.
-	_, rexBody := c.do("POST", "/api/tasks", auth, map[string]string{"goal": "in rex", "kind": "durable", "host": "mac", "terminal": "rex"})
+	_, rexBody := c.do("POST", "/api/tasks", auth, map[string]string{"goal": "on the mac", "kind": "durable", "host": "mac"})
 	var inRex map[string]any
 	json.Unmarshal(rexBody, &inRex)
-	if inRex["terminal"] != "rex" || !strings.HasPrefix(fmt.Sprint(inRex["attach"]), "rex do session.select") {
+	if inRex["host"] != "mac" || !strings.HasPrefix(fmt.Sprint(inRex["attach"]), "rex do session.select") {
 		t.Fatal(string(rexBody))
 	}
 	if inRex["agent"] != "claude" || inRex["agent_name"] != "Claude" || created["agent_name"] != nil {

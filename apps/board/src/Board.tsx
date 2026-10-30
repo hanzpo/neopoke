@@ -91,7 +91,7 @@ function Card({ t, i, active, onOpen }: { t: Task; i: number; active: boolean; o
         {(t.status === "failed" || t.status === "stopped") && (
           <span className={`chip ${t.status === "failed" ? "chip-bad" : ""}`}>{t.status === "failed" ? "Failed" : "Stopped"}</span>
         )}
-        {t.status === "done" && t.tmux && <span className="chip">Window open</span>}
+        {t.status === "done" && t.window && <span className="chip">Window open</span>}
         <span className="card-time">{ago(t.finished_at ?? t.started_at ?? t.created_at)}</span>
       </div>
       <p className="card-title" title={t.goal}>
@@ -110,7 +110,6 @@ function Card({ t, i, active, onOpen }: { t: Task; i: number; active: boolean; o
           {t.host === "mac" ? <Laptop size={13} /> : <Cloud size={13} />}
           {t.host === "mac" ? "Mac" : "EC2"}
         </span>
-        {t.terminal === "rex" && <span className="chip">Rex</span>}
         {t.pr && <PRChip pr={t.pr} />}
         {where && <span className="chip mono">{where}</span>}
       </div>

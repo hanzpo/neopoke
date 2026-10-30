@@ -119,8 +119,8 @@ func TestPRIsTakenLookedUpAndAMergeClosesTheTask(t *testing.T) {
 	gh.set("MERGED")
 	h.d.checkPRs(time.Now())
 	got = h.store.Get(task.ID)
-	if got.Status != Done || got.Tmux != nil || !strings.Contains(Str(got.Progress), "#12 merged") {
-		t.Fatalf("after merge: %s %v %q", got.Status, got.Tmux, Str(got.Progress))
+	if got.Status != Done || got.Window != nil || !strings.Contains(Str(got.Progress), "#12 merged") {
+		t.Fatalf("after merge: %s %v %q", got.Status, got.Window, Str(got.Progress))
 	}
 	before := gh.calls
 	h.d.checkPRs(time.Now())

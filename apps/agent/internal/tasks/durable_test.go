@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -17,80 +18,189 @@ import (
 
 const readyScreen = "❯ \n  ⏵⏵ bypass permissions on (shift+tab to cycle)"
 
-var testHost = HostConfig{Prefix: []string{}, Tmux: "tmux", WorkRoot: "/home/ubuntu/projects", HookURL: "http://127.0.0.1:7331", Repo: "/opt/neopoke"}
+var testHost = HostConfig{Prefix: []string{}, Rex: "rex", WorkRoot: "/home/ubuntu/projects", HookURL: "http://127.0.0.1:7331", Repo: "/opt/neopoke"}
 
-type tmuxCall struct {
+// The IDs the fake gives the first task's window and blocks.
+const (
+	win1   = "window:01a0001"
+	agent1 = "block:01a0002"
+	shell1 = "block:01a0003"
+	dev1   = "block:01a0004"
+)
+
+type rexCall struct {
 	args  []string
 	input string
 }
 
-type fakeTmux struct {
+// fakeRex is the rex CLI: one session, its windows and their blocks.
+type fakeRex struct {
 	mu      sync.Mutex
-	calls   []tmuxCall
+	calls   []rexCall
+	session bool
+	windows map[string][]string
+	order   []string
+	next    int
+	rows    int
+	// screens are what successive captures print, scrollback then screen; the last repeats.
 	screens []string
-	windows []string
-	// dev is whether the window has its third (dev) pane.
-	dev bool
 	// fail, when set, makes every call fail with it.
 	fail error
-	// failOnce fails the next call of a command (its first word) with the error.
+	// failOnce fails the next call of a command ("block ls") with the error.
 	failOnce map[string]error
 }
 
-func newFakeTmux(screens []string) *fakeTmux {
+func newFakeRex(screens []string) *fakeRex {
 	if screens == nil {
 		screens = []string{readyScreen}
 	}
-	return &fakeTmux{screens: screens, windows: []string{"@5"}}
+	return &fakeRex{windows: map[string][]string{}, rows: 50, screens: screens}
 }
 
-func (f *fakeTmux) Run(args []string, input string) (string, error) {
+func (f *fakeRex) id(kind string) string {
+	f.next++
+	return fmt.Sprintf("%s:01a%04d", kind, f.next)
+}
+
+// open makes a window with the agent's and the shell's blocks, as a started task has.
+func (f *fakeRex) open() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	w := f.id("window")
+	f.windows[w] = []string{f.id("block"), f.id("block")}
+	f.order = append(f.order, w)
+	return w
+}
+
+func (f *fakeRex) run(args []string, input string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	verb := args[0]
+	if len(args) > 1 && (verb == "session" || verb == "window" || verb == "block" || verb == "api") {
+		verb += " " + args[1]
+	}
 	if f.fail != nil {
 		return "", f.fail
 	}
-	if err := f.failOnce[args[0]]; err != nil {
-		delete(f.failOnce, args[0])
+	if err := f.failOnce[verb]; err != nil {
+		delete(f.failOnce, verb)
 		return "", err
 	}
-	f.calls = append(f.calls, tmuxCall{append([]string{}, args...), input})
-	switch args[0] {
-	case "new-window":
-		return "@5\n", nil
-	case "capture-pane":
+	f.calls = append(f.calls, rexCall{append([]string{}, args...), input})
+	switch verb {
+	case "session inspect":
+		if !f.session {
+			return "", errors.New(`rex session on mac: Error: session target "neopoke-agent" not found`)
+		}
+		return `{"session_id":"session:01a0000"}`, nil
+	case "new":
+		f.session = true
+	case "window new":
+		w, b := f.id("window"), f.id("block")
+		f.windows[w] = []string{b}
+		f.order = append(f.order, w)
+		return fmt.Sprintf(`{"window_id":%q,"block_ids":[%q],"revision":2}`, w, b), nil
+	case "window ls":
+		var ws []string
+		for _, w := range f.order {
+			if _, ok := f.windows[w]; ok {
+				ws = append(ws, fmt.Sprintf(`{"window_id":%q}`, w))
+			}
+		}
+		return `{"label":"neopoke-agent","windows":[` + strings.Join(ws, ",") + `]}`, nil
+	case "window close":
+		delete(f.windows, args[4])
+	case "block ls":
+		// Listed newest first: Rex.Blocks puts them in creation order itself.
+		bs := f.windows[flagValue(args, "-w")]
+		var out []string
+		for i := len(bs) - 1; i >= 0; i-- {
+			out = append(out, fmt.Sprintf(`{"block_id":%q}`, bs[i]))
+		}
+		return `{"blocks":[` + strings.Join(out, ",") + `]}`, nil
+	case "block close":
+		for w, bs := range f.windows {
+			for i, b := range bs {
+				if b == args[4] {
+					f.windows[w] = append(bs[:i:i], bs[i+1:]...)
+				}
+			}
+		}
+	case "split":
+		anchor := flagValue(args, "-b")
+		b := f.id("block")
+		for w, bs := range f.windows {
+			if contains(bs, anchor) {
+				f.windows[w] = append(bs, b)
+			}
+		}
+		return fmt.Sprintf(`{"anchor_id":%q,"block_ids":[%q]}`, anchor, b), nil
+	case "api call":
+		if args[4] == "com.superlogical.terminal.size" {
+			return fmt.Sprintf(`{"columns":200,"rows":%d}`, f.rows), nil
+		}
+		return "{}", nil
+	case "capture":
+		s := f.screens[0]
 		if len(f.screens) > 1 {
-			s := f.screens[0]
 			f.screens = f.screens[1:]
-			return s, nil
 		}
-		return f.screens[0], nil
-	case "list-windows":
-		return strings.Join(f.windows, "\n"), nil
-	case "list-panes":
-		// Panes numbered from 1, as with pane-base-index 1: found by position, not index.
-		if f.dev {
-			return "2 %12\n1 %11\n3 %13\n", nil
-		}
-		return "2 %12\n1 %11\n", nil
-	case "split-window":
-		f.dev = f.dev || contains(args, "-h")
-	case "kill-pane":
-		f.dev = false
+		return s, nil
 	}
 	return "", nil
 }
 
-func (f *fakeTmux) setFail(err error) {
+// flagValue is the word after flag, or "".
+func flagValue(args []string, flag string) string {
+	for i := 0; i < len(args)-1; i++ {
+		if args[i] == flag {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+func (f *fakeRex) setFail(err error) {
 	f.mu.Lock()
 	f.fail = err
 	f.mu.Unlock()
 }
 
-func (f *fakeTmux) snapshot() []tmuxCall {
+func (f *fakeRex) snapshot() []rexCall {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]tmuxCall{}, f.calls...)
+	return append([]rexCall{}, f.calls...)
+}
+
+// find are the calls whose words start with prefix.
+func (f *fakeRex) find(prefix string) []rexCall {
+	var out []rexCall
+	for _, c := range f.snapshot() {
+		if j := strings.Join(c.args, " "); j == prefix || strings.HasPrefix(j, prefix+" ") {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// typed is everything typed or pasted into a block, in order.
+func (f *fakeRex) typed(block string) []string {
+	var out []string
+	for _, c := range f.find("send -s neopoke-agent -b " + block) {
+		out = append(out, c.input)
+	}
+	return out
+}
+
+// lastPaste is the last bracketed paste, unwrapped and with its line feeds back.
+func (f *fakeRex) lastPaste() string {
+	calls := f.find("send")
+	for i := len(calls) - 1; i >= 0; i-- {
+		if in := calls[i].input; strings.HasPrefix(in, pasteStart) {
+			return strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(in, pasteStart), pasteEnd), "\r", "\n")
+		}
+	}
+	return ""
 }
 
 type fakeJev struct {
@@ -130,7 +240,7 @@ type blockedCall struct {
 type harness struct {
 	store    *Store
 	d        *DurableTasks
-	tmux     *fakeTmux
+	rex      *fakeRex
 	mu       sync.Mutex
 	finished []*Task
 	blocked  []blockedCall
@@ -145,7 +255,7 @@ func (h *harness) counts() (int, int) {
 func setupDurable(t *testing.T, answer string, screens []string, extra func(*DurableOptions)) *harness {
 	t.Helper()
 	store := newStore(t)
-	h := &harness{store: store, tmux: newFakeTmux(screens)}
+	h := &harness{store: store, rex: newFakeRex(screens)}
 	opts := DurableOptions{
 		Store: store,
 		Hosts: map[string]HostConfig{HostEC2: testHost, HostMac: func() HostConfig { c := testHost; c.Prefix = []string{"ssh", "mac"}; return c }()},
@@ -160,7 +270,7 @@ func setupDurable(t *testing.T, answer string, screens []string, extra func(*Dur
 			h.blocked = append(h.blocked, blockedCall{t, q})
 			h.mu.Unlock()
 		},
-		Tmux:         func(string) Tmux { return h.tmux },
+		Rex:          func(string) RexRunner { return h.rex.run },
 		ReadFile:     func(string) ReadFile { return func(string) (string, error) { return "", nil } },
 		GH:           func(context.Context, ...string) ([]byte, error) { return nil, errors.New("no gh in tests") },
 		Poll:         time.Millisecond,
@@ -204,38 +314,45 @@ func TestStartsClaudeAnswersTrustPastesGoal(t *testing.T) {
 	h.d.Pump()
 	waitFor(func() bool { return Str(h.store.Get(task.ID).Progress) == "Claude is working" })
 	live := h.store.Get(task.ID)
-	if live.Status != Running || Str(live.Tmux) != "@5" || Str(live.Cwd) != "/home/ubuntu/projects" {
+	if live.Status != Running || Str(live.Window) != win1 || Str(live.Cwd) != "/home/ubuntu/projects" {
 		t.Fatalf("live = %+v", live)
 	}
-	calls := h.tmux.snapshot()
-	var claude *tmuxCall
-	for i, c := range calls {
-		if contains(c.args, "-l") && strings.Contains(c.args[len(c.args)-1], "claude --dangerously-skip-permissions") {
-			claude = &calls[i]
-			break
-		}
+	if len(h.rex.find("new neopoke-agent --window home --json")) != 1 {
+		t.Fatal("the session is made once")
 	}
-	if claude == nil || claude.args[2] != "%11" {
-		t.Fatalf("Claude goes in the first pane by position: %+v", claude)
+	if len(h.rex.find("window new -s neopoke-agent task-1 --focus=false --json")) != 1 {
+		t.Fatal("one window per task")
 	}
-	if !strings.Contains(claude.args[len(claude.args)-1], "/durable/"+itoa(task.ID)+"/hook") {
+	if len(h.rex.find("split -s neopoke-agent -b "+agent1+" --split below --ratio 30 --focus=false --json")) != 1 {
+		t.Fatal("the shell goes below the agent's block")
+	}
+	resized := h.rex.find("api call -s neopoke-agent com.superlogical.terminal.resize")
+	if len(resized) != 2 || !strings.Contains(resized[0].args[5], `"columns":200,"rows":50`) {
+		t.Fatalf("both blocks get the default size: %+v", resized)
+	}
+	// Claude goes in the first block by creation order, though block ls lists it last.
+	agent := h.rex.typed(agent1)
+	if len(agent) < 2 || !strings.HasPrefix(agent[0], "mkdir -p /home/ubuntu/projects && cd /home/ubuntu/projects && claude --dangerously-skip-permissions") {
+		t.Fatalf("agent block = %q", agent)
+	}
+	if !strings.Contains(agent[0], "/durable/"+itoa(task.ID)+"/hook") {
 		t.Fatal("hooks point at this task")
 	}
-	trust := false
-	var pasted string
-	for _, c := range calls {
-		if c.args[0] == "send-keys" && c.args[len(c.args)-1] == "Down" {
-			trust = true
-		}
-		if c.args[0] == "load-buffer" && pasted == "" {
-			pasted = c.input
-		}
+	if shell := h.rex.typed(shell1); len(shell) != 1 || shell[0] != "mkdir -p /home/ubuntu/projects && cd /home/ubuntu/projects" {
+		t.Fatalf("shell block = %q", shell)
 	}
-	if !trust {
+	if len(h.rex.find("send-key -s neopoke-agent -b "+agent1+" down")) != 1 {
 		t.Fatal("trust prompt answered")
 	}
-	if !regexp.MustCompile(`(?s)fix the flaky test.*packages/router`).MatchString(pasted) {
-		t.Fatalf("pasted = %q", pasted)
+	paste := agent[len(agent)-1]
+	if !strings.HasPrefix(paste, pasteStart) || !strings.HasSuffix(paste, pasteEnd) || strings.Contains(paste, "\n") {
+		t.Fatalf("the goal is one bracketed paste, line feeds as carriage returns: %q", paste)
+	}
+	if !regexp.MustCompile(`(?s)fix the flaky test.*packages/router`).MatchString(h.rex.lastPaste()) {
+		t.Fatalf("pasted = %q", h.rex.lastPaste())
+	}
+	if len(h.rex.find("send-key -s neopoke-agent -b "+agent1+" enter")) != 3 {
+		t.Fatal("enter after the command line, the trust answer and the paste")
 	}
 }
 
@@ -319,7 +436,7 @@ func TestAwaitingTaskLeftADayIsRaisedOnceNeverClosed(t *testing.T) {
 		t.Fatalf("stale = %v", stale)
 	}
 	now := h.store.Get(task.ID)
-	if now.Status != Awaiting || now.Tmux == nil {
+	if now.Status != Awaiting || now.Window == nil {
 		t.Fatalf("now = %+v", now)
 	}
 	if !strings.HasPrefix(Str(now.Progress), "Waiting a day for instructions; asked whether to close it") {
@@ -408,8 +525,8 @@ func TestLostSettleTimerIsAnnouncedByWatchdog(t *testing.T) {
 		o.ReadFile = func(string) ReadFile { return func(string) (string, error) { return transcript, nil } }
 	})
 	task, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable})
-	tm, tr, at := "@5", "/t.jsonl", db.ISO(time.Now().Add(-120*time.Second))
-	h.store.SetDurable(task.ID, DurableFields{Tmux: &tm, Transcript: &tr, LastHookAt: &at})
+	w, tr, at := h.rex.open(), "/t.jsonl", db.ISO(time.Now().Add(-120*time.Second))
+	h.store.SetDurable(task.ID, DurableFields{Window: &w, Transcript: &tr, LastHookAt: &at})
 	h.store.SetStatus(task.ID, Running, StatusFields{Progress: "Wrapping up"})
 	h.d.Tick(time.Now())
 	waitFor(func() bool { return h.store.Get(task.ID).Status == Blocked })
@@ -428,8 +545,8 @@ func TestWatchdogAsksJevAboutAQuietSession(t *testing.T) {
 	h := setupDurable(t, "finished", []string{"line\nDo you want to proceed?\n❯ 1. Yes"}, nil)
 	h.d.d.Jev = &fakeJev{stuck: 0.9}
 	task, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable})
-	tm, at := "@5", db.ISO(time.Now().Add(-2*time.Hour))
-	h.store.SetDurable(task.ID, DurableFields{Tmux: &tm, LastHookAt: &at})
+	w, at := h.rex.open(), db.ISO(time.Now().Add(-2*time.Hour))
+	h.store.SetDurable(task.ID, DurableFields{Window: &w, LastHookAt: &at})
 	h.store.SetStatus(task.ID, Running, StatusFields{Progress: "Claude is working"})
 	now := time.Now()
 	h.d.Tick(now)
@@ -456,22 +573,18 @@ func TestCloseKillsWindowAdoptFailsGoneWindows(t *testing.T) {
 		t.Fatal("not awaiting")
 	}
 	h.d.Close(task.ID)
-	killed := false
-	for _, c := range h.tmux.snapshot() {
-		killed = killed || c.args[0] == "kill-window"
+	if len(h.rex.find("window close -s neopoke-agent "+win1)) != 1 {
+		t.Fatal("the window is closed")
 	}
-	if !killed {
-		t.Fatal("no kill-window")
-	}
-	if got := h.store.Get(task.ID); got.Tmux != nil || got.Status != Done {
+	if got := h.store.Get(task.ID); got.Window != nil || got.Status != Done {
 		t.Fatalf("got = %+v", got)
 	}
 
 	u, _ := h.store.Create("!r", "g2", "", CreateOptions{Kind: Durable})
-	w := "@9"
-	h.store.SetDurable(u.ID, DurableFields{Tmux: &w})
+	w := "window:01a9999"
+	h.store.SetDurable(u.ID, DurableFields{Window: &w})
 	h.store.SetStatus(u.ID, Running, StatusFields{})
-	h.d.Adopt() // the fake only has @5
+	h.d.Adopt()
 	if h.store.Get(u.ID).Status != Failed {
 		t.Fatal("not failed")
 	}
@@ -484,19 +597,18 @@ func TestAdoptKeepsLiveWindowsAndSkipsAnUnreachableMac(t *testing.T) {
 	h := setupDurable(t, "finished", nil, nil)
 	mk := func(host, window, status string) *Task {
 		task, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable, Host: host})
-		h.store.SetDurable(task.ID, DurableFields{Tmux: &window})
+		h.store.SetDurable(task.ID, DurableFields{Window: &window})
 		h.store.SetStatus(task.ID, status, StatusFields{})
 		return task
 	}
-	kept := mk(HostEC2, "@5", Running)
-	gone := mk(HostEC2, "@7", Awaiting)
-	mac := mk(HostMac, "@8", Running)
-	macFail := &fakeTmux{fail: errors.New("ssh: Operation timed out")}
-	h.d.d.Tmux = func(host string) Tmux {
+	kept := mk(HostEC2, h.rex.open(), Running)
+	gone := mk(HostEC2, "window:01a9997", Awaiting)
+	mac := mk(HostMac, "window:01a9998", Running)
+	h.d.d.Rex = func(host string) RexRunner {
 		if host == HostMac {
-			return macFail
+			return func([]string, string) (string, error) { return "", errors.New("ssh: Operation timed out") }
 		}
-		return h.tmux
+		return h.rex.run
 	}
 	h.d.Adopt()
 	if h.store.Get(kept.ID).Status != Running {
@@ -505,7 +617,7 @@ func TestAdoptKeepsLiveWindowsAndSkipsAnUnreachableMac(t *testing.T) {
 	if g := h.store.Get(gone.ID); g.Status != Done || Str(g.Progress) != "window gone" {
 		t.Fatalf("awaiting with no window = %+v", g)
 	}
-	if m := h.store.Get(mac.ID); m.Status != Running || Str(m.Tmux) != "@8" {
+	if m := h.store.Get(mac.ID); m.Status != Running || Str(m.Window) != "window:01a9998" {
 		t.Fatal("an unreachable Mac is not a lost window")
 	}
 }
@@ -536,6 +648,22 @@ func TestStoreAddsDurableColumnsToAnExistingTable(t *testing.T) {
 	}
 	if Str(nt.Host) != HostMac {
 		t.Fatal("host")
+	}
+
+	// A database from the tmux days: its window column is renamed and terminal dropped.
+	path = filepath.Join(t.TempDir(), "tmux.db")
+	d2, _ := db.Open(path)
+	defer d2.Close()
+	if _, err := d2.Exec("create table tasks (id integer primary key autoincrement, room_id text not null, goal text not null, context text, status text not null default 'queued', created_at text, started_at text, finished_at text, result text, error text, progress text, kind text not null default 'ephemeral', host text, tmux text, terminal text)"); err != nil {
+		t.Fatal(err)
+	}
+	d2.Exec("insert into tasks (room_id, goal, kind, tmux, terminal) values ('!r', 'old', 'durable', 'window:01a0001', 'rex')")
+	s2, err := NewStore(d2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if Str(s2.Get(1).Window) != "window:01a0001" {
+		t.Fatalf("window = %q", Str(s2.Get(1).Window))
 	}
 }
 
@@ -600,12 +728,12 @@ func TestFirstPromptAndAttach(t *testing.T) {
 	if !strings.HasPrefix(FirstPrompt(&Task{ID: 3, Goal: "g"}), "g\n\n\nYou are durable task #3") {
 		t.Fatal("no context keeps the empty line")
 	}
-	mac := HostMac
-	if AttachCommand(&Task{ID: 4, Host: &mac}) != `tmux attach -t neopoke-agent \; select-window -t task-4` {
-		t.Fatal("mac attach")
+	mac, w := HostMac, "window:01a0001"
+	if got := AttachCommand(&Task{ID: 4, Host: &mac, Window: &w}); got != `rex do session.select session_id="$(rex session inspect neopoke-agent --json | jq -r .session_id)" window_id=window:01a0001` {
+		t.Fatalf("mac attach = %s", got)
 	}
-	if AttachCommand(&Task{ID: 4}) != `ssh neopoke -t 'tmux attach -t neopoke-agent \; select-window -t task-4'` {
-		t.Fatal("ec2 attach")
+	if got := AttachCommand(&Task{ID: 4}); got != `rex do session.select session_id="$(rex -S neopoke session inspect neopoke-agent --json | jq -r .session_id)"` {
+		t.Fatalf("a queued ec2 task has no window yet: %s", got)
 	}
 }
 
@@ -665,7 +793,7 @@ func TestHostLossAsleepStaysQuietRejectedKeyAnnouncesOnce(t *testing.T) {
 	}
 
 	// The Mac is asleep: time out, wait, and never announce.
-	h.tmux.setFail(errors.New("tmux has-session on mac: Operation timed out"))
+	h.rex.setFail(errors.New("rex session on mac: Operation timed out"))
 	h.d.Pump()
 	waitFor(func() bool { return strings.HasPrefix(Str(h.store.Get(task.ID).Progress), "waiting for mac:") })
 	idle()
@@ -682,7 +810,7 @@ func TestHostLossAsleepStaysQuietRejectedKeyAnnouncesOnce(t *testing.T) {
 	}
 
 	// The key is rejected: announce once per distinct cause, keep retrying quietly.
-	h.tmux.setFail(errors.New("tmux has-session on mac: hanzp@hanzs-macbook-pro: Permission denied (publickey,password,keyboard-interactive)."))
+	h.rex.setFail(errors.New("rex session on mac: hanzp@hanzs-macbook-pro: Permission denied (publickey,password,keyboard-interactive)."))
 	h.d.Pump()
 	waitFor(func() bool { return nLost() == 1 })
 	idle()
@@ -705,27 +833,23 @@ func TestHostLossAsleepStaysQuietRejectedKeyAnnouncesOnce(t *testing.T) {
 func TestLinkDropMidStartRequeues(t *testing.T) {
 	h := setupDurable(t, "finished", nil, nil)
 	// A Mac waking from sleep: the window opens, then one SSH call hangs past HostRun's timeout.
-	h.tmux.failOnce = map[string]error{"list-panes": errors.New("tmux list-panes on mac: exit null")}
+	h.rex.failOnce = map[string]error{"block ls": errors.New("rex block on mac: exit null")}
 	task, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable, Host: HostMac})
 	h.d.Pump()
 	waitFor(func() bool {
-		return Str(h.store.Get(task.ID).Progress) == "waiting for mac: tmux list-panes on mac: exit null"
+		return Str(h.store.Get(task.ID).Progress) == "waiting for mac: rex block on mac: exit null"
 	})
 	got := h.store.Get(task.ID)
-	if got.Status != Queued || Str(got.Tmux) != "" || Str(got.Progress) != "waiting for mac: tmux list-panes on mac: exit null" {
+	if got.Status != Queued || Str(got.Window) != "" || Str(got.Progress) != "waiting for mac: rex block on mac: exit null" {
 		t.Fatalf("a dropped link requeues the task: %+v", got)
 	}
-	killed := false
-	for _, c := range h.tmux.snapshot() {
-		killed = killed || (c.args[0] == "kill-window" && contains(c.args, "@5"))
-	}
-	if !killed {
+	if len(h.rex.find("window close -s neopoke-agent "+win1)) != 1 {
 		t.Fatal("the half-built window is closed")
 	}
 	waitFor(func() bool { h.d.mu.Lock(); defer h.d.mu.Unlock(); return len(h.d.starting) == 0 })
 	h.d.Pump()
 	waitFor(func() bool { return Str(h.store.Get(task.ID).Progress) == "Claude is working" })
-	if got := h.store.Get(task.ID); got.Status != Running || Str(got.Tmux) != "@5" {
+	if got := h.store.Get(task.ID); got.Status != Running || !strings.HasPrefix(Str(got.Window), "window:") {
 		t.Fatalf("the next tick starts it: %+v", got)
 	}
 	if n, _ := h.counts(); n != 0 {
@@ -735,17 +859,17 @@ func TestLinkDropMidStartRequeues(t *testing.T) {
 
 func TestTransientHostError(t *testing.T) {
 	for msg, want := range map[string]bool{
-		"tmux list-panes on mac: exit null":                                                   true,
-		"tmux split-window on mac: exit 255":                                                  true,
-		"tmux new-window on mac: ssh: connect to host 100.1.2.3 port 22: Operation timed out": true,
-		"tmux send-keys on mac: Connection closed by 100.1.2.3 port 22":                       true,
-		"tmux capture-pane on mac: client_loop: send disconnect: Broken pipe":                 true,
-		"rex block on mac: the Rex server is not running":                                     true,
-		"tmux list-panes on mac: exit 1":                                                      false,
-		"tmux list-panes on mac: can't find window: @9":                                       false,
-		"codex is not installed on mac":                                                       false,
-		"Codex did not reach its prompt within the startup timeout":                           false,
-		"tmux has-session on mac: hanzp@mac: Permission denied (publickey).":                  false,
+		"rex block on mac: exit null": true,
+		"rex split on mac: exit 255":  true,
+		"rex window on mac: ssh: connect to host 100.1.2.3 port 22: Operation timed out": true,
+		"rex send on mac: Connection closed by 100.1.2.3 port 22":                        true,
+		"rex capture on mac: client_loop: send disconnect: Broken pipe":                  true,
+		"rex block on mac: the Rex server is not running":                                true,
+		"rex block on mac: exit 1":                                                       false,
+		"rex block on mac: Error: window target \"window:01a9\" not found":               false,
+		"codex is not installed on mac":                                                  false,
+		"Codex did not reach its prompt within the startup timeout":                      false,
+		"rex session on mac: hanzp@mac: Permission denied (publickey).":                  false,
 	} {
 		if got := TransientHostError(msg); got != want {
 			t.Errorf("TransientHostError(%q) = %v, want %v", msg, got, want)
@@ -755,8 +879,8 @@ func TestTransientHostError(t *testing.T) {
 
 func TestPermanentHostErrorAndHint(t *testing.T) {
 	for _, permanent := range []string{
-		"tmux has-session on mac: hanzp@hanzs-macbook-pro: Permission denied (publickey,password,keyboard-interactive).",
-		"tmux new-session on mac: /opt/homebrew/bin/tmux: command not found",
+		"rex session on mac: hanzp@hanzs-macbook-pro: Permission denied (publickey,password,keyboard-interactive).",
+		"rex session on ec2: sudo: /usr/bin/rex: command not found",
 		"ssh: /Users/hanzp/.ssh/known_hosts: No such file or directory",
 		"ssh: REMOTE HOST IDENTIFICATION HAS CHANGED!",
 		"Host key verification failed.",
@@ -767,7 +891,7 @@ func TestPermanentHostErrorAndHint(t *testing.T) {
 	}
 	for in, want := range map[string]string{
 		"x: Permission denied (publickey)":       "the host rejected the server's SSH key",
-		"tmux: command not found":                "neopoke's remote command is missing there",
+		"rex: command not found":                 "neopoke's remote command is missing there",
 		"x: No such file or directory":           "neopoke's remote command is missing there",
 		"Host key verification failed.":          "the host's SSH host key changed",
 		"REMOTE HOST IDENTIFICATION HAS CHANGED": "",
@@ -808,19 +932,11 @@ func TestPicturesEC2OpensDaemonCopyMacGetsItsOwn(t *testing.T) {
 			return "/Users/hanz/.cache/neopoke/pictures/" + name, nil
 		}
 	})
-	pasted := func() string {
-		calls := h.tmux.snapshot()
-		for i := len(calls) - 1; i >= 0; i-- {
-			if calls[i].args[0] == "load-buffer" {
-				return calls[i].input
-			}
-		}
-		return ""
-	}
+	pasted := h.rex.lastPaste
 	live := func(host string) *Task {
 		task, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable, Host: host})
-		w := "@5"
-		h.store.SetDurable(task.ID, DurableFields{Tmux: &w})
+		w := h.rex.open()
+		h.store.SetDurable(task.ID, DurableFields{Window: &w})
 		h.store.SetStatus(task.ID, Running, StatusFields{})
 		return task
 	}
@@ -858,8 +974,8 @@ func TestMessageStopShellDevCapture(t *testing.T) {
 	if msg, _ := h.d.Message(queued.ID, "hi", nil); msg != "task #1 has no live window" {
 		t.Fatalf("msg = %q", msg)
 	}
-	w := "@5"
-	h.store.SetDurable(queued.ID, DurableFields{Tmux: &w})
+	w := h.rex.open()
+	h.store.SetDurable(queued.ID, DurableFields{Window: &w})
 	if msg, _ := h.d.Message(queued.ID, "hi", nil); msg != "task #1 has not started yet" {
 		t.Fatalf("msg = %q", msg)
 	}
@@ -874,11 +990,11 @@ func TestMessageStopShellDevCapture(t *testing.T) {
 		t.Fatalf("dev stop = %q", msg)
 	}
 	screen, err := h.d.Capture(queued.ID, 0, 0)
-	if err != nil || screen != readyScreen {
+	if err != nil || screen != readyScreen+"\n" {
 		t.Fatalf("capture = %q %v", screen, err)
 	}
 	if s, _ := h.d.Capture(queued.ID, 2, 10); s != "" {
-		t.Fatal("no third pane, no screen")
+		t.Fatal("no third block, no screen")
 	}
 	if msg, _ := h.d.Stop(queued.ID); msg != "interrupted Claude in task #1; the window is still open (close_task to remove it)" {
 		t.Fatalf("stop = %q", msg)
@@ -886,18 +1002,21 @@ func TestMessageStopShellDevCapture(t *testing.T) {
 	if h.store.Get(queued.ID).Status != Stopped {
 		t.Fatal("not stopped")
 	}
-	// Shell: keys go to the second pane by position; dev: in the task's directory.
-	var shellKeys, devKeys []string
-	for _, c := range h.tmux.snapshot() {
-		if c.args[0] == "send-keys" && c.args[2] == "%12" && c.args[3] == "-l" {
-			shellKeys = append(shellKeys, c.args[4])
-		}
-		if c.args[0] == "split-window" && c.args[2] == "-h" {
-			devKeys = append(devKeys, c.args[4])
-		}
+	// Shell: typed into the second block by creation order; dev: beside it, in the task's directory.
+	if got := h.rex.typed(shell1); len(got) != 1 || got[0] != "ls" {
+		t.Fatalf("shell = %q", got)
 	}
-	if len(shellKeys) != 1 || shellKeys[0] != "ls" || len(devKeys) != 1 || devKeys[0] != "%12" {
-		t.Fatalf("shell %v dev %v", shellKeys, devKeys)
+	if len(h.rex.find("split -s neopoke-agent -b "+shell1+" --split right --ratio 50 --focus=false --json")) != 1 {
+		t.Fatal("the dev block goes beside the shell")
+	}
+	if got := h.rex.typed(dev1); len(got) != 1 || got[0] != "mkdir -p /home/ubuntu/projects && cd /home/ubuntu/projects && npm run dev" {
+		t.Fatalf("dev = %q", got)
+	}
+	if len(h.rex.find("block close -s neopoke-agent "+dev1)) != 1 {
+		t.Fatal("the dev block is closed")
+	}
+	if len(h.rex.find("send-key -s neopoke-agent -b "+agent1+" escape")) != 1 {
+		t.Fatal("stop presses escape in the agent's block")
 	}
 	if msg, _ := h.d.Stop(99); msg != "no task #99" {
 		t.Fatal(msg)

@@ -80,14 +80,14 @@ func (claudeAgent) Startup(screen string) (bool, []string) {
 	case ScreenReady:
 		return true, nil
 	case ScreenTrust:
-		return false, []string{"Down", "Enter"}
+		return false, []string{"down", "enter"}
 	case ScreenDialog:
-		return false, []string{"Escape"}
+		return false, []string{"escape"}
 	}
 	return false, nil
 }
 
-func (claudeAgent) Interrupt() []string                     { return []string{"Escape"} }
+func (claudeAgent) Interrupt() []string                     { return []string{"escape"} }
 func (claudeAgent) Hook(b HookBody) (HookBody, bool)        { return b, true }
 func (claudeAgent) Transcript(raw string) []TranscriptEntry { return ParseTranscript(raw) }
 func (claudeAgent) Title(raw, _ string, _ ReadFile) string  { return AITitle(raw) }

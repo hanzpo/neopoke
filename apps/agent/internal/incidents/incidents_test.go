@@ -262,9 +262,9 @@ func TestPausedDuringDeployAndOpenFailureTellsHanz(t *testing.T) {
 		t.Fatal("counted during a deploy")
 	}
 	f.paused = false
-	f.openErr = fmt.Errorf("no tmux")
+	f.openErr = fmt.Errorf("no rex")
 	f.s.Report(Report{Key: "k", Summary: "x is broken", Detail: "d"})
-	if _, _, n := f.counts(); n != 1 || !strings.Contains(f.notices[0], "couldn't open a task to fix it (no tmux)") {
+	if _, _, n := f.counts(); n != 1 || !strings.Contains(f.notices[0], "couldn't open a task to fix it (no rex)") {
 		t.Fatal(f.notices)
 	}
 }

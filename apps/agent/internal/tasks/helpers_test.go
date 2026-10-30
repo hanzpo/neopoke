@@ -15,14 +15,14 @@ func TestHostConfigsDefaultsAndEnv(t *testing.T) {
 	none := func(string) (string, bool) { return "", false }
 	h := HostConfigs(none, func() int { return 7331 })
 	ec2, mac := h[HostEC2], h[HostMac]
-	if strings.Join(ec2.Prefix, " ") != "sudo -n -u ubuntu -H" || ec2.Tmux != "/usr/bin/tmux" || ec2.WorkRoot != "/home/ubuntu/projects" || ec2.Repo != "/opt/neopoke" {
+	if strings.Join(ec2.Prefix, " ") != "sudo -n -u ubuntu -H" || ec2.Rex != "/usr/bin/rex" || ec2.RexServer != "/run/neopoke-rex/server.sock" || ec2.WorkRoot != "/home/ubuntu/projects" || ec2.Repo != "/opt/neopoke" {
 		t.Fatalf("ec2 = %+v", ec2)
 	}
 	if ec2.HookBase() != "http://127.0.0.1:7331" {
 		t.Fatal(ec2.HookBase())
 	}
 	if strings.Join(mac.Prefix, " ") != "ssh -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new hanzp@100.127.41.61" ||
-		mac.Tmux != "/opt/homebrew/bin/tmux" || mac.WorkRoot != "~/projects" || mac.Repo != "~/projects/neopoke" || mac.HookBase() != "https://neopoke.taila023d5.ts.net" ||
+		!strings.HasSuffix(mac.Rex, "/Rex Server.app/Contents/MacOS/rex") || mac.RexServer != "" || mac.WorkRoot != "~/projects" || mac.Repo != "~/projects/neopoke" || mac.HookBase() != "https://neopoke.taila023d5.ts.net" ||
 		ec2.Cat != "/usr/bin/cat" || mac.Cat != "/bin/cat" {
 		t.Fatalf("mac = %+v", mac)
 	}
@@ -51,7 +51,7 @@ func TestHostConfigsDefaultsAndEnv(t *testing.T) {
 
 func TestShq(t *testing.T) {
 	for in, want := range map[string]string{
-		"/usr/bin/tmux":  "/usr/bin/tmux",
+		"/usr/bin/rex":   "/usr/bin/rex",
 		"a b":            "'a b'",
 		"it's":           `'it'\''s'`,
 		"":               "''",
@@ -91,8 +91,8 @@ func TestHostRunLocalAndErrors(t *testing.T) {
 	dir := t.TempDir()
 	ssh := filepath.Join(dir, "ssh")
 	os.WriteFile(ssh, []byte("#!/bin/sh\nfor a in \"$@\"; do echo \"[$a]\"; done\n"), 0o755)
-	out, err = HostRun(HostConfig{Prefix: []string{ssh, "host"}}, "/opt/homebrew/bin/tmux", []string{"new-window", "-F", "#{window_id}"}, nil, 0)
-	if err != nil || out != "[host]\n[/opt/homebrew/bin/tmux]\n[new-window]\n[-F]\n[#{window_id}]\n" {
+	out, err = HostRun(HostConfig{Prefix: []string{ssh, "host"}}, "/usr/bin/rex", []string{"window", "new", "-s", Session}, nil, 0)
+	if err != nil || out != "[host]\n[/usr/bin/rex]\n[window]\n[new]\n[-s]\n[neopoke-agent]\n" {
 		t.Fatalf("a prefix not named ssh passes argv through: %q %v", out, err)
 	}
 }
@@ -102,14 +102,14 @@ func TestHostRunRemoteQuoting(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nfor a in \"$@\"; do echo \"[$a]\"; done\n[ -z \"$FAKE_SSH_FAIL\" ] || { echo \"$FAKE_SSH_FAIL\" >&2; exit 255; }\n"), 0o755)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	cfg := HostConfig{Prefix: []string{"ssh", "-o", "BatchMode=yes", "me@mac"}, Tmux: "/opt/homebrew/bin/tmux"}
-	out, err := HostTmux(cfg, 0).Run([]string{"new-window", "-F", "#{window_id}", "-n", "it's"}, "")
-	if err != nil || out != "[-o]\n[BatchMode=yes]\n[me@mac]\n[/opt/homebrew/bin/tmux new-window -F '#{window_id}' -n 'it'\\''s']\n" {
+	cfg := HostConfig{Prefix: []string{"ssh", "-o", "BatchMode=yes", "me@mac"}, Rex: "/Applications/Rex Server.app/rex"}
+	out, err := HostRex(cfg, 0).run([]string{"window", "new", "-s", Session, "it's"}, "")
+	if err != nil || out != "[-o]\n[BatchMode=yes]\n[me@mac]\n['/Applications/Rex Server.app/rex' window new -s neopoke-agent 'it'\\''s' --autostart=false]\n" {
 		t.Fatalf("out = %q %v", out, err)
 	}
 	t.Setenv("FAKE_SSH_FAIL", "me@mac: Permission denied (publickey).")
-	_, err = HostTmux(cfg, 0).Run([]string{"has-session", "-t", Session}, "")
-	if err == nil || err.Error() != "tmux has-session on mac: me@mac: Permission denied (publickey)." || !PermanentHostError(err.Error()) {
+	err = HostRex(cfg, 0).EnsureSession()
+	if err == nil || err.Error() != "rex new on mac: me@mac: Permission denied (publickey)." || !PermanentHostError(err.Error()) {
 		t.Fatalf("err = %v", err)
 	}
 }

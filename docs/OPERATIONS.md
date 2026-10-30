@@ -86,7 +86,7 @@ API keys and tokens live in `~/.neopoke/.env` on the box and the laptop, mode
   unhandled" in `docs/ARCHITECTURE.md`). A new error source should report to the
   incident tracker (`d.report(...)` in the daemon, `POST /incidents` from a recipe)
   rather than only logging. If the daemon is down, the watchdog starts the
-  `durable.agent` agent in tmux window `neopoke-agent:autofix-daemon`.
+  `durable.agent` agent in Rex window `neopoke-agent:autofix-daemon`.
 - **Units live in the repo** (`deploy/systemd/`) and are installed on every
   deploy. Do not hand-edit `/etc/systemd/system/neopoke*`.
 - Not covered: the box itself being down. That needs an external check

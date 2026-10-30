@@ -102,7 +102,7 @@ func TestAPITasks(t *testing.T) {
 	res, body = f.c.do("POST", "/tasks", bearer, map[string]string{"roomId": "!r", "goal": "build", "kind": "durable", "host": "mac"})
 	var durable map[string]any
 	json.Unmarshal(body, &durable)
-	if res.StatusCode != 201 || durable["host"] != "mac" || !strings.Contains(fmt.Sprint(durable["attach"]), "tmux") {
+	if res.StatusCode != 201 || durable["host"] != "mac" || !strings.HasPrefix(fmt.Sprint(durable["attach"]), "rex do session.select") {
 		t.Fatal(string(body))
 	}
 	_, body = f.c.do("GET", "/tasks?roomId=!r&active=1", bearer, nil)

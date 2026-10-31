@@ -37,11 +37,10 @@ struct NewTaskView: View {
                 if kind != "ephemeral" {
                     Section("Where") {
                         Picker("Host", selection: $host) {
-                            Label("EC2", systemImage: "cloud").tag("ec2")
-                            Label("Mac", systemImage: "laptopcomputer").tag("mac")
+                            ForEach(Host.all) { Label($0.name, systemImage: $0.icon).tag($0.id) }
                         }
                         .pickerStyle(.segmented)
-                        TextField(host == "mac" ? "~/projects/…" : "/home/ubuntu/projects/…", text: $cwd)
+                        TextField(Host.all.first { $0.id == host }?.root ?? "", text: $cwd)
                             .font(.system(.body, design: .monospaced))
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()

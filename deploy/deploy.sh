@@ -56,13 +56,16 @@ if ! cmp -s "$REPO_DIR/deploy/systemd/neopoke-chrome.service" /etc/systemd/syste
 if ! /usr/bin/rex server --help >/dev/null 2>&1; then
   curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh && echo "installed rex"
 fi
-REX_CHANGED=0
-if ! cmp -s "$REPO_DIR/deploy/systemd/neopoke-rex.service" /etc/systemd/system/neopoke-rex.service; then REX_CHANGED=1; fi
-# sudoers: the daemon may run pi as neo-worker, and drive ubuntu's Rex for durable tasks.
+REX_UNITS="neopoke-rex neopoke-rex-cloud"
+REX_CHANGED=""
+for u in $REX_UNITS; do
+  cmp -s "$REPO_DIR/deploy/systemd/$u.service" "/etc/systemd/system/$u.service" || REX_CHANGED="$REX_CHANGED $u"
+done
+# sudoers: the daemon may run pi as neo-worker, and drive ubuntu's and cloud's Rex for durable tasks.
 # umask_override: workers create group-readable files (artifacts) the daemon can deliver.
 # The rex rule is effectively ubuntu's shell (durable tasks run their coding agent as ubuntu);
 # accepted by Hanz 2026-10-05 (see the security model in docs/ARCHITECTURE.md).
-printf 'Defaults:neo umask_override, umask=0007\nneo ALL=(neo-worker) NOPASSWD:SETENV: /usr/local/bin/pi\nneo ALL=(ubuntu) NOPASSWD: /usr/bin/rex, /usr/bin/cat\n' | sudo tee /etc/sudoers.d/neopoke.new >/dev/null
+printf 'Defaults:neo umask_override, umask=0007\nneo ALL=(neo-worker) NOPASSWD:SETENV: /usr/local/bin/pi\nneo ALL=(ubuntu, cloud) NOPASSWD: /usr/bin/rex, /usr/bin/cat\n' | sudo tee /etc/sudoers.d/neopoke.new >/dev/null
 sudo chmod 440 /etc/sudoers.d/neopoke.new
 sudo visudo -cf /etc/sudoers.d/neopoke.new >/dev/null && sudo mv /etc/sudoers.d/neopoke.new /etc/sudoers.d/neopoke
 if [ -f /etc/systemd/system/neopoke-tmux.service ]; then
@@ -78,12 +81,15 @@ if [ "$CHROME_CHANGED" = "1" ] || [ "$(systemctl is-active neopoke-chrome)" != "
 else
   echo "neopoke-chrome left running (sessions preserved)"
 fi
-sudo systemctl enable neopoke-rex >/dev/null 2>&1 || true
-if [ "$REX_CHANGED" = "1" ] || [ "$(systemctl is-active neopoke-rex)" != "active" ]; then
-  sudo systemctl restart neopoke-rex && echo "restarted neopoke-rex (unit changed or was down)"
-else
-  echo "neopoke-rex left running (durable tasks preserved)"
-fi
+for u in $REX_UNITS; do
+  sudo systemctl enable "$u" >/dev/null 2>&1 || true
+  case " $REX_CHANGED " in *" $u "*) changed=1 ;; *) changed=0 ;; esac
+  if [ "$changed" = "1" ] || [ "$(systemctl is-active "$u")" != "active" ]; then
+    sudo systemctl restart "$u" && echo "restarted $u (unit changed or was down)"
+  else
+    echo "$u left running (durable tasks preserved)"
+  fi
+done
 for u in neopoke-textshim neopoke-browser; do
   sudo systemctl enable "$u" >/dev/null 2>&1 || true
   sudo systemctl restart "$u" && echo "restarted $u"

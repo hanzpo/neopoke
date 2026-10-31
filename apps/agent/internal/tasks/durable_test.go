@@ -18,7 +18,7 @@ import (
 
 const readyScreen = "❯ \n  ⏵⏵ bypass permissions on (shift+tab to cycle)"
 
-var testHost = HostConfig{Prefix: []string{}, Rex: "rex", WorkRoot: "/home/ubuntu/projects", HookURL: "http://127.0.0.1:7331", Repo: "/opt/neopoke"}
+var testHost = HostConfig{Name: "ec2", Prefix: []string{}, Rex: "rex", WorkRoot: "/home/ubuntu/projects", HookURL: "http://127.0.0.1:7331", Repo: "/opt/neopoke"}
 
 // The IDs the fake gives the first task's window and blocks.
 const (
@@ -258,7 +258,7 @@ func setupDurable(t *testing.T, answer string, screens []string, extra func(*Dur
 	h := &harness{store: store, rex: newFakeRex(screens)}
 	opts := DurableOptions{
 		Store: store,
-		Hosts: map[string]HostConfig{HostEC2: testHost, HostMac: func() HostConfig { c := testHost; c.Prefix = []string{"ssh", "mac"}; return c }()},
+		Hosts: map[string]HostConfig{HostEC2: testHost, HostMac: func() HostConfig { c := testHost; c.Name = "mac"; c.Prefix = []string{"ssh", "mac"}; return c }()},
 		Jev:   &fakeJev{answer: answer},
 		OnFinished: func(t *Task) {
 			h.mu.Lock()
@@ -734,6 +734,10 @@ func TestFirstPromptAndAttach(t *testing.T) {
 	}
 	if got := AttachCommand(&Task{ID: 4}); got != `rex do session.select session_id="$(rex -S neopoke session inspect neopoke-agent --json | jq -r .session_id)"` {
 		t.Fatalf("a queued ec2 task has no window yet: %s", got)
+	}
+	cloud := HostCloud
+	if got := AttachCommand(&Task{ID: 4, Host: &cloud}); !strings.Contains(got, "rex -S cloud session inspect") {
+		t.Fatalf("cloud attach = %s", got)
 	}
 }
 

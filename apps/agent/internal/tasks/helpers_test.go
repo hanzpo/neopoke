@@ -14,7 +14,13 @@ import (
 func TestHostConfigsDefaultsAndEnv(t *testing.T) {
 	none := func(string) (string, bool) { return "", false }
 	h := HostConfigs(none, func() int { return 7331 })
-	ec2, mac := h[HostEC2], h[HostMac]
+	ec2, cloud, mac := h[HostEC2], h[HostCloud], h[HostMac]
+	if ec2.Name != "ec2" || cloud.Name != "cloud" || mac.Name != "mac" || len(h) != len(Hosts) {
+		t.Fatal("names")
+	}
+	if strings.Join(cloud.Prefix, " ") != "sudo -n -u cloud -H" || cloud.Rex != "/usr/bin/rex" || cloud.RexServer != "/run/neopoke-rex-cloud/server.sock" || cloud.WorkRoot != "/home/cloud/projects" || cloud.HookBase() != "http://127.0.0.1:7331" || cloud.Cat != "/usr/bin/cat" {
+		t.Fatalf("cloud = %+v", cloud)
+	}
 	if strings.Join(ec2.Prefix, " ") != "sudo -n -u ubuntu -H" || ec2.Rex != "/usr/bin/rex" || ec2.RexServer != "/run/neopoke-rex/server.sock" || ec2.WorkRoot != "/home/ubuntu/projects" || ec2.Repo != "/opt/neopoke" {
 		t.Fatalf("ec2 = %+v", ec2)
 	}
@@ -65,7 +71,7 @@ func TestShq(t *testing.T) {
 }
 
 func TestHostRunLocalAndErrors(t *testing.T) {
-	cfg := HostConfig{}
+	cfg := HostConfig{Name: "ec2"}
 	out, err := HostRun(cfg, "/bin/sh", []string{"-c", "cat; echo done"}, []byte("in "), 0)
 	if err != nil || out != "in done\n" {
 		t.Fatalf("out = %q %v", out, err)
@@ -102,7 +108,7 @@ func TestHostRunRemoteQuoting(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nfor a in \"$@\"; do echo \"[$a]\"; done\n[ -z \"$FAKE_SSH_FAIL\" ] || { echo \"$FAKE_SSH_FAIL\" >&2; exit 255; }\n"), 0o755)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	cfg := HostConfig{Prefix: []string{"ssh", "-o", "BatchMode=yes", "me@mac"}, Rex: "/Applications/Rex Server.app/rex"}
+	cfg := HostConfig{Name: "mac", Prefix: []string{"ssh", "-o", "BatchMode=yes", "me@mac"}, Rex: "/Applications/Rex Server.app/rex"}
 	out, err := HostRex(cfg, 0).run([]string{"window", "new", "-s", Session, "it's"}, "")
 	if err != nil || out != "[-o]\n[BatchMode=yes]\n[me@mac]\n['/Applications/Rex Server.app/rex' window new -s neopoke-agent 'it'\\''s' --autostart=false]\n" {
 		t.Fatalf("out = %q %v", out, err)

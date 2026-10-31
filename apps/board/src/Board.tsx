@@ -1,4 +1,5 @@
-import { Cloud, Eye, EyeSlash, Laptop } from "@phosphor-icons/react";
+import { Eye, EyeSlash } from "@phosphor-icons/react";
+import { HostIcon, hostName } from "./hosts.tsx";
 import type { CSSProperties } from "react";
 import type { Status, Task, Usage } from "./api.ts";
 import { PRChip } from "./pr.tsx";
@@ -107,8 +108,8 @@ function Card({ t, i, active, onOpen }: { t: Task; i: number; active: boolean; o
       {t.status === "failed" && t.error && <p className="card-sub bad">{t.error}</p>}
       <div className="card-meta">
         <span className="chip">
-          {t.host === "mac" ? <Laptop size={13} /> : <Cloud size={13} />}
-          {t.host === "mac" ? "Mac" : "EC2"}
+          <HostIcon host={t.host} size={13} />
+          {hostName(t.host)}
         </span>
         {t.pr && <PRChip pr={t.pr} />}
         {where && <span className="chip mono">{where}</span>}

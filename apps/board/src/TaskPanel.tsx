@@ -6,11 +6,9 @@ import {
   CaretRight,
   ChatCircleText,
   CheckCircle,
-  Cloud,
   Copy,
   Eye,
   EyeSlash,
-  Laptop,
   ListBullets,
   Question,
   SidebarSimple,
@@ -21,6 +19,7 @@ import {
 } from "@phosphor-icons/react";
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Api, Status, Task, TranscriptEntry } from "./api.ts";
+import { HostIcon, hostName } from "./hosts.tsx";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
 import { GAP, stamp } from "./Chat.tsx";
 import { PRButton, PRDetails } from "./pr.tsx";
@@ -292,8 +291,8 @@ export function TaskPanel({
           <dd className="with-icon">
             {durable ? (
               <>
-                {task.host === "mac" ? <Laptop size={15} /> : <Cloud size={15} />}
-                {agentName(task)} on {task.host === "mac" ? "Mac" : "EC2"}
+                <HostIcon host={task.host} size={15} />
+                {agentName(task)} on {hostName(task.host)}
               </>
             ) : (
               "Quick job"

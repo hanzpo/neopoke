@@ -2,8 +2,8 @@
 Description=neopoke Rex server for durable tasks (coding agent windows), as ubuntu
 # Its own unit so the windows outlive daemon restarts: a server started by the daemon
 # itself would sit in neopoke.service's cgroup and die with every deploy.
-# --tailscale puts it on the tailnet as neopoke-rex, for the Rex app on the Mac; it
-# needs a one-time sign-in (the link is in `rex -S /run/neopoke-rex/server.sock server status`).
+# The tailnet listener goes through the box's own tailscaled, so the Rex app on the Mac
+# reaches it at http://neopoke:7400 and only Hanz's devices get in.
 After=network-online.target
 
 [Service]
@@ -13,7 +13,7 @@ Environment=HOME=/home/ubuntu
 WorkingDirectory=/home/ubuntu
 RuntimeDirectory=neopoke-rex
 RuntimeDirectoryMode=0700
-ExecStart=/usr/bin/rex server run --listen /run/neopoke-rex/server.sock --tailscale --tailscale-hostname neopoke-rex
+ExecStart=/usr/bin/rex server run --listen /run/neopoke-rex/server.sock --extra-listen tailnet://:7400
 Restart=always
 RestartSec=3
 

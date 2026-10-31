@@ -69,7 +69,7 @@ struct AgentTask: Codable, Identifiable, Hashable {
         }
         return c.isEmpty ? nil : c
     }
-    var onMac: Bool { host == "mac" }
+    var place: Host { Host.all.first { $0.id == (host ?? "ec2") } ?? Host.all[0] }
     /// What a blocked task is asking, without the "waiting on Hanz:" prefix.
     var question: String? { progress.map { $0.replacingOccurrences(of: "waiting on Hanz: ", with: "") } }
 }
@@ -338,4 +338,18 @@ extension String {
         if s < 86400 { return "\(Int((s / 3600).rounded()))h ago" }
         return "\(Int((s / 86400).rounded()))d ago"
     }
+}
+
+/// Where a durable task runs.
+struct Host: Identifiable {
+    let id: String
+    let name: String
+    let icon: String
+    let root: String
+
+    static let all = [
+        Host(id: "ec2", name: "EC2", icon: "server.rack", root: "/home/ubuntu/projects/…"),
+        Host(id: "cloud", name: "Cloud", icon: "cloud", root: "/home/cloud/projects/…"),
+        Host(id: "mac", name: "Mac", icon: "laptopcomputer", root: "~/projects/…"),
+    ]
 }

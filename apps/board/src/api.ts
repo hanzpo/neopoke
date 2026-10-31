@@ -6,13 +6,15 @@ export const API = import.meta.env.VITE_API_URL ?? "https://neopoke.taila023d5.t
 
 export type Status = "queued" | "running" | "blocked" | "awaiting" | "done" | "failed" | "stopped";
 
+export type Host = "ec2" | "cloud" | "mac";
+
 export interface Task {
   id: number;
   goal: string;
   context: string | null;
   status: Status;
   kind: "ephemeral" | "durable";
-  host: "ec2" | "mac" | null;
+  host: Host | null;
   agent: string | null;
   agent_name?: string;
   cwd: string | null;

@@ -21,19 +21,25 @@ getent group neopoke >/dev/null || sudo groupadd neopoke
 id neo >/dev/null 2>&1 || sudo useradd -m -d "$NEO_HOME" -s /bin/bash -G neopoke neo
 id neo-worker >/dev/null 2>&1 || sudo useradd -m -d "$WORKER_HOME" -s /bin/bash -G neopoke neo-worker
 sudo usermod -aG neopoke ubuntu
+# cloud: the user cloud agents run as (the cloud host), apart from ubuntu's work and sudo.
+id cloud >/dev/null 2>&1 || sudo useradd -m -s /bin/bash -G neopoke cloud
 sudo chmod 750 "$NEO_HOME" "$WORKER_HOME"
 sudo chgrp neopoke "$NEO_HOME"
 
 echo "== github cli auth for both users (needed for self-improvement pushes)"
 if [ -f /home/ubuntu/.config/gh/hosts.yml ]; then
-  for u in neo neo-worker; do
+  for u in neo neo-worker cloud; do
     H=$(getent passwd "$u" | cut -d: -f6)
     sudo mkdir -p "$H/.config/gh" && sudo cp /home/ubuntu/.config/gh/hosts.yml "$H/.config/gh/hosts.yml"
     sudo chown "$u:$u" "$H/.config" && sudo chown -R "$u:$u" "$H/.config/gh" && sudo chmod 600 "$H/.config/gh/hosts.yml"
     sudo -u "$u" -H git config --global credential."https://github.com".helper '!/usr/bin/gh auth git-credential'
+    [ "$u" = cloud ] && continue
     sudo -u "$u" -H git config --global user.name neo
     sudo -u "$u" -H git config --global user.email neo@hanzpo.com
   done
+  # Cloud agents commit as Hanz, like the ones on ubuntu.
+  sudo -u cloud -H git config --global user.name hanzpo
+  sudo -u cloud -H git config --global user.email hanznathanpo@gmail.com
 fi
 
 echo "== checkout at $REPO (owned by neo, world-readable; https + gh credentials so neo can push)"
@@ -52,7 +58,11 @@ command -v gcc >/dev/null || { sudo apt-get update -q && sudo DEBIAN_FRONTEND=no
 sudo -u neo -H bash -c "cd $REPO && pnpm install --frozen-lockfile -s"
 # Durable tasks can run Codex or OpenCode as well as Claude Code; each still needs its
 # own login as ubuntu (codex login --device-auth, opencode auth login).
-sudo -u ubuntu -i bash -lc "npm i -g --prefix ~/.local --silent @openai/codex@0.165.0 @opencode/cli@2.2.0"
+for u in ubuntu cloud; do
+  sudo -u "$u" -i bash -lc "npm i -g --prefix ~/.local --silent @openai/codex@0.165.0 @opencode/cli@2.2.0"
+done
+# Claude Code for the cloud user; it still needs its own /login, in the cloud host's Rex.
+sudo -u cloud -i bash -lc "command -v claude >/dev/null || curl -fsSL https://claude.ai/install.sh | bash"
 sudo -u neo -H bash -c "cd $REPO/apps/browser && /usr/local/bin/uv sync --frozen -q"
 
 echo "== state: migrate $OLD_STATE -> $STATE"

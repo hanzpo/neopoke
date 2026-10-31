@@ -1,6 +1,7 @@
 import { ChatsCircle, Kanban, Key, Lightning, MagnifyingGlass, Plus, SignOut, X } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Api, Task } from "./api.ts";
+import type { Api, Host, Task } from "./api.ts";
+import { HOSTS } from "./hosts.tsx";
 import type { Auth } from "./auth.ts";
 import { BoardView } from "./Board.tsx";
 import { Chat } from "./Chat.tsx";
@@ -15,7 +16,7 @@ import { UsageCard } from "./UsageCard.tsx";
 type View = "board" | "quick" | "chat" | "logins";
 const VIEWS: View[] = ["board", "quick", "chat", "logins"];
 const TITLES: Record<View, string> = { board: "Board", quick: "Quick jobs", chat: "Chat", logins: "Logins" };
-type HostFilter = "all" | "ec2" | "mac";
+type HostFilter = "all" | Host;
 
 /** The signed-in app: sidebar (or the phone tab bar), toolbar, the current view, and overlays. */
 export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpired: () => void }) {
@@ -227,9 +228,9 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           )}
           {view === "board" && (
             <div className="segmented host-filter has-ind" role="group" aria-label="Host" ref={hostRef}>
-              {(["all", "ec2", "mac"] as const).map((h) => (
-                <button key={h} className={host === h ? "on" : ""} onClick={() => setHost(h)}>
-                  {h === "all" ? "All hosts" : h === "ec2" ? "EC2" : "Mac"}
+              {[{ id: "all" as const, name: "All hosts" }, ...HOSTS].map((h) => (
+                <button key={h.id} className={host === h.id ? "on" : ""} onClick={() => setHost(h.id)}>
+                  {h.name}
                 </button>
               ))}
             </div>

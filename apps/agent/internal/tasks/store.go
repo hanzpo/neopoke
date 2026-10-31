@@ -45,7 +45,7 @@ type Task struct {
 	// Progress is the last progress line, for status queries.
 	Progress *string `json:"progress"`
 	Kind     string  `json:"kind"`
-	// Host is where a durable task's Rex window lives ("ec2" or "mac").
+	// Host is where a durable task's Rex window lives ("ec2", "cloud" or "mac").
 	Host *string `json:"host"`
 	// Window is the Rex ID of a durable task's window, e.g. "window:01a…".
 	Window *string `json:"window"`
@@ -273,7 +273,7 @@ func (s *Store) Create(roomID, goal, context string, o CreateOptions) (*Task, er
 		}
 		host = o.Host
 		if o.Host == "" {
-			host = "ec2"
+			host = HostEC2
 		}
 	}
 	t, err := scanTask(s.db.QueryRow("insert into tasks (room_id, goal, context, kind, host, cwd, agent) values (?, ?, ?, ?, ?, ?, ?) returning "+columns,

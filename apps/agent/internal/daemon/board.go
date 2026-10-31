@@ -845,7 +845,7 @@ func agentOf(b map[string]any, def func() string) string {
 }
 
 func hostOf(b map[string]any) string {
-	if h, ok := b["host"].(string); ok && (h == tasks.HostMac || h == tasks.HostEC2) {
+	if h, ok := b["host"].(string); ok && tasks.IsHost(h) {
 		return h
 	}
 	return ""

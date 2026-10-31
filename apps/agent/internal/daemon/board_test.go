@@ -327,6 +327,10 @@ func TestBoardTaskRoutes(t *testing.T) {
 	if inRex["host"] != "mac" || !strings.HasPrefix(fmt.Sprint(inRex["attach"]), "rex do session.select") {
 		t.Fatal(string(rexBody))
 	}
+	_, cloudBody := c.do("POST", "/api/tasks", auth, map[string]string{"goal": "in the cloud", "kind": "durable", "host": "cloud"})
+	if !strings.Contains(string(cloudBody), `"host":"cloud"`) {
+		t.Fatal(string(cloudBody))
+	}
 	if inRex["agent"] != "claude" || inRex["agent_name"] != "Claude" || created["agent_name"] != nil {
 		t.Fatal("the default agent, and none for a quick job", string(rexBody), string(body))
 	}

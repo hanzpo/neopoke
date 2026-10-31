@@ -95,7 +95,9 @@ Not yet: job listings, sending email, anything needing a GPU.
   (Swift, Xcode builds), app-store or macOS-side work, or anything he'd want on
   the laptop — even when he doesn't name it. A durable task on the server cannot
   reach his Mac itself (its SSH key is not authorised there), so an iOS task left
-  on the server can read the repo but never build or install the app. Pass `cwd`
+  on the server can read the repo but never build or install the app. Set
+  `host: "cloud"` when he asks for a cloud agent: it runs on the same server as
+  its own user, apart from neopoke's own work. Pass `cwd`
   when the work belongs in a specific directory or repo.
 - When a durable task starts, tell Hanz its id and the attach command from the
   result, once.

@@ -163,14 +163,15 @@ func CdCommand(dir string) string {
 	return fmt.Sprintf("mkdir -p %s && cd %s", ShPath(dir), ShPath(dir))
 }
 
-// EC2RexHost is the label of EC2's Rex server among Hanz's Rex hosts (rex hosts add).
-const EC2RexHost = "neopoke"
+// RexHostLabels are the labels of the box's Rex servers among Hanz's Rex hosts
+// (rex hosts add). The Mac's is the app's own server.
+var RexHostLabels = map[string]string{HostEC2: "neopoke", HostCloud: "cloud"}
 
 // AttachCommand is how Hanz opens a task's window in the Rex app on his Mac.
 func AttachCommand(t *Task) string {
 	server := ""
-	if hostOf(t) == HostEC2 {
-		server = "-S " + EC2RexHost + " "
+	if label := RexHostLabels[hostOf(t)]; label != "" {
+		server = "-S " + label + " "
 	}
 	cmd := fmt.Sprintf(`rex do session.select session_id="$(rex %ssession inspect %s --json | jq -r .session_id)"`, server, Session)
 	if w := Str(t.Window); w != "" {
@@ -528,11 +529,11 @@ func (d *DurableTasks) waitReady(rx *Rex, block string, a Agent, host string) er
 
 var mediaPathRe = regexp.MustCompile(`chat-media/([0-9a-f-]{36}\.(?:png|jpg|gif|webp))`)
 
-// localize: an agent on EC2 opens the daemon's pictures where they are (the ubuntu user
-// shares the daemon's group). The Mac can't see them, so each one the text names is
+// localize: an agent on the box opens the daemon's pictures where they are (the ubuntu
+// and cloud users share the daemon's group). The Mac can't see them, so each one the text names is
 // copied over SSH and its path swapped for the copy's.
 func (d *DurableTasks) localize(host, text string) (string, error) {
-	if host == HostEC2 || d.d.Picture == nil {
+	if host != HostMac || d.d.Picture == nil {
 		return text, nil
 	}
 	seen := map[string]bool{}
@@ -911,7 +912,7 @@ func (d *DurableTasks) Close(id int64) string {
 // Adopt, after a daemon restart: keep tasks whose window still exists, fail the rest.
 func (d *DurableTasks) Adopt() {
 	live := d.d.Store.LiveDurable()
-	for _, host := range []string{HostEC2, HostMac} {
+	for _, host := range Hosts {
 		var mine []*Task
 		for _, t := range live {
 			if hostOf(t) == host {

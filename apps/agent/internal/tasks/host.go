@@ -1,5 +1,6 @@
 // The hosts durable tasks run on. On EC2 the daemon (user neo) drives the `ubuntu`
-// user's Rex server through one sudoers rule; on the Mac it goes over SSH through
+// user's Rex server, and the cloud host is the `cloud` user's on the same box, both
+// through one sudoers rule; on the Mac it goes over SSH through
 // Tailscale. Everything else (Claude, the shell, a dev server) runs inside Rex's blocks.
 
 package tasks
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -18,12 +20,21 @@ import (
 
 // Hosts a durable task can run on.
 const (
-	HostEC2 = "ec2"
-	HostMac = "mac"
+	HostEC2   = "ec2"
+	HostMac   = "mac"
+	HostCloud = "cloud"
 )
+
+// Hosts are every host, in the order the board lists them.
+var Hosts = []string{HostEC2, HostCloud, HostMac}
+
+// IsHost is whether name is one of Hosts.
+func IsHost(name string) bool { return slices.Contains(Hosts, name) }
 
 // HostConfig is how the daemon reaches one host.
 type HostConfig struct {
+	// Name is the host's name in errors.
+	Name string
 	// Prefix is how to run a command on the host: argv prefix before "rex ...".
 	Prefix []string
 	// Rex is the rex binary on the host (rex.go).
@@ -101,10 +112,6 @@ func HostRun(cfg HostConfig, bin string, args []string, input []byte, timeout ti
 	if !errors.As(err, &exitErr) {
 		return "", err
 	}
-	where := "ec2"
-	if remote {
-		where = "mac"
-	}
 	first := ""
 	if len(args) > 0 {
 		first = args[0]
@@ -117,7 +124,7 @@ func HostRun(cfg HostConfig, bin string, args []string, input []byte, timeout ti
 		}
 		msg = "exit " + code
 	}
-	return "", fmt.Errorf("%s %s on %s: %s", bin[strings.LastIndex(bin, "/")+1:], first, where, msg)
+	return "", fmt.Errorf("%s %s on %s: %s", bin[strings.LastIndex(bin, "/")+1:], first, cfg.Name, msg)
 }
 
 // HostConfigs are the host settings from the environment (os.LookupEnv in the
@@ -129,24 +136,34 @@ func HostConfigs(lookup func(string) (string, bool), apiPort func() int) map[str
 		}
 		return def
 	}
-	var prefix []string
-	for _, w := range strings.Split(env("NEOPOKE_DURABLE_EC2_PREFIX", "sudo -n -u ubuntu -H"), " ") {
-		if w != "" {
-			prefix = append(prefix, w)
-		}
-	}
+	words := func(k, def string) []string { return strings.Fields(env(k, def)) }
+	hookURL := func() string { return fmt.Sprintf("http://127.0.0.1:%d", apiPort()) }
 	return map[string]HostConfig{
 		HostEC2: {
-			Prefix: prefix,
+			Name:   HostEC2,
+			Prefix: words("NEOPOKE_DURABLE_EC2_PREFIX", "sudo -n -u ubuntu -H"),
 			Rex:    env("NEOPOKE_DURABLE_EC2_REX", "/usr/bin/rex"),
 			// neopoke-rex.service's server (deploy/systemd).
 			RexServer:   env("NEOPOKE_DURABLE_EC2_REX_SERVER", "/run/neopoke-rex/server.sock"),
 			WorkRoot:    env("NEOPOKE_DURABLE_EC2_ROOT", "/home/ubuntu/projects"),
 			Repo:        env("NEOPOKE_REPO", "/opt/neopoke"),
 			Cat:         "/usr/bin/cat",
-			HookURLFunc: func() string { return fmt.Sprintf("http://127.0.0.1:%d", apiPort()) },
+			HookURLFunc: hookURL,
+		},
+		// The cloud agents' own user and Rex server on the EC2 box
+		// (neopoke-rex-cloud.service), apart from neopoke's own work.
+		HostCloud: {
+			Name:        HostCloud,
+			Prefix:      words("NEOPOKE_DURABLE_CLOUD_PREFIX", "sudo -n -u cloud -H"),
+			Rex:         env("NEOPOKE_DURABLE_EC2_REX", "/usr/bin/rex"),
+			RexServer:   env("NEOPOKE_DURABLE_CLOUD_REX_SERVER", "/run/neopoke-rex-cloud/server.sock"),
+			WorkRoot:    env("NEOPOKE_DURABLE_CLOUD_ROOT", "/home/cloud/projects"),
+			Repo:        env("NEOPOKE_REPO", "/opt/neopoke"),
+			Cat:         "/usr/bin/cat",
+			HookURLFunc: hookURL,
 		},
 		HostMac: {
+			Name: HostMac,
 			// accept-new: trust the Mac's host key on first contact (over the tailnet), pin it after.
 			Prefix: []string{
 				"ssh",

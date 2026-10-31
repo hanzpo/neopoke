@@ -59,7 +59,7 @@ func TestHostRexRunsTheCLIAndAStoppedServerIsTransient(t *testing.T) {
 		t.Fatalf("a host's own server: %q %v", out, err)
 	}
 	t.Setenv("FAKE_REX_DOWN", "1")
-	err = HostRex(HostConfig{Rex: bin}, 0).EnsureSession()
+	err = HostRex(HostConfig{Name: "ec2", Rex: bin}, 0).EnsureSession()
 	if err == nil || err.Error() != "rex new on ec2: the Rex server is not running" || PermanentHostError(err.Error()) || !TransientHostError(err.Error()) {
 		t.Fatalf("a Rex that is not running is like a Mac asleep: %v", err)
 	}

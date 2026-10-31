@@ -1,6 +1,7 @@
-import { Cloud, Laptop, X } from "@phosphor-icons/react";
+import { X } from "@phosphor-icons/react";
+import { HOSTS, HostIcon } from "./hosts.tsx";
 import { useEffect, useState, type FormEvent } from "react";
-import type { Agent, Api, Task } from "./api.ts";
+import type { Agent, Api, Host, Task } from "./api.ts";
 import { Button, IconButton } from "./ui.tsx";
 
 export function NewTask({
@@ -17,7 +18,7 @@ export function NewTask({
 }) {
   const [goal, setGoal] = useState("");
   const [kind, setKind] = useState<"auto" | "ephemeral" | "durable">("auto");
-  const [host, setHost] = useState<"ec2" | "mac">("ec2");
+  const [host, setHost] = useState<Host>("ec2");
   const [cwd, setCwd] = useState("");
   const [agents, setAgents] = useState<Agent[]>([]);
   const [agent, setAgent] = useState<string | null>(null);
@@ -115,12 +116,11 @@ export function NewTask({
                 <div className="form-field">
                   <span className="form-label">Host</span>
                   <div className="segmented">
-                    <button type="button" className={host === "ec2" ? "on" : ""} onClick={() => setHost("ec2")}>
-                      <Cloud size={14} /> EC2
-                    </button>
-                    <button type="button" className={host === "mac" ? "on" : ""} onClick={() => setHost("mac")}>
-                      <Laptop size={14} /> Mac
-                    </button>
+                    {HOSTS.map((h) => (
+                      <button type="button" key={h.id} className={host === h.id ? "on" : ""} onClick={() => setHost(h.id)}>
+                        <HostIcon host={h.id} size={14} /> {h.name}
+                      </button>
+                    ))}
                   </div>
                 </div>
                 <label className="form-field grow">
@@ -129,7 +129,7 @@ export function NewTask({
                     className="mono"
                     value={cwd}
                     onChange={(e) => setCwd(e.target.value)}
-                    placeholder={host === "mac" ? "~/projects/…" : "/home/ubuntu/projects/…"}
+                    placeholder={HOSTS.find((h) => h.id === host)!.root}
                   />
                 </label>
               </div>

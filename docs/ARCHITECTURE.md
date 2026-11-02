@@ -130,8 +130,10 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   EC2 it runs as `ubuntu` (the daemon has one sudoers rule for `ubuntu`'s `rex`; working
   directories live under `/home/ubuntu/projects`); on the Mac over SSH, against the Rex app's
   own server. The manager types
-  into the agent, runs shell commands and reads the screen through the API; Hanz can
-  attach to the same window. The agent's hooks POST to `/durable/<id>/hook` with a
+  into the agent, runs shell commands, presses keys (`keys.go`: Ctrl-C, Escape, Enter,
+  arrows, or text typed with no Enter, for the y/n questions, menus and permission
+  dialogs a message cannot answer; `task_keys`, `POST /tasks/<id>/keys`) and reads the
+  screen through the API; Hanz can attach to the same window. The agent's hooks POST to `/durable/<id>/hook` with a
   per-task token: `Stop` carries its last message and Jev decides finished or needs Hanz
   (`durable.stop`).
   **Agents** (`agent.go`, `tasks.agent`): each task runs one of Claude Code
@@ -184,7 +186,7 @@ never through Cloudflare: the daemon serves the board API on loopback :7340 and
 `tailscale serve` publishes it to the tailnet only, at `https://neopoke.<tailnet>.ts.net`.
 Every `/api` request carries a Google ID token for an email in `NEOPOKE_BOARD_EMAILS`.
 It shows durable tasks as a kanban, quick jobs as a table, each task's conversation,
-live terminal blocks and activity, and each agent's and OpenCode Go's usage; Hanz can message the agent,
+live terminal blocks (with a key bar, and the screen takes typed keys when clicked) and activity, and each agent's and OpenCode Go's usage; Hanz can message the agent,
 run commands, start a dev server, interrupt or close tasks from it. The Logins tab shows neo's
 site sessions, starts logins, follows a running one with the browser's picture and takes the
 Duo passcode (`/api/logins`, backed by `internal/sites` and the sidecar's `/login/status`,

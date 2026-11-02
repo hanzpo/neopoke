@@ -200,7 +200,20 @@ func (f *fakeCalendar) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		for k, v := range body {
-			e[k] = v
+			// Google merges nested objects field by field; a null clears a field.
+			sub, isObj := v.(map[string]any)
+			cur, hadObj := e[k].(map[string]any)
+			if !isObj || !hadObj {
+				e[k] = v
+				continue
+			}
+			for sk, sv := range sub {
+				if sv == nil {
+					delete(cur, sk)
+				} else {
+					cur[sk] = sv
+				}
+			}
 		}
 		writeJSON(w, e)
 	case r.Method == "DELETE":
@@ -303,6 +316,65 @@ func TestUpsertAdoptsHanzsOwnEntry(t *testing.T) {
 	}
 }
 
+// The STAT 231 midterm: the email only said "Tuesday Nov 3", so neo's entry is
+// all-day, while Hanz already had it at 7 pm. His hours stay; the entry becomes neo's.
+func TestUpsertAllDayAdoptsHisTimedEntryKeepingItsHours(t *testing.T) {
+	c, f := newFakeCalendar(t)
+	ctx := context.Background()
+	f.events["his"] = map[string]any{"id": "his", "summary": "STAT 231 Midterm",
+		"start": map[string]any{"dateTime": "2026-11-04T00:00:00Z", "timeZone": "America/Toronto"},
+		"end":   map[string]any{"dateTime": "2026-11-04T02:00:00Z", "timeZone": "America/Toronto"}}
+	r, err := c.Upsert(ctx, EventInput{Summary: "STAT 231 midterm", Start: "2026-11-03", Description: sp("from mail"), NeoKey: "mail:abc:0"})
+	if err != nil || r.Action != Adopted || r.Event.ID != "his" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	his := f.events["his"]
+	if start := his["start"].(map[string]any); start["dateTime"] != "2026-11-04T00:00:00Z" || start["date"] != nil {
+		t.Fatalf("his start changed: %v", start)
+	}
+	if end := his["end"].(map[string]any); end["dateTime"] != "2026-11-04T02:00:00Z" {
+		t.Fatalf("his end changed: %v", end)
+	}
+	if neoKeyOf(his) != "mail:abc:0" || his["description"] != "from mail" || len(f.events) != 1 {
+		t.Fatal(f.events)
+	}
+}
+
+// When his entry is timed on a different day, the email's date wins and the patch
+// must leave a well-formed all-day start (no dateTime next to the date).
+func TestUpsertAllDayOverTimedEntryClearsDateTime(t *testing.T) {
+	c, f := newFakeCalendar(t)
+	ctx := context.Background()
+	f.events["his"] = map[string]any{"id": "his", "summary": "STAT 231 Midterm",
+		"start": map[string]any{"dateTime": "2026-11-03T00:00:00Z", "timeZone": "America/Toronto"},
+		"end":   map[string]any{"dateTime": "2026-11-03T02:00:00Z", "timeZone": "America/Toronto"}}
+	r, err := c.Upsert(ctx, EventInput{Summary: "STAT 231 midterm", Start: "2026-11-03", NeoKey: "mail:abc:0"})
+	if err != nil || r.Action != Adopted {
+		t.Fatalf("%+v %v", r, err)
+	}
+	for _, k := range []string{"start", "end"} {
+		if tm := f.events["his"][k].(map[string]any); tm["date"] != "2026-11-03" || tm["dateTime"] != nil || tm["timeZone"] != nil {
+			t.Fatalf("%s: %v", k, tm)
+		}
+	}
+}
+
+func TestKeepsHisTime(t *testing.T) {
+	timed := &EventOut{StartAt: "2026-11-04T00:00:00.000Z"} // 7 pm Nov 3 in Toronto
+	if !keepsHisTime(timed, "2026-11-03") {
+		t.Fatal("same Toronto day, timed: should keep")
+	}
+	if keepsHisTime(timed, "2026-11-04") {
+		t.Fatal("different day: should not keep")
+	}
+	if keepsHisTime(timed, "2026-11-03T19:00:00-05:00") {
+		t.Fatal("neo knows a time: should not keep")
+	}
+	if keepsHisTime(&EventOut{StartAt: "2026-11-03T05:00:00.000Z", AllDay: true}, "2026-11-03") {
+		t.Fatal("his is all-day too: nothing to keep")
+	}
+}
+
 func TestUpsertReportsDuplicateRatherThanDeleting(t *testing.T) {
 	c, f := newFakeCalendar(t)
 	ctx := context.Background()
@@ -401,8 +473,8 @@ func TestUpdateOnlySendsGivenFields(t *testing.T) {
 	_, _ = c.Update(ctx, "x", EventPatch{Start: sp("2026-10-07T10:00:00Z"), End: sp("2026-10-07T12:00:00Z"), ReminderMinutes: []float64{10}})
 	want := []string{
 		`{"summary":"new"}`,
-		`{"start":{"date":"2026-10-07"},"end":{"date":"2026-10-07"}}`,
-		`{"start":{"dateTime":"2026-10-07T10:00:00.000Z","timeZone":"America/Toronto"},"end":{"dateTime":"2026-10-07T12:00:00.000Z","timeZone":"America/Toronto"},"reminders":{"useDefault":false,"overrides":[{"method":"popup","minutes":10}]}}`,
+		`{"start":{"date":"2026-10-07","dateTime":null,"timeZone":null},"end":{"date":"2026-10-07","dateTime":null,"timeZone":null}}`,
+		`{"start":{"date":null,"dateTime":"2026-10-07T10:00:00.000Z","timeZone":"America/Toronto"},"end":{"date":null,"dateTime":"2026-10-07T12:00:00.000Z","timeZone":"America/Toronto"},"reminders":{"useDefault":false,"overrides":[{"method":"popup","minutes":10}]}}`,
 	}
 	for i := range want {
 		if bodies[i] != want[i] {

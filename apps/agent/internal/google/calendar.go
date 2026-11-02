@@ -120,6 +120,37 @@ type EventBody struct {
 	ExtendedProperties *ExtendedProperties `json:"extendedProperties,omitempty"`
 }
 
+// patchTime is EventTime as a PATCH sends it. Google merges a patched start or end
+// field by field, so moving an event between timed and all-day has to null out the
+// other kind's fields; otherwise the merged start carries both a date and a dateTime
+// and Google answers 400 "Invalid start time".
+type patchTime struct {
+	Date     *string `json:"date"`
+	DateTime *string `json:"dateTime"`
+	TimeZone *string `json:"timeZone"`
+}
+
+func (t EventTime) patch() *patchTime {
+	nz := func(s string) *string {
+		if s == "" {
+			return nil
+		}
+		return &s
+	}
+	return &patchTime{Date: nz(t.Date), DateTime: nz(t.DateTime), TimeZone: nz(t.TimeZone)}
+}
+
+// patchBody is EventBody for PATCH.
+type patchBody struct {
+	Summary            *string             `json:"summary,omitempty"`
+	Start              *patchTime          `json:"start,omitempty"`
+	End                *patchTime          `json:"end,omitempty"`
+	Description        *string             `json:"description,omitempty"`
+	Location           *string             `json:"location,omitempty"`
+	Reminders          *Reminders          `json:"reminders,omitempty"`
+	ExtendedProperties *ExtendedProperties `json:"extendedProperties,omitempty"`
+}
+
 var (
 	reDueWord    = regexp.MustCompile(`\bdue\b|\bdeadline\b`)
 	reNonAlnum   = regexp.MustCompile(`[^a-z0-9]+`)
@@ -337,20 +368,20 @@ func (c *Calendar) Create(ctx context.Context, in EventInput) (EventOut, error) 
 
 // Update is a partial update; only given fields change.
 func (c *Calendar) Update(ctx context.Context, id string, patch EventPatch) (EventOut, error) {
-	body := EventBody{Summary: patch.Summary, Description: patch.Description, Location: patch.Location}
+	body := patchBody{Summary: patch.Summary, Description: patch.Description, Location: patch.Location}
 	if patch.Start != nil {
 		t, err := ToEventTime(*patch.Start)
 		if err != nil {
 			return EventOut{}, err
 		}
-		body.Start = &t
+		body.Start = t.patch()
 	}
 	if patch.End != nil {
 		t, err := ToEventTime(*patch.End)
 		if err != nil {
 			return EventOut{}, err
 		}
-		body.End = &t
+		body.End = t.patch()
 	} else if patch.Start != nil {
 		end, err := DefaultEnd(*patch.Start)
 		if err != nil {
@@ -360,7 +391,7 @@ func (c *Calendar) Update(ctx context.Context, id string, patch EventPatch) (Eve
 		if err != nil {
 			return EventOut{}, err
 		}
-		body.End = &t
+		body.End = t.patch()
 	}
 	body.Reminders = reminders(patch.ReminderMinutes)
 	body.ExtendedProperties = neoProps(patch.NeoKey)
@@ -438,6 +469,17 @@ func (c *Calendar) FindAdoptable(ctx context.Context, summary, start string, win
 	return nil, nil
 }
 
+// keepsHisTime is whether adopting his entry should leave its times alone: neo only
+// knows the day (an email said "the midterm is Tuesday") and he already put it at an
+// hour on that day. His hours beat an all-day entry.
+func keepsHisTime(his *EventOut, start string) bool {
+	if !isDate(start) || his.AllDay {
+		return false
+	}
+	at, ok := parseDate(his.StartAt)
+	return ok && at.In(tz.Loc).Format("2006-01-02") == start
+}
+
 // Upsert actions.
 const (
 	Created   = "created"
@@ -483,7 +525,11 @@ func (c *Calendar) Upsert(ctx context.Context, in EventInput) (UpsertResult, err
 		if his != nil {
 			// Take over his entry instead of adding a second one beside it.
 			previous := his.Start
-			ev, err := c.Update(ctx, his.ID, in.Patch())
+			patch := in.Patch()
+			if keepsHisTime(his, in.Start) {
+				patch.Start, patch.End = nil, nil
+			}
+			ev, err := c.Update(ctx, his.ID, patch)
 			if err != nil {
 				return UpsertResult{}, err
 			}

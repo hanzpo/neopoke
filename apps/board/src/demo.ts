@@ -327,6 +327,7 @@ export function demoClient(): Api {
     ],
     message: () => ok("sent to Claude in task #71"),
     shell: () => ok("running in the shell."),
+    keys: (_id: number, _pane: number, keys: string[]) => ok(`sent ${keys.join(" ")}.`),
     dev: () => ok("dev server started."),
     stop: () => ok("interrupted."),
     close: () => ok("closed."),

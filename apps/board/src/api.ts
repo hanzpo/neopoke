@@ -118,6 +118,8 @@ export function client(token: string) {
     /** `images` are base64 strings, at most four */
     message: (id: number, text: string, images?: string[]) => call<{ message: string }>("POST", `/api/tasks/${id}/message`, { text, images }),
     shell: (id: number, command: string) => call<{ message: string }>("POST", `/api/tasks/${id}/shell`, { command }),
+    /** key names (enter, escape, ctrl+c, up) and literal text typed without an Enter, in order */
+    keys: (id: number, pane: number, keys: string[]) => call<{ message: string }>("POST", `/api/tasks/${id}/keys`, { pane, keys }),
     dev: (id: number, command: string | null) => call<{ message: string }>("POST", `/api/tasks/${id}/dev`, { command }),
     stop: (id: number) => call<{ message: string }>("POST", `/api/tasks/${id}/stop`),
     close: (id: number) => call<{ message: string }>("POST", `/api/tasks/${id}/close`),

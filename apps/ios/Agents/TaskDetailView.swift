@@ -475,13 +475,22 @@ struct TerminalView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if task.window != nil {
-                Composer(placeholder: ["Message \(task.agentLabel)…", "Run a command…", "Start a dev server, e.g. npm run dev…"][pane], text: $draft, mono: pane != 0) { text in
-                    Task {
-                        var msg = ""
-                        let err = await model.run { api in
-                            msg = pane == 0 ? try await api.message(task.id, text) : pane == 1 ? try await api.shell(task.id, text) : try await api.dev(task.id, text)
+                VStack(spacing: 0) {
+                    KeyBar(draft: $draft) { keys in
+                        Task {
+                            var msg = ""
+                            let err = await model.run { api in msg = try await api.keys(task.id, pane: pane, keys) }
+                            if let err { toast = err } else if keys.count > 1 || !isKeyName(keys[0]) { toast = msg }
                         }
-                        toast = err ?? msg
+                    }
+                    Composer(placeholder: ["Message \(task.agentLabel)…", "Run a command…", "Start a dev server, e.g. npm run dev…"][pane], text: $draft, mono: pane != 0) { text in
+                        Task {
+                            var msg = ""
+                            let err = await model.run { api in
+                                msg = pane == 0 ? try await api.message(task.id, text) : pane == 1 ? try await api.shell(task.id, text) : try await api.dev(task.id, text)
+                            }
+                            toast = err ?? msg
+                        }
                     }
                 }
             }
@@ -494,6 +503,69 @@ struct TerminalView: View {
                 try? await Task.sleep(for: .seconds(1.5))
             }
         }
+    }
+}
+
+private struct Keycap: Identifiable {
+    let key: String
+    let label: String
+    var id: String { key }
+}
+
+private let keyBar = [Keycap(key: "ctrl+c", label: "Ctrl+C"), Keycap(key: "escape", label: "Esc"), Keycap(key: "tab", label: "Tab"), Keycap(key: "up", label: "↑"), Keycap(key: "down", label: "↓"), Keycap(key: "enter", label: "Enter")]
+
+private func isKeyName(_ s: String) -> Bool { keyBar.contains { $0.key == s } }
+
+/// Keycaps for the keys interactive prompts and agents want, plus "Type", which sends the
+/// draft as it is, with no Enter, for a prompt that wants a bare "y" or a name.
+struct KeyBar: View {
+    @Binding var draft: String
+    let press: ([String]) -> Void
+
+    private var typed: String { draft.trimmingCharacters(in: .newlines) }
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(keyBar) { k in
+                    Button(k.label) { press([k.key]) }
+                        .buttonStyle(KeycapStyle())
+                        .accessibilityLabel(k.key)
+                }
+                if !typed.isEmpty {
+                    Button {
+                        let t = typed
+                        draft = ""
+                        press([t])
+                    } label: {
+                        Label("Type", systemImage: "keyboard")
+                    }
+                    .buttonStyle(KeycapStyle())
+                    .accessibilityHint("Types the text without Enter")
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 6)
+        }
+    }
+}
+
+/// A key on a keyboard: a lip along the bottom edge, as GitHub draws kbd.
+struct KeycapStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundStyle(Color.fg)
+            .frame(minWidth: 30)
+            .padding(.horizontal, 9).padding(.vertical, 5)
+            .background(configuration.isPressed ? Color.surface2 : Color.surface, in: RoundedRectangle(cornerRadius: 7))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(Color.line, lineWidth: 1)
+            )
+            .background(
+                RoundedRectangle(cornerRadius: 7).fill(Color.line).offset(y: configuration.isPressed ? 0 : 1.5)
+            )
+            .offset(y: configuration.isPressed ? 1 : 0)
     }
 }
 

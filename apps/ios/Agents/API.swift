@@ -315,6 +315,10 @@ struct API {
         return try await (call("POST", "api/tasks/\(id)/message", ["text": text, "images": pictures], timeout: images.isEmpty ? 20 : 120) as Message).message
     }
     func shell(_ id: Int, _ command: String) async throws -> String { try await (call("POST", "api/tasks/\(id)/shell", ["command": command]) as Message).message }
+    /// Key names (enter, escape, ctrl+c, up) and literal text typed without an Enter, in order.
+    func keys(_ id: Int, pane: Int, _ keys: [String]) async throws -> String {
+        try await (call("POST", "api/tasks/\(id)/keys", ["pane": pane, "keys": keys]) as Message).message
+    }
     func dev(_ id: Int, _ command: String?) async throws -> String { try await (call("POST", "api/tasks/\(id)/dev", ["command": command]) as Message).message }
     func stop(_ id: Int) async throws -> String { try await (call("POST", "api/tasks/\(id)/stop", [:]) as Message).message }
     func close(_ id: Int) async throws -> String { try await (call("POST", "api/tasks/\(id)/close", [:]) as Message).message }

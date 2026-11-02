@@ -33,6 +33,7 @@ export default function managerTools(pi: ExtensionAPI) {
     "stop_task",
     "message_task",
     "task_shell",
+    "task_keys",
     "task_dev",
     "task_screen",
     "close_task",
@@ -150,6 +151,25 @@ export default function managerTools(pi: ExtensionAPI) {
     parameters: Type.Object({ id: Type.Number(), command: Type.String() }),
     async execute(_id, p) {
       return text((await api("POST", `/tasks/${p.id}/shell`, { command: p.command })).message);
+    },
+  });
+
+  pi.registerTool({
+    name: "task_keys",
+    label: "Task keys",
+    description:
+      "Press keys in a durable task's pane: answer an interactive prompt (\"y\" then \"enter\", arrows to pick an option), interrupt with \"ctrl+c\", dismiss with \"escape\", or type text without submitting it. Each item is a key name (enter, escape, tab, up, down, ctrl+c, alt+x, f5) or literal text typed as it is; keys are pressed in order. Check task_screen first to see the prompt.",
+    promptSnippet: "Press keys (Ctrl-C, Enter, arrows, y/n) in a durable task's pane",
+    promptGuidelines: [
+      "Use task_keys, not message_task, when a durable task's screen shows an interactive prompt (a y/n question, a menu, a permission dialog) or when Hanz asks to press a key or send Ctrl-C to a pane.",
+    ],
+    parameters: Type.Object({
+      id: Type.Number(),
+      keys: Type.Array(Type.String(), { description: "key names and literal text, in order, e.g. [\"y\", \"enter\"] or [\"ctrl+c\"]" }),
+      pane: Type.Optional(Type.Number({ description: "0 agent (default), 1 shell, 2 dev" })),
+    }),
+    async execute(_id, p) {
+      return text((await api("POST", `/tasks/${p.id}/keys`, { keys: p.keys, pane: p.pane ?? 0 })).message);
     },
   });
 

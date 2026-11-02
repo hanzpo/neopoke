@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -62,8 +63,14 @@ func (f *fakeDurable) Message(id int64, text string, pics []tasks.Picture) (stri
 }
 func (f *fakeDurable) Stop(int64) (string, error)          { return "stopped", nil }
 func (f *fakeDurable) Shell(int64, string) (string, error) { return "ran", nil }
-func (f *fakeDurable) Dev(int64, string) (string, error)   { return "dev", nil }
-func (f *fakeDurable) Close(int64) string                  { return "closed" }
+func (f *fakeDurable) Keys(_ int64, pane int, keys []string) (string, error) {
+	if keys[0] == "bogus" {
+		return "", errors.New("bogus is not a key")
+	}
+	return fmt.Sprintf("keys %d %s", pane, strings.Join(keys, " ")), nil
+}
+func (f *fakeDurable) Dev(int64, string) (string, error) { return "dev", nil }
+func (f *fakeDurable) Close(int64) string                { return "closed" }
 func (f *fakeDurable) Capture(int64, int, int) (string, error) {
 	return "screen", nil
 }
@@ -219,6 +226,18 @@ func TestBoardSignInListCORSChatPictures(t *testing.T) {
 	if res, _ := c.do("POST", fmt.Sprintf("/durable/%d/hook", tk.ID), map[string]string{"x-neopoke-hook": "nope"}, "{}"); res.StatusCode != 401 {
 		t.Fatal("bad hook token", res.StatusCode)
 	}
+	if _, body := c.do("POST", fmt.Sprintf("/api/tasks/%d/keys", tk.ID), auth, map[string]any{"keys": []string{"y", "enter"}}); string(body) != `{"message":"keys 0 y enter"}` {
+		t.Fatal("keys", string(body))
+	}
+	if _, body := c.do("POST", fmt.Sprintf("/api/tasks/%d/keys", tk.ID), auth, map[string]any{"keys": "ctrl+c", "pane": 2}); string(body) != `{"message":"keys 2 ctrl+c"}` {
+		t.Fatal("one key as a string, in the dev block", string(body))
+	}
+	if res, body := c.do("POST", fmt.Sprintf("/api/tasks/%d/keys", tk.ID), auth, map[string]any{"keys": []string{"bogus"}}); res.StatusCode != 400 || !strings.Contains(string(body), "not a key") {
+		t.Fatal("bad key", res.StatusCode, string(body))
+	}
+	if res, _ := c.do("POST", fmt.Sprintf("/api/tasks/%d/keys", tk.ID), auth, map[string]any{}); res.StatusCode != 400 {
+		t.Fatal("keys required", res.StatusCode)
+	}
 	if res, _ := c.do("POST", "/api/chat", auth, map[string]string{"text": "  what's running?  "}); res.StatusCode != 202 {
 		t.Fatal("chat post", res.StatusCode)
 	}
@@ -360,6 +379,9 @@ func TestBoardTaskRoutes(t *testing.T) {
 		t.Fatal(string(body))
 	}
 	if res, body := c.do("POST", fmt.Sprintf("/api/tasks/%d/shell", id), auth, map[string]string{"command": "ls"}); res.StatusCode != 400 || !strings.Contains(string(body), "only durable tasks") {
+		t.Fatal(string(body))
+	}
+	if res, body := c.do("POST", fmt.Sprintf("/api/tasks/%d/keys", id), auth, map[string]any{"keys": []string{"ctrl+c"}}); res.StatusCode != 400 || !strings.Contains(string(body), "only durable tasks") {
 		t.Fatal(string(body))
 	}
 	_, body = c.do("POST", fmt.Sprintf("/api/tasks/%d/stop", id), auth, map[string]string{})

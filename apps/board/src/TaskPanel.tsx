@@ -9,6 +9,7 @@ import {
   Copy,
   Eye,
   EyeSlash,
+  Keyboard,
   ListBullets,
   Question,
   SidebarSimple,
@@ -17,7 +18,7 @@ import {
   Wrench,
   X,
 } from "@phosphor-icons/react";
-import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import type { Api, Status, Task, TranscriptEntry } from "./api.ts";
 import { HostIcon, hostName } from "./hosts.tsx";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
@@ -576,11 +577,55 @@ const panes = (t: Task) =>
     { n: 2, label: "Dev server", hint: "Start a dev server, e.g. npm run dev…" },
   ] as const;
 
+/** The keys on the terminal's key bar: the ones interactive prompts and agents want. */
+const KEY_BAR: { key: string; label: string; title: string }[] = [
+  { key: "ctrl+c", label: "Ctrl+C", title: "Interrupt (Ctrl+C)" },
+  { key: "escape", label: "Esc", title: "Escape" },
+  { key: "tab", label: "Tab", title: "Tab" },
+  { key: "up", label: "↑", title: "Up" },
+  { key: "down", label: "↓", title: "Down" },
+  { key: "enter", label: "Enter", title: "Enter" },
+];
+
+const NAMED_KEYS: Record<string, string> = {
+  Enter: "enter",
+  Escape: "escape",
+  Tab: "tab",
+  Backspace: "backspace",
+  Delete: "delete",
+  Insert: "insert",
+  ArrowUp: "up",
+  ArrowDown: "down",
+  ArrowLeft: "left",
+  ArrowRight: "right",
+  Home: "home",
+  End: "end",
+  PageUp: "pageup",
+  PageDown: "pagedown",
+  " ": "space",
+};
+
+/** A keyboard event as the daemon's key name or literal text; null when it is the browser's
+ *  (Cmd+C to copy, Shift alone, F5 to reload). */
+function keyFor(e: ReactKeyboardEvent): string | null {
+  if (e.metaKey || e.nativeEvent.isComposing) return null;
+  const named = NAMED_KEYS[e.key] ?? (/^F([1-9]|1[0-2])$/.test(e.key) ? e.key.toLowerCase() : null);
+  if (named) {
+    if (e.key.startsWith("F") && !e.ctrlKey && !e.altKey) return null;
+    return `${e.ctrlKey ? "ctrl+" : ""}${e.altKey ? "alt+" : ""}${e.shiftKey && named !== "space" ? "shift+" : ""}${named}`;
+  }
+  if (e.key.length !== 1) return null;
+  if (e.ctrlKey || e.altKey) return `${e.ctrlKey ? "ctrl+" : ""}${e.altKey ? "alt+" : ""}${e.key.toLowerCase()}`;
+  return e.key;
+}
+
 function Terminal({ api, task, onNote, onChanged }: { api: Api; task: Task; onNote: (s: string) => void; onChanged: () => void }) {
   const [pane, setPane] = useState(0);
   const panesRef = useIndicator<HTMLDivElement>(pane);
   const { data, error, refresh } = usePoll(() => api.screen(task.id, pane), 1500, `s${task.id}-${pane}`);
   const screen = (data?.screen ?? "").replace(/\s+$/, "");
+  const [typing, setTyping] = useState(false);
+  const termRef = useRef<HTMLDivElement>(null);
   const send = async (text: string) => {
     try {
       const r =
@@ -592,8 +637,41 @@ function Terminal({ api, task, onNote, onChanged }: { api: Api; task: Task; onNo
       onNote((e as Error).message);
     }
   };
+  // Keys go out in order, one request per batch: what piles up while a request is in
+  // flight (a quickly typed word) leaves together.
+  const queue = useRef<string[]>([]);
+  const flushing = useRef(false);
+  const press = (...keys: string[]) => {
+    queue.current.push(...keys);
+    if (flushing.current) return;
+    flushing.current = true;
+    void (async () => {
+      try {
+        while (queue.current.length) {
+          const batch = queue.current.splice(0);
+          await api.keys(task.id, pane, batch);
+        }
+        onChanged();
+        setTimeout(refresh, 300);
+      } catch (e) {
+        queue.current = [];
+        onNote((e as Error).message);
+      } finally {
+        flushing.current = false;
+      }
+    })();
+  };
+  const onKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!task.window) return;
+    const k = keyFor(e);
+    if (k === null) return;
+    // Ours, not the panel's (Escape closes it) or the board's (c, /, g).
+    e.preventDefault();
+    e.stopPropagation();
+    press(k);
+  };
   return (
-    <div className="term">
+    <div className="term" ref={termRef}>
       <div className="segmented has-ind" role="tablist" ref={panesRef}>
         {panes(task).map((p) => (
           <button key={p.n} role="tab" aria-selected={pane === p.n} className={pane === p.n ? "on" : ""} onClick={() => setPane(p.n)}>
@@ -601,15 +679,37 @@ function Terminal({ api, task, onNote, onChanged }: { api: Api; task: Task; onNo
           </button>
         ))}
       </div>
-      <StickyScroll watch={screen} className="term-screen">
+      <StickyScroll
+        watch={screen}
+        className={`term-screen ${typing ? "typing" : ""}`}
+        tabIndex={task.window ? 0 : undefined}
+        onKeyDown={onKey}
+        onFocus={() => setTyping(true)}
+        onBlur={() => setTyping(false)}
+        title={task.window ? "Click, then type: keys go straight to this pane" : undefined}
+      >
         <pre>{error ? error : data ? screen || (pane === 2 ? "No dev server running." : "(blank)") : "…"}</pre>
       </StickyScroll>
+      {task.window && (
+        <div className="term-keys" role="toolbar" aria-label="Keys">
+          {KEY_BAR.map((k) => (
+            <button key={k.key} type="button" className="key" title={k.title} onClick={() => press(k.key)}>
+              {k.label}
+            </button>
+          ))}
+          <span className="term-keys-hint">{typing ? `Typing into ${pane === 0 ? panes(task)[0].label : panes(task)[pane]!.label.toLowerCase()}` : ""}</span>
+          <IconButton label="Type keys directly" className="small" onClick={() => termRef.current?.querySelector<HTMLElement>(".term-screen")?.focus()}>
+            <Keyboard size={16} />
+          </IconButton>
+        </div>
+      )}
       {task.window ? (
         <ChatInput
           key={pane}
           mono
           placeholder={panes(task)[pane]!.hint}
           onSend={send}
+          onSendRaw={(text) => press(text)}
           trailing={
             pane === 2 && screen ? (
               <IconButton label="Stop the dev server" onClick={() => void send("")}>

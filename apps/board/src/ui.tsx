@@ -1,7 +1,7 @@
 // Shared pieces: buttons, status lozenges, a chat input (enter sends, shift+enter
 // breaks a line), markdown, and polling.
-import { ArrowUp, Square } from "@phosphor-icons/react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { ArrowUp, Keyboard, Square } from "@phosphor-icons/react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AuthError, type Status } from "./api.ts";
@@ -163,6 +163,8 @@ export function ChatInput(props: {
   /** something is working: an empty box shows a stop button instead of send, and Esc stops */
   onStop?: () => void;
   stopLabel?: string;
+  /** send the text as it is, with no Enter after it (Ctrl+Enter, or the keyboard button) */
+  onSendRaw?: (text: string) => Promise<unknown> | void;
 }) {
   const [v, setV] = useState("");
   const [busy, setBusy] = useState(false);
@@ -178,13 +180,13 @@ export function ChatInput(props: {
     el.style.height = "0px";
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [v]);
-  const send = async () => {
-    const text = v.trim();
+  const send = async (raw = false) => {
+    const text = raw ? v : v.trim();
     if ((!text && !props.allowEmpty && !props.ready) || busy) return;
     setBusy(true);
     setV("");
     try {
-      await props.onSend(text);
+      await (raw && props.onSendRaw ? props.onSendRaw(text) : props.onSend(text));
     } finally {
       setBusy(false);
       ref.current?.focus();
@@ -216,6 +218,11 @@ export function ChatInput(props: {
             props.onStop();
             return;
           }
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && props.onSendRaw && v) {
+            e.preventDefault();
+            void send(true);
+            return;
+          }
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             void send();
@@ -223,6 +230,11 @@ export function ChatInput(props: {
         }}
       />
       {props.trailing}
+      {props.onSendRaw && v && (
+        <IconButton label="Type without Enter (Ctrl+Enter)" className="raw" disabled={busy} onClick={() => void send(true)}>
+          <Keyboard size={18} />
+        </IconButton>
+      )}
       {props.onStop && !v.trim() && !props.ready ? (
         <IconButton label={props.stopLabel ?? "Stop (Esc)"} className="send stop" onClick={props.onStop}>
           <Square size={12} weight="fill" />
@@ -275,13 +287,14 @@ export function StickyScroll({
   head,
   onTop,
   className = "",
+  ...rest
 }: {
   children: ReactNode;
   watch: unknown;
   head?: unknown;
   onTop?: () => void;
   className?: string;
-}) {
+} & Omit<HTMLAttributes<HTMLDivElement>, "children" | "className">) {
   const el = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
   const last = useRef({ head, height: 0, top: 0 });
@@ -300,6 +313,7 @@ export function StickyScroll({
   }, [watch]);
   return (
     <div
+      {...rest}
       ref={el}
       className={`sticky-scroll ${className}`}
       onScroll={(e) => {

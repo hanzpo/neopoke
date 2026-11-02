@@ -1033,3 +1033,49 @@ func (d *DurableTasks) Tick(now time.Time) {
 		}
 	}
 }
+
+// Keys sends keystrokes to one of the task's blocks (0 the agent, 1 shell, 2 dev): Ctrl-C,
+// Escape, Enter, arrows, or text typed without an Enter, for interactive prompts the
+// agent or a command puts up. Each item is a key name (see KeyName) or literal text.
+func (d *DurableTasks) Keys(id int64, block int, items []string) (string, error) {
+	if block < 0 || block > 2 {
+		return "", fmt.Errorf("no pane %d: 0 is the agent, 1 the shell, 2 the dev server", block)
+	}
+	ks, err := ParseKeys(items)
+	if err != nil {
+		return "", err
+	}
+	t := d.d.Store.Get(id)
+	if t == nil || Str(t.Window) == "" {
+		return fmt.Sprintf("task #%d has no live window", id), nil
+	}
+	if t.Status == Queued {
+		return fmt.Sprintf("task #%d has not started yet", id), nil
+	}
+	rx := d.term(t)
+	target, err := d.blockOf(t, block)
+	if err != nil {
+		return "", err
+	}
+	// One write per key: keys sent together read as a chord (Escape Escape as Alt+Escape).
+	for i, k := range ks {
+		if i > 0 {
+			time.Sleep(orDefault(d.d.PasteDelay, 300*time.Millisecond))
+		}
+		if k.Key != "" {
+			err = rx.Keys(target, k.Key)
+		} else {
+			err = rx.Type(target, k.Text)
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	where := []string{AgentOf(t).Name(), "shell", "dev"}[block]
+	d.d.Store.Event(id, "message", fmt.Sprintf("keys to %s: %s", where, Describe(ks)))
+	// Keys to the agent answer its prompt, so it is working again.
+	if block == 0 && t.Status == Blocked {
+		d.d.Store.SetStatus(id, Running, StatusFields{Progress: working(t)})
+	}
+	return fmt.Sprintf("sent %s to %s in task #%d", Describe(ks), where, id), nil
+}

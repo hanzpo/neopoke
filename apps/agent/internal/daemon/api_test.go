@@ -133,6 +133,15 @@ func TestAPITasks(t *testing.T) {
 	if res, _ := f.c.do("POST", "/tasks/1/shell", bearer, map[string]string{"command": "ls"}); res.StatusCode != 404 {
 		t.Fatal("shell on an ephemeral task", res.StatusCode)
 	}
+	if _, body := f.c.do("POST", "/tasks/2/keys", bearer, map[string]any{"keys": []string{"y", "enter"}, "pane": 1}); string(body) != `{"message":"keys 1 y enter"}` {
+		t.Fatal("keys", string(body))
+	}
+	if res, _ := f.c.do("POST", "/tasks/2/keys", bearer, map[string]any{"keys": []string{}}); res.StatusCode != 400 {
+		t.Fatal("keys required", res.StatusCode)
+	}
+	if res, body := f.c.do("POST", "/tasks/2/keys", bearer, map[string]any{"keys": []string{"bogus"}, "pane": 7}); res.StatusCode != 400 || !strings.Contains(string(body), "not a key") {
+		t.Fatal("bad key", res.StatusCode, string(body))
+	}
 	if res, body := f.c.do("POST", "/tasks", bearer, "{not json"); res.StatusCode != 500 || !strings.Contains(string(body), "error") {
 		t.Fatal("bad JSON", res.StatusCode)
 	}

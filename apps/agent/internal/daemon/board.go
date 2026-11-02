@@ -55,6 +55,7 @@ type Durable interface {
 	Message(id int64, text string, pictures []tasks.Picture) (string, error)
 	Stop(id int64) (string, error)
 	Shell(id int64, command string) (string, error)
+	Keys(id int64, pane int, keys []string) (string, error)
 	Dev(id int64, command string) (string, error)
 	Close(id int64) string
 	Capture(id int64, pane, lines int) (string, error)
@@ -725,6 +726,19 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 		}
 		send(200, map[string]string{"message": msg})
 		return nil
+	case "keys":
+		keys := strList(b["keys"])
+		if len(keys) == 0 {
+			send(400, map[string]string{"error": "keys required"})
+			return nil
+		}
+		msg, err := d.Durable.Keys(id, paneIn(b), keys)
+		if err != nil {
+			send(400, map[string]string{"error": err.Error()})
+			return nil
+		}
+		send(200, map[string]string{"message": msg})
+		return nil
 	case "dev":
 		msg, err := d.Durable.Dev(id, optStr(b, "command"))
 		if err != nil {
@@ -852,6 +866,32 @@ func hostOf(b map[string]any) string {
 }
 
 // paneOf is the ?pane= query: 1 or 2, else 0 (the agent's pane).
+// paneIn is the body's pane (0 the agent, 1 shell, 2 dev); anything else is the agent.
+func paneIn(b map[string]any) int {
+	if f, ok := b["pane"].(float64); ok && (f == 1 || f == 2) {
+		return int(f)
+	}
+	return 0
+}
+
+// strList is the body's array of strings; other shapes are empty.
+func strList(v any) []string {
+	var out []string
+	switch x := v.(type) {
+	case []any:
+		for _, e := range x {
+			if s, ok := e.(string); ok {
+				out = append(out, s)
+			}
+		}
+	case string:
+		if x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
 func paneOf(r *http.Request) int {
 	switch intParam(r, "pane", 0) {
 	case 1:

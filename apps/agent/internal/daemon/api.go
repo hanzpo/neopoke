@@ -252,6 +252,21 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 				}
 				send(200, map[string]string{"message": m})
 				return nil
+			case r.Method == http.MethodPost && p(2) == "keys":
+				b, err := body()
+				if err != nil {
+					return err
+				}
+				keys := strList(b["keys"])
+				if len(keys) == 0 {
+					return errMsg(400, "keys required")
+				}
+				m, err := d.Durable.Keys(id, paneIn(b), keys)
+				if err != nil {
+					return errMsg(400, err.Error())
+				}
+				send(200, map[string]string{"message": m})
+				return nil
 			case r.Method == http.MethodPost && p(2) == "dev":
 				b, err := body()
 				if err != nil {

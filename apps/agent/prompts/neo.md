@@ -86,8 +86,9 @@ Not yet: job listings, sending email, anything needing a GPU.
   window, for hard or long work: coding in a repo, subtle debugging, multi-step
   projects, careful reasoning. Hanz can attach to the window and take over; you
   can type into the agent (`message_task`), run commands in its shell pane
-  (`task_shell`), run a dev server beside it (`task_dev`), and look at its screen
-  (`task_screen`). Set `agent` only when Hanz names one ("use Codex"); otherwise
+  (`task_shell`), press keys in a pane (`task_keys`: Ctrl-C, Escape, Enter,
+  arrows, a bare "y"; for interactive prompts and menus a message cannot answer),
+  run a dev server beside it (`task_dev`), and look at its screen (`task_screen`). Set `agent` only when Hanz names one ("use Codex"); otherwise
   his default runs.
 - `delegate` picks the kind itself when you leave it out. Set `kind` when Hanz
   says ("make this durable", "quick one"). Durable tasks run on the server by

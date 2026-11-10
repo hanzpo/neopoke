@@ -8,5 +8,8 @@ r = subprocess.run(["git", "merge-file", "-p", "--union", ours, base, theirs], c
 print(json.dumps({"text": r.stdout, "lost": []}))
 PY
   ;;
+mv)
+  mkdir -p "$(dirname "$3")" && mv "$2" "$3"
+  ;;
 *) echo "unknown $1" >&2; exit 2 ;;
 esac

@@ -3,66 +3,66 @@ import SwiftUI
 /// Durable (agent) tasks grouped by status, what needs Hanz first.
 struct BoardView: View {
     @Environment(AppModel.self) private var model
-    @State private var creating = false
-    @State private var showUsage = false
-    @State private var path: [Int] = []
+    @State private var showUsage: Bool = {
+        #if DEBUG
+        // Simulator testing: `-sheet usage` opens the usage sheet on launch.
+        return UserDefaults.standard.string(forKey: "sheet") == "usage"
+        #else
+        return false
+        #endif
+    }()
 
     private let sections: [(String, [Status])] = [
         ("Needs you", [.blocked]),
         ("Awaiting instructions", [.awaiting]),
         ("Working", [.running]),
         ("Queued", [.queued]),
-        ("Done", [.done, .failed, .stopped]),
+        ("Finished", [.done, .failed, .stopped]),
     ]
 
     var body: some View {
-        NavigationStack(path: $path) {
-            List {
-                if let e = model.error { Text(e).foregroundStyle(Color.gRed).listRowBackground(Color.surface) }
-                // A header rather than a row: rows are clipped to the section's rounded
-                // corners, which shaved the outer corners off the first and last card.
-                Section {} header: {
-                    StatsRow()
-                        .textCase(nil)
-                        .listRowInsets(EdgeInsets())
+        @Bindable var model = model
+        NavigationStack(path: $model.boardPath) {
+            VStack(spacing: 0) {
+                ScreenHeader(title: "Board") {
+                    RoundButton(icon: "gauge.with.dots.needle.33percent", label: "Usage") { showUsage = true }
                 }
-                ForEach(sections, id: \.0) { title, statuses in
-                    let items = model.durable.filter { statuses.contains($0.status) }
-                    if !items.isEmpty {
-                        Section {
-                            ForEach(items.prefix(title == "Done" ? 30 : 200)) { t in
-                                NavigationLink(value: t.id) { TaskRow(task: t) }
-                                    .listRowBackground(Color.surface)
+                List {
+                    if let e = model.error {
+                        Text(e).font(.inter(14)).foregroundStyle(Color.tRed).plainRow(bottom: 8, horizontal: 20)
+                    }
+                    ForEach(sections, id: \.0) { title, statuses in
+                        let items = model.durable.filter { statuses.contains($0.status) }
+                        if !items.isEmpty {
+                            GroupHead(status: statuses[0], title: title, count: items.count) {
+                                if title == "Finished" {
+                                    Button("Hide all") { Task { _ = await model.run { try await $0.hideFinished(kind: "durable") } } }
+                                        .buttonStyle(.plain)
+                                        .font(.inter(13, .medium))
+                                        .foregroundStyle(Color.text3)
+                                }
+                            }
+                            .plainRow(top: 8, bottom: 4, horizontal: 20)
+                            ForEach(items.prefix(title == "Finished" ? 30 : 200)) { t in
+                                Button { model.boardPath.append(t.id) } label: { TaskCard(task: t) }
+                                    .buttonStyle(.plain)
+                                    .plainRow(top: 4, bottom: 4)
                                     .swipeActions {
                                         if t.status.finished {
-                                            Button("Hide") { Task { _ = await model.run { try await $0.hide(t.id, true) } } }.tint(.surface3)
+                                            Button("Hide") { Task { _ = await model.run { try await $0.hide(t.id, true) } } }.tint(.bg3)
                                         }
                                     }
-                            }
-                        } header: {
-                            HStack(spacing: 6) {
-                                StatusIcon(status: statuses[0], size: 12)
-                                Text(title)
-                                Text("\(items.count)").foregroundStyle(Color.fg3)
-                                if title == "Done" {
-                                    Spacer()
-                                    Button("Hide all") { Task { _ = await model.run { try await $0.hideFinished(kind: "durable") } } }
-                                        .font(.caption)
-                                }
                             }
                         }
                     }
                 }
-                if model.loaded && model.durable.isEmpty {
-                    Text("No agent tasks yet. Ask neo for something hard, or start one with +.").foregroundStyle(Color.fg3)
-                        .listRowBackground(Color.clear)
-                }
+                .plainList()
+                // Tasks glide between sections as their status changes instead of jumping.
+                .animation(.smooth(duration: 0.4), value: model.durable.map { "\($0.id)\($0.status.rawValue)" })
+                .refreshable { await model.refresh() }
             }
-            .scrollContentBackground(.hidden)
             .background(Color.bg)
-            // Tasks glide between sections as their status changes instead of jumping.
-            .animation(.smooth(duration: 0.4), value: model.durable.map { "\($0.id)\($0.status.rawValue)" })
-            .navigationTitle("Board")
+            .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Int.self) { TaskDetailView(id: $0) }
             // A tapped "needs you" notification opens its task.
             .onChange(of: model.openTask, initial: true) {
@@ -72,103 +72,72 @@ struct BoardView: View {
                 // Simulator testing: `-pushAfter 2` opens `-task` 2s after launch, as a tap would.
                 let after = UserDefaults.standard.double(forKey: "pushAfter")
                 if after > 0 {
-                    Task { try? await Task.sleep(for: .seconds(after)); path = [id] }
+                    Task { try? await Task.sleep(for: .seconds(after)); model.boardPath = [id] }
                     return
                 }
                 #endif
-                path = [id]
+                model.boardPath = [id]
             }
-            .refreshable { await model.refresh() }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { showUsage = true } label: { Image(systemName: "gauge.with.dots.needle.33percent") }
-                        .accessibilityLabel("Usage")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { creating = true } label: { Image(systemName: "plus") }.accessibilityLabel("New task")
-                }
+            .sheet(isPresented: $showUsage) {
+                UsageView().presentationDetents([.medium, .large])
             }
-            .sheet(isPresented: $creating) { NewTaskView() }
-            .sheet(isPresented: $showUsage) { UsageView().presentationDetents([.medium]) }
         }
-        .tabBarHiddenWhenPushed(!path.isEmpty)
     }
 }
 
-struct StatsRow: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let t = model.tasks
-        let day = Date().addingTimeInterval(-86400)
-        HStack(spacing: 8) {
-            stat("Needs you", t.filter { $0.status == .blocked }.count, warn: true)
-            stat("Working", t.filter { $0.status == .running }.count)
-            stat("Awaiting", t.filter { $0.status == .awaiting }.count)
-            stat("Done today", t.filter { $0.status == .done && ($0.finishedAt?.date ?? .distantPast) > day }.count)
-        }
-        .padding(.vertical, 4)
-    }
-
-    private func stat(_ label: String, _ n: Int, warn: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.caption2).foregroundStyle(Color.fg2).lineLimit(1).minimumScaleFactor(0.8)
-            Text("\(n)").font(.title3.weight(.semibold).monospacedDigit()).foregroundStyle(warn && n > 0 ? Color.gYellow : Color.fgStrong)
-                .contentTransition(.numericText(value: Double(n)))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(warn && n > 0 ? Color.gYellow.opacity(0.1) : Color.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay {
-            if warn && n > 0 && !reduceMotion {
-                // Something is waiting on Hanz: the border breathes until it's answered.
-                RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.gYellow)
-                    .phaseAnimator([0.3, 0.75]) { v, o in v.opacity(o) } animation: { _ in .easeInOut(duration: 1.3) }
-            } else {
-                RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(warn && n > 0 ? Color.gYellow.opacity(0.45) : Color.white.opacity(0.05))
-            }
-        }
-        .animation(.snappy, value: n)
-    }
-}
-
-struct TaskRow: View {
+struct TaskCard: View {
     let task: AgentTask
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                StatusIcon(status: task.status)
-                Text("#\(task.id)").font(.caption.weight(.semibold)).foregroundStyle(Color.fg3)
-                if task.status == .failed { Text("Failed").font(.caption2.weight(.semibold)).foregroundStyle(Color.gRed) }
-                Spacer()
-                Text((task.finishedAt ?? task.startedAt ?? task.createdAt).ago).font(.caption).foregroundStyle(Color.fg3)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text("#\(task.id)")
+                Spacer(minLength: 0)
+                Text((task.finishedAt ?? task.startedAt ?? task.createdAt).ago)
             }
-            Text(task.heading).font(.subheadline.weight(.medium)).foregroundStyle(Color.fgStrong).lineLimit(3)
-            if task.status == .blocked, let q = task.question {
-                Text(q).font(.footnote).foregroundStyle(Color.fgStrong).lineLimit(3)
-                    .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.gYellow.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
-            } else if task.status == .awaiting, let r = task.result {
-                Text(r).font(.footnote).foregroundStyle(Color.fg2).lineLimit(2)
-            } else if task.status == .running, let p = task.progress {
-                Text(p).font(.footnote).foregroundStyle(Color.fg2).lineLimit(1)
+            .font(.inter(12)).monospacedDigit()
+            .foregroundStyle(Color.text4)
+            .frame(height: 22)
+            HStack(alignment: .top, spacing: 8) {
+                StatusIcon(status: task.status, size: 15).padding(.top, 3)
+                Text(task.heading).font(.inter(15, .medium)).foregroundStyle(Color.text1).lineLimit(3)
+                    .lineSpacing(2)
+            }
+            if let sub {
+                Text(sub.0).font(.inter(14)).foregroundStyle(sub.1).lineLimit(task.status == .blocked ? 3 : 2)
+                    .lineSpacing(2)
+                    .padding(.top, 5)
             }
             if task.durable {
-                HStack(spacing: 6) {
-                    Chip(text: task.place.name, icon: task.place.icon)
-                    if let pr = task.pr { PRChip(pr: pr) }
-                    if let folder = task.folder { Chip(text: folder) }
+                HStack(spacing: 4) {
+                    Pill(task.place.name, icon: task.place.icon)
+                    if let pr = task.pr { PRPill(pr: pr) }
+                    if let folder = task.folder { Pill(folder) }
                 }
+                .padding(.top, 10)
             }
         }
-        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(EdgeInsets(top: 8, leading: 12, bottom: 12, trailing: 12))
+        .background(Color.bg1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.line2))
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private var sub: (String, Color)? {
+        switch task.status {
+        case .blocked: task.question.map { ($0, .text2) }
+        case .awaiting: task.result.map { ($0, .text3) }
+        case .running: task.progress.map { ($0, .text3) }
+        case .failed: task.error.map { ($0, .tRed) }
+        default: nil
+        }
     }
 }
 
 struct UsageView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
 
     private var agents: [Usage.Agent] {
         let order = model.agents.map(\.id)
@@ -178,48 +147,67 @@ struct UsageView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                if agents.isEmpty {
-                    Section("Agents") {
-                        Text("Shows up once an agent reports its limits.").foregroundStyle(Color.fg3)
-                    }
-                }
-                ForEach(agents, id: \.id) { a in
-                    Section(model.agentName(a.id)) {
+        VStack(spacing: 0) {
+            SheetHeader(title: "Usage", close: { dismiss() }) { EmptyView() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(agents, id: \.id) { a in
+                        SectionLabel(model.agentName(a.id)).padding(.top, 16).padding(.bottom, 4)
                         ForEach(Array(a.windows.enumerated()), id: \.offset) { _, w in
                             meter(w.label, w.usedPercentage, Date(timeIntervalSince1970: w.resetsAt))
                         }
                     }
-                }
-                if let g = model.usage?.go {
-                    Section("OpenCode Go") {
+                    if let g = model.usage?.go {
+                        SectionLabel("OpenCode Go").padding(.top, 16).padding(.bottom, 4)
                         meter("5 hours", g.rolling?.percent, g.rolling?.resetsAt.date)
                         meter("Week", g.weekly?.percent, g.weekly?.resetsAt.date)
                         meter("Month", g.monthly?.percent, g.monthly?.resetsAt.date)
                     }
+                    Button { model.signOut() } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "rectangle.portrait.and.arrow.right").font(.system(size: 14, weight: .medium))
+                            Text("Sign out").font(.inter(15, .medium))
+                            Spacer(minLength: 0)
+                        }
+                        .foregroundStyle(Color.text2)
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 20)
                 }
-                Section {
-                    Button("Sign out", role: .destructive) { model.signOut() }
-                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 24)
             }
-            .task { await model.loadAgents() }
-            .navigationTitle("Usage")
-            .navigationBarTitleDisplayMode(.inline)
         }
+        .background(Color.bg1)
+        .presentationBackground(Color.bg1)
+        .presentationDragIndicator(.hidden)
+        .task { await model.loadAgents() }
     }
 
     @ViewBuilder private func meter(_ label: String, _ pct: Double?, _ resets: Date?) -> some View {
         if let pct {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(label)
-                    Spacer()
-                    Text("\(Int(pct.rounded()))%").monospacedDigit().foregroundStyle(Color.fgStrong)
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(label).font(.inter(15)).foregroundStyle(Color.text1)
+                    if let resets {
+                        Text("Resets \(resets.formatted(.relative(presentation: .named)))").font(.inter(13)).foregroundStyle(Color.text4)
+                    }
+                    Spacer(minLength: 0)
+                    Text("\(Int(pct.rounded()))%").font(.inter(15)).monospacedDigit().foregroundStyle(Color.text2)
                 }
-                ProgressView(value: min(pct, 100), total: 100).tint(pct >= 80 ? Color.gOrange : Color.gGreen)
-                if let resets { Text("Resets \(resets.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(Color.fg3) }
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.08))
+                        Capsule().fill(pct >= 80 ? Color.tOrange : Color.text3)
+                            .frame(width: g.size.width * min(max(pct, 0), 100) / 100)
+                    }
+                }
+                .frame(height: 3)
             }
+            .padding(.vertical, 10)
+            .accessibilityElement(children: .combine)
         }
     }
 }

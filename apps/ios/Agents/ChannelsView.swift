@@ -1,48 +1,33 @@
 import SwiftUI
 
-/// The Chat tab: neo first, then the channels recipes post into, laid out like the
-/// conversation list in Messages. Each channel is its own conversation with neo.
+/// The Chat tab: neo first, then the channels recipes post into. Each channel is its own
+/// conversation with neo.
 struct ChannelsView: View {
     @Environment(AppModel.self) private var model
-    // Opens on the list it last showed, like Messages, rather than filling in after a fetch.
     @State private var channels: [Channel] = LastSeen.load("channels") ?? []
     @State private var loaded = LastSeen.load("channels", as: [Channel].self) != nil
-    @State private var path: [ChannelRef] = []
 
     var body: some View {
-        NavigationStack(path: $path) {
-            List {
-                ForEach(channels) { c in
-                    NavigationLink(value: c.ref) { ChannelRow(channel: c) }
-                        // Messages puts its chevron after the time, not centred on the right.
-                        .navigationLinkIndicatorVisibility(.hidden)
-                        // Messages' rows: 10pt above and below a 52pt avatar, room on the left
-                        // for the unread dot.
-                        .listRowInsets(EdgeInsets(top: 10, leading: 24, bottom: 10, trailing: 16))
-                        .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] + 64 }
-                        // Rules only between conversations, none above the first or under the last.
-                        .listRowSeparator(.hidden, edges: c.id == channels.first?.id ? .top : [])
-                        .listRowSeparator(.hidden, edges: c.id == channels.last?.id ? .bottom : [])
-                        .listRowBackground(Color.bg)
-                        .listRowSeparatorTint(Color.line)
-                        .swipeActions(edge: .trailing) { muteButton(c) }
-                        .contextMenu { muteButton(c) }
+        @Bindable var model = model
+        NavigationStack(path: $model.chatPath) {
+            VStack(spacing: 0) {
+                ScreenHeader(title: "Chat") { EmptyView() }
+                List {
+                    ForEach(channels) { c in
+                        Button { model.chatPath.append(c.ref) } label: { ChannelRow(channel: c) }
+                            .buttonStyle(.plain)
+                            .plainRow(top: 10, bottom: 10, horizontal: 20)
+                            .swipeActions(edge: .trailing) { muteButton(c) }
+                            .contextMenu { muteButton(c) }
+                    }
                 }
+                .plainList()
+                .animation(.smooth(duration: 0.3), value: channels)
+                .refreshable { await load() }
             }
-            .listStyle(.plain)
-            .listSectionSeparator(.hidden)
-            .scrollContentBackground(.hidden)
             .background(Color.bg)
-            .overlay {
-                if loaded && channels.isEmpty {
-                    ContentUnavailableView("No channels yet", systemImage: "bubble.left.and.bubble.right",
-                                           description: Text("They show up once neo is reachable."))
-                }
-            }
-            .animation(.smooth(duration: 0.3), value: channels)
-            .navigationTitle("Chats")
+            .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: ChannelRef.self) { ChatView(channel: $0) }
-            .refreshable { await load() }
             // Polls only while the list is on screen; a pushed conversation polls itself.
             .task {
                 while !Task.isCancelled {
@@ -53,11 +38,6 @@ struct ChannelsView: View {
             .onChange(of: model.openChannel, initial: true) { openPending() }
             .onChange(of: channels) { openPending() }
         }
-        // A conversation gets the whole screen, and the tab bar stays out from under the
-        // keyboard. Decided here from the path, not by the conversation itself: hidden from
-        // inside the pushed view, iOS only brought the bar back after the pop had finished,
-        // so it popped in a beat after the list.
-        .tabBarHiddenWhenPushed(!path.isEmpty)
     }
 
     private func load() async {
@@ -85,15 +65,15 @@ struct ChannelsView: View {
     /// knows what it is called.
     private func openPending() {
         if let room = model.openChannel, let c = channels.first(where: { $0.id == room }) {
-            path = [c.ref]
+            model.chatPath = [c.ref]
             model.openChannel = nil
         } else if let kind = model.openChannelKind, let c = channels.first(where: { $0.kind == kind }) {
-            path = [c.ref]
+            model.chatPath = [c.ref]
             model.openChannelKind = nil
             #if DEBUG
             // Simulator testing: `-popAfter 3` goes back to the list after 3s, to record the transition.
             let after = UserDefaults.standard.double(forKey: "popAfter")
-            if after > 0 { Task { try? await Task.sleep(for: .seconds(after)); path = [] } }
+            if after > 0 { Task { try? await Task.sleep(for: .seconds(after)); model.chatPath = [] } }
             #endif
         }
     }
@@ -105,7 +85,7 @@ struct ChannelsView: View {
                 await load()
             }
         }
-        .tint(.surface3)
+        .tint(.bg3)
     }
 }
 
@@ -113,72 +93,62 @@ private struct ChannelRow: View {
     let channel: Channel
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            ChannelAvatar(kind: channel.kind, size: 52)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(channel.name).font(.body.weight(.semibold)).foregroundStyle(Color.fgStrong).lineLimit(1)
+        HStack(alignment: .top, spacing: 12) {
+            ChannelAvatar(kind: channel.kind, size: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(channel.name).font(.inter(16, .medium)).foregroundStyle(Color.text1).lineLimit(1)
                     if channel.muted {
-                        Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(Color.fg3)
+                        Image(systemName: "bell.slash.fill").font(.system(size: 11)).foregroundStyle(Color.text4)
                             .accessibilityLabel("Muted")
                     }
-                    Spacer(minLength: 8)
+                }
+                HStack(alignment: .lastTextBaseline, spacing: 12) {
+                    Text(channel.busy ? "Thinking…" : preview)
+                        .font(.inter(15)).foregroundStyle(Color.text3).lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     if let d = channel.last?.ts.date {
-                        Text(listStamp(d)).font(.subheadline).foregroundStyle(Color.fg2)
-                    }
-                    Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).imageScale(.small).foregroundStyle(Color.fg3)
-                }
-                Group {
-                    if channel.busy {
-                        Text("neo is typing…").foregroundStyle(Color.fg2)
-                    } else {
-                        Text(preview).foregroundStyle(Color.fg2)
+                        Text(listStamp(d)).font(.inter(15)).foregroundStyle(Color.text4).monospacedDigit()
                     }
                 }
-                .font(.subheadline)
-                .lineLimit(2, reservesSpace: true)
-                .contentTransition(.opacity)
-                .animation(.smooth, value: channel.busy)
             }
         }
+        .contentShape(Rectangle())
     }
 
     /// The last message as plain text: markdown stripped, recipe tags and line breaks dropped.
     private var preview: String {
-        guard let last = channel.last else { return "No messages yet" }
+        guard let last = channel.last else { return "" }
         var text = String(markdown(last.text).characters)
         if let tag = text.range(of: #"^\[[^\]]+\]\s*"#, options: .regularExpression) { text.removeSubrange(tag) }
         text = text.split(whereSeparator: \.isNewline).joined(separator: " ")
         return last.role == "user" ? "You: \(text)" : text
     }
 
-    /// Messages-style: a time today, "Yesterday", a weekday this week, else a date.
     private func listStamp(_ d: Date) -> String {
-        let cal = Calendar.current
-        if cal.isDateInToday(d) { return d.formatted(date: .omitted, time: .shortened) }
-        if cal.isDateInYesterday(d) { return "Yesterday" }
-        if let week = cal.date(byAdding: .day, value: -6, to: .now), d > week { return d.formatted(.dateTime.weekday(.wide)) }
-        return d.formatted(.dateTime.month(.abbreviated).day())
+        let s = max(0, Date().timeIntervalSince(d))
+        if s < 60 { return "now" }
+        if s < 3600 { return "\(Int(s / 60))m" }
+        if s < 86400 { return "\(Int(s / 3600))h" }
+        if s < 604_800 { return "\(Int(s / 86400))d" }
+        return "\(Int(s / 604_800))w"
     }
 }
 
-/// A channel's round avatar, like a contact without a photo in Messages: neo's "n" on grey,
-/// or a white symbol on a soft gradient of the feed's colour.
 struct ChannelAvatar: View {
     let kind: String
-    var size: CGFloat = 44
+    var size: CGFloat = 40
 
     var body: some View {
         Group {
             if kind == "main" {
-                Text("n").font(.system(size: size * 0.5, weight: .semibold, design: .rounded))
+                Text("n").font(.inter(size * 0.48, .semibold)).foregroundStyle(Color.text1)
             } else {
-                Image(systemName: symbol).font(.system(size: size * 0.42, weight: .semibold))
+                Image(systemName: symbol).font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(color)
             }
         }
-        .foregroundStyle(Color.white)
         .frame(width: size, height: size)
-        .background(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom), in: Circle())
+        .background(Color.white.opacity(0.06), in: Circle())
         .accessibilityHidden(true)
     }
 
@@ -192,13 +162,13 @@ struct ChannelAvatar: View {
         }
     }
 
-    private var colors: [Color] {
+    private var color: Color {
         switch kind {
-        case "swejobs": [Color(hex: 0x7D7AFF), Color(hex: 0x5856D6)]
-        case "inbox": [Color(hex: 0x5AC8FA), Color(hex: 0x0A84FF)]
-        case "school": [Color(hex: 0xFFB340), Color(hex: 0xFF9500)]
-        case "errors": [Color(hex: 0xFF6961), Color(hex: 0xFF3B30)]
-        default: [Color(hex: 0xA5ABB8), Color(hex: 0x858994)]
+        case "swejobs": .accent
+        case "inbox": .tBlue
+        case "school": .tYellow
+        case "errors": .tOrange
+        default: .text3
         }
     }
 }

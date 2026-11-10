@@ -3,56 +3,95 @@ import SwiftUI
 
 struct QuickJobsView: View {
     @Environment(AppModel.self) private var model
-    @State private var path: [Int] = []
+
+    private let groups: [(String, [Status])] = [
+        ("Needs you", [.blocked]),
+        ("Working", [.running]),
+        ("Awaiting instructions", [.awaiting]),
+        ("Queued", [.queued]),
+        ("Finished", [.done, .failed, .stopped]),
+    ]
 
     var body: some View {
-        NavigationStack(path: $path) {
-            List {
-                if model.loaded && model.quick.isEmpty {
-                    Text("No quick jobs yet. neo starts these for small lookups.").foregroundStyle(Color.fg3).listRowBackground(Color.clear)
-                }
-                ForEach(model.quick.prefix(80)) { t in
-                    NavigationLink(value: t.id) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Lozenge(status: t.status)
-                                Spacer()
-                                Text((t.startedAt ?? t.createdAt).ago).font(.caption).foregroundStyle(Color.fg3)
+        @Bindable var model = model
+        let jobs = Array(model.quick.prefix(80))
+        NavigationStack(path: $model.quickPath) {
+            VStack(spacing: 0) {
+                ScreenHeader(title: "Quick jobs") {
+                    if jobs.contains(where: { $0.status.finished }) {
+                        HeaderButtons {
+                            Menu {
+                                Button("Hide finished", systemImage: "eye.slash") {
+                                    Task { _ = await model.run { try await $0.hideFinished(kind: "ephemeral") } }
+                                }
+                            } label: {
+                                HeaderIcon(name: "ellipsis")
                             }
-                            Text(t.heading).font(.subheadline.weight(.medium)).foregroundStyle(Color.fgStrong).lineLimit(2)
-                            if let line = t.status == .running ? t.progress : (t.result ?? t.error) {
-                                Text(line).font(.footnote).foregroundStyle(Color.fg2).lineLimit(2)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    .listRowBackground(Color.surface)
-                    .swipeActions {
-                        if t.status.finished {
-                            Button("Hide") { Task { _ = await model.run { try await $0.hide(t.id, true) } } }.tint(.surface3)
+                            .accessibilityLabel("More")
                         }
                     }
                 }
+                List {
+                    ForEach(groups, id: \.0) { title, statuses in
+                        let items = jobs.filter { statuses.contains($0.status) }
+                        if !items.isEmpty {
+                            Text(title).font(.inter(14, .medium)).foregroundStyle(Color.text3)
+                                .frame(height: 32)
+                                .plainRow(top: 8, horizontal: 20)
+                            ForEach(items) { t in
+                                Button { model.quickPath.append(t.id) } label: { QuickRow(task: t) }
+                                    .buttonStyle(.plain)
+                                    .plainRow(top: 8, bottom: 8, horizontal: 20)
+                                    .swipeActions {
+                                        if t.status.finished {
+                                            Button("Hide") { Task { _ = await model.run { try await $0.hide(t.id, true) } } }.tint(.bg3)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+                .plainList()
+                .animation(.smooth(duration: 0.4), value: jobs.map { "\($0.id)\($0.status.rawValue)" })
+                .refreshable { await model.refresh() }
             }
-            .scrollContentBackground(.hidden)
             .background(Color.bg)
-            .animation(.smooth(duration: 0.4), value: model.quick.prefix(80).map { "\($0.id)\($0.status.rawValue)" })
-            .navigationTitle("Quick jobs")
+            .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Int.self) { TaskDetailView(id: $0) }
-            .refreshable { await model.refresh() }
-            .toolbar {
-                if model.quick.contains(where: { $0.status.finished }) {
-                    Button("Hide finished") { Task { _ = await model.run { try await $0.hideFinished(kind: "ephemeral") } } }
+        }
+    }
+}
+
+private struct QuickRow: View {
+    let task: AgentTask
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            StatusIcon(status: task.status, size: 18).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(task.heading).font(.inter(16, .medium)).foregroundStyle(Color.text1).lineLimit(1)
+                HStack(alignment: .lastTextBaseline, spacing: 12) {
+                    Text(line ?? task.status.word)
+                        .font(.inter(15)).foregroundStyle(task.status == .failed ? Color.tRed : Color.text3).lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text((task.startedAt ?? task.createdAt).ago).font(.inter(15)).foregroundStyle(Color.text4).monospacedDigit()
                 }
             }
         }
-        .tabBarHiddenWhenPushed(!path.isEmpty)
+        .contentShape(Rectangle())
+    }
+
+    private var line: String? {
+        switch task.status {
+        case .running: task.progress
+        case .blocked: task.question
+        default: task.result ?? task.error
+        }
     }
 }
 
 /// One channel's conversation with neo. Same conversation as its Matrix room; messages are
-/// mirrored there. Laid out like Messages: tailed bubbles grouped by sender, centred
-/// timestamps between bursts, a typing bubble, and a delivery line under your latest message.
+/// mirrored there.
 struct ChatView: View {
     let channel: ChannelRef
     @Environment(AppModel.self) private var model
@@ -60,7 +99,6 @@ struct ChatView: View {
 
     init(channel: ChannelRef) {
         self.channel = channel
-        // Opens on the messages it last showed, as Messages does, not on a blank screen.
         _chat = State(initialValue: LastSeen.load("chat.\(channel.id)"))
     }
     @State private var pending: [Outgoing] = []
@@ -69,13 +107,10 @@ struct ChatView: View {
     @State private var position = ScrollPosition(edge: .bottom)
     /// neo's messages that arrived while you were scrolled up, shown on the jump button.
     @State private var unseen = 0
-    /// Set once the first fetch has landed, so only messages that arrive afterwards pop in.
-    @State private var settled = false
     /// Photos attached in the composer, waiting to go with the next message.
     @State private var photos: [Photo] = []
     @State private var viewing: Viewed?
     @State private var toast: String?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Outgoing: Identifiable {
         let id = UUID()
@@ -97,8 +132,7 @@ struct ChatView: View {
         var hasPictures: Bool { !images.isEmpty || !(outgoing?.photos.isEmpty ?? true) }
     }
 
-
-    /// Bursts further apart than this get their own timestamp, as in Messages.
+    /// Bursts further apart than this get their own timestamp.
     private static let gap: TimeInterval = 15 * 60
 
     private var lines: [Line] {
@@ -108,9 +142,8 @@ struct ChatView: View {
     }
 
     var body: some View {
-        // Pushed from the channel list. Still not a bare scroll view: a re-tap of the Chat tab
-        // jumps to the newest message (below) rather than iOS's scroll to the top.
         VStack(spacing: 0) {
+            PageHeader(title: channel.name) { EmptyView() }
             messages
             .pinnedToBottom($position, atBottom: $atBottom)
             .onChange(of: chat?.turns.count) { old, new in
@@ -124,16 +157,16 @@ struct ChatView: View {
             .overlay(alignment: .bottomTrailing) {
                 if !atBottom {
                     JumpToLatest(unseen: unseen) { withAnimation { position.scrollTo(edge: .bottom) } }
-                        .padding(.trailing, 14)
+                        .padding(.trailing, 16)
                         .padding(.bottom, 8)
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        .transition(.opacity)
                 }
             }
             .animation(.snappy(duration: 0.2), value: atBottom)
             .onChange(of: model.chatReselect) { withAnimation { position.scrollTo(edge: .bottom) } }
             // Stacked under the scroll view rather than floating over it in a safe-area inset: the
             // scroll view then ends exactly at the composer, so its bottom is always reachable
-            // however the keyboard, tab bar and composer height change around it.
+            // however the keyboard and composer height change around it.
             Composer(
                 placeholder: channel.main ? "Message neo…" : "Message \(channel.name)…",
                 text: $draft,
@@ -145,45 +178,12 @@ struct ChatView: View {
                 photos = []
             }
         }
-        .overlay(alignment: .top) {
-            if let toast {
-                Text(toast).font(.footnote).padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(Color.surface3, in: Capsule()).padding(.top, 4)
-                    .task { try? await Task.sleep(for: .seconds(3)); self.toast = nil }
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .animation(.snappy, value: toast)
+        .toast($toast)
         .fullScreenCover(item: $viewing) { PictureViewer(image: $0.image) }
         .background { Color.bg.ignoresSafeArea() }
-        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .navigationBar)
         .onAppear { model.channelOnScreen = channel.id }
         .onDisappear { if model.channelOnScreen == channel.id { model.channelOnScreen = nil } }
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                VStack(spacing: 2) {
-                    ChannelAvatar(kind: channel.kind, size: 30)
-                        .overlay {
-                            // A ring ripples out of the avatar while neo is working on a reply.
-                            if chat?.busy == true && !reduceMotion {
-                                Circle().stroke(Color.accent, lineWidth: 1.5)
-                                    .phaseAnimator([false, true]) { v, out in
-                                        v.scaleEffect(out ? 1.45 : 1).opacity(out ? 0 : 0.9)
-                                    } animation: { out in out ? .easeOut(duration: 1.3) : nil }
-                                    .transition(.opacity)
-                            }
-                        }
-                        .animation(.smooth, value: chat?.busy)
-                    HStack(spacing: 2) {
-                        Text(channel.name).font(.caption.weight(.medium))
-                        Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(Color.fg3)
-                    }
-                    .foregroundStyle(Color.fgStrong)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(channel.main ? "Chat with neo" : "\(channel.name) channel")
-            }
-        }
         .task(id: channel.id) {
             while !Task.isCancelled {
                 if let api = model.api, let c = try? await api.chat(room: channel.id) {
@@ -191,58 +191,55 @@ struct ChatView: View {
                     chat = c
                     if changed { LastSeen.save(c, "chat.\(channel.id)") }
                     pending.removeAll { !$0.failed && Self.matches($0, in: c.turns) > $0.seen }
-                    if !settled {
-                        try? await Task.sleep(for: .milliseconds(400))
-                        settled = true
-                    }
                 }
                 try? await Task.sleep(for: .seconds(2.5))
             }
         }
     }
 
-    /// The conversation itself, split out of `body` to keep it type-checkable.
     private var messages: some View {
-    ScrollView {
+        ScrollView {
             let lines = lines
-            let typing = chat?.busy == true || pending.contains { !$0.failed }
-            let lastMine = lines.lastIndex { $0.mine }
+            let thinking = chat?.busy == true || pending.contains { !$0.failed }
             // Not lazy: only the recent messages are fetched, and exact heights keep
             // the bottom anchor precise.
-            VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(lines.enumerated()), id: \.element.id) { i, line in
                     let prev = i > 0 ? lines[i - 1] : nil
-                    let next = i + 1 < lines.count ? lines[i + 1] : nil
                     let stamp = stampAbove(line, after: prev)
-                    let startsGroup = stamp != nil || prev?.mine != line.mine
-                    let endsGroup = next == nil || next?.mine != line.mine || stampAbove(next!, after: line) != nil
                     if let stamp {
                         Text(stamp)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(Color.fg3)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, i == 0 ? 4 : 18)
-                            .padding(.bottom, 6)
+                            .font(.inter(12))
+                            .foregroundStyle(Color.text4)
+                            .padding(.horizontal, 12)
+                            .padding(.top, i == 0 ? 4 : 24)
                     }
-                    bubble(line, tail: endsGroup && !(line.mine == false && typing && next == nil))
-                        .padding(.top, startsGroup && stamp == nil ? 10 : 2)
-                    if i == lastMine, let status = delivery(line) {
-                        status
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                            .padding(.trailing, 6)
-                            .padding(.top, 3)
+                    message(line)
+                        .padding(.top, stamp != nil ? 10 : prev?.mine != line.mine ? 18 : 8)
+                    if let out = line.outgoing, out.failed {
+                        Button { retry(out) } label: {
+                            Text("Not sent. Tap to retry").font(.inter(12, .medium)).foregroundStyle(Color.tRed)
+                        }
+                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.top, 6)
                     }
                 }
-                if typing {
-                    TypingBubble()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, lines.last?.mine == false ? 2 : 10)
-                        .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .bottomLeading)))
+                if thinking {
+                    Text("Thinking…")
+                        .font(.inter(15, .medium))
+                        .foregroundStyle(Color.text3)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 18)
+                        .transition(.opacity)
+                        .accessibilityLabel("neo is thinking")
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .animation(.snappy, value: typing)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 16)
+            .animation(.snappy, value: thinking)
         }
     }
 
@@ -269,51 +266,35 @@ struct ChatView: View {
         turns.filter { $0.role == "user" && $0.text == out.text && ($0.images?.count ?? 0) == out.photos.count }.count
     }
 
-
-
     private func stampAbove(_ line: Line, after prev: Line?) -> String? {
         guard let d = line.date else { return nil }
         if let p = prev?.date, d.timeIntervalSince(p) < Self.gap { return nil }
         if prev != nil && prev?.date == nil { return nil }
         let cal = Calendar.current
         let time = d.formatted(date: .omitted, time: .shortened)
-        if cal.isDateInToday(d) { return "Today \(time)" }
-        if cal.isDateInYesterday(d) { return "Yesterday \(time)" }
+        if cal.isDateInToday(d) { return "Today, \(time)" }
+        if cal.isDateInYesterday(d) { return "Yesterday, \(time)" }
         if let week = cal.date(byAdding: .day, value: -6, to: .now), d > week {
-            return "\(d.formatted(.dateTime.weekday(.wide))) \(time)"
+            return "\(d.formatted(.dateTime.weekday(.wide))), \(time)"
         }
-        return "\(d.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())) at \(time)"
+        return "\(d.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())), \(time)"
     }
 
-    @ViewBuilder
-    private func delivery(_ line: Line) -> (some View)? {
-        if let out = line.outgoing, out.failed {
-            Button { retry(out) } label: {
-                Label("Not Delivered · Tap to retry", systemImage: "exclamationmark.circle.fill")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(Color.gRed)
+    private func message(_ line: Line) -> some View {
+        VStack(alignment: line.mine ? .trailing : .leading, spacing: 6) {
+            if line.hasPictures { pictures(line).padding(.leading, line.mine ? 0 : 12) }
+            if !line.text.isEmpty || !line.hasPictures {
+                MessageText(text: line.text, mine: line.mine)
+                    .contextMenu {
+                        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = line.text }
+                        if let d = line.date {
+                            Text(d.formatted(date: .abbreviated, time: .shortened))
+                        }
+                    }
             }
-            .buttonStyle(.plain)
-        } else {
-            Text(line.outgoing == nil ? "Delivered" : "Sending…")
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(Color.fg3)
-                .contentTransition(.interpolate)
-                .transition(.opacity)
         }
-    }
-
-    /// A message: its pictures, then its words in a bubble.
-    private func bubble(_ line: Line, tail: Bool) -> some View {
-        VStack(alignment: line.mine ? .trailing : .leading, spacing: 2) {
-            if line.hasPictures { pictures(line) }
-            if !line.text.isEmpty || !line.hasPictures { textBubble(line, tail: tail) }
-        }
-        .opacity(line.outgoing?.failed == false ? 0.7 : 1)
-        // Your sends and neo's replies spring out of their own side, as in Messages. A sent
-        // message swapping from pending to confirmed keeps still; it already popped.
-        .modifier(PopIn(active: settled && (line.outgoing != nil || !line.mine), anchor: line.mine ? .bottomTrailing : .bottomLeading))
-        .containerRelativeFrame(.horizontal, alignment: line.mine ? .trailing : .leading) { w, _ in w * 0.78 }
+        .opacity(line.outgoing?.failed == false ? 0.6 : 1)
+        .padding(.leading, line.mine ? 40 : 0)
         .frame(maxWidth: .infinity, alignment: line.mine ? .trailing : .leading)
     }
 
@@ -321,24 +302,33 @@ struct ChatView: View {
         let sources: [ChatPicture.Source] = line.outgoing.map { out in out.photos.map { .local($0.image) } } ?? line.images.map { .remote($0) }
         return PictureGrid(sources: sources, alignment: line.mine ? .trailing : .leading) { viewing = Viewed(image: $0) }
     }
+}
 
-    private func textBubble(_ line: Line, tail: Bool) -> some View {
-        let shape = Bubble(mine: line.mine, tail: tail)
-        return Text(line.mine ? AttributedString(line.text) : markdown(line.text))
-            .font(.body)
-            .foregroundStyle(Color.white)
-            .tint(line.mine ? Color.white : Color.imsgLink)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .padding(line.mine ? .trailing : .leading, Bubble.tailWidth)
-            .background(line.mine ? Color.imsgBlue : Color.imsgGrey, in: shape)
-            .contentShape(.contextMenuPreview, shape)
-            .contextMenu {
-                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = line.text }
-                if let d = line.date {
-                    Text(d.formatted(date: .abbreviated, time: .shortened))
-                }
-            }
+/// Your message in a box; the agent's reply as plain text, lined up with the words in the box.
+struct MessageText: View {
+    let text: String
+    let mine: Bool
+    var size: CGFloat = 16
+
+    var body: some View {
+        if mine {
+            Text(text)
+                .font(.inter(size))
+                .foregroundStyle(Color.text1)
+                .lineSpacing(3)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(Color.bg3, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.line2))
+                .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 16, style: .continuous))
+        } else {
+            Text(markdown(text, size: size))
+                .font(.inter(size))
+                .foregroundStyle(Color.text2)
+                .tint(Color.link)
+                .lineSpacing(3)
+                .padding(.horizontal, 12)
+        }
     }
 }
 
@@ -384,7 +374,7 @@ struct Viewed: Identifiable {
     let image: UIImage
 }
 
-/// The composer's photo button: picks from the library, up to `Photo.max` a message.
+/// The composer's attach button: picks from the library, up to `Photo.max` a message.
 struct AttachPhotos: View {
     @Binding var photos: [Photo]
     @Binding var toast: String?
@@ -392,10 +382,11 @@ struct AttachPhotos: View {
 
     var body: some View {
         PhotosPicker(selection: $picks, maxSelectionCount: max(1, Photo.max - photos.count), matching: .images) {
-            Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.fg).frame(width: 30, height: 30)
+            Image(systemName: "paperclip").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.text2)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
+        .buttonStyle(.plain)
         .disabled(photos.count >= Photo.max)
         .accessibilityLabel("Attach photos")
         .onChange(of: picks) { _, items in
@@ -461,7 +452,7 @@ struct PhotoTray: View {
                                 Image(systemName: "xmark.circle.fill")
                                     .font(.system(size: 20))
                                     .symbolRenderingMode(.palette)
-                                    .foregroundStyle(Color.bg, Color.fgStrong)
+                                    .foregroundStyle(Color.bg, Color.text1)
                             }
                             .buttonStyle(.plain)
                             .offset(x: 6, y: -6)
@@ -472,7 +463,6 @@ struct PhotoTray: View {
             }
             .padding(.top, 6)
             .padding(.trailing, 6)
-            .padding(.leading, 4)
         }
     }
 }
@@ -511,11 +501,11 @@ struct ChatPicture: View {
                 .accessibilityLabel("Picture")
             } else {
                 Rectangle()
-                    .fill(Color.surface3)
+                    .fill(Color.bg3)
                     .frame(width: single ? 200 : 116, height: single ? 150 : 116)
                     .overlay {
                         if failed {
-                            Image(systemName: "photo").foregroundStyle(Color.fg3)
+                            Image(systemName: "photo").foregroundStyle(Color.text4)
                         } else {
                             ProgressView()
                         }
@@ -523,7 +513,7 @@ struct ChatPicture: View {
                     .accessibilityLabel(failed ? "Picture unavailable" : "Loading picture")
             }
         }
-        .clipShape(.rect(cornerRadius: 16))
+        .clipShape(.rect(cornerRadius: 12))
         .task(id: source) { await load() }
     }
 
@@ -546,108 +536,38 @@ struct ChatPicture: View {
     }
 }
 
-/// A picture full screen: pinch to look closer, share or save it from the toolbar.
+/// A picture full screen: pinch to look closer, share or save it from the top.
 struct PictureViewer: View {
     let image: UIImage
     @Environment(\.dismiss) private var dismiss
     @State private var zoom: CGFloat = 1
 
     var body: some View {
-        NavigationStack {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFit()
-                .scaleEffect(zoom)
-                .gesture(
-                    MagnifyGesture()
-                        .onChanged { zoom = Swift.max(1, $0.magnification) }
-                        .onEnded { _ in withAnimation(.snappy) { zoom = 1 } }
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background { Color.black.ignoresSafeArea() }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") { dismiss() }
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        ShareLink(item: Image(uiImage: image), preview: SharePreview("Picture", image: Image(uiImage: image)))
+        Image(uiImage: image)
+            .resizable()
+            .scaledToFit()
+            .scaleEffect(zoom)
+            .gesture(
+                MagnifyGesture()
+                    .onChanged { zoom = Swift.max(1, $0.magnification) }
+                    .onEnded { _ in withAnimation(.snappy) { zoom = 1 } }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { Color.bg.ignoresSafeArea() }
+            .overlay(alignment: .top) {
+                HStack {
+                    RoundButton(icon: "xmark", label: "Close") { dismiss() }
+                    Spacer()
+                    HeaderButtons {
+                        ShareLink(item: Image(uiImage: image), preview: SharePreview("Picture", image: Image(uiImage: image))) {
+                            HeaderIcon(name: "square.and.arrow.up")
+                        }
+                        .accessibilityLabel("Share")
                     }
                 }
-        }
-    }
-}
-
-/// A Messages bubble: a rounded body plus, on the last bubble of a burst, a tail that
-/// curls out of the bottom corner on the sender's side. Space for the tail is always
-/// reserved so tailed and untailed bubbles line up.
-struct Bubble: Shape {
-    static let tailWidth: CGFloat = 6
-    let mine: Bool
-    let tail: Bool
-
-    func path(in r: CGRect) -> Path {
-        let radius: CGFloat = 18
-        let edge = r.maxX - Self.tailWidth
-        let body = CGRect(x: r.minX, y: r.minY, width: edge - r.minX, height: r.height)
-        var path = Path(roundedRect: body, cornerRadius: min(radius, r.height / 2), style: .continuous)
-        if tail {
-            var t = Path()
-            t.move(to: CGPoint(x: edge - 5, y: r.maxY - 15))
-            t.addLine(to: CGPoint(x: edge, y: r.maxY - 15))
-            t.addQuadCurve(to: CGPoint(x: r.maxX, y: r.maxY), control: CGPoint(x: edge, y: r.maxY - 3))
-            t.addQuadCurve(to: CGPoint(x: edge - 13, y: r.maxY - 3), control: CGPoint(x: edge - 4, y: r.maxY + 0.5))
-            t.closeSubpath()
-            path = Path(path.cgPath.union(t.cgPath))
-        }
-        // Drawn for the right-hand side; mirror for neo's bubbles on the left.
-        return mine ? path : path.applying(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: r.minX + r.maxX, ty: 0))
-    }
-}
-
-/// Springs a newly inserted view up from an anchor. Scale and opacity only, so layout (and
-/// the chat's bottom anchoring) sees the final size straight away.
-private struct PopIn: ViewModifier {
-    let anchor: UnitPoint
-    @State private var shown: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    init(active: Bool, anchor: UnitPoint) {
-        self.anchor = anchor
-        _shown = State(initialValue: !active)
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .scaleEffect(shown || reduceMotion ? 1 : 0.6, anchor: anchor)
-            .opacity(shown ? 1 : 0)
-            .onAppear {
-                guard !shown else { return }
-                withAnimation(.bouncy(duration: 0.4, extraBounce: 0.08)) { shown = true }
+                .padding(.horizontal, 20)
+                .padding(.top, 2)
             }
-    }
-}
-
-/// neo's "…" bubble while a reply is on its way.
-struct TypingBubble: View {
-    var body: some View {
-        TimelineView(.animation) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 4) {
-                ForEach(0..<3) { i in
-                    let phase = (sin((t * 2 * .pi / 1.2) - Double(i) * 0.9) + 1) / 2
-                    Circle()
-                        .fill(Color(white: 0.6))
-                        .frame(width: 8, height: 8)
-                        .opacity(0.35 + 0.65 * phase)
-                        .offset(y: -2 * phase)
-                }
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .padding(.leading, Bubble.tailWidth)
-        .background(Color.imsgGrey, in: Bubble(mine: false, tail: true))
-        .accessibilityLabel("neo is typing")
     }
 }
 
@@ -659,27 +579,24 @@ struct JumpToLatest: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "arrow.down")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color.fgStrong)
-                // Nudges each time another message lands out of view.
-                .symbolEffect(.bounce.down, value: unseen)
-                .frame(width: 38, height: 38)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Color.text1)
+                .frame(width: 36, height: 36)
+                .background(Color.pop, in: Circle())
+                .overlay(Circle().strokeBorder(Color.line2))
         }
-        .glassEffect(.regular.interactive(), in: .circle)
+        .buttonStyle(.plain)
         .overlay(alignment: .topTrailing) {
             if unseen > 0 {
                 Text("\(unseen)")
-                    .font(.caption2.weight(.bold).monospacedDigit())
+                    .font(.inter(10, .semibold)).monospacedDigit()
                     .foregroundStyle(Color.white)
-                    .contentTransition(.numericText(value: Double(unseen)))
-                    .padding(.horizontal, 5)
-                    .frame(minWidth: 18, minHeight: 18)
-                    .background(Color.accent, in: Capsule())
+                    .padding(.horizontal, 4)
+                    .frame(minWidth: 16, minHeight: 16)
+                    .background(Color.tIndigo, in: Capsule())
                     .offset(x: 4, y: -4)
-                    .transition(.scale(scale: 0.3).combined(with: .opacity))
             }
         }
-        .animation(.bouncy(duration: 0.35), value: unseen)
         .accessibilityLabel(unseen > 0 ? "Jump to latest, \(unseen) new" : "Jump to latest")
     }
 }
@@ -692,7 +609,7 @@ extension View {
 }
 
 /// Chat-style scrolling: open on the newest message and stay there while messages arrive and
-/// the keyboard, composer and tab bar change the visible area; leave the reader alone once
+/// the keyboard, and composer change the visible area; leave the reader alone once
 /// they've scrolled up. The system's bottom anchor does most of it. The rest goes through
 /// ScrollPosition's edge scrolling, which lands at the true end of the content, above the
 /// composer; ScrollViewReader.scrollTo lined the last message up behind it.
@@ -718,6 +635,7 @@ struct PinnedToBottom: ViewModifier {
             // Content can be there from the first frame (it's cached); start on the newest
             // message then too, not at the top with the jump button showing.
             .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(.top, for: .alignment)
             .onAppear { position.scrollTo(edge: .bottom) }
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting { touched = true }

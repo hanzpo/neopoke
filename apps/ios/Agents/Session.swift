@@ -42,6 +42,8 @@ final class AuthPresenter: NSObject, ASWebAuthenticationPresentationContextProvi
 final class AppModel {
     var token: String? = {
         #if DEBUG
+        // Simulator testing: `-demo YES` shows sample data with no daemon.
+        if Demo.on { return "dev_demo" }
         // Simulator testing: `simctl launch ... -deviceToken dev_...` skips the Safari sign-in.
         if let t = UserDefaults.standard.string(forKey: "deviceToken"), t.hasPrefix("dev_") { return t }
         #endif
@@ -86,6 +88,17 @@ final class AppModel {
         #endif
         return nil
     }()
+    var boardPath: [Int] = []
+    var quickPath: [Int] = []
+    var chatPath: [ChannelRef] = []
+    /// whether the selected tab has a task or conversation open, which hides the tab bar
+    var pushed: Bool {
+        switch tab {
+        case "board": !boardPath.isEmpty
+        case "quick": !quickPath.isEmpty
+        default: !chatPath.isEmpty
+        }
+    }
     private let presenter = AuthPresenter()
     private var authSession: ASWebAuthenticationSession?
 

@@ -1,8 +1,16 @@
-import { X } from "@phosphor-icons/react";
-import { HOSTS, HostIcon } from "./hosts.tsx";
-import { useEffect, useState, type FormEvent } from "react";
+import { CaretRight, FolderSimple, Lightning, Robot, Sparkle, TerminalWindow, X } from "@phosphor-icons/react";
+import { HOSTS, HostIcon, hostName } from "./hosts.tsx";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { Agent, Api, Host, Task } from "./api.ts";
-import { Button, IconButton } from "./ui.tsx";
+import mark from "./logo-mark.svg";
+import { Button, IconButton, Menu, MenuItem } from "./ui.tsx";
+
+type Kind = "auto" | "ephemeral" | "durable";
+const KINDS: { id: Kind; name: string; hint: string; icon: (s: number) => ReactNode }[] = [
+  { id: "auto", name: "Automatic", hint: "Picks from the goal", icon: (s) => <Sparkle size={s} /> },
+  { id: "ephemeral", name: "Quick job", hint: "Cheap model, minutes", icon: (s) => <Lightning size={s} /> },
+  { id: "durable", name: "Agent", hint: "A coding agent in a terminal", icon: (s) => <TerminalWindow size={s} /> },
+];
 
 export function NewTask({
   api,
@@ -17,7 +25,7 @@ export function NewTask({
   leaving?: boolean;
 }) {
   const [goal, setGoal] = useState("");
-  const [kind, setKind] = useState<"auto" | "ephemeral" | "durable">("auto");
+  const [kind, setKind] = useState<Kind>("auto");
   const [host, setHost] = useState<Host>("ec2");
   const [cwd, setCwd] = useState("");
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -57,91 +65,95 @@ export function NewTask({
     addEventListener("keydown", k);
     return () => removeEventListener("keydown", k);
   }, [onClose]);
+  const current = KINDS.find((k) => k.id === kind)!;
   return (
     <>
       <div className={`scrim ${leaving ? "leaving" : ""}`} onClick={onClose} />
       <form className={`modal ${leaving ? "leaving" : ""}`} onSubmit={submit} role="dialog" aria-label="New task">
         <header className="modal-head">
-          <h2>New task</h2>
-          <IconButton label="Close" onClick={onClose}>
-            <X size={18} />
+          <span className="pill">
+            <img src={mark} alt="" className="pill-mark" />
+            Agents
+          </span>
+          <CaretRight size={10} className="crumb-sep" />
+          <span className="modal-title">New task</span>
+          <span className="grow" />
+          <IconButton label="Close (Esc)" onClick={onClose}>
+            <X size={15} />
           </IconButton>
         </header>
-        <div className="modal-body">
-          <label className="form-field">
-            <span className="form-label">What should get done?</span>
-            <textarea
-              autoFocus
-              rows={4}
-              value={goal}
-              onChange={(e) => setGoal(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && (e.preventDefault(), void submit())}
-              placeholder="Describe the outcome and what done looks like."
-            />
-          </label>
-          <div className="form-field">
-            <span className="form-label">Run as</span>
-            <div className="options">
-              {(
-                [
-                  ["auto", "Automatic", "Picks from the goal"],
-                  ["ephemeral", "Quick job", "Cheap model, minutes"],
-                  ["durable", "Agent", "A coding agent in a terminal"],
-                ] as const
-              ).map(([k, l, d]) => (
-                <button type="button" key={k} className={`option ${kind === k ? "on" : ""}`} onClick={() => setKind(k)}>
-                  <span className="option-title">{l}</span>
-                  <span className="option-desc">{d}</span>
-                </button>
-              ))}
-            </div>
-          </div>
+        <textarea
+          className="modal-goal"
+          autoFocus
+          rows={4}
+          value={goal}
+          onChange={(e) => setGoal(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && (e.preventDefault(), void submit())}
+          placeholder="Describe the outcome and what done looks like"
+        />
+        <div className="modal-props">
+          <Menu
+            button={(_o, toggle) => (
+              <button type="button" className="pill pill-btn" onClick={toggle}>
+                {current.icon(13)}
+                {current.name}
+              </button>
+            )}
+          >
+            {(close) =>
+              KINDS.map((k) => (
+                <MenuItem key={k.id} icon={k.icon(14)} label={k.name} hint={k.hint} checked={k.id === kind} onClick={() => (setKind(k.id), close())} />
+              ))
+            }
+          </Menu>
           {kind !== "ephemeral" && (
             <>
               {agents.length > 1 && (
-                <div className="form-row">
-                  <div className="form-field">
-                    <span className="form-label">Agent</span>
-                    <div className="segmented">
-                      {agents.map((a) => (
-                        <button type="button" key={a.id} className={agent === a.id ? "on" : ""} onClick={() => setAgent(a.id)}>
-                          {a.name}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
+                <Menu
+                  button={(_o, toggle) => (
+                    <button type="button" className="pill pill-btn" onClick={toggle}>
+                      <Robot size={13} />
+                      {agents.find((a) => a.id === agent)?.name ?? "Agent"}
+                    </button>
+                  )}
+                >
+                  {(close) =>
+                    agents.map((a) => (
+                      <MenuItem key={a.id} icon={<Robot size={14} />} label={a.name} checked={a.id === agent} onClick={() => (setAgent(a.id), close())} />
+                    ))
+                  }
+                </Menu>
               )}
-              <div className="form-row">
-                <div className="form-field">
-                  <span className="form-label">Host</span>
-                  <div className="segmented">
-                    {HOSTS.map((h) => (
-                      <button type="button" key={h.id} className={host === h.id ? "on" : ""} onClick={() => setHost(h.id)}>
-                        <HostIcon host={h.id} size={14} /> {h.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <label className="form-field grow">
-                  <span className="form-label">Folder (optional)</span>
-                  <input
-                    className="mono"
-                    value={cwd}
-                    onChange={(e) => setCwd(e.target.value)}
-                    placeholder={HOSTS.find((h) => h.id === host)!.root}
-                  />
-                </label>
-              </div>
+              <Menu
+                button={(_o, toggle) => (
+                  <button type="button" className="pill pill-btn" onClick={toggle}>
+                    <HostIcon host={host} size={13} />
+                    {hostName(host)}
+                  </button>
+                )}
+              >
+                {(close) =>
+                  HOSTS.map((h) => (
+                    <MenuItem
+                      key={h.id}
+                      icon={<HostIcon host={h.id} size={14} />}
+                      label={h.name}
+                      checked={h.id === host}
+                      onClick={() => (setHost(h.id), close())}
+                    />
+                  ))
+                }
+              </Menu>
+              <label className="pill pill-input">
+                <FolderSimple size={13} />
+                <input value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder={HOSTS.find((h) => h.id === host)!.root} aria-label="Folder" />
+              </label>
             </>
           )}
-          {err && <p className="form-error">{err}</p>}
         </div>
         <footer className="modal-foot">
-          <span className="hint">
-            <kbd>Enter</kbd> to start · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line
-          </span>
-          <Button onClick={onClose}>Cancel</Button>
+          {err && <p className="form-error">{err}</p>}
+          <span className="grow" />
           <Button variant="primary" type="submit" disabled={busy || !goal.trim()}>
             Start task
           </Button>

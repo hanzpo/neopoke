@@ -1,4 +1,4 @@
-import { ChatsCircle, Kanban, Key, Lightning, MagnifyingGlass, Plus, SignOut, X } from "@phosphor-icons/react";
+import { CaretDown, ChatsCircle, DotsThree, Kanban, Key, Lightning, MagnifyingGlass, NotePencil, SignOut, X } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Api, Host, Task } from "./api.ts";
 import { HOSTS } from "./hosts.tsx";
@@ -10,15 +10,21 @@ import mark from "./logo-mark.svg";
 import { NewTask } from "./NewTask.tsx";
 import { QuickJobsView } from "./QuickJobs.tsx";
 import { TaskPanel } from "./TaskPanel.tsx";
-import { Button, IconButton, useIndicator, usePoll, usePresence, type HiddenControls } from "./ui.tsx";
+import { IconButton, Menu, MenuItem, usePoll, usePresence, type HiddenControls } from "./ui.tsx";
 import { UsageCard } from "./UsageCard.tsx";
 
 type View = "board" | "quick" | "chat" | "logins";
 const VIEWS: View[] = ["board", "quick", "chat", "logins"];
 const TITLES: Record<View, string> = { board: "Board", quick: "Quick jobs", chat: "Chat", logins: "Logins" };
+const ICONS: Record<View, (size: number, on?: boolean) => ReactNode> = {
+  board: (s, on) => <Kanban size={s} weight={on ? "fill" : "regular"} />,
+  quick: (s, on) => <Lightning size={s} weight={on ? "fill" : "regular"} />,
+  chat: (s, on) => <ChatsCircle size={s} weight={on ? "fill" : "regular"} />,
+  logins: (s, on) => <Key size={s} weight={on ? "fill" : "regular"} />,
+};
 type HostFilter = "all" | Host;
 
-/** The signed-in app: sidebar (or the phone tab bar), toolbar, the current view, and overlays. */
+/** The signed-in app: sidebar (or the phone tab bar), the current view or an open task, and the new-task dialog. */
 export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpired: () => void }) {
   const { data: tasks, error, refresh } = usePoll(() => api.tasks(), 3000, "tasks");
   const { data: usage } = usePoll(() => api.usage(), 60_000, "usage");
@@ -73,6 +79,10 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   const closeTask = () => {
     if (history.state?.task) history.back();
     else setOpen(null);
+  };
+  const go = (v: View) => {
+    if (open !== null) closeTask();
+    setView(v);
   };
   // The link handler below is registered once; it reaches the current openTask through this.
   const openRef = useRef(openTask);
@@ -144,187 +154,154 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   }, [stats.blocked, quickBlocked, codeWanted]);
   const problem = error ?? (view === "logins" ? logins.error : null);
   const current = all.find((t) => t.id === open) ?? null;
-  // Overlays stay mounted for a beat after closing so they can animate out.
-  const panel = usePresence(current);
   const modal = usePresence(creating);
-  const navRef = useIndicator<HTMLElement>(view);
-  const tabbarRef = useIndicator<HTMLElement>(view);
-  const hostRef = useIndicator<HTMLDivElement>(`${host}-${view}`);
+  const badges: Record<View, { n?: number; warn?: boolean }> = {
+    board: { n: stats.blocked || undefined, warn: true },
+    quick: { n: quickBlocked || quickLive || undefined, warn: quickBlocked > 0 },
+    chat: {},
+    logins: { n: codeWanted || undefined, warn: true },
+  };
+  const signOut = () => {
+    auth?.signOut();
+    location.reload();
+  };
+  const findTasks = () => {
+    if (open !== null) closeTask();
+    if (view !== "board" && view !== "quick") setView("board");
+    setTimeout(() => search.current?.focus(), 0);
+  };
+  const more = (
+    <Menu
+      align="end"
+      button={(_o, toggle) => (
+        <IconButton label="More" className="mobile-only" onClick={toggle}>
+          <DotsThree size={18} weight="bold" />
+        </IconButton>
+      )}
+    >
+      {() => <MenuItem icon={<SignOut size={14} />} label="Sign out" onClick={signOut} />}
+    </Menu>
+  );
 
   return (
-    <div className="shell">
+    <div className={`shell ${current ? "has-task" : ""}`}>
       <aside className="sidebar">
-        <div className="workspace">
-          <img src={mark} alt="" className="mark" />
-          <div>
-            <div className="workspace-name">Agents</div>
-            <div className="workspace-sub">neo · hanzpo.com</div>
-          </div>
+        <div className="sidebar-top">
+          <Menu
+            button={(o, toggle) => (
+              <button className={`workspace ${o ? "on" : ""}`} onClick={toggle}>
+                <img src={mark} alt="" className="mark" />
+                <span className="workspace-name">Agents</span>
+                <CaretDown size={10} weight="bold" />
+              </button>
+            )}
+          >
+            {() => <MenuItem icon={<SignOut size={14} />} label="Sign out" onClick={signOut} />}
+          </Menu>
+          <IconButton label="Filter tasks (/)" onClick={findTasks}>
+            <MagnifyingGlass size={15} />
+          </IconButton>
+          <IconButton label="New task (C)" className="compose" onClick={() => setCreating(true)}>
+            <NotePencil size={15} />
+          </IconButton>
         </div>
-        <nav className="nav has-ind" ref={navRef}>
-          <NavItem
-            icon={<Kanban size={18} />}
-            label="Board"
-            active={view === "board"}
-            onClick={() => setView("board")}
-            badge={stats.blocked || undefined}
-            badgeTone="warn"
-          />
-          <NavItem
-            icon={<Lightning size={18} />}
-            label="Quick jobs"
-            active={view === "quick"}
-            onClick={() => setView("quick")}
-            badge={quickBlocked || quickLive || undefined}
-            badgeTone={quickBlocked ? "warn" : undefined}
-          />
-          <NavItem icon={<ChatsCircle size={18} />} label="Chat" active={view === "chat"} onClick={() => setView("chat")} />
-          <NavItem
-            icon={<Key size={18} />}
-            label="Logins"
-            active={view === "logins"}
-            onClick={() => setView("logins")}
-            badge={codeWanted || undefined}
-            badgeTone="warn"
-          />
+        <nav className="nav">
+          {VIEWS.map((v) => (
+            <button key={v} className={`nav-item ${view === v ? "on" : ""}`} onClick={() => go(v)} aria-current={view === v ? "page" : undefined}>
+              {ICONS[v](15)}
+              <span>{TITLES[v]}</span>
+              {badges[v].n !== undefined && <span className={`nav-badge ${badges[v].warn ? "warn" : ""}`}>{badges[v].n}</span>}
+            </button>
+          ))}
         </nav>
         <div className="sidebar-foot">
           <UsageCard usage={usage} names={names} />
-          <button
-            className="nav-item"
-            onClick={() => {
-              auth?.signOut();
-              location.reload();
-            }}
-          >
-            <SignOut size={18} />
-            Sign out
-          </button>
         </div>
       </aside>
 
-      <div className="main">
-        <header className="toolbar">
-          <img src={mark} alt="" className="mark mobile-only-inline" />
-          <h1 className="page-title">{TITLES[view]}</h1>
-          {(view === "board" || view === "quick") && (
-            <label className="search">
-              <MagnifyingGlass size={16} />
-              <input
-                ref={search}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Filter tasks"
-                onKeyDown={(e) => e.key === "Escape" && (setQuery(""), e.currentTarget.blur())}
-              />
-              {query ? (
-                <IconButton label="Clear filter" className="small" onClick={() => setQuery("")}>
-                  <X size={14} />
-                </IconButton>
-              ) : (
-                <kbd>/</kbd>
-              )}
-            </label>
-          )}
-          {view === "board" && (
-            <div className="segmented host-filter has-ind" role="group" aria-label="Host" ref={hostRef}>
-              {[{ id: "all" as const, name: "All hosts" }, ...HOSTS].map((h) => (
-                <button key={h.id} className={host === h.id ? "on" : ""} onClick={() => setHost(h.id)}>
-                  {h.name}
-                </button>
-              ))}
-            </div>
-          )}
-          <IconButton
-            label="Sign out"
-            className="mobile-only signout-mobile"
-            onClick={() => {
-              auth?.signOut();
-              location.reload();
-            }}
-          >
-            <SignOut size={18} />
-          </IconButton>
-          <Button variant="primary" className="toolbar-new" onClick={() => setCreating(true)} title="New task (C)" aria-label="New task">
-            <Plus size={16} weight="bold" />
-            <span className="btn-label">New task</span>
-          </Button>
-        </header>
-
+      <main className="main">
         {problem && problem !== "auth" && <div className="banner">{problem}</div>}
+        {current ? (
+          <TaskPanel api={api} task={current} onClose={closeTask} onChanged={refresh} />
+        ) : view === "chat" ? (
+          <Chat api={api} extra={more} />
+        ) : (
+          <>
+            <header className="view-head">
+              <h1 className="view-title">{TITLES[view]}</h1>
+              {view === "board" && (
+                <div className="tabs host-filter" role="group" aria-label="Host">
+                  {[{ id: "all" as const, name: "All hosts" }, ...HOSTS].map((h) => (
+                    <button key={h.id} className={host === h.id ? "on" : ""} onClick={() => setHost(h.id)}>
+                      {h.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <span className="grow" />
+              {(view === "board" || view === "quick") && (
+                <label className="search">
+                  <MagnifyingGlass size={14} />
+                  <input
+                    ref={search}
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Filter"
+                    onKeyDown={(e) => e.key === "Escape" && (setQuery(""), e.currentTarget.blur())}
+                  />
+                  {query ? (
+                    <IconButton label="Clear filter" className="small" onClick={() => setQuery("")}>
+                      <X size={12} />
+                    </IconButton>
+                  ) : (
+                    <kbd>/</kbd>
+                  )}
+                </label>
+              )}
+              {more}
+            </header>
+            <div className={`view-body view-${view}`} key={view}>
+              {view === "board" ? (
+                <BoardView
+                  tasks={durable}
+                  loaded={!!tasks}
+                  failed={!!error}
+                  filtered={!!q}
+                  onOpen={openTask}
+                  usage={usage}
+                  names={names}
+                  hidden={hiddenControls("durable")}
+                />
+              ) : view === "quick" ? (
+                <QuickJobsView tasks={quick} loaded={!!tasks} filtered={!!q} onOpen={openTask} hidden={hiddenControls("ephemeral")} />
+              ) : (
+                <LoginsView api={api} data={logins.data} error={logins.error} refresh={logins.refresh} />
+              )}
+            </div>
+          </>
+        )}
+      </main>
 
-        {/* Keyed by view so each switch replays the content's fade-up. */}
-        <div className="content" key={view}>
-          {view === "board" ? (
-            <BoardView
-              tasks={durable}
-              all={all}
-              loaded={!!tasks}
-              failed={!!error}
-              filtered={!!q}
-              open={open}
-              onOpen={openTask}
-              usage={usage}
-              names={names}
-              hidden={hiddenControls("durable")}
-            />
-          ) : view === "quick" ? (
-            <QuickJobsView
-              tasks={quick}
-              loaded={!!tasks}
-              filtered={!!q}
-              open={open}
-              onOpen={openTask}
-              hidden={hiddenControls("ephemeral")}
-            />
-          ) : view === "logins" ? (
-            <LoginsView api={api} data={logins.data} error={logins.error} refresh={logins.refresh} />
-          ) : (
-            <Chat api={api} />
-          )}
+      <nav className="tabbar" aria-label="Sections">
+        <div className="tabbar-tabs">
+          {VIEWS.map((v) => (
+            <button
+              key={v}
+              className={view === v ? "on" : ""}
+              onClick={() => go(v)}
+              aria-current={view === v ? "page" : undefined}
+              aria-label={TITLES[v]}
+            >
+              {ICONS[v](22, view === v)}
+              {badges[v].n !== undefined && <span className={`tab-badge ${badges[v].warn ? "warn" : ""}`}>{badges[v].n}</span>}
+            </button>
+          ))}
         </div>
-      </div>
-
-      <nav className="tabbar has-ind" aria-label="Sections" ref={tabbarRef}>
-        <button
-          className={view === "board" ? "on" : ""}
-          onClick={() => setView("board")}
-          aria-current={view === "board" ? "page" : undefined}
-        >
-          <Kanban size={22} weight={view === "board" ? "fill" : "regular"} />
-          Board
-          {stats.blocked > 0 && <span className="tab-badge warn">{stats.blocked}</span>}
-        </button>
-        <button
-          className={view === "quick" ? "on" : ""}
-          onClick={() => setView("quick")}
-          aria-current={view === "quick" ? "page" : undefined}
-        >
-          <Lightning size={22} weight={view === "quick" ? "fill" : "regular"} />
-          Quick jobs
-          {quickBlocked > 0 && <span className="tab-badge warn">{quickBlocked}</span>}
-        </button>
-        <button className={view === "chat" ? "on" : ""} onClick={() => setView("chat")} aria-current={view === "chat" ? "page" : undefined}>
-          <ChatsCircle size={22} weight={view === "chat" ? "fill" : "regular"} />
-          Chat
-        </button>
-        <button
-          className={view === "logins" ? "on" : ""}
-          onClick={() => setView("logins")}
-          aria-current={view === "logins" ? "page" : undefined}
-        >
-          <Key size={22} weight={view === "logins" ? "fill" : "regular"} />
-          Logins
-          {codeWanted > 0 && <span className="tab-badge warn">{codeWanted}</span>}
+        <button className="tabbar-compose" onClick={() => setCreating(true)} aria-label="New task">
+          <NotePencil size={22} />
         </button>
       </nav>
 
-      {panel.value && (
-        <>
-          <div className={`scrim ${panel.leaving ? "leaving" : ""}`} onClick={closeTask} />
-          <TaskPanel api={api} task={panel.value} leaving={panel.leaving} onClose={closeTask} onChanged={refresh} />
-        </>
-      )}
       {modal.value && (
         <NewTask
           leaving={modal.leaving}
@@ -338,15 +315,5 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
         />
       )}
     </div>
-  );
-}
-
-function NavItem(p: { icon: ReactNode; label: string; active: boolean; onClick: () => void; badge?: number; badgeTone?: "warn" }) {
-  return (
-    <button className={`nav-item ${p.active ? "on" : ""}`} onClick={p.onClick} aria-current={p.active ? "page" : undefined}>
-      {p.icon}
-      {p.label}
-      {p.badge !== undefined && <span className={`nav-badge ${p.badgeTone ?? ""}`}>{p.badge}</span>}
-    </button>
   );
 }

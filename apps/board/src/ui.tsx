@@ -1,6 +1,6 @@
-// Shared pieces: buttons, status lozenges, a chat input (enter sends, shift+enter
+// Shared pieces: buttons, status glyphs, menus, a chat input (enter sends, shift+enter
 // breaks a line), markdown, and polling.
-import { ArrowUp, Keyboard, Square } from "@phosphor-icons/react";
+import { ArrowUp, Check, Keyboard, Square } from "@phosphor-icons/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -22,68 +22,58 @@ export function IconButton({ label, children, className = "", ...rest }: ButtonH
   );
 }
 
-/** Linear-style status glyph: the shape says the state, colour only reinforces it.
- *  queued = dashed ring, working = half-filled, needs you = ring with "!",
- *  done = filled check, failed/stopped = ring with a cross. */
+const GLYPH = "#0f1011";
+
+/** Linear's workflow glyphs: queued = dashed ring, working = half pie, awaiting = three-quarter
+ *  pie, needs you = filled "!", done = filled check, failed/stopped = filled cross. */
 export function StatusIcon({ status, size = 14 }: { status: Status; size?: number }) {
   const c = {
-    queued: "var(--grey)",
-    running: "var(--blue)",
-    blocked: "var(--yellow)",
-    awaiting: "var(--purple)",
-    done: "var(--green)",
+    queued: "var(--text-4)",
+    running: "var(--yellow)",
+    blocked: "var(--orange)",
+    awaiting: "var(--green)",
+    done: "var(--indigo)",
     failed: "var(--red)",
-    stopped: "var(--fg-3)",
+    stopped: "var(--text-3)",
   }[status];
   return (
-    <svg
-      className={`status-icon si-${status}`}
-      width={size}
-      height={size}
-      viewBox="0 0 14 14"
-      fill="none"
-      aria-label={STATUS_WORD[status]}
-      role="img"
-    >
-      {status === "queued" && <circle cx="7" cy="7" r="5.5" stroke={c} strokeWidth="1.5" strokeDasharray="2.2 1.85" />}
+    <svg className={`status-icon si-${status}`} width={size} height={size} viewBox="0 0 14 14" fill="none" aria-label={STATUS_WORD[status]} role="img">
+      {status === "queued" && <circle cx="7" cy="7" r="6" stroke={c} strokeWidth="1.5" strokeDasharray="1.4 1.74" strokeDashoffset="0.65" />}
       {status === "running" && (
         <>
-          <circle cx="7" cy="7" r="5.5" stroke={c} strokeWidth="1.5" />
-          <path d="M7 3.5 A3.5 3.5 0 0 1 7 10.5 Z" fill={c} />
-        </>
-      )}
-      {status === "blocked" && (
-        <>
-          <circle cx="7" cy="7" r="6.25" fill={c} />
-          <path d="M7 3.6v4.1" stroke="var(--bg)" strokeWidth="1.6" strokeLinecap="round" />
-          <circle cx="7" cy="10.1" r="0.95" fill="var(--bg)" />
+          <rect x="1" y="1" width="12" height="12" rx="6" stroke={c} strokeWidth="1.5" />
+          <path fill={c} d="M7 3.5a3.5 3.5 0 0 1 0 7z" />
         </>
       )}
       {status === "awaiting" && (
         <>
-          <circle cx="7" cy="7" r="5.5" stroke={c} strokeWidth="1.5" />
-          <circle cx="7" cy="7" r="2.6" fill={c} />
+          <rect x="1" y="1" width="12" height="12" rx="6" stroke={c} strokeWidth="1.5" />
+          <path fill={c} d="M7 7V3.5A3.5 3.5 0 1 1 3.5 7z" />
+        </>
+      )}
+      {status === "blocked" && (
+        <>
+          <circle cx="7" cy="7" r="7" fill={c} />
+          <path d="M7 3.6v3.9" stroke={GLYPH} strokeWidth="1.6" strokeLinecap="round" />
+          <circle cx="7" cy="10.1" r="0.95" fill={GLYPH} />
         </>
       )}
       {status === "done" && (
-        <>
-          <circle cx="7" cy="7" r="6.25" fill={c} />
-          <path d="M4.4 7.2 6.2 9 9.7 5.3" stroke="var(--bg)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-        </>
+        <path
+          fill={c}
+          fillRule="evenodd"
+          clipRule="evenodd"
+          d="M7 0C3.13401 0 0 3.13401 0 7C0 10.866 3.13401 14 7 14C10.866 14 14 10.866 14 7C14 3.13401 10.866 0 7 0ZM11.101 5.10104C11.433 4.76909 11.433 4.23091 11.101 3.89896C10.7691 3.56701 10.2309 3.56701 9.89896 3.89896L5.5 8.29792L4.10104 6.89896C3.7691 6.56701 3.2309 6.56701 2.89896 6.89896C2.56701 7.2309 2.56701 7.7691 2.89896 8.10104L4.89896 10.101C5.2309 10.433 5.7691 10.433 6.10104 10.101L11.101 5.10104Z"
+        />
       )}
       {(status === "failed" || status === "stopped") && (
         <>
-          <circle cx="7" cy="7" r="6.25" fill={c} />
-          <path d="M4.9 4.9 9.1 9.1M9.1 4.9 4.9 9.1" stroke="var(--bg)" strokeWidth="1.6" strokeLinecap="round" />
+          <circle cx="7" cy="7" r="7" fill={c} />
+          <path d="M4.7 4.7 9.3 9.3M9.3 4.7 4.7 9.3" stroke={GLYPH} strokeWidth="1.5" strokeLinecap="round" />
         </>
       )}
     </svg>
   );
-}
-
-/** Kept for places that only want a hint of state (the "is working" line). */
-export function Dot({ status }: { status: Status }) {
-  return <StatusIcon status={status} size={12} />;
 }
 
 export const STATUS_WORD: Record<Status, string> = {
@@ -96,11 +86,10 @@ export const STATUS_WORD: Record<Status, string> = {
   stopped: "Stopped",
 };
 
-/** Status lozenge, Atlassian-style: a small tinted pill with a dot. */
 export function Lozenge({ status }: { status: Status }) {
   return (
-    <span className={`lozenge lz-${status}`}>
-      <StatusIcon status={status} size={12} />
+    <span className="status-label">
+      <StatusIcon status={status} />
       {STATUS_WORD[status]}
     </span>
   );
@@ -152,7 +141,7 @@ export function ChatInput(props: {
   allowEmpty?: boolean;
   autoFocus?: boolean;
   trailing?: ReactNode;
-  /** before the text box, e.g. an attach button */
+  /** in the bar under the text box, e.g. an attach button */
   leading?: ReactNode;
   /** a full-width row above the text box, e.g. attached pictures */
   above?: ReactNode;
@@ -192,12 +181,10 @@ export function ChatInput(props: {
       ref.current?.focus();
     }
   };
+  const idle = busy || (!v.trim() && !props.allowEmpty && !props.ready);
   return (
-    <div className={`chat-input ${props.mono ? "mono" : ""}`}>
-      {props.above && <div className="chat-input-above">{props.above}</div>}
-      {props.leading}
-      {/* The text box and send button share one pill, as in Messages. */}
-      <div className="chat-field">
+    <div className={`composer ${props.mono ? "mono" : ""}`} onClick={(e) => e.target === e.currentTarget && ref.current?.focus()}>
+      {props.above}
       <textarea
         ref={ref}
         rows={1}
@@ -229,21 +216,24 @@ export function ChatInput(props: {
           }
         }}
       />
-      {props.trailing}
-      {props.onSendRaw && v && (
-        <IconButton label="Type without Enter (Ctrl+Enter)" className="raw" disabled={busy} onClick={() => void send(true)}>
-          <Keyboard size={18} />
-        </IconButton>
-      )}
-      {props.onStop && !v.trim() && !props.ready ? (
-        <IconButton label={props.stopLabel ?? "Stop (Esc)"} className="send stop" onClick={props.onStop}>
-          <Square size={12} weight="fill" />
-        </IconButton>
-      ) : (
-        <IconButton label="Send (Enter)" className="send" disabled={busy || (!v.trim() && !props.allowEmpty && !props.ready)} onClick={() => void send()}>
-          <ArrowUp size={16} weight="bold" />
-        </IconButton>
-      )}
+      <div className="composer-bar">
+        {props.leading}
+        <span className="grow" />
+        {props.trailing}
+        {props.onSendRaw && v && (
+          <IconButton label="Type without Enter (Ctrl+Enter)" disabled={busy} onClick={() => void send(true)}>
+            <Keyboard size={15} />
+          </IconButton>
+        )}
+        {props.onStop && !v.trim() && !props.ready ? (
+          <IconButton label={props.stopLabel ?? "Stop (Esc)"} className="send stop" onClick={props.onStop}>
+            <Square size={10} weight="fill" />
+          </IconButton>
+        ) : (
+          <IconButton label="Send (Enter)" className="send" disabled={idle} onClick={() => void send()}>
+            <ArrowUp size={14} weight="bold" />
+          </IconButton>
+        )}
       </div>
     </div>
   );
@@ -330,7 +320,7 @@ export function StickyScroll({
 
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** Keep the last value around for `ms` after it goes away, so a panel, modal or toast can
+/** Keep the last value around for `ms` after it goes away, so a modal or toast can
  *  animate out before it unmounts. `leaving` is true during that exit. */
 export function usePresence<T>(value: T | null | undefined | false, ms = 180): { value: T | null; leaving: boolean } {
   const [kept, setKept] = useState<T | null>(value || null);
@@ -343,32 +333,48 @@ export function usePresence<T>(value: T | null | undefined | false, ms = 180): {
   return { value: value || kept, leaving: !value && !!kept };
 }
 
-/** A sliding "you are here" indicator for a group of tabs or nav items: measures the
- *  active child (.on, aria-selected or aria-current) and hands its box to CSS as
- *  --ind-x/-y/-w/-h on the container, which draws it with ::before. Transitions only switch
- *  on after the first placement, so it doesn't sweep in from the corner on load. */
-export function useIndicator<T extends HTMLElement>(active: unknown) {
-  const ref = useRef<T>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const place = () => {
-      const on = el.querySelector<HTMLElement>(":scope > .on, :scope > [aria-selected='true'], :scope > [aria-current='page']");
-      el.style.setProperty("--ind-o", on ? "1" : "0");
-      if (!on) return;
-      el.style.setProperty("--ind-x", `${on.offsetLeft}px`);
-      el.style.setProperty("--ind-y", `${on.offsetTop}px`);
-      el.style.setProperty("--ind-w", `${on.offsetWidth}px`);
-      el.style.setProperty("--ind-h", `${on.offsetHeight}px`);
+/** A button that opens a popover list. Closes on a pick, a click outside, or Escape. */
+export function Menu(p: {
+  button: (open: boolean, toggle: () => void) => ReactNode;
+  children: (close: () => void) => ReactNode;
+  align?: "start" | "end";
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setOpen(false);
     };
-    place();
-    const ready = requestAnimationFrame(() => (el.dataset.ind = "ready"));
-    const ro = new ResizeObserver(place);
-    ro.observe(el);
+    addEventListener("pointerdown", down);
+    addEventListener("keydown", key, true);
     return () => {
-      cancelAnimationFrame(ready);
-      ro.disconnect();
+      removeEventListener("pointerdown", down);
+      removeEventListener("keydown", key, true);
     };
-  }, [active]);
-  return ref;
+  }, [open]);
+  return (
+    <span className="menu-wrap" ref={ref}>
+      {p.button(open, () => setOpen(!open))}
+      {open && (
+        <div className={`menu ${p.align === "end" ? "end" : ""}`} role="menu">
+          {p.children(() => setOpen(false))}
+        </div>
+      )}
+    </span>
+  );
+}
+
+export function MenuItem(p: { icon?: ReactNode; label: string; hint?: string; checked?: boolean; onClick: () => void }) {
+  return (
+    <button type="button" role="menuitem" className="menu-item" onClick={p.onClick}>
+      {p.icon}
+      <span className="menu-label">{p.label}</span>
+      {p.hint && <span className="menu-hint">{p.hint}</span>}
+      {p.checked && <Check size={14} weight="bold" className="menu-check" />}
+    </button>
+  );
 }

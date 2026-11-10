@@ -34,7 +34,7 @@ enum Demo {
         let route = path.split(separator: "?").first.map(String.init) ?? path
         let parts = route.split(separator: "/").map(String.init)
         let body: Any
-        if parts.dropFirst().first == "todos" || parts.dropFirst().first == "notes" || parts.dropFirst().first == "today" {
+        if ["todos", "notes", "today", "inbox"].contains(parts.dropFirst().first ?? "") {
             body = life(method, parts, path, req)
         } else if method == "POST" {
             switch parts.last {
@@ -61,7 +61,10 @@ enum Demo {
 
     // MARK: Tasks, notes and today
 
-    private static let headings = ["now", "this term", "later"]
+    nonisolated(unsafe) private static var headings = ["now", "this term", "later"]
+    nonisolated(unsafe) private static var archived: Set<String> = []
+    nonisolated(unsafe) private static var snapshots: [String: [[String: Any]]] = [:]
+    nonisolated(unsafe) private static var edits = 0
 
     nonisolated(unsafe) private static var todoItems: [[String: Any]] = [
         ["line": 6, "text": "Finish CS 241 assignment 5", "done": false, "fields": ["due": day(-1)], "heading": ["now"]],
@@ -71,29 +74,14 @@ enum Demo {
         ["line": 10, "text": "Renew the bus pass", "done": true, "fields": ["due": day(-2)], "heading": ["now"]],
         ["line": 13, "text": "Finish reading DDIA chapter 7", "done": false, "fields": ["due": day(6)], "heading": ["this term"]],
         ["line": 14, "text": "Build a small GPT and train it on Paul Graham's essays", "done": false, "fields": [String: String](), "heading": ["this term"]],
+        ["line": 20, "text": "Write the tokenizer", "done": true, "fields": [String: String](), "heading": ["this term"], "indent": 2],
+        ["line": 21, "text": "Train on a laptop GPU", "done": false, "fields": [String: String](), "heading": ["this term"], "indent": 2],
         ["line": 15, "text": "Book the dentist", "done": true, "fields": [String: String](), "heading": ["this term"]],
         ["line": 18, "text": "Apply to TreeHacks", "done": false, "fields": ["due": day(20)], "heading": ["later"]],
         ["line": 19, "text": "Update the website with a blog and project gallery", "done": false, "fields": [String: String](), "heading": ["later"]],
     ]
 
     nonisolated(unsafe) private static var noteTexts: [String: String] = [
-        "to do.md": """
-        ---
-        type: todo
-        updated: \(day(0))
-        ---
-
-        # now
-
-        - [ ] Finish CS 241 assignment 5 [due:: \(day(-1))]
-        - [ ] Study for the STAT 231 midterm [due:: \(day(1))]
-        - [ ] Fix calendar events losing their end time [agent:: 47] ^k3f9
-        - [x] Renew the bus pass
-
-        # this term
-
-        - [ ] Finish reading DDIA chapter 7, see [[cs 241]]
-        """,
         "goals.md": "# Goals\n\nShip the life manager on the phone.\nRun three times a week.\n",
         "areas/school/cs 241.md": """
         # CS 241
@@ -125,11 +113,35 @@ enum Demo {
     private static func todoTask(_ t: [String: Any]) -> [String: Any] {
         var t = t
         t["path"] = "to do.md"
-        t["indent"] = 0
+        t["indent"] = t["indent"] ?? 0
         if let a = (t["fields"] as? [String: String])?["agent"], let n = Int(a), let task = tasks.first(where: { $0["id"] as? Int == n }) {
             t["task"] = ["id": n, "status": task["status"]!, "kind": task["kind"]!, "title": task["title"] ?? NSNull(), "progress": task["progress"] ?? NSNull()]
         }
         return t
+    }
+
+    /// to do.md as the demo's items stand, remembered so a save of this text restores them.
+    private static func todoText() -> String {
+        var out = "---\ntype: todo\n---\n"
+        for h in headings + Set(todoItems.compactMap { ($0["heading"] as? [String])?.last }).subtracting(headings).sorted() {
+            out += "\n## \(h)\n\n"
+            for t in todoItems where (t["heading"] as? [String])?.last == h {
+                let pad = String(repeating: " ", count: t["indent"] as? Int ?? 0)
+                let fields = (t["fields"] as? [String: String] ?? [:]).sorted { $0.key < $1.key }.map { " [\($0.key):: \($0.value)]" }.joined()
+                let id = (t["id"] as? String).map { " ^\($0)" } ?? ""
+                out += "\(pad)- [\(t["done"] as? Bool == true ? "x" : " ")] \(t["text"] as? String ?? "")\(fields)\(id)\n"
+            }
+        }
+        snapshots[out] = todoItems
+        return out
+    }
+
+    /// The todo at `i` and the lines indented under it.
+    private static func block(_ i: Int) -> Range<Int> {
+        let base = todoItems[i]["indent"] as? Int ?? 0
+        var e = i + 1
+        while e < todoItems.count, (todoItems[e]["indent"] as? Int ?? 0) > base { e += 1 }
+        return i..<e
     }
 
     private static func findTodo(_ target: String) -> Int? {
@@ -163,18 +175,64 @@ enum Demo {
                 "inbox": [
                     ["id": "18f2a", "from": "\"Air Canada\" <noreply@aircanada.ca>", "subject": "Your receipt for AC 8131", "snippet": "", "received": ago(90)],
                     ["id": "18f2b", "from": "Maya Chen <maya@example.com>", "subject": "Friday?", "snippet": "", "received": ago(30)],
-                ],
+                ].filter { !archived.contains($0["id"]!) },
             ]
         case ("GET", "todos"):
-            return ["path": "to do.md", "version": "v\(todoItems.count)", "items": todoItems.map(todoTask), "headings": headings]
+            return ["path": "to do.md", "version": "v\(edits)", "items": todoItems.map(todoTask), "headings": headings]
+        case ("POST", "todos/move"):
+            edits += 1
+            guard let i = findTodo(req["target"] as? String ?? "") else { return ["error": "not found"] }
+            let r = block(i)
+            var moved = Array(todoItems[r])
+            let base = moved[0]["indent"] as? Int ?? 0
+            todoItems.removeSubrange(r)
+            let list: String
+            var at: Int
+            if let b = req["before"] as? String, let j = findTodo(b) {
+                at = j
+                list = (todoItems[j]["heading"] as? [String])?.last ?? ""
+            } else {
+                list = req["list"] as? String ?? ""
+                at = todoItems.lastIndex { ($0["heading"] as? [String])?.last == list }.map { $0 + 1 } ?? todoItems.count
+            }
+            for k in moved.indices {
+                moved[k]["heading"] = [list]
+                moved[k]["indent"] = (moved[k]["indent"] as? Int ?? 0) - base
+            }
+            todoItems.insert(contentsOf: moved, at: at)
+            return ["ok": true]
+        case ("POST", "todos/lists"):
+            edits += 1
+            let name = req["name"] as? String ?? ""
+            switch req["op"] as? String {
+            case "add":
+                headings.append(name)
+            case "rename":
+                let to = req["to"] as? String ?? name
+                headings = headings.map { $0 == name ? to : $0 }
+                for k in todoItems.indices where (todoItems[k]["heading"] as? [String])?.last == name { todoItems[k]["heading"] = [to] }
+            case "delete":
+                headings.removeAll { $0 == name }
+                todoItems.removeAll { ($0["heading"] as? [String])?.last == name }
+            case "move":
+                headings.removeAll { $0 == name }
+                let before = req["before"] as? String ?? ""
+                headings.insert(name, at: headings.firstIndex(of: before) ?? headings.count)
+            default: break
+            }
+            return ["headings": headings]
+        case ("POST", "inbox/archive"):
+            archived.insert(req["id"] as? String ?? "")
+            return ["dismissed": true, "archived": false]
         case ("POST", "todos"):
             let line = (todoItems.compactMap { $0["line"] as? Int }.max() ?? 0) + 1
             let under = req["under"] as? String ?? headings[0]
-            let t: [String: Any] = ["line": line, "text": req["text"] as? String ?? "", "done": false, "fields": [String: String](), "heading": [under]]
+            let t: [String: Any] = ["line": line, "text": req["text"] as? String ?? "", "done": false, "fields": req["fields"] as? [String: String] ?? [:], "heading": [under]]
             let at = todoItems.lastIndex { ($0["heading"] as? [String])?.last == under }.map { $0 + 1 } ?? todoItems.count
             todoItems.insert(t, at: at)
             return todoTask(t)
         case ("POST", "todos/edit"):
+            edits += 1
             guard let i = findTodo(req["target"] as? String ?? "") else { return ["ok": true] }
             if req["tick"] as? Bool == true { todoItems[i]["done"] = true }
             if req["untick"] as? Bool == true { todoItems[i]["done"] = false }
@@ -185,6 +243,7 @@ enum Demo {
                 todoItems[i]["fields"] = fields
             }
             if let h = req["move_under"] as? String {
+                if !headings.contains(h) { headings.append(h) }
                 var t = todoItems.remove(at: i)
                 t["heading"] = [h]
                 let at = todoItems.lastIndex { ($0["heading"] as? [String])?.last == h }.map { $0 + 1 } ?? todoItems.count
@@ -203,16 +262,22 @@ enum Demo {
             todoItems[i]["fields"] = fields
             return ["task": tasks[0], "todo": todoTask(todoItems[i])]
         case ("GET", "notes"):
-            return noteTexts.keys.sorted().map { p in
-                ["path": p, "title": String(p.split(separator: "/").last!).replacingOccurrences(of: ".md", with: ""), "mtime": 0, "size": noteTexts[p]!.utf8.count] as [String: Any]
+            return (noteTexts.keys + ["to do.md"]).sorted().map { p in
+                ["path": p, "title": String(p.split(separator: "/").last!).replacingOccurrences(of: ".md", with: ""), "mtime": 0, "size": (noteTexts[p] ?? "").utf8.count] as [String: Any]
             }
         case ("GET", "notes/file"):
             let p = query(path, "path")
-            return ["path": p, "text": noteTexts[p] ?? "", "version": "v\(noteTexts[p]?.hashValue ?? 0)", "mtime": 0]
+            let text = p == "to do.md" ? todoText() : noteTexts[p] ?? ""
+            return ["path": p, "text": text, "version": "v\(text.hashValue)", "mtime": 0]
         case ("POST", "notes/file"):
             let p = req["path"] as? String ?? ""
             let text = req["text"] as? String ?? ""
-            noteTexts[p] = text
+            if p == "to do.md" {
+                edits += 1
+                if let items = snapshots[text] { todoItems = items }
+            } else {
+                noteTexts[p] = text
+            }
             return ["path": p, "text": text, "version": "v\(text.hashValue)", "mtime": 0, "merged": false]
         case ("GET", "notes/search"):
             let q = query(path, "q").lowercased()
@@ -410,13 +475,13 @@ enum Demo {
         let now = Date().timeIntervalSince1970
         return [
             "claude": [
-                "five_hour": ["used_percentage": 42, "resets_at": now + 7200, "window_minutes": 300],
+                "five_hour": ["used_percentage": 42, "resets_at": now - 600, "window_minutes": 300],
                 "seven_day": ["used_percentage": 86, "resets_at": now + 260_000, "window_minutes": 10080],
-                "at": ago(1),
+                "at": ago(420),
             ],
             "codex": [
                 "primary": ["used_percentage": 12, "resets_at": now + 9000, "window_minutes": 300],
-                "at": ago(4),
+                "at": ago(5 * 1440),
             ],
             "go": [
                 "rolling": ["percent": 8, "resets_at": ago(-120)],

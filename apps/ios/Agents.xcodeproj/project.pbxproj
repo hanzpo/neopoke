@@ -14,6 +14,7 @@
 		61A8B9B2E148D4DA6814AE53 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3780A3B96484ACA196E6BF06 /* API.swift */; };
 		6594F6B10435012EBC98F3A5 /* NotesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5192D2195781BA428C4879AA /* NotesView.swift */; };
 		73CA13A75D3B53FD9616C599 /* TaskDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82F0B744B03B934D58C188D1 /* TaskDetailView.swift */; };
+		888BDE57F8FC611ED012023A /* Dates.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF8313DBAB5F2DEEA662CC44 /* Dates.swift */; };
 		8B3C7CF202A47B9B0880979A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F26267A959EE55CB7795FF7A /* Assets.xcassets */; };
 		96E22B10A7475E2BE4DE2067 /* QuickAndChat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90C402FB029411E07DA108B4 /* QuickAndChat.swift */; };
 		A844E6D90F144945A00AA371 /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4256808FEB67B83CBFBFCF4C /* TodayView.swift */; };
@@ -41,6 +42,7 @@
 		8DA406D0F61975E09A012D5D /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		90C402FB029411E07DA108B4 /* QuickAndChat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickAndChat.swift; sourceTree = "<group>"; };
 		AEEA5FBC15604943564661CA /* Push.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Push.swift; sourceTree = "<group>"; };
+		AF8313DBAB5F2DEEA662CC44 /* Dates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Dates.swift; sourceTree = "<group>"; };
 		D4EAA6CDC24B90D3F909261A /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
 		ED28B8AB68C64FC39758EB5A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		F26267A959EE55CB7795FF7A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -65,6 +67,7 @@
 				F26267A959EE55CB7795FF7A /* Assets.xcassets */,
 				70900FF45D31BA0FBEA35651 /* BoardView.swift */,
 				059379DC30BD0EB8A95DF165 /* ChannelsView.swift */,
+				AF8313DBAB5F2DEEA662CC44 /* Dates.swift */,
 				FF715CA4BC7296C9226B79E4 /* Demo.swift */,
 				ED28B8AB68C64FC39758EB5A /* Info.plist */,
 				2D268B828FC21EEFB98F0272 /* NewTaskView.swift */,
@@ -173,6 +176,7 @@
 				B81FA03BEEE93487FC0BFCB7 /* AgentsApp.swift in Sources */,
 				E3D8B6D28AF7FFA9C5348C05 /* BoardView.swift in Sources */,
 				425EF8076A6CA280B4231441 /* ChannelsView.swift in Sources */,
+				888BDE57F8FC611ED012023A /* Dates.swift in Sources */,
 				584050FA9E089B07D8BEAED7 /* Demo.swift in Sources */,
 				1612BD8018A2B35B80EA3950 /* NewTaskView.swift in Sources */,
 				6594F6B10435012EBC98F3A5 /* NotesView.swift in Sources */,

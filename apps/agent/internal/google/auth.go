@@ -27,6 +27,7 @@ import (
 var Scopes = []string{
 	"https://www.googleapis.com/auth/gmail.readonly",
 	"https://www.googleapis.com/auth/gmail.compose",
+	"https://www.googleapis.com/auth/gmail.modify",
 	"https://www.googleapis.com/auth/calendar.events",
 }
 
@@ -381,4 +382,14 @@ func (a *Auth) API(ctx context.Context, method, u string, body, out any) error {
 		}
 		return authErr(fmt.Sprintf("google api %d: %s", res.StatusCode, msg), 502)
 	}
+}
+
+// Has reports whether the grant includes scope (a full scope URL).
+func (a *Auth) Has(scope string) bool {
+	for _, s := range a.Scopes() {
+		if s == scope {
+			return true
+		}
+	}
+	return false
 }

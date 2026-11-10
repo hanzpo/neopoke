@@ -481,3 +481,19 @@ func (g *Gmail) Draft(ctx context.Context, o DraftOptions) (DraftResult, error) 
 		URL:       "https://mail.google.com/mail/u/0/#drafts?compose=" + d.Message.ID,
 	}, nil
 }
+
+// ModifyScope lets the board archive mail.
+const ModifyScope = "https://www.googleapis.com/auth/gmail.modify"
+
+// CanArchive is whether Hanz granted the scope Archive needs.
+func (g *Gmail) CanArchive() bool { return g.auth.Has(ModifyScope) }
+
+// Archive takes a conversation out of the inbox, as Gmail's archive button does: the
+// whole thread when threadID is known, else just the message.
+func (g *Gmail) Archive(ctx context.Context, messageID, threadID string) error {
+	body := map[string]any{"removeLabelIds": []string{"INBOX"}}
+	if threadID != "" {
+		return g.auth.API(ctx, "POST", g.Base+"/threads/"+encodeURIComponent(threadID)+"/modify", body, nil)
+	}
+	return g.auth.API(ctx, "POST", g.Base+"/messages/"+encodeURIComponent(messageID)+"/modify", body, nil)
+}

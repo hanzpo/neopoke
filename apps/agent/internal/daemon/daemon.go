@@ -97,9 +97,11 @@ type Daemon struct {
 	gmail    *google.Gmail
 	calendar *google.Calendar
 	notes    *vault.Vault
-	sites    *sites.Login
-	channels *channels.Store
-	pusher   *push.Pusher
+	// dismissOnce adds email_triage.dismissed_at the first time Today needs it.
+	dismissOnce sync.Once
+	sites       *sites.Login
+	channels    *channels.Store
+	pusher      *push.Pusher
 	// notices the scheduler posted that the manager has not been shown yet.
 	notices *notices.Queue
 	// incidents turns every real error into a fix task.

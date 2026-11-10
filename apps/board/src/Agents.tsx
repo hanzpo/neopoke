@@ -1,0 +1,76 @@
+import { Kanban, ListBullets, Selection } from "@phosphor-icons/react";
+import type { ReactNode } from "react";
+import type { Api, Host, Task, Usage } from "./api.ts";
+import { BoardView } from "./Board.tsx";
+import { CanvasView } from "./Canvas.tsx";
+import { HOSTS } from "./hosts.tsx";
+import { ListView } from "./List.tsx";
+import type { HiddenControls } from "./ui.tsx";
+
+export type AgentsMode = "board" | "list" | "canvas";
+
+const MODES: { id: AgentsMode; name: string; icon: ReactNode }[] = [
+  { id: "board", name: "Board", icon: <Kanban size={14} /> },
+  { id: "list", name: "List", icon: <ListBullets size={14} /> },
+  { id: "canvas", name: "Canvas", icon: <Selection size={14} /> },
+];
+
+/** Every task in one of three views: the board of agents by state, a list of everything
+ *  including quick jobs, or a canvas to arrange agents on. */
+export function AgentsView(p: {
+  api: Api;
+  mode: AgentsMode;
+  onMode: (m: AgentsMode) => void;
+  tasks: Task[];
+  loaded: boolean;
+  failed: boolean;
+  filtered: boolean;
+  lines: Map<number, string>;
+  host: "all" | Host;
+  onHost: (h: "all" | Host) => void;
+  onOpen: (id: number) => void;
+  onNew: () => void;
+  hidden: HiddenControls;
+  usage: Usage | null;
+  names: Record<string, string>;
+  filter: ReactNode;
+  extra: ReactNode;
+}) {
+  const durable = p.tasks.filter((t) => t.kind === "durable");
+  return (
+    <>
+      <header className="view-head">
+        <h1 className="view-title">Agents</h1>
+        <div className="tabs" role="tablist" aria-label="View">
+          {MODES.map((m) => (
+            <button key={m.id} role="tab" aria-selected={p.mode === m.id} className={p.mode === m.id ? "on" : ""} onClick={() => p.onMode(m.id)}>
+              {m.icon}
+              <span className="tab-label">{m.name}</span>
+            </button>
+          ))}
+        </div>
+        {p.mode !== "list" && (
+          <div className="tabs host-filter hide-sm" role="group" aria-label="Host">
+            {[{ id: "all" as const, name: "All hosts" }, ...HOSTS].map((h) => (
+              <button key={h.id} className={p.host === h.id ? "on" : ""} onClick={() => p.onHost(h.id)}>
+                {h.name}
+              </button>
+            ))}
+          </div>
+        )}
+        <span className="grow" />
+        {p.filter}
+        {p.extra}
+      </header>
+      <div className={`view-body view-${p.mode}`} key={p.mode}>
+        {p.mode === "board" ? (
+          <BoardView tasks={durable} loaded={p.loaded} failed={p.failed} filtered={p.filtered} onOpen={p.onOpen} onNew={p.onNew} usage={p.usage} names={p.names} hidden={p.hidden} />
+        ) : p.mode === "list" ? (
+          <ListView tasks={p.tasks} loaded={p.loaded} filtered={p.filtered} onOpen={p.onOpen} hidden={p.hidden} />
+        ) : (
+          <CanvasView api={p.api} tasks={durable.filter((t) => !t.hidden)} lines={p.lines} onOpen={p.onOpen} />
+        )}
+      </div>
+    </>
+  );
+}

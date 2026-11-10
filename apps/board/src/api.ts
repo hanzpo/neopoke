@@ -89,6 +89,86 @@ export interface TranscriptEntry {
 
 export class AuthError extends Error {}
 
+/** A note in Hanz's vault. */
+export interface Note {
+  path: string;
+  title: string;
+  mtime: number;
+  size: number;
+}
+
+export interface NoteFile {
+  path: string;
+  text: string;
+  /** a hash of the text as read; saves send it back so the daemon can merge */
+  version: string;
+  mtime: number;
+}
+
+export interface Saved extends NoteFile {
+  /** the note changed elsewhere since it was read, and the two were merged */
+  merged: boolean;
+  lost?: { loser: "ours" | "theirs"; text: string }[];
+}
+
+export interface Hit {
+  path: string;
+  /** 0 when the note's name matched */
+  line: number;
+  text: string;
+}
+
+/** One line of to do.md. */
+export interface Todo {
+  path: string;
+  line: number;
+  id: string | null;
+  text: string;
+  done: boolean;
+  fields: Record<string, string>;
+  heading: string[];
+  indent: number;
+  /** the task its agent:: field points at */
+  task?: { id: number; status: Status; kind: Task["kind"]; title: string | null; progress: string | null };
+}
+
+export interface Todos {
+  path: string;
+  version: string;
+  items: Todo[];
+  headings: string[];
+}
+
+export interface TodoEdit {
+  tick?: boolean;
+  untick?: boolean;
+  text?: string;
+  fields?: Record<string, string>;
+  move_under?: string;
+  delete?: boolean;
+}
+
+export interface Layout {
+  cards: Record<string, { x: number; y: number }>;
+  groups: { id: string; name: string; x: number; y: number; w: number; h: number }[];
+}
+
+export interface Today {
+  deadlines: { course: string; kind: string; title: string; due: string; url: string }[];
+  events: { id: string; summary: string; start: string; end: string; allDay: boolean; location: string; link: string }[];
+  events_error?: string;
+  inbox: { id: string; from: string; subject: string; snippet: string; received: string }[];
+  todos: Todo[];
+  waiting: Task[];
+}
+
+/** What /api/stream pushes. */
+export type Pushed =
+  | { type: "hello" | "ping" | "notes" }
+  | { type: "tasks"; tasks: Task[] }
+  | { type: "line"; id: number; line: string }
+  | { type: "todos"; version: string };
+
 export function client(token: string) {
   async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
     let res: Response;
@@ -156,6 +236,46 @@ export function client(token: string) {
     enterCode: (code: string) => call<{ ok: boolean }>("POST", "/api/logins/code", { code }),
     hide: (id: number, hidden: boolean) => call<{ ok: boolean }>("POST", `/api/tasks/${id}/hide`, { hidden }),
     hideFinished: (kind?: "durable" | "ephemeral") => call<{ hidden: number }>("POST", "/api/tasks/hide-finished", { kind }),
+    notes: () => call<Note[]>("GET", "/api/notes"),
+    note: (path: string) => call<NoteFile>("GET", `/api/notes/file?path=${encodeURIComponent(path)}`),
+    /** version "" creates the note */
+    saveNote: (path: string, base: string, version: string, text: string) => call<Saved>("POST", "/api/notes/file", { path, base, version, text }),
+    moveNote: (from: string, to: string) => call<{ path: string }>("POST", "/api/notes/move", { from, to }),
+    deleteNote: (path: string) => call<{ ok: boolean }>("POST", "/api/notes/delete", { path }),
+    searchNotes: (q: string) => call<Hit[]>("GET", `/api/notes/search?q=${encodeURIComponent(q)}`),
+    backlinks: (path: string) => call<Hit[]>("GET", `/api/notes/backlinks?path=${encodeURIComponent(path)}`),
+    todos: () => call<Todos>("GET", "/api/todos"),
+    addTodo: (text: string, under?: string, fields?: Record<string, string>) => call<Todo>("POST", "/api/todos", { text, under, fields }),
+    editTodo: (target: string, edit: TodoEdit) => call<Todo | { ok: true }>("POST", "/api/todos/edit", { target, ...edit }),
+    runTodo: (target: string, b: { kind?: string; host?: string; agent?: string; cwd?: string; note?: string } = {}) =>
+      call<{ task: Task; todo: Todo }>("POST", "/api/todos/run", { target, ...b }),
+    canvas: () => call<Layout>("GET", "/api/canvas"),
+    saveCanvas: (l: Layout) => call<Layout>("POST", "/api/canvas", l),
+    today: () => call<Today>("GET", "/api/today"),
+    /** Calls on for each pushed change until the signal aborts; resolves when the stream ends. */
+    stream: async (on: (p: Pushed) => void, signal: AbortSignal) => {
+      const res = await fetch(`${API}/api/stream`, { headers: { authorization: `Bearer ${token}` }, signal, cache: "no-store" });
+      if (res.status === 401) throw new AuthError("signed out");
+      if (!res.ok || !res.body) throw new Error(`${res.status}`);
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        buf += value;
+        let i: number;
+        while ((i = buf.indexOf("\n\n")) >= 0) {
+          const frame = buf.slice(0, i);
+          buf = buf.slice(i + 2);
+          const data = frame.split("\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6)).join("");
+          if (data) {
+            try {
+              on(JSON.parse(data) as Pushed);
+            } catch {}
+          }
+        }
+      }
+    },
   };
 }
 

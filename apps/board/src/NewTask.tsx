@@ -16,15 +16,18 @@ export function NewTask({
   api,
   onClose,
   onCreated,
+  goal: initialGoal = "",
   leaving = false,
 }: {
   api: Api;
+  /** text to start with, e.g. from ⌘K */
+  goal?: string;
   onClose: () => void;
   onCreated: (t: Task) => void;
   /** closing: play the exit animation */
   leaving?: boolean;
 }) {
-  const [goal, setGoal] = useState("");
+  const [goal, setGoal] = useState(initialGoal);
   const [kind, setKind] = useState<Kind>("auto");
   const [host, setHost] = useState<Host>("ec2");
   const [cwd, setCwd] = useState("");

@@ -1,5 +1,6 @@
 import { Eye, EyeSlash } from "@phosphor-icons/react";
 import type { Status, Task } from "./api.ts";
+import { HostIcon, hostName } from "./hosts.tsx";
 import { ago, duration, IconButton, isFinished, StatusIcon, type HiddenControls } from "./ui.tsx";
 
 const GROUPS: { key: Status; title: string; match: (s: Status) => boolean }[] = [
@@ -10,8 +11,8 @@ const GROUPS: { key: Status; title: string; match: (s: Status) => boolean }[] = 
   { key: "done", title: "Finished", match: isFinished },
 ];
 
-/** Quick (ephemeral) jobs as a list grouped by state. */
-export function QuickJobsView({
+/** Every task, agents and quick jobs, as a list grouped by state. */
+export function ListView({
   tasks,
   loaded,
   filtered,
@@ -30,7 +31,7 @@ export function QuickJobsView({
         <div className="group-head skeleton" />
       </div>
     );
-  if (!tasks.length && !hidden.count) return <p className="view-empty">{filtered ? "No quick jobs match" : "No quick jobs"}</p>;
+  if (!tasks.length && !hidden.count) return <p className="view-empty">{filtered ? "Nothing matches" : "No tasks"}</p>;
   return (
     <div className="list">
       {GROUPS.map((g) => {
@@ -65,6 +66,16 @@ export function QuickJobsView({
                 <span className="row-text">
                   <span className="row-title">{t.title ?? t.goal}</span>
                   <span className={`row-sub ${t.status === "failed" ? "bad" : ""}`}>{latest(t)}</span>
+                </span>
+                <span className="row-meta hide-sm row-kind">
+                  {t.kind === "durable" ? (
+                    <>
+                      <HostIcon host={t.host} size={12} />
+                      {t.agent_name ?? "Claude"} on {hostName(t.host)}
+                    </>
+                  ) : (
+                    "Quick job"
+                  )}
                 </span>
                 <span className="row-meta hide-sm">{duration(t.started_at, t.finished_at)}</span>
                 <span className="row-meta row-time">{ago(t.started_at ?? t.created_at)}</span>

@@ -282,6 +282,77 @@ const loginShot = (done: boolean) =>
     { type: "image/svg+xml" },
   );
 
+const notes: Record<string, string> = {
+  "to do.md": `---
+tags: [personal]
+---
+# To do
+
+## now
+- [ ] cs 240 assignment [due:: ${day(2)}] ^c240a
+- [ ] study for stat midterm [due:: ${day(4)}]
+- [ ] apply to treehacks [agent:: 73] ^thack
+- [ ] look for vc fellowships and such (pearvc, 8vc, neo)
+- [x] sequoia poker bot event signup
+
+## this term
+- [ ] finish reading DDIA
+- [ ] learn pytorch, build a small gpt and train it on paul graham
+- [ ] lisp interpreter: work on the dfa (scanning, tokenizing)
+
+## career, before summer 2027
+- [ ] do leetcode
+- [ ] update website: add a blog and project gallery
+`,
+  "areas/goals.md": "# Goals\n\n## This term\n\n- Get above 85 in CS 241 and CS 251\n- Ship the [[neopoke router neosimplify]] work\n- Land a summer 2027 internship\n\n## Habits\n\n- Gym four times a week\n- Read 30 minutes before bed\n",
+  "areas/school/cs 241.md": "# CS 241\n\nFoundations of sequential programs.\n\n- Midterm: Oct 30, 7pm, MC 2066\n- Assignments due Fridays at 5pm\n- Late policy: 2 slip days per term\n\nSee [[goals]] for targets.\n",
+  "areas/school/stat 231.md": "# STAT 231\n\nStatistics.\n\n- Quizzes on Learn every second week\n",
+  "projects/neopoke router neosimplify.md": "# neopoke router: neosimplify\n\nRoute cheap turns to the small model, keep the big one for work.\n\n```ts\nconst pick = (turn) => (turn.length < 400 ? small : big);\n```\n",
+  "inbox/flights toronto beijing.md": "# Flights Toronto to Beijing, Dec 22 to Jan 2\n\n| Airline | Price | Stops |\n|---|---|---|\n| Air Canada | $1,480 | 0 |\n| Air China | $1,210 | 0 |\n| United | $1,390 | 1 |\n",
+};
+
+function day(n: number) {
+  return new Date(now + n * 86400_000).toISOString().slice(0, 10);
+}
+
+function demoTodos() {
+  const text = notes["to do.md"]!;
+  const items: import("./api.ts").Todo[] = [];
+  let heading: string[] = [];
+  text.split("\n").forEach((l, i) => {
+    const h = /^(#+)\s+(.*)$/.exec(l);
+    if (h) {
+      heading = h[1]!.length === 1 ? [h[2]!] : [heading[0] ?? "To do", h[2]!];
+      return;
+    }
+    const m = /^(\s*)- \[( |x)\] (.*)$/.exec(l);
+    if (!m) return;
+    let body = m[3]!;
+    const id = /\s\^([a-z0-9-]+)$/.exec(body)?.[1] ?? null;
+    body = body.replace(/\s\^[a-z0-9-]+$/, "");
+    const fields: Record<string, string> = {};
+    body = body.replace(/\s*\[([a-z]+):: ([^\]]*)\]/g, (_x, k: string, v: string) => ((fields[k] = v), "")).trim();
+    const task = fields.agent ? tasks.find((t) => String(t.id) === fields.agent) : undefined;
+    items.push({
+      path: "to do.md",
+      line: i + 1,
+      id,
+      text: body,
+      done: m[2] === "x",
+      fields,
+      heading,
+      indent: 0,
+      ...(task ? { task: { id: task.id, status: task.status, kind: task.kind, title: task.title, progress: task.progress } } : {}),
+    });
+  });
+  return items;
+}
+
+let layout: import("./api.ts").Layout = {
+  cards: {},
+  groups: [{ id: "g-neopoke", name: "neopoke", x: 24, y: 24, w: 680, h: 420 }],
+};
+
 export function demoClient(): Api {
   return {
     tasks: async () => tasks,
@@ -388,6 +459,114 @@ export function demoClient(): Api {
     },
     hide: async () => ({ ok: true }),
     hideFinished: async () => ({ hidden: 2 }),
+    notes: async () =>
+      Object.entries(notes)
+        .map(([path, text]) => ({ path, title: path.split("/").pop()!.replace(/\.md$/, ""), mtime: now - path.length * 3600_000, size: text.length }))
+        .sort((a, b) => a.path.localeCompare(b.path)),
+    note: async (path) => {
+      if (!(path in notes)) throw new Error("no such note");
+      return { path, text: notes[path]!, version: String(notes[path]!.length), mtime: now };
+    },
+    saveNote: async (path, _base, version, text) => {
+      if (!version && path in notes) throw new Error(`${path} already exists`);
+      notes[path] = text;
+      return { path, text, version: String(text.length), mtime: Date.now(), merged: false };
+    },
+    moveNote: async (from, to) => {
+      notes[to] = notes[from]!;
+      delete notes[from];
+      return { path: to };
+    },
+    deleteNote: async (path) => {
+      delete notes[path];
+      return { ok: true };
+    },
+    searchNotes: async (q) => {
+      const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+      const out: import("./api.ts").Hit[] = [];
+      for (const [path, text] of Object.entries(notes)) {
+        if (words.every((w) => path.toLowerCase().includes(w))) out.push({ path, line: 0, text: "" });
+        text.split("\n").forEach((l, i) => {
+          if (l.trim() && words.every((w) => `${path} ${l}`.toLowerCase().includes(w)) && !words.every((w) => path.toLowerCase().includes(w)))
+            out.push({ path, line: i + 1, text: l.trim() });
+        });
+      }
+      return out.slice(0, 50);
+    },
+    backlinks: async (path) => {
+      const name = path.split("/").pop()!.replace(/\.md$/, "").toLowerCase();
+      const out: import("./api.ts").Hit[] = [];
+      for (const [p, text] of Object.entries(notes)) {
+        if (p === path) continue;
+        text.split("\n").forEach((l, i) => l.toLowerCase().includes(`[[${name}`) && out.push({ path: p, line: i + 1, text: l.trim() }));
+      }
+      return out;
+    },
+    todos: async () => ({ path: "to do.md", version: String(notes["to do.md"]!.length), items: demoTodos(), headings: ["now", "this term", "career, before summer 2027"] }),
+    addTodo: async (text, under) => {
+      const lines = notes["to do.md"]!.split("\n");
+      const h = lines.findIndex((l) => l.replace(/^#+\s*/, "") === (under ?? "now"));
+      let at = h + 1;
+      while (at < lines.length && lines[at]!.startsWith("- ")) at++;
+      lines.splice(at, 0, `- [ ] ${text}`);
+      notes["to do.md"] = lines.join("\n");
+      return demoTodos().find((t) => t.text === text)!;
+    },
+    editTodo: async (target, e) => {
+      const items = demoTodos();
+      const t = items.find((x) => (x.id && `^${x.id}` === target) || String(x.line) === target);
+      if (!t) throw new Error("no such todo");
+      const lines = notes["to do.md"]!.split("\n");
+      let l = lines[t.line - 1]!;
+      if (e.delete) {
+        lines.splice(t.line - 1, 1);
+        notes["to do.md"] = lines.join("\n");
+        return { ok: true as const };
+      }
+      if (e.tick) l = l.replace("- [ ]", "- [x]");
+      if (e.untick) l = l.replace("- [x]", "- [ ]");
+      if (e.text !== undefined) l = l.replace(t.text, e.text);
+      for (const [k, v] of Object.entries(e.fields ?? {})) {
+        l = l.replace(new RegExp(`\\s*\\[${k}:: [^\\]]*\\]`), "");
+        if (v) l = l.replace(/(\s\^[a-z0-9-]+)?$/, (m) => ` [${k}:: ${v}]${m}`);
+      }
+      lines[t.line - 1] = l;
+      notes["to do.md"] = lines.join("\n");
+      return demoTodos().find((x) => x.line === t.line)!;
+    },
+    runTodo: async (target) => {
+      const t = demoTodos().find((x) => (x.id && `^${x.id}` === target) || String(x.line) === target)!;
+      const task = { ...tasks[2]!, id: 90 + t.line, goal: t.text, title: t.text, status: "queued" as const };
+      tasks.unshift(task);
+      const lines = notes["to do.md"]!.split("\n");
+      lines[t.line - 1] = `${lines[t.line - 1]} [agent:: ${task.id}]`;
+      notes["to do.md"] = lines.join("\n");
+      return { task, todo: demoTodos().find((x) => x.line === t.line)! };
+    },
+    canvas: async () => layout,
+    saveCanvas: async (l) => (layout = l),
+    today: async () => ({
+      deadlines: [
+        { course: "CS 240", kind: "assignment", title: "Assignment 4", due: new Date(now + 2 * 86400_000 + 3600_000).toISOString(), url: "" },
+        { course: "STAT 231", kind: "quiz", title: "Quiz 5", due: new Date(now + 5 * 86400_000).toISOString(), url: "" },
+      ],
+      events: [
+        { id: "e1", summary: "CS 241 lecture", start: new Date(now + 2 * 3600_000).toISOString(), end: new Date(now + 3.3 * 3600_000).toISOString(), allDay: false, location: "MC 2066", link: "" },
+        { id: "e2", summary: "Gym", start: new Date(now + 6 * 3600_000).toISOString(), end: new Date(now + 7 * 3600_000).toISOString(), allDay: false, location: "", link: "" },
+        { id: "e3", summary: "Dinner with Sam", start: new Date(now + 26 * 3600_000).toISOString(), end: new Date(now + 28 * 3600_000).toISOString(), allDay: false, location: "Kinton Ramen", link: "" },
+      ],
+      inbox: [{ id: "m1", from: "recruiting@example.com", subject: "Offer deadline extended to Friday", snippet: "We can give you until Friday to decide.", received: iso(90) }],
+      todos: demoTodos().filter((t) => !t.done && (t.fields.due || t.heading.at(-1) === "now")),
+      waiting: tasks.filter((t) => t.status === "blocked" || t.status === "awaiting"),
+    }),
+    stream: (on, signal) =>
+      new Promise<void>((resolve) => {
+        on({ type: "hello" });
+        const lines = ["Reading apps/agent/internal/daemon/board.go", "Running go test ./internal/usage", "Editing apps/board/src/UsageCard.tsx", "3 tests passed"];
+        let i = 0;
+        const t = setInterval(() => on({ type: "line", id: 71, line: lines[i++ % lines.length]! }), 2500);
+        signal.addEventListener("abort", () => (clearInterval(t), resolve()));
+      }),
     usage: async () => ({
       claude: {
         five_hour: { used_percentage: 34, resets_at: now / 1000 + 7200, window_minutes: 300 },

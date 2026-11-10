@@ -1,0 +1,197 @@
+import { EnvelopeSimple, GraduationCap } from "@phosphor-icons/react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import type { Api, Today, Todo, TodoEdit } from "./api.ts";
+import type { View } from "./Shell.tsx";
+import { TodoRow } from "./Tasks.tsx";
+import { ago, StatusIcon, STATUS_WORD } from "./ui.tsx";
+
+const target = (t: Todo) => (t.id ? `^${t.id}` : String(t.line));
+
+/** The day at a glance: agents waiting on Hanz, what's due, the calendar, mail that needs him. */
+export function TodayView({
+  api,
+  live,
+  onOpenTask,
+  onTasksChanged,
+  onGo,
+  extra,
+}: {
+  api: Api;
+  live: number;
+  onOpenTask: (id: number) => void;
+  onTasksChanged: () => void;
+  onGo: (v: View) => void;
+  extra: ReactNode;
+}) {
+  const [data, setData] = useState<Today | null>(null);
+  const [headings, setHeadings] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    api.today().then(
+      (d) => (setData(d), setError(null)),
+      (e: Error) => setError(e.message),
+    );
+    api.todos().then(
+      (d) => setHeadings(d.headings),
+      () => {},
+    );
+  }, [api]);
+  useEffect(load, [load, live]);
+  useEffect(() => {
+    const t = setInterval(() => !document.hidden && load(), 30_000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  const edit = (t: Todo, e: TodoEdit, optimistic?: Partial<Todo>) => {
+    if (optimistic) setData((d) => d && { ...d, todos: d.todos.map((x) => (x.line === t.line ? { ...x, ...optimistic } : x)) });
+    api.editTodo(target(t), e).then(load, (err: Error) => (setError(err.message), load()));
+  };
+  const run = (t: Todo) =>
+    api.runTodo(target(t)).then(
+      () => (load(), onTasksChanged()),
+      (err: Error) => setError(err.message),
+    );
+
+  const date = new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+  const events = (data?.events ?? []).filter((e) => Date.parse(e.end) > Date.now());
+  const days = groupBy(events, (e) => dayName(e.start));
+
+  return (
+    <>
+      <header className="view-head">
+        <h1 className="view-title">Today</h1>
+        <span className="view-sub">{date}</span>
+        <span className="grow" />
+        {extra}
+      </header>
+      <div className="view-body view-today">
+        {error && <div className="banner">{error}</div>}
+        {!data && !error && <div className="today-grid skeleton" />}
+        {data && (
+          <div className="today-grid">
+            <div className="list">
+              {data.waiting.length > 0 && (
+                <section>
+                  <div className="group-head">
+                    <StatusIcon status="blocked" />
+                    <span className="group-title">Needs you</span>
+                    <span className="count">{data.waiting.length}</span>
+                  </div>
+                  {data.waiting.map((t) => (
+                    <button key={t.id} className="row" onClick={() => onOpenTask(t.id)}>
+                      <StatusIcon status={t.status} />
+                      <span className="row-key">#{t.id}</span>
+                      <span className="row-text">
+                        <span className="row-title">{t.title ?? t.goal}</span>
+                        <span className="row-sub">
+                          {t.status === "blocked" ? (t.progress ?? "").replace(/^waiting on Hanz: /, "") : (t.result ?? STATUS_WORD[t.status])}
+                        </span>
+                      </span>
+                      <span className="row-meta row-time">{ago(t.finished_at ?? t.started_at ?? t.created_at)}</span>
+                    </button>
+                  ))}
+                </section>
+              )}
+              <section>
+                <div className="group-head">
+                  <span className="group-title">To do</span>
+                  <span className="count">{data.todos.filter((t) => !t.done).length}</span>
+                  <span className="column-actions">
+                    <button className="btn btn-subtle small" onClick={() => onGo("tasks")}>
+                      All tasks
+                    </button>
+                  </span>
+                </div>
+                {data.todos.map((t) => (
+                  <TodoRow key={`${t.line}-${t.text}`} t={t} headings={headings} onEdit={(e, o) => edit(t, e, o)} onRun={() => void run(t)} onOpenTask={onOpenTask} />
+                ))}
+                {!data.todos.length && <p className="list-empty">Nothing due</p>}
+              </section>
+            </div>
+            <div className="list today-side">
+              <section>
+                <div className="group-head">
+                  <span className="group-title">Calendar</span>
+                </div>
+                {data.events_error && <p className="list-empty">{data.events_error}</p>}
+                {!data.events_error && !events.length && <p className="list-empty">Nothing in the next two days</p>}
+                {Object.entries(days).map(([day, list]) => (
+                  <div key={day}>
+                    <div className="day-label">{day}</div>
+                    {list.map((e) => (
+                      <a key={e.id} className="row event-row" href={e.link || undefined} target="_blank" rel="noreferrer">
+                        <span className="event-time">{e.allDay ? "All day" : `${clock(e.start)}`}</span>
+                        <span className="row-text">
+                          <span className="row-title">{e.summary}</span>
+                          {e.location && <span className="row-sub">{e.location}</span>}
+                        </span>
+                      </a>
+                    ))}
+                  </div>
+                ))}
+              </section>
+              <section>
+                <div className="group-head">
+                  <span className="group-title">Deadlines</span>
+                  <span className="count">{data.deadlines.length}</span>
+                </div>
+                {!data.deadlines.length && <p className="list-empty">Nothing due in the next two weeks</p>}
+                {data.deadlines.map((d) => (
+                  <a key={`${d.course}-${d.title}-${d.due}`} className="row" href={d.url || undefined} target="_blank" rel="noreferrer">
+                    <GraduationCap size={14} className="row-icon" />
+                    <span className="row-text">
+                      <span className="row-title">{d.title}</span>
+                      <span className="row-sub">{d.course}</span>
+                    </span>
+                    <span className={`row-meta ${Date.parse(d.due) - Date.now() < 2 * 86400_000 ? "soon" : ""}`}>{due(d.due)}</span>
+                  </a>
+                ))}
+              </section>
+              {data.inbox.length > 0 && (
+                <section>
+                  <div className="group-head">
+                    <span className="group-title">Inbox</span>
+                    <span className="count">{data.inbox.length}</span>
+                  </div>
+                  {data.inbox.map((m) => (
+                    <a key={m.id} className="row" href={`https://mail.google.com/mail/u/0/#all/${m.id}`} target="_blank" rel="noreferrer">
+                      <EnvelopeSimple size={14} className="row-icon" />
+                      <span className="row-text">
+                        <span className="row-title">{m.subject || "(no subject)"}</span>
+                        <span className="row-sub">{m.from.replace(/<.*>/, "").trim() || m.from}</span>
+                      </span>
+                    </a>
+                  ))}
+                </section>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+function groupBy<T>(list: T[], key: (t: T) => string): Record<string, T[]> {
+  const out: Record<string, T[]> = {};
+  for (const x of list) (out[key(x)] ??= []).push(x);
+  return out;
+}
+
+const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+function dayName(iso: string) {
+  const d = new Date(iso);
+  const t = new Date();
+  if (d.toDateString() === t.toDateString()) return "Today";
+  if (d.toDateString() === new Date(t.getTime() + 86400_000).toDateString()) return "Tomorrow";
+  return d.toLocaleDateString([], { weekday: "long" });
+}
+
+function due(iso: string) {
+  const d = new Date(iso);
+  const day = dayName(iso);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (day === "Today" || day === "Tomorrow") return `${day}, ${time}`;
+  return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+}

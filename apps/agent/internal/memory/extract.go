@@ -19,16 +19,18 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/models"
 )
 
-// Extracted is one fact sentence and its kind.
+// Extracted is one fact sentence, its kind, and for plain facts the note it belongs in.
 type Extracted struct {
-	Text string `json:"text"`
-	Kind string `json:"kind"`
+	Text  string `json:"text"`
+	Kind  string `json:"kind"`
+	Topic string `json:"topic,omitempty"`
 }
 
 // ExtractSystem is the extractor's system prompt.
 const ExtractSystem = `You extract durable facts about Hanz from one chat message.
-Output ONLY a JSON array of objects: {"text": string, "kind": "preference"|"fact"|"goal"|"ephemeral"}.
+Output ONLY a JSON array of objects: {"text": string, "kind": "preference"|"fact"|"goal"|"ephemeral", "topic": "about"|"school"|"people"|"projects"}.
 Rules:
+- "topic" is "school" for courses, terms and exams, "people" for someone in his life, "projects" for things he builds or runs, else "about".
 - Each "text" is one self-contained third-person sentence about Hanz, understandable with no context, e.g. "Hanz prefers spaces over tabs."
 - Only include things that would still be true and useful weeks from now, or mark them "ephemeral" if they expire within weeks.
 - Do not include questions, requests, opinions about the assistant, or restatements of the recent turns unless the message confirms them.
@@ -64,6 +66,21 @@ func ExtractArgs(model, prompt string, recent []Turn) []string {
 // Extract returns the facts in prompt. It errors only when no model can be
 // resolved; a failed or timed-out run yields no facts.
 func (e *Extractor) Extract(ctx context.Context, prompt string, recent []Turn) ([]Extracted, error) {
+	out, err := e.run(ctx, func(model string) []string { return ExtractArgs(model, prompt, recent) })
+	if err != nil {
+		return nil, err
+	}
+	return ParseFacts(out), nil
+}
+
+// Generate is one toolless pi run with system and user on the extract model.
+func (e *Extractor) Generate(ctx context.Context, system, user string) (string, error) {
+	return e.run(ctx, func(model string) []string {
+		return []string{"-p", "--no-tools", "--no-extensions", "--no-session", "--model", model, "--system-prompt", system, user}
+	})
+}
+
+func (e *Extractor) run(ctx context.Context, argv func(model string) []string) (string, error) {
 	model := e.Model
 	if model == "" {
 		model = os.Getenv("NEOPOKE_EXTRACT_MODEL")
@@ -71,7 +88,7 @@ func (e *Extractor) Extract(ctx context.Context, prompt string, recent []Turn) (
 	if model == "" {
 		m, err := models.For("extract")
 		if err != nil {
-			return nil, err
+			return "", err
 		}
 		model = m
 	}
@@ -89,8 +106,8 @@ func (e *Extractor) Extract(ctx context.Context, prompt string, recent []Turn) (
 	}
 	rctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	out, _ := run(rctx, bin, ExtractArgs(model, prompt, recent))
-	return ParseFacts(out), nil
+	out, _ := run(rctx, bin, argv(model))
+	return out, nil
 }
 
 // runProcess runs bin with stdin closed and stderr discarded, SIGTERM on cancel.
@@ -131,7 +148,13 @@ func ParseFacts(raw string) []Extracted {
 		if !kinds[kind] {
 			kind = KindFact
 		}
-		out = append(out, Extracted{Text: jsTrim(text), Kind: kind})
+		topic, _ := m["topic"].(string)
+		switch topic {
+		case "school", "people", "projects":
+		default:
+			topic = ""
+		}
+		out = append(out, Extracted{Text: jsTrim(text), Kind: kind, Topic: topic})
 	}
 	return out
 }

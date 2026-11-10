@@ -279,6 +279,7 @@ export default function managerTools(pi: ExtensionAPI) {
     }),
     async execute(_id, p) {
       const f = await api("POST", "/memory", { text: p.text, kind: p.kind ?? "fact" });
+      if (f.skipped === "forgotten") return text(`not saved: Hanz asked you to forget this (it's in agents/neo/forgotten.md)`);
       return text(`remembered #${f.id}: ${f.text}`);
     },
   });

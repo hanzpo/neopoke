@@ -254,7 +254,7 @@ func TestRenderMemoryBlockFormat(t *testing.T) {
 
 func TestParseFacts(t *testing.T) {
 	out := ParseFacts("Sure! Here:\n[{\"text\":\"Hanz likes ducks.\",\"kind\":\"preference\"},{\"text\":\"x\",\"kind\":\"fact\"},{\"text\":\"Hanz is at UW.\",\"kind\":\"weird\"}]\nthanks")
-	want := []Extracted{{"Hanz likes ducks.", Preference}, {"Hanz is at UW.", KindFact}}
+	want := []Extracted{{"Hanz likes ducks.", Preference, ""}, {"Hanz is at UW.", KindFact, ""}}
 	if !reflect.DeepEqual(out, want) {
 		t.Fatal(out)
 	}
@@ -265,7 +265,7 @@ func TestParseFacts(t *testing.T) {
 		// first '[' to last ']' is not JSON: nothing
 		t.Fatal(got)
 	}
-	if got := ParseFacts(`[1, "a", null, {"text": 5}, {"text":"  Hanz uses Go.  "}]`); !reflect.DeepEqual(got, []Extracted{{"Hanz uses Go.", KindFact}}) {
+	if got := ParseFacts(`[1, "a", null, {"text": 5}, {"text":"  Hanz uses Go.  "}]`); !reflect.DeepEqual(got, []Extracted{{"Hanz uses Go.", KindFact, ""}}) {
 		t.Fatal(got)
 	}
 	if got := ParseFacts(`{"text":"Hanz"}`); len(got) != 0 {
@@ -306,7 +306,7 @@ func TestExtractRunsRealProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := (&Extractor{Bin: bin, Model: "cheap-model"}).Extract(context.Background(), "x", nil)
-	if err != nil || !reflect.DeepEqual(out, []Extracted{{"Hanz uses cheap-model.", KindFact}}) {
+	if err != nil || !reflect.DeepEqual(out, []Extracted{{"Hanz uses cheap-model.", KindFact, ""}}) {
 		t.Fatal(out, err)
 	}
 	// a missing binary yields no facts, not an error
@@ -429,7 +429,7 @@ func TestServiceIngest(t *testing.T) {
 	var extracted []string
 	ex := func(_ context.Context, prompt string, recent []Turn) ([]Extracted, error) {
 		extracted = append(extracted, prompt)
-		return []Extracted{{"Hanz has a brother named Nathan.", KindFact}}, nil
+		return []Extracted{{"Hanz has a brother named Nathan.", KindFact, "people"}}, nil
 	}
 	// unconfigured Jev: only explicit asks extract
 	j := &fakeJev{}

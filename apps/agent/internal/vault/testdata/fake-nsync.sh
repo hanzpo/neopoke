@@ -16,6 +16,7 @@ print(json.dumps({"text":"\n".join(x for x in out if x is not None)+"\n","lost":
 PY
   ;;
 tasks)
+  case "$*" in *--done*) printf '[{"path":"to do.md","line":9,"id":null,"text":"old thing","done":true,"fields":{},"heading":["To do","later"],"indent":0}]'; exit 0 ;; esac
   printf '[{"path":"to do.md","line":3,"id":"a1b2","text":"write the essay","done":false,"fields":{"due":"2026-11-12"},"heading":["To do","now"],"indent":0},{"path":"other.md","line":1,"text":"elsewhere","done":false,"fields":{},"heading":[],"indent":0}]'
   ;;
 edit|add)

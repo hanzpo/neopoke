@@ -60,7 +60,7 @@ func TestTodosListAndRunWithAgent(t *testing.T) {
 		Version  string           `json:"version"`
 	}
 	json.Unmarshal(body, &list)
-	if res.StatusCode != 200 || len(list.Items) != 1 || list.Items[0]["id"] != "a1b2" || strings.Join(list.Headings, ",") != "now,later" || list.Version == "" {
+	if res.StatusCode != 200 || len(list.Items) != 2 || list.Items[0]["id"] != "a1b2" || list.Items[1]["done"] != true || strings.Join(list.Headings, ",") != "now,later" || list.Version == "" {
 		t.Fatalf("%d %s", res.StatusCode, body)
 	}
 

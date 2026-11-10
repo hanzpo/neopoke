@@ -37,13 +37,21 @@ func (v *Vault) Todos(ctx context.Context) ([]Todo, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	raw, err := v.run(ctx, "tasks", "--json", "--file", TodoFile, "--all", "--done")
-	if err != nil {
-		return nil, "", err
-	}
 	var out []Todo
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, "", fmt.Errorf("nsync tasks: %w", err)
+	for _, done := range []bool{false, true} {
+		args := []string{"tasks", "--json", "--file", TodoFile}
+		if done {
+			args = append(args, "--done")
+		}
+		raw, err := v.run(ctx, args...)
+		if err != nil {
+			return nil, "", err
+		}
+		var some []Todo
+		if err := json.Unmarshal(raw, &some); err != nil {
+			return nil, "", fmt.Errorf("nsync tasks: %w", err)
+		}
+		out = append(out, some...)
 	}
 	keep := out[:0]
 	for _, t := range out {

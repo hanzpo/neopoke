@@ -120,7 +120,7 @@ func TestTodosKeepOnlyTheTodoNoteAndContextTakesTheLinesUnder(t *testing.T) {
 	ctx := context.Background()
 	v := newVault(t, map[string]string{TodoFile: "# To do\n## now\n- [ ] write the essay ^a1b2\n  - outline first\n  - 1500 words\n- [ ] other\n\n## later\n"})
 	list, version, err := v.Todos(ctx)
-	if err != nil || len(list) != 1 || list[0].ID != "a1b2" || version == "" {
+	if err != nil || len(list) != 2 || list[0].ID != "a1b2" || list[1].Text != "old thing" || !list[1].Done || version == "" {
 		t.Fatalf("Todos = %+v, %q, %v", list, version, err)
 	}
 	if Find(list, "^a1b2") == nil || Find(list, "3") == nil || Find(list, "^zz") != nil {

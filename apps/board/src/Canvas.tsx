@@ -1,9 +1,9 @@
-import { ArrowsIn, Minus, Plus, Rectangle, X } from "@phosphor-icons/react";
+import { ArrowsIn, Eye, EyeSlash, Minus, Plus, Rectangle, X } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import type { Api, Layout, Task } from "./api.ts";
 import { HostIcon, hostName } from "./hosts.tsx";
 import { PRChip } from "./pr.tsx";
-import { ago, IconButton, STATUS_WORD, StatusIcon } from "./ui.tsx";
+import { ago, IconButton, isFinished, Menu, MenuItem, STATUS_WORD, StatusIcon, type HiddenControls } from "./ui.tsx";
 
 const CARD_W = 280;
 const CARD_H = 132;
@@ -17,7 +17,33 @@ type Drag =
   | { kind: "resize"; id: string; x: number; y: number; ow: number; oh: number };
 
 /** The agents on a free canvas: cards you drag into place and named groups around them, saved on the daemon. */
-export function CanvasView({ api, tasks, lines, onOpen }: { api: Api; tasks: Task[]; lines: Map<number, string>; onOpen: (id: number) => void }) {
+export function CanvasView({
+  api,
+  tasks: all,
+  lines,
+  onOpen,
+  hidden,
+}: {
+  api: Api;
+  tasks: Task[];
+  lines: Map<number, string>;
+  onOpen: (id: number) => void;
+  hidden: HiddenControls;
+}) {
+  const [showFinished, setShowFinished] = useState(() => {
+    try {
+      return localStorage.getItem("canvas-finished") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("canvas-finished", showFinished ? "1" : "0");
+    } catch {}
+  }, [showFinished]);
+  const tasks = useMemo(() => all.filter((t) => showFinished || !isFinished(t.status)), [all, showFinished]);
+  const finished = all.filter((t) => isFinished(t.status) && !t.hidden).length;
   const [layout, setLayout] = useState<Layout | null>(null);
   const [view, setView] = useState(() => readView());
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -224,6 +250,22 @@ export function CanvasView({ api, tasks, lines, onOpen }: { api: Api; tasks: Tas
         })}
       </div>
       <div className="canvas-tools" onPointerDown={(e) => e.stopPropagation()}>
+        <Menu
+          align="end"
+          button={(_o, toggle) => (
+            <IconButton label="Finished tasks" className={`canvas-fit ${showFinished && !hidden.showHidden ? "" : "on"}`} onClick={toggle}>
+              {showFinished ? <Eye size={14} /> : <EyeSlash size={14} />}
+            </IconButton>
+          )}
+        >
+          {(close) => (
+            <>
+              <MenuItem label="Show finished" checked={showFinished} onClick={() => (setShowFinished(!showFinished), close())} />
+              {hidden.count > 0 && <MenuItem label={`Show hidden (${hidden.count})`} checked={hidden.showHidden} onClick={() => (hidden.toggle(), close())} />}
+              {finished > 0 && <MenuItem icon={<EyeSlash size={14} />} label={`Hide all finished (${finished})`} onClick={() => (hidden.hideAll(), close())} />}
+            </>
+          )}
+        </Menu>
         <button className="btn btn-secondary" onClick={addGroup}>
           <Rectangle size={14} />
           <span className="btn-label">Group</span>

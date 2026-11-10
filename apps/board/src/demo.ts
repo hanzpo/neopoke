@@ -290,6 +290,8 @@ tags: [personal]
 
 ## now
 - [ ] cs 240 assignment [due:: ${day(2)}] ^c240a
+  - [ ] read the spec
+  - [x] set up the repo
 - [ ] study for stat midterm [due:: ${day(4)}]
 - [ ] apply to treehacks [agent:: 73] ^thack
 - [ ] look for vc fellowships and such (pearvc, 8vc, neo)
@@ -341,7 +343,7 @@ function demoTodos() {
       done: m[2] === "x",
       fields,
       heading,
-      indent: 0,
+      indent: m[1]!.length ? 1 : 0,
       ...(task ? { task: { id: task.id, status: task.status, kind: task.kind, title: task.title, progress: task.progress } } : {}),
     });
   });
@@ -352,6 +354,29 @@ let layout: import("./api.ts").Layout = {
   cards: {},
   groups: [{ id: "g-neopoke", name: "neopoke", x: 24, y: 24, w: 680, h: 420 }],
 };
+
+function demoMove(target: string, list?: string, before?: string) {
+      const lines = notes["to do.md"]!.split("\n");
+      const find = (t: string) => (t.startsWith("^") ? lines.findIndex((l) => l.trimEnd().endsWith(` ${t}`)) : Number(t) - 1);
+      const i = find(target);
+      if (i < 0) throw new Error("no such todo");
+      let e = i + 1;
+      while (e < lines.length && lines[e]!.trim() && /^\s+/.test(lines[e]!)) e++;
+      const anchor = before ? find(before) : -1;
+      const block = lines.splice(i, e - i).map((l, k) => (k === 0 ? l.trimStart() : l));
+      let at: number;
+      if (before) {
+        at = anchor > i ? anchor - (e - i) : anchor;
+      } else {
+        const h = lines.findIndex((l) => l === `## ${list}`);
+        if (h < 0) throw new Error("no such list");
+        at = h + 1;
+        while (at < lines.length && !lines[at]!.startsWith("## ")) at++;
+        while (at > h + 1 && !lines[at - 1]!.trim()) at--;
+      }
+      lines.splice(at, 0, ...block);
+      notes["to do.md"] = lines.join("\n");
+}
 
 export function demoClient(): Api {
   return {
@@ -502,15 +527,21 @@ export function demoClient(): Api {
       }
       return out;
     },
-    todos: async () => ({ path: "to do.md", version: String(notes["to do.md"]!.length), items: demoTodos(), headings: ["now", "this term", "career, before summer 2027"] }),
-    addTodo: async (text, under) => {
+    todos: async () => ({
+      path: "to do.md",
+      version: String(notes["to do.md"]!.length),
+      items: demoTodos(),
+      headings: notes["to do.md"]!.split("\n").filter((l) => l.startsWith("## ")).map((l) => l.slice(3)),
+    }),
+    addTodo: async (text, under, fields) => {
+      if (fields?.due) text = `${text} [due:: ${fields.due}]`;
       const lines = notes["to do.md"]!.split("\n");
       const h = lines.findIndex((l) => l.replace(/^#+\s*/, "") === (under ?? "now"));
       let at = h + 1;
       while (at < lines.length && lines[at]!.startsWith("- ")) at++;
       lines.splice(at, 0, `- [ ] ${text}`);
       notes["to do.md"] = lines.join("\n");
-      return demoTodos().find((t) => t.text === text)!;
+      return demoTodos().find((t) => text.startsWith(t.text))!;
     },
     editTodo: async (target, e) => {
       const items = demoTodos();
@@ -522,6 +553,11 @@ export function demoClient(): Api {
         lines.splice(t.line - 1, 1);
         notes["to do.md"] = lines.join("\n");
         return { ok: true as const };
+      }
+      if (e.move_under) {
+        if (!lines.includes(`## ${e.move_under}`)) notes["to do.md"] = `${notes["to do.md"]!.replace(/\n*$/, "")}\n\n## ${e.move_under}\n`;
+        demoMove(target, e.move_under);
+        return demoTodos().find((x) => x.text === t.text)!;
       }
       if (e.tick) l = l.replace("- [ ]", "- [x]");
       if (e.untick) l = l.replace("- [x]", "- [ ]");
@@ -543,6 +579,34 @@ export function demoClient(): Api {
       notes["to do.md"] = lines.join("\n");
       return { task, todo: demoTodos().find((x) => x.line === t.line)! };
     },
+    moveTodo: async (target, b) => {
+      demoMove(target, b.list, b.before);
+      return { ok: true as const };
+    },
+    lists: async (b) => {
+      const lines = notes["to do.md"]!.split("\n");
+      const range = (name: string) => {
+        const h = lines.findIndex((l) => l === `## ${name}`);
+        let e = h + 1;
+        while (e < lines.length && !lines[e]!.startsWith("## ")) e++;
+        return [h, e] as const;
+      };
+      if (b.op === "add") lines.push("", `## ${b.name}`, "");
+      if (b.op === "rename") lines[range(b.name)[0]] = `## ${b.to}`;
+      if (b.op === "delete") {
+        const [h, e] = range(b.name);
+        lines.splice(h, e - h);
+      }
+      if (b.op === "move") {
+        const [h, e] = range(b.name);
+        const cut = lines.splice(h, e - h);
+        const at = b.before ? range(b.before)[0] : lines.length;
+        lines.splice(at, 0, ...cut);
+      }
+      notes["to do.md"] = lines.join("\n");
+      return { headings: lines.filter((l) => l.startsWith("## ")).map((l) => l.slice(3)) };
+    },
+    archiveMail: async () => ({ dismissed: true, archived: true }),
     canvas: async () => layout,
     saveCanvas: async (l) => (layout = l),
     today: async () => ({

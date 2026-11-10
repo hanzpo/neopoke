@@ -249,6 +249,9 @@ export function client(token: string) {
     editTodo: (target: string, edit: TodoEdit) => call<Todo | { ok: true }>("POST", "/api/todos/edit", { target, ...edit }),
     runTodo: (target: string, b: { kind?: string; host?: string; agent?: string; cwd?: string; note?: string } = {}) =>
       call<{ task: Task; todo: Todo }>("POST", "/api/todos/run", { target, ...b }),
+    moveTodo: (target: string, b: { list?: string; before?: string; version?: string }) => call<{ ok: true }>("POST", "/api/todos/move", { target, ...b }),
+    lists: (b: { op: "add" | "rename" | "delete" | "move"; name: string; to?: string; before?: string }) => call<{ headings: string[] }>("POST", "/api/todos/lists", b),
+    archiveMail: (id: string) => call<{ dismissed: boolean; archived: boolean }>("POST", "/api/inbox/archive", { id }),
     canvas: () => call<Layout>("GET", "/api/canvas"),
     saveCanvas: (l: Layout) => call<Layout>("POST", "/api/canvas", l),
     today: () => call<Today>("GET", "/api/today"),

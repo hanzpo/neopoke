@@ -34,6 +34,7 @@ export function AgentsView(p: {
   hidden: HiddenControls;
   usage: Usage | null;
   names: Record<string, string>;
+  main?: string;
   filter: ReactNode;
   extra: ReactNode;
 }) {
@@ -65,7 +66,7 @@ export function AgentsView(p: {
       </header>
       <div className={`view-body view-${p.mode}`} key={p.mode}>
         {p.mode === "board" ? (
-          <BoardView api={p.api} onChanged={p.onChanged} tasks={durable} loaded={p.loaded} failed={p.failed} filtered={p.filtered} onOpen={p.onOpen} onNew={p.onNew} usage={p.usage} names={p.names} hidden={p.hidden} />
+          <BoardView api={p.api} onChanged={p.onChanged} tasks={durable} loaded={p.loaded} failed={p.failed} filtered={p.filtered} onOpen={p.onOpen} onNew={p.onNew} usage={p.usage} names={p.names} main={p.main} hidden={p.hidden} />
         ) : p.mode === "list" ? (
           <ListView tasks={p.tasks} loaded={p.loaded} filtered={p.filtered} onOpen={p.onOpen} hidden={p.hidden} />
         ) : (

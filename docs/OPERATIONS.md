@@ -158,3 +158,22 @@ They are quiet on purpose: routine success is not logged, so anything that appea
 worth reading. `NEOPOKE_BROWSER_VERBOSE=1` on the sidecar turns per-request and
 per-sweep lines back on for debugging. A failed site login writes the pages it saw to
 `~neo/.neopoke/shots/login-N.png`; a successful one leaves nothing behind.
+
+## 10. The notes vault
+
+Hanz's nsync vault is cloned at `/home/neo/vault` (vault `personal`) and kept in step by
+`neopoke-nsync.service` (`nsync daemon` as `neo`, log `~/.neopoke/nsync.log`). The daemon
+reads notes from the folder and writes through `nsync` (`merge`, `edit`, `add`), so its
+saves merge with edits from Hanz's other devices. The box has its own token,
+`neopoke-box`; `nsync tokens revoke` on the laptop cuts it off without touching his other
+devices. Notes Hanz wants kept from neo go in a separate vault the box never clones.
+
+nsync's repo is private, so the box builds it from a copy:
+
+```sh
+rsync -a --delete --exclude target --exclude server/node_modules --exclude .git ~/projects/nsync/ neopoke:/tmp/nsync-src/
+ssh neopoke 'cd /tmp/nsync-src && ~/.cargo/bin/cargo build --release && sudo install -m 755 target/release/nsync /usr/local/bin/nsync && sudo systemctl restart neopoke-nsync'
+```
+
+Without `/usr/local/bin/nsync` or the vault folder the unit doesn't start and the board's
+notes and to-do routes answer 503; everything else keeps working.

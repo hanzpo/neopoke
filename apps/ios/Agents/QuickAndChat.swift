@@ -153,7 +153,7 @@ struct ChatView: View {
                         Text(stamp)
                             .font(.inter(12))
                             .foregroundStyle(Color.text4)
-                            .padding(.horizontal, 12)
+                            .frame(maxWidth: .infinity)
                             .padding(.top, i == 0 ? 4 : 24)
                     }
                     let gap: CGFloat = stamp != nil ? 10 : prev?.mine != line.mine ? 18 : 8
@@ -294,14 +294,14 @@ struct InitialAvatar: View {
     }
 }
 
-/// Your message in a box; the other side's reply as plain text, lined up under its author's name.
+/// Your message in a box; the other side's reply as plain text under its author, from the avatar's left edge.
 struct MessageText: View {
     let text: String
     let mine: Bool
     var size: CGFloat = 16
 
     /// where the other side's text starts: past the 20pt avatar and its 8pt gap
-    static let inset: CGFloat = 28
+    static let inset: CGFloat = 0
 
     var body: some View {
         if mine {

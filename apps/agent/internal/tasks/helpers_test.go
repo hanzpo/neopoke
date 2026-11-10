@@ -178,6 +178,8 @@ func TestPromptAsTitleAndCleanTitleEdges(t *testing.T) {
 		"TITLE:   “Quoted”.":        "Quoted",
 		strings.Repeat("y", 90):     strings.Repeat("y", 80),
 		"\n\n  second line first\n": "second line first",
+		"<tool_call><function=Bash><parameter=command>ls</parameter>": "",
+		"I'll fetch the page directly.<tool_call><function=Bash":      "",
 	} {
 		if got := CleanTitle(in); got != want {
 			t.Errorf("CleanTitle(%q) = %q, want %q", in, got, want)

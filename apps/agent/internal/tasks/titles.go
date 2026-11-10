@@ -45,11 +45,15 @@ func jsTrim(s string) string { return strings.TrimFunc(s, isJSSpace) }
 var (
 	titlePrefix = regexp.MustCompile(`(?i)^(title:\s*)`)
 	titleQuotes = regexp.MustCompile("^[\"'“”`*]+|[\"'“”`*.]+$")
+	toolMarkup  = regexp.MustCompile(`(?i)</?(tool_call|function|parameter|invoke)\b|<function=|<parameter=`)
 )
 
 // CleanTitle is the first line, no quotes or trailing period, at most 80
-// characters; "" if nothing usable.
+// characters; "" if nothing usable, including a model that answered with a tool call.
 func CleanTitle(raw string) string {
+	if toolMarkup.MatchString(raw) {
+		return ""
+	}
 	line := ""
 	for _, l := range strings.Split(raw, "\n") {
 		if l = jsTrim(l); l != "" {

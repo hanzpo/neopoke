@@ -214,6 +214,9 @@ func NewStore(d *sql.DB) (*Store, error) {
 			}
 		}
 	}
+	if _, err := d.Exec(`update tasks set title = null where title like '%<tool_call>%' or title like '%<function=%' or title like '<%'`); err != nil {
+		return nil, err
+	}
 	return &Store{db: d}, nil
 }
 

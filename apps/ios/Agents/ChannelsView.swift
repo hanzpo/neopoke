@@ -142,7 +142,7 @@ struct ChannelAvatar: View {
     var body: some View {
         Group {
             if kind == "main" {
-                Text("n").font(.inter(size * 0.48, .semibold)).foregroundStyle(Color.text1)
+                NeoAvatar()
             } else {
                 Image(systemName: symbol).font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(color)
             }

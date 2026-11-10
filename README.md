@@ -14,7 +14,7 @@ rules for changing it safely.
 apps/agent/     the daemon: Matrix bridge, manager/worker sessions, tasks,
                 scheduler, recipes, memory, history, Google, site logins
 apps/browser/   Python sidecar in front of a headless Chrome holding the logins
-apps/board/     the agents board (agents.hanzpo.com): tasks, transcripts, usage
+apps/board/     the board (agents.hanzpo.com): today, agents, to-dos, notes, chat, logins
 packages/jev/   typed client for TypeSafe System One (the classifier)
 packages/router/pi extension that picks a model per turn
 deploy/         provisioning, systemd units, the on-box deploy script

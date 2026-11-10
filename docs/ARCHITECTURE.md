@@ -185,9 +185,23 @@ workflow, or `pnpm --filter @neopoke/board deploy`). It talks straight to the da
 never through Cloudflare: the daemon serves the board API on loopback :7340 and
 `tailscale serve` publishes it to the tailnet only, at `https://neopoke.<tailnet>.ts.net`.
 Every `/api` request carries a Google ID token for an email in `NEOPOKE_BOARD_EMAILS`.
-It shows durable tasks as a kanban, quick jobs as a table, each task's conversation,
-live terminal blocks (with a key bar, and the screen takes typed keys when clicked) and activity, and each agent's and OpenCode Go's usage; Hanz can message the agent,
-run commands, start a dev server, interrupt or close tasks from it. The Logins tab shows neo's
+Pages:
+- **Today** (`/api/today`): tasks waiting on Hanz, todos due within three days or under
+  the first heading, the calendar, D2L deadlines and inbox items needing action.
+- **Agents**: every task as a board, a list (quick jobs too) or a canvas of agent cards and
+  named groups Hanz drags around (`/api/canvas`, stored in the `canvas` table).
+- **Tasks**: `to do.md` in his notes vault, via `nsync tasks/edit/add` (`internal/vault`).
+  "Run with agent" starts a task from a line, links it with a block id and an `agent::`
+  field, and the daemon ticks the line when the task is done.
+- **Notes**: the vault's notes in a Markdown editor. Saves send the version they started
+  from, and the daemon merges with changes from his other devices through `nsync merge`.
+- **Chat** and **Logins**, and a ⌘K palette over all of it.
+
+Each task page has the conversation, live terminal blocks (with a key bar, and the screen
+takes typed keys when clicked) and activity. Each agent's and OpenCode Go's usage sits in
+the sidebar. Hanz can message the agent, run commands, start a dev server, interrupt or
+close tasks from it. `/api/stream` pushes task changes, each running agent's last output
+line and vault changes from one poller (`stream.go`), so the pages don't poll every card. The Logins tab shows neo's
 site sessions, starts logins, follows a running one with the browser's picture and takes the
 Duo passcode (`/api/logins`, backed by `internal/sites` and the sidecar's `/login/status`,
 `/login/shot` and `/session`). The same listener

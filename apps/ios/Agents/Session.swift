@@ -61,9 +61,18 @@ final class AppModel {
     var tab: String = {
         #if DEBUG
         // Simulator testing: `-tab chat` opens on that tab.
-        if let t = UserDefaults.standard.string(forKey: "tab") { return t }
+        if let t = UserDefaults.standard.string(forKey: "tab") { return ["board": "agents", "quick": "agents"][t] ?? t }
+        if UserDefaults.standard.string(forKey: "note") != nil { return "notes" }
         #endif
-        return "board"
+        return "today"
+    }()
+    /// Board or List on the Agents tab
+    var agentsMode: String = {
+        #if DEBUG
+        // Simulator testing: `-view list` opens the Agents tab on its list.
+        if UserDefaults.standard.string(forKey: "view") == "list" { return "List" }
+        #endif
+        return "Board"
     }()
     /// bumped when the Chat tab is tapped while already showing, to jump to the newest message
     var chatReselect = 0
@@ -89,16 +98,41 @@ final class AppModel {
         return nil
     }()
     var boardPath: [Int] = []
-    var quickPath: [Int] = []
+    var todayPath: [Int] = []
+    var tasksPath: [Int] = []
+    var notesPath: [String] = {
+        #if DEBUG
+        // Simulator testing: `-note "areas/school/cs 241.md"` opens that note.
+        if let n = UserDefaults.standard.string(forKey: "note") { return [n] }
+        #endif
+        return []
+    }()
     var chatPath: [ChannelRef] = []
-    /// whether the selected tab has a task or conversation open, which hides the tab bar
+    /// whether the selected tab has a task, note or conversation open, which hides the tab bar
     var pushed: Bool {
         switch tab {
-        case "board": !boardPath.isEmpty
-        case "quick": !quickPath.isEmpty
+        case "agents": !boardPath.isEmpty
+        case "today": !todayPath.isEmpty
+        case "tasks": !tasksPath.isEmpty
+        case "notes": !notesPath.isEmpty
         default: !chatPath.isEmpty
         }
     }
+
+    /// to do.md, shared by Today and Tasks
+    var todos: Todos? = LastSeen.load("todos")
+    var today: Today? = LastSeen.load("today")
+    var todoError: String?
+    /// the daemon is pushing changes, so polls slow down
+    var connected = false
+    /// each running agent's latest line of output, from the stream
+    var lines: [Int: String] = [:]
+    /// bumps when to do.md changes
+    var todosEpoch = 0
+    /// bumps when any note changes
+    var notesEpoch = 0
+    var lastRefresh = Date.distantPast
+    private var streamRetry = 0
     private let presenter = AuthPresenter()
     private var authSession: ASWebAuthenticationSession?
 
@@ -131,6 +165,8 @@ final class AppModel {
         Keychain.write(nil)
         token = nil
         tasks = []
+        todos = nil
+        today = nil
         usage = nil
         agents = []
         loaded = false
@@ -139,6 +175,7 @@ final class AppModel {
 
     func refresh() async {
         guard let api else { return }
+        lastRefresh = Date()
         do {
             let fetched = try await api.tasks()
             // The first fetch replaces what was cached in place; only later changes animate.
@@ -178,9 +215,117 @@ final class AppModel {
     }
 
     var durable: [AgentTask] { tasks.filter { $0.durable && $0.hidden == 0 } }
-    var quick: [AgentTask] { tasks.filter { !$0.durable && $0.hidden == 0 } }
+    var visible: [AgentTask] { tasks.filter { $0.hidden == 0 } }
     var blockedCount: Int { tasks.filter { $0.status == .blocked }.count }
-    var quickLive: Int { quick.filter { $0.status.live }.count }
+
+    /// Polls every 3s, or every 30s while the stream is up.
+    func poll() async {
+        while !Task.isCancelled {
+            if !connected || Date().timeIntervalSince(lastRefresh) >= 30 { await refresh() }
+            try? await Task.sleep(for: .seconds(3))
+        }
+    }
+
+    /// Keeps /api/stream open, reconnecting with backoff, until cancelled.
+    func live() async {
+        while !Task.isCancelled, let api {
+            do {
+                try await api.stream { [weak self] p in self?.apply(p) }
+            } catch APIError.signedOut {
+                signOut()
+                return
+            } catch {}
+            connected = false
+            if Task.isCancelled { return }
+            let wait = min(30, pow(2, Double(streamRetry)))
+            streamRetry += 1
+            try? await Task.sleep(for: .seconds(wait))
+        }
+        connected = false
+    }
+
+    private func apply(_ p: Pushed) {
+        streamRetry = 0
+        connected = true
+        switch p.type {
+        case "hello":
+            Task { await refresh() }
+            todosEpoch += 1
+        case "tasks":
+            var byId = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            for t in p.tasks ?? [] { byId[t.id] = t }
+            tasks = byId.values.sorted { $0.id > $1.id }
+        case "line":
+            if let id = p.id, let l = p.line { lines[id] = l }
+        case "todos":
+            todosEpoch += 1
+        case "notes":
+            notesEpoch += 1
+        default:
+            break
+        }
+    }
+
+    func loadTodos() async {
+        guard let api else { return }
+        do {
+            let t = try await api.todos()
+            todos = t
+            LastSeen.save(t, "todos")
+            todoError = nil
+        } catch {
+            todoError = error.localizedDescription
+        }
+    }
+
+    func loadToday() async {
+        guard let api else { return }
+        do {
+            let t = try await api.today()
+            today = t
+            LastSeen.save(t, "today")
+            todoError = nil
+        } catch {
+            todoError = error.localizedDescription
+        }
+        if todos == nil { await loadTodos() }
+    }
+
+    private func patch(_ t: Todo, _ change: (inout Todo) -> Void) {
+        if let i = todos?.items.firstIndex(where: { $0.key == t.key }) { change(&todos!.items[i]) }
+        if let i = today?.todos.firstIndex(where: { $0.key == t.key }) { change(&today!.todos[i]) }
+    }
+
+    func editTodo(_ t: Todo, _ edit: [String: Any], optimistic: ((inout Todo) -> Void)? = nil) {
+        if let optimistic { withAnimation(.smooth(duration: 0.25)) { patch(t, optimistic) } }
+        Task {
+            do { try await api?.editTodo(t.target, edit) } catch { todoError = error.localizedDescription }
+            await reloadTodos()
+        }
+    }
+
+    func runTodo(_ t: Todo) {
+        patch(t) { $0.task = LinkedTask(id: 0, status: .queued, kind: nil, title: nil, progress: nil) }
+        Task {
+            do { try await api?.runTodo(t.target) } catch { todoError = error.localizedDescription }
+            await reloadTodos()
+            await refresh()
+        }
+    }
+
+    func addTodo(_ text: String, under: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        Task {
+            do { try await api?.addTodo(text, under: under.isEmpty ? nil : under) } catch { todoError = error.localizedDescription }
+            await reloadTodos()
+        }
+    }
+
+    func reloadTodos() async {
+        await loadTodos()
+        if today != nil { await loadToday() }
+    }
 }
 
 /// What the app last showed, kept in UserDefaults so the next launch opens on it while

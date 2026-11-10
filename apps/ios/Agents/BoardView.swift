@@ -20,45 +20,67 @@ struct BoardView: View {
         ("Finished", [.done, .failed, .stopped]),
     ]
 
+    private let groups: [(String, [Status])] = [
+        ("Needs you", [.blocked]),
+        ("Working", [.running]),
+        ("Awaiting instructions", [.awaiting]),
+        ("Queued", [.queued]),
+        ("Finished", [.done, .failed, .stopped]),
+    ]
+
     var body: some View {
         @Bindable var model = model
+        let list = model.agentsMode == "List"
+        let shown = list ? model.visible : model.durable
         NavigationStack(path: $model.boardPath) {
             VStack(spacing: 0) {
-                ScreenHeader(title: "Board") {
+                ScreenHeader(title: "Agents") {
                     RoundButton(icon: "gauge.with.dots.needle.33percent", label: "Usage") { showUsage = true }
                 }
+                FilterPills(items: ["Board", "List"], selection: $model.agentsMode)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.top, -4)
+                    .padding(.bottom, 6)
                 List {
                     if let e = model.error {
                         Text(e).font(.inter(14)).foregroundStyle(Color.tRed).plainRow(bottom: 8, horizontal: 20)
                     }
-                    ForEach(sections, id: \.0) { title, statuses in
-                        let items = model.durable.filter { statuses.contains($0.status) }
+                    ForEach(list ? groups : sections, id: \.0) { title, statuses in
+                        let items = shown.filter { statuses.contains($0.status) }
                         if !items.isEmpty {
                             GroupHead(status: statuses[0], title: title, count: items.count) {
                                 if title == "Finished" {
-                                    Button("Hide all") { Task { _ = await model.run { try await $0.hideFinished(kind: "durable") } } }
+                                    Button("Hide all") { Task { _ = await model.run { try await $0.hideFinished(kind: list ? nil : "durable") } } }
                                         .buttonStyle(.plain)
                                         .font(.inter(13, .medium))
                                         .foregroundStyle(Color.text3)
                                 }
                             }
                             .plainRow(top: 8, bottom: 4, horizontal: 20)
-                            ForEach(items.prefix(title == "Finished" ? 30 : 200)) { t in
-                                Button { model.boardPath.append(t.id) } label: { TaskCard(task: t) }
-                                    .buttonStyle(.plain)
-                                    .plainRow(top: 4, bottom: 4)
-                                    .swipeActions {
-                                        if t.status.finished {
-                                            Button("Hide") { Task { _ = await model.run { try await $0.hide(t.id, true) } } }.tint(.bg3)
-                                        }
+                            ForEach(items.prefix(title == "Finished" ? (list ? 50 : 30) : 200)) { t in
+                                Group {
+                                    if list {
+                                        Button { model.boardPath.append(t.id) } label: { TaskRow(task: t, line: model.lines[t.id]) }
+                                            .plainRow(top: 8, bottom: 8, horizontal: 20)
+                                    } else {
+                                        Button { model.boardPath.append(t.id) } label: { TaskCard(task: t) }
+                                            .plainRow(top: 4, bottom: 4)
                                     }
+                                }
+                                .buttonStyle(.plain)
+                                .swipeActions {
+                                    if t.status.finished {
+                                        Button("Hide") { Task { _ = await model.run { try await $0.hide(t.id, true) } } }.tint(.bg3)
+                                    }
+                                }
                             }
                         }
                     }
                 }
                 .plainList()
                 // Tasks glide between sections as their status changes instead of jumping.
-                .animation(.smooth(duration: 0.4), value: model.durable.map { "\($0.id)\($0.status.rawValue)" })
+                .animation(.smooth(duration: 0.4), value: shown.map { "\($0.id)\($0.status.rawValue)" })
                 .refreshable { await model.refresh() }
             }
             .background(Color.bg)

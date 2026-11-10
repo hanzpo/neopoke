@@ -40,13 +40,14 @@ struct Root: View {
             }
         }
         .animation(.smooth(duration: 0.35), value: model.token == nil)
-        // Poll while the app is open; the board does the same.
+        // Poll while the app is open, slower while the stream pushes changes; the board does the same.
         .task(id: "\(phase == .active)-\(model.token ?? "")") {
             guard phase == .active, model.token != nil else { return }
-            while !Task.isCancelled {
-                await model.refresh()
-                try? await Task.sleep(for: .seconds(3))
-            }
+            await model.poll()
+        }
+        .task(id: "live-\(phase == .active)-\(model.token ?? "")") {
+            guard phase == .active, model.token != nil else { return }
+            await model.live()
         }
         // Once signed in, and on each launch, so the daemon always has the current push token.
         .task(id: model.token) {
@@ -73,8 +74,10 @@ struct Tabs: View {
 
     var body: some View {
         TabView(selection: Binding(get: { model.tab }, set: { model.tab = $0 })) {
-            Tab(value: "board") { BoardView().toolbarVisibility(.hidden, for: .tabBar) }
-            Tab(value: "quick") { QuickJobsView().toolbarVisibility(.hidden, for: .tabBar) }
+            Tab(value: "today") { TodayView().toolbarVisibility(.hidden, for: .tabBar) }
+            Tab(value: "agents") { BoardView().toolbarVisibility(.hidden, for: .tabBar) }
+            Tab(value: "tasks") { TasksView().toolbarVisibility(.hidden, for: .tabBar) }
+            Tab(value: "notes") { NotesView().toolbarVisibility(.hidden, for: .tabBar) }
             Tab(value: "chat") { ChannelsView().toolbarVisibility(.hidden, for: .tabBar) }
         }
         .overlay(alignment: .bottom) {
@@ -92,7 +95,7 @@ struct Tabs: View {
             guard url.host() == "agents.hanzpo.com",
                   let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "task" })?.value.flatMap(Int.init)
             else { return .systemAction }
-            model.tab = "board"
+            model.tab = "agents"
             model.openTask = id
             return .handled
         })
@@ -104,8 +107,10 @@ struct TabBar: View {
     let compose: () -> Void
 
     private let tabs: [(id: String, name: String, icon: String)] = [
-        ("board", "Board", "rectangle.split.3x1.fill"),
-        ("quick", "Quick jobs", "bolt.fill"),
+        ("today", "Today", "calendar"),
+        ("agents", "Agents", "rectangle.split.3x1.fill"),
+        ("tasks", "Tasks", "checkmark.circle.fill"),
+        ("notes", "Notes", "doc.text.fill"),
         ("chat", "Chat", "bubble.left.and.bubble.right.fill"),
     ]
 
@@ -122,7 +127,7 @@ struct TabBar: View {
                         Image(systemName: tab.icon)
                             .font(.system(size: 19, weight: .medium))
                             .foregroundStyle(Color.text1)
-                            .frame(width: 64, height: 46)
+                            .frame(width: 56, height: 46)
                             .background(on ? Color.white.opacity(0.08) : Color.clear, in: Capsule())
                             .overlay(alignment: .topTrailing) { badge(tab.id) }
                             .contentShape(Capsule())
@@ -151,15 +156,15 @@ struct TabBar: View {
     }
 
     @ViewBuilder private func badge(_ tab: String) -> some View {
-        let n = tab == "board" ? model.blockedCount : tab == "quick" ? model.quickLive : 0
+        let n = tab == "agents" ? model.blockedCount : 0
         if n > 0 {
             Text("\(n)")
                 .font(.inter(10, .semibold)).monospacedDigit()
-                .foregroundStyle(tab == "board" ? Color.white : Color.bg)
+                .foregroundStyle(Color.white)
                 .padding(.horizontal, 4)
                 .frame(minWidth: 16, minHeight: 16)
-                .background(tab == "board" ? Color.tIndigo : Color.text3, in: Capsule())
-                .offset(x: -9, y: 5)
+                .background(Color.tIndigo, in: Capsule())
+                .offset(x: -6, y: 5)
         }
     }
 }

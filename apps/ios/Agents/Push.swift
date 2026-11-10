@@ -32,7 +32,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let info = response.notification.request.content.userInfo
         await MainActor.run {
             if let id = (info["task"] as? NSNumber)?.intValue {
-                model.tab = "board"
+                model.tab = "agents"
                 model.openTask = id
             } else if info["chat"] as? Bool == true {
                 model.tab = "chat"

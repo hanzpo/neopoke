@@ -69,25 +69,16 @@ func (v *Vault) Todos(ctx context.Context) ([]Todo, string, error) {
 	return keep, f.Version, nil
 }
 
-// Headings are the to-do note's section headings in order, the places a todo can go.
+// Headings are the to-do note's lists ("## " headings) in order, the places a todo can go.
 func (v *Vault) Headings() []string {
-	f, err := v.Read(TodoFile)
+	d, _, err := v.todoDoc()
 	if err != nil {
 		return []string{}
 	}
 	out := []string{}
-	inFence := false
-	for _, l := range strings.Split(f.Text, "\n") {
-		t := strings.TrimSpace(l)
-		if strings.HasPrefix(t, "```") {
-			inFence = !inFence
-		}
-		if inFence || !strings.HasPrefix(t, "#") {
-			continue
-		}
-		h := strings.TrimSpace(strings.TrimLeft(t, "#"))
-		if h != "" && strings.HasPrefix(t, "##") {
-			out = append(out, h)
+	for _, h := range d.lists() {
+		if n := listName(d.lines[h]); n != "" {
+			out = append(out, n)
 		}
 	}
 	return out

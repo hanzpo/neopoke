@@ -111,6 +111,26 @@ func (bd *Board) handleLife(w http.ResponseWriter, r *http.Request, p func(int) 
 	case "today":
 		send(200, bd.today(ctx))
 		return true, nil
+	case "inbox":
+		if r.Method != http.MethodPost || p(2) != "archive" || d.Today == nil {
+			send(404, map[string]string{"error": "not found"})
+			return true, nil
+		}
+		b, err := bd.body(r)
+		if err != nil {
+			return true, err
+		}
+		inGmail, err := d.Today.Archive(ctx, str(b["id"]))
+		if errors.Is(err, sql.ErrNoRows) {
+			send(404, map[string]string{"error": "no such mail"})
+			return true, nil
+		}
+		if err != nil {
+			send(502, map[string]any{"error": err.Error(), "dismissed": true})
+			return true, nil
+		}
+		send(200, map[string]bool{"dismissed": true, "archived": inGmail})
+		return true, nil
 	case "notes", "todos":
 	default:
 		return false, nil
@@ -246,6 +266,40 @@ func (va vaultAPI) serve(r *http.Request, kind, action string, send func(int, an
 			return nil
 		}
 		send(200, va.withTask(*t))
+	case r.Method == http.MethodPost && action == "move":
+		b, err := body()
+		if err != nil {
+			return err
+		}
+		if err := v.MoveTodo(ctx, str(b["target"]), optStr(b, "list"), optStr(b, "before"), optStr(b, "version")); err != nil {
+			return listFail(err, send)
+		}
+		va.changed()
+		send(200, map[string]bool{"ok": true})
+	case r.Method == http.MethodPost && action == "lists":
+		b, err := body()
+		if err != nil {
+			return err
+		}
+		name := str(b["name"])
+		switch str(b["op"]) {
+		case "add":
+			err = v.AddList(ctx, name, optStr(b, "before"))
+		case "rename":
+			err = v.RenameList(ctx, name, str(b["to"]))
+		case "delete":
+			err = v.DeleteList(ctx, name)
+		case "move":
+			err = v.MoveList(ctx, name, optStr(b, "before"))
+		default:
+			send(400, map[string]string{"error": "op must be add, rename, delete or move"})
+			return nil
+		}
+		if err != nil {
+			return listFail(err, send)
+		}
+		va.changed()
+		send(200, map[string]any{"headings": v.Headings()})
 	case r.Method == http.MethodPost && action == "run":
 		b, err := body()
 		if err != nil {
@@ -307,6 +361,18 @@ func (va vaultAPI) runTodo(ctx context.Context, target string, b map[string]any)
 	return 201, map[string]any{"task": out, "todo": va.withTask(*done)}, nil
 }
 
+func listFail(err error, send func(int, any)) error {
+	switch {
+	case errors.Is(err, vault.ErrStale):
+		send(409, map[string]string{"error": err.Error()})
+	case errors.Is(err, vault.ErrNoList), errors.Is(err, vault.ErrNotFound):
+		send(404, map[string]string{"error": err.Error()})
+	default:
+		send(400, map[string]string{"error": err.Error()})
+	}
+	return nil
+}
+
 func finished(status string) bool {
 	return status == tasks.Done || status == tasks.Failed || status == tasks.Stopped
 }
@@ -358,6 +424,8 @@ type TodayDeps interface {
 	Deadlines(ctx context.Context, until time.Time) []map[string]any
 	Events(ctx context.Context, from, to time.Time) ([]map[string]any, error)
 	Inbox(ctx context.Context, since time.Time) []map[string]any
+	// Archive takes a mail off Today; true when it also left the Gmail inbox.
+	Archive(ctx context.Context, id string) (bool, error)
 }
 
 // today is the Today page: what's due, what's on the calendar, what's waiting on Hanz.

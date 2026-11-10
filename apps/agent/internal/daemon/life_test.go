@@ -3,6 +3,7 @@ package daemon
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -185,5 +186,66 @@ func TestLastLineSkipsPromptAndChrome(t *testing.T) {
 	screen := "● Update(apps/agent/x.go)\n  ⎿ wrote 3 lines\n\n╭────╮\n│ >  │\n╰────╯\n  ? for shortcuts\n"
 	if got := lastLine(screen); got != "⎿ wrote 3 lines" {
 		t.Fatalf("%q", got)
+	}
+}
+
+type fakeToday struct{ archived []string }
+
+func (f *fakeToday) Deadlines(context.Context, time.Time) []map[string]any { return nil }
+func (f *fakeToday) Events(context.Context, time.Time, time.Time) ([]map[string]any, error) {
+	return nil, nil
+}
+func (f *fakeToday) Inbox(context.Context, time.Time) []map[string]any {
+	return []map[string]any{{"id": "m1", "subject": "Offer"}}
+}
+func (f *fakeToday) Archive(_ context.Context, id string) (bool, error) {
+	if id != "m1" {
+		return false, sql.ErrNoRows
+	}
+	f.archived = append(f.archived, id)
+	return true, nil
+}
+
+func TestArchiveFromToday(t *testing.T) {
+	today := &fakeToday{}
+	srv := httptest.NewServer(NewBoard(BoardDeps{
+		Store: newTaskStore(t), Runner: &fakeRunner{}, Durable: &fakeDurable{}, Verifier: fakeVerifier{},
+		DefaultRoom: func() string { return "!r" }, Audit: func(map[string]any) {}, Today: today,
+	}))
+	defer srv.Close()
+	c := client{t, srv.URL}
+	res, body := c.do("POST", "/api/inbox/archive", hanz, map[string]string{"id": "m1"})
+	if res.StatusCode != 200 || string(body) != `{"archived":true,"dismissed":true}` || len(today.archived) != 1 {
+		t.Fatalf("%d %s", res.StatusCode, body)
+	}
+	if res, _ := c.do("POST", "/api/inbox/archive", hanz, map[string]string{"id": "nope"}); res.StatusCode != 404 {
+		t.Fatal("unknown mail", res.StatusCode)
+	}
+	if res, _ := c.do("GET", "/api/inbox/archive", hanz, nil); res.StatusCode != 404 {
+		t.Fatal("get", res.StatusCode)
+	}
+}
+
+func TestTodoMoveAndListRoutes(t *testing.T) {
+	c, _, v, _ := lifeBoard(t, true)
+	res, body := c.do("POST", "/api/todos/lists", hanz, map[string]any{"op": "add", "name": "to buy"})
+	if res.StatusCode != 200 || !strings.Contains(string(body), `"to buy"`) {
+		t.Fatalf("%d %s", res.StatusCode, body)
+	}
+	if res, _ := c.do("POST", "/api/todos/move", hanz, map[string]any{"target": "^a1b2", "list": "to buy"}); res.StatusCode != 200 {
+		t.Fatal("move", res.StatusCode)
+	}
+	text, _ := os.ReadFile(filepath.Join(v.Root, vault.TodoFile))
+	if !strings.HasSuffix(string(text), "## to buy\n- [ ] write the essay [due:: 2026-11-12] ^a1b2\n  - 1500 words\n") {
+		t.Fatalf("%q", text)
+	}
+	if res, _ := c.do("POST", "/api/todos/move", hanz, map[string]any{"target": "3", "list": "now", "version": "old"}); res.StatusCode != 409 {
+		t.Fatal("stale", res.StatusCode)
+	}
+	if res, _ := c.do("POST", "/api/todos/lists", hanz, map[string]any{"op": "rename", "name": "nope", "to": "x"}); res.StatusCode != 404 {
+		t.Fatal("missing list", res.StatusCode)
+	}
+	if res, _ := c.do("POST", "/api/todos/lists", hanz, map[string]any{"op": "explode", "name": "now"}); res.StatusCode != 400 {
+		t.Fatal("bad op", res.StatusCode)
 	}
 }

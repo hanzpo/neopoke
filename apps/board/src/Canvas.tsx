@@ -1,8 +1,10 @@
-import { ArrowsIn, Eye, EyeSlash, Minus, Plus, Rectangle, X } from "@phosphor-icons/react";
+import { ArrowsIn, Eye, EyeSlash, Minus, Plus, Rectangle, SquaresFour, X } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import type { Api, Layout, Task } from "./api.ts";
 import { HostIcon, hostName } from "./hosts.tsx";
 import { PRChip } from "./pr.tsx";
+import { HOSTS } from "./hosts.tsx";
+import { TaskMenu } from "./TaskMenu.tsx";
 import { ago, IconButton, isFinished, Menu, MenuItem, STATUS_WORD, StatusIcon, type HiddenControls } from "./ui.tsx";
 
 const CARD_W = 280;
@@ -23,12 +25,14 @@ export function CanvasView({
   lines,
   onOpen,
   hidden,
+  onChanged,
 }: {
   api: Api;
   tasks: Task[];
   lines: Map<number, string>;
   onOpen: (id: number) => void;
   hidden: HiddenControls;
+  onChanged: () => void;
 }) {
   const [showFinished, setShowFinished] = useState(() => {
     try {
@@ -233,6 +237,8 @@ export function CanvasView({
                   <StatusIcon status={t.status} />
                   {STATUS_WORD[t.status]}
                 </span>
+                <span className="grow" />
+                <TaskMenu api={api} t={t} onOpen={() => onOpen(t.id)} onChanged={onChanged} />
                 <span className="card-key">#{t.id}</span>
               </div>
               <p className="card-title">{t.title ?? t.goal}</p>
@@ -265,6 +271,30 @@ export function CanvasView({
               {finished > 0 && <MenuItem icon={<EyeSlash size={14} />} label={`Hide all finished (${finished})`} onClick={() => (hidden.hideAll(), close())} />}
             </>
           )}
+        </Menu>
+        <Menu
+          align="end"
+          button={(_o, toggle) => (
+            <button className="btn btn-secondary" onClick={toggle}>
+              <SquaresFour size={14} />
+              <span className="btn-label">Arrange</span>
+            </button>
+          )}
+        >
+          {(close) =>
+            (["status", "host", "folder"] as const).map((by) => (
+              <MenuItem
+                key={by}
+                label={`By ${by}`}
+                onClick={() => {
+                  close();
+                  if (layout.groups.length && !confirm("Replace your groups with new ones?")) return;
+                  commit(arrange(tasks, by, Math.max(640, (surface.current?.clientWidth ?? 1200) - 48)));
+                  setView({ x: 0, y: 0, z: 1 });
+                }}
+              />
+            ))
+          }
         </Menu>
         <button className="btn btn-secondary" onClick={addGroup}>
           <Rectangle size={14} />
@@ -307,6 +337,50 @@ function freeSpots(ids: number[], layout: Layout): Record<string, { x: number; y
         break;
       }
     }
+  }
+  return out;
+}
+
+const ORDER = ["blocked", "awaiting", "running", "queued", "done", "failed", "stopped"];
+
+/** Every card in a group per status, host or project folder, groups side by side. */
+function arrange(tasks: Task[], by: "status" | "host" | "folder", width: number): Layout {
+  const name = (t: Task) =>
+    by === "status"
+      ? isFinished(t.status)
+        ? "Finished"
+        : STATUS_WORD[t.status]
+      : by === "host"
+        ? hostName(t.host)
+        : t.cwd?.replace(/\/+$/, "").split("/").pop() || "No folder";
+  const rank = (t: Task) => (by === "status" ? ORDER.indexOf(t.status) : by === "host" ? HOSTS.findIndex((h) => h.id === (t.host ?? "ec2")) : 0);
+  const buckets = new Map<string, Task[]>();
+  for (const t of [...tasks].sort((a, b) => rank(a) - rank(b) || b.id - a.id)) {
+    const k = name(t);
+    buckets.set(k, [...(buckets.get(k) ?? []), t]);
+  }
+  const keys = [...buckets.keys()];
+  if (by === "folder") keys.sort((a, b) => (a === "No folder" ? 1 : b === "No folder" ? -1 : a.localeCompare(b)));
+  const out: Layout = { cards: {}, groups: [] };
+  let x = 24;
+  let y = 64;
+  let rowH = 0;
+  for (const k of keys) {
+    const list = buckets.get(k)!;
+    const cols = list.length > 4 ? 2 : 1;
+    const w = cols * CARD_W + (cols + 1) * GAP;
+    const h = 44 + Math.ceil(list.length / cols) * (CARD_H + GAP) + GAP;
+    if (x > 24 && x + w > width) {
+      x = 24;
+      y += rowH + GAP * 2;
+      rowH = 0;
+    }
+    out.groups.push({ id: `g-${by}-${k}`, name: k, x, y, w, h });
+    list.forEach((t, i) => {
+      out.cards[String(t.id)] = { x: x + GAP + (i % cols) * (CARD_W + GAP), y: y + 44 + Math.floor(i / cols) * (CARD_H + GAP) };
+    });
+    x += w + GAP * 2;
+    rowH = Math.max(rowH, h);
   }
   return out;
 }

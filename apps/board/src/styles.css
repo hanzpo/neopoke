@@ -776,8 +776,26 @@ textarea:focus-visible {
   text-align: left;
   transition: background-color 0.1s var(--ease);
 }
-button.card:hover {
+.card {
+  cursor: pointer;
+}
+.card:hover {
   background: var(--bg-2);
+}
+.card-menu {
+  opacity: 0;
+  margin: -4px 0;
+}
+.card:hover .card-menu,
+.canvas-card:hover .card-menu,
+.card-menu:focus-visible,
+.menu-wrap:has(.menu) .card-menu {
+  opacity: 1;
+}
+@media (hover: none) {
+  .card-menu {
+    opacity: 1;
+  }
 }
 .card.skeleton {
   height: 96px;

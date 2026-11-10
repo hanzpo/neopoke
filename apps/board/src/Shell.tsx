@@ -326,6 +326,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             onHost={setHost}
             onOpen={openTask}
             onNew={() => setCreating("")}
+            onChanged={refresh}
             hidden={hiddenControls}
             usage={usage}
             names={names}

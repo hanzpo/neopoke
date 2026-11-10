@@ -94,6 +94,11 @@ for u in neopoke-textshim neopoke-browser; do
   sudo systemctl enable "$u" >/dev/null 2>&1 || true
   sudo systemctl restart "$u" && echo "restarted $u"
 done
+# The notes vault syncs on its own; only (re)start it when it's set up and not running.
+if [ -x /usr/local/bin/nsync ] && [ -d /home/neo/vault ]; then
+  sudo systemctl enable neopoke-nsync >/dev/null 2>&1 || true
+  [ "$(systemctl is-active neopoke-nsync)" = "active" ] || { sudo systemctl restart neopoke-nsync && echo "started neopoke-nsync"; }
+fi
 
 # Drain: only genuinely running ephemeral workers hold a deploy (queued haven't started, blocked
 # wait on Hanz, durable tasks live in Rex and survive the restart).

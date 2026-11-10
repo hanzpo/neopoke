@@ -1,69 +1,10 @@
 import PhotosUI
 import SwiftUI
 
-struct QuickJobsView: View {
-    @Environment(AppModel.self) private var model
-
-    private let groups: [(String, [Status])] = [
-        ("Needs you", [.blocked]),
-        ("Working", [.running]),
-        ("Awaiting instructions", [.awaiting]),
-        ("Queued", [.queued]),
-        ("Finished", [.done, .failed, .stopped]),
-    ]
-
-    var body: some View {
-        @Bindable var model = model
-        let jobs = Array(model.quick.prefix(80))
-        NavigationStack(path: $model.quickPath) {
-            VStack(spacing: 0) {
-                ScreenHeader(title: "Quick jobs") {
-                    if jobs.contains(where: { $0.status.finished }) {
-                        HeaderButtons {
-                            Menu {
-                                Button("Hide finished", systemImage: "eye.slash") {
-                                    Task { _ = await model.run { try await $0.hideFinished(kind: "ephemeral") } }
-                                }
-                            } label: {
-                                HeaderIcon(name: "ellipsis")
-                            }
-                            .accessibilityLabel("More")
-                        }
-                    }
-                }
-                List {
-                    ForEach(groups, id: \.0) { title, statuses in
-                        let items = jobs.filter { statuses.contains($0.status) }
-                        if !items.isEmpty {
-                            Text(title).font(.inter(14, .medium)).foregroundStyle(Color.text3)
-                                .frame(height: 32)
-                                .plainRow(top: 8, horizontal: 20)
-                            ForEach(items) { t in
-                                Button { model.quickPath.append(t.id) } label: { QuickRow(task: t) }
-                                    .buttonStyle(.plain)
-                                    .plainRow(top: 8, bottom: 8, horizontal: 20)
-                                    .swipeActions {
-                                        if t.status.finished {
-                                            Button("Hide") { Task { _ = await model.run { try await $0.hide(t.id, true) } } }.tint(.bg3)
-                                        }
-                                    }
-                            }
-                        }
-                    }
-                }
-                .plainList()
-                .animation(.smooth(duration: 0.4), value: jobs.map { "\($0.id)\($0.status.rawValue)" })
-                .refreshable { await model.refresh() }
-            }
-            .background(Color.bg)
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: Int.self) { TaskDetailView(id: $0) }
-        }
-    }
-}
-
-private struct QuickRow: View {
+/// One task as a Linear list row: its status, title, latest line and age.
+struct TaskRow: View {
     let task: AgentTask
+    var line: String? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -71,7 +12,7 @@ private struct QuickRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(task.heading).font(.inter(16, .medium)).foregroundStyle(Color.text1).lineLimit(1)
                 HStack(alignment: .lastTextBaseline, spacing: 12) {
-                    Text(line ?? task.status.word)
+                    Text(latest ?? task.status.word)
                         .font(.inter(15)).foregroundStyle(task.status == .failed ? Color.tRed : Color.text3).lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text((task.startedAt ?? task.createdAt).ago).font(.inter(15)).foregroundStyle(Color.text4).monospacedDigit()
@@ -81,9 +22,9 @@ private struct QuickRow: View {
         .contentShape(Rectangle())
     }
 
-    private var line: String? {
+    private var latest: String? {
         switch task.status {
-        case .running: task.progress
+        case .running: line ?? task.progress
         case .blocked: task.question
         default: task.result ?? task.error
         }

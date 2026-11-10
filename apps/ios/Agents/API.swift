@@ -226,6 +226,96 @@ struct ChannelRef: Hashable {
 
 struct Message: Codable { let message: String }
 
+struct Ignored: Decodable {}
+
+/// The task a todo's agent:: field points at.
+struct LinkedTask: Codable, Hashable {
+    let id: Int
+    let status: Status
+    let kind: String?
+    let title: String?
+    let progress: String?
+}
+
+/// One line of to do.md.
+struct Todo: Codable, Hashable {
+    let path: String
+    let line: Int
+    let id: String?
+    var text: String
+    var done: Bool
+    var fields: [String: String]?
+    var heading: [String]?
+    let indent: Int?
+    var task: LinkedTask?
+
+    var key: String { "\(path):\(line)" }
+    var target: String { id.map { "^\($0)" } ?? String(line) }
+    var section: String { heading?.last ?? "" }
+    var due: String? { fields?["due"].flatMap { $0.isEmpty ? nil : $0 } }
+}
+
+struct Todos: Codable {
+    let path: String
+    let version: String
+    var items: [Todo]
+    let headings: [String]
+}
+
+struct Today: Codable {
+    struct Deadline: Codable, Hashable { let course: String?; let kind: String?; let title: String; let due: String; let url: String? }
+    struct Event: Codable, Hashable { let id: String; let summary: String; let start: String; let end: String; let allDay: Bool?; let location: String?; let link: String? }
+    struct Mail: Codable, Hashable { let id: String; let from: String; let subject: String; let snippet: String?; let received: String? }
+    let deadlines: [Deadline]
+    let events: [Event]
+    let eventsError: String?
+    let inbox: [Mail]
+    var todos: [Todo]
+    let waiting: [AgentTask]
+}
+
+/// A note in Hanz's vault.
+struct Note: Codable, Hashable {
+    let path: String
+    let title: String
+    let mtime: Double?
+    let size: Int?
+}
+
+struct NoteFile: Codable {
+    let path: String
+    let text: String
+    /// a hash of the text as read; saves send it back so the daemon can merge
+    let version: String
+    let mtime: Double?
+}
+
+struct SavedNote: Decodable {
+    let path: String
+    let text: String
+    let version: String
+    /// the note changed elsewhere since it was read, and the two were merged
+    let merged: Bool
+}
+
+struct Hit: Codable, Hashable {
+    let path: String
+    /// 0 when the note's name matched
+    let line: Int
+    let text: String
+
+    var name: String { String(path.split(separator: "/").last ?? Substring(path)).replacingOccurrences(of: ".md", with: "") }
+}
+
+/// What /api/stream pushes.
+struct Pushed: Decodable {
+    let type: String
+    let tasks: [AgentTask]?
+    let id: Int?
+    let line: String?
+    let version: String?
+}
+
 enum APIError: LocalizedError {
     case signedOut, unreachable, server(String)
     var errorDescription: String? {
@@ -248,7 +338,7 @@ struct API {
 
     private func call<T: Decodable>(_ method: String, _ path: String, _ body: [String: Any?]? = nil, timeout: TimeInterval = 20) async throws -> T {
         #if DEBUG
-        if Demo.on { return try Self.decoder.decode(T.self, from: Demo.response(method, path)) }
+        if Demo.on { return try Self.decoder.decode(T.self, from: Demo.response(method, path, body?.compactMapValues { $0 } ?? [:])) }
         #endif
         var req = URLRequest(url: URL(string: path, relativeTo: Config.api)!)
         req.httpMethod = method
@@ -329,7 +419,55 @@ struct API {
     func stop(_ id: Int) async throws -> String { try await (call("POST", "api/tasks/\(id)/stop", [:]) as Message).message }
     func close(_ id: Int) async throws -> String { try await (call("POST", "api/tasks/\(id)/close", [:]) as Message).message }
     func hide(_ id: Int, _ hidden: Bool) async throws { let _: [String: Bool] = try await call("POST", "api/tasks/\(id)/hide", ["hidden": hidden]) }
-    func hideFinished(kind: String) async throws { let _: [String: Int] = try await call("POST", "api/tasks/hide-finished", ["kind": kind]) }
+    func hideFinished(kind: String?) async throws { let _: [String: Int] = try await call("POST", "api/tasks/hide-finished", ["kind": kind]) }
+
+    func today() async throws -> Today { try await call("GET", "api/today") }
+    func todos() async throws -> Todos { try await call("GET", "api/todos") }
+    func addTodo(_ text: String, under: String?, fields: [String: String]? = nil) async throws {
+        let _: Ignored = try await call("POST", "api/todos", ["text": text, "under": under, "fields": fields])
+    }
+    /// `edit` takes the board's keys: tick, untick, text, fields, move_under, delete.
+    func editTodo(_ target: String, _ edit: [String: Any]) async throws {
+        var body: [String: Any?] = edit
+        body["target"] = target
+        let _: Ignored = try await call("POST", "api/todos/edit", body)
+    }
+    func runTodo(_ target: String) async throws { let _: Ignored = try await call("POST", "api/todos/run", ["target": target], timeout: 60) }
+
+    func notes() async throws -> [Note] { try await call("GET", "api/notes") }
+    func note(_ path: String) async throws -> NoteFile { try await call("GET", "api/notes/file?path=\(Self.escape(path))") }
+    /// version "" creates the note
+    func saveNote(_ path: String, base: String, version: String, text: String) async throws -> SavedNote {
+        try await call("POST", "api/notes/file", ["path": path, "base": base, "version": version, "text": text])
+    }
+    func searchNotes(_ q: String) async throws -> [Hit] { try await call("GET", "api/notes/search?q=\(Self.escape(q))") }
+    func backlinks(_ path: String) async throws -> [Hit] { try await call("GET", "api/notes/backlinks?path=\(Self.escape(path))") }
+    func moveNote(_ from: String, to: String) async throws { let _: Ignored = try await call("POST", "api/notes/move", ["from": from, "to": to]) }
+    func deleteNote(_ path: String) async throws { let _: Ignored = try await call("POST", "api/notes/delete", ["path": path]) }
+
+    /// Reads /api/stream until it ends or the task is cancelled, handing each pushed change to `on`.
+    func stream(_ on: @escaping @MainActor (Pushed) -> Void) async throws {
+        #if DEBUG
+        if Demo.on {
+            for (delay, frame) in Demo.stream {
+                try await Task.sleep(for: .seconds(delay))
+                if let p = try? Self.decoder.decode(Pushed.self, from: frame) { await on(p) }
+            }
+            while true { try await Task.sleep(for: .seconds(3600)) }
+        }
+        #endif
+        var req = URLRequest(url: URL(string: "api/stream", relativeTo: Config.api)!)
+        req.timeoutInterval = 60
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (bytes, res) = try await URLSession.shared.bytes(for: req)
+        let code = (res as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 { throw APIError.signedOut }
+        guard (200..<300).contains(code) else { throw APIError.server("Error \(code)") }
+        for try await line in bytes.lines where line.hasPrefix("data: ") {
+            if let p = try? Self.decoder.decode(Pushed.self, from: Data(line.dropFirst(6).utf8)) { await on(p) }
+        }
+    }
 }
 
 extension String {

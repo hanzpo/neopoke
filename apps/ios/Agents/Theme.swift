@@ -145,6 +145,7 @@ struct StatusIcon: View {
 struct Pill<Leading: View>: View {
     let text: String
     var mono = false
+    var tint: Color = .text3
     @ViewBuilder var leading: Leading
 
     var body: some View {
@@ -152,7 +153,7 @@ struct Pill<Leading: View>: View {
             leading
             Text(text).font(mono ? .mono(11) : .inter(12, .medium)).lineLimit(1)
         }
-        .foregroundStyle(Color.text3)
+        .foregroundStyle(tint)
         .padding(.leading, 7)
         .padding(.trailing, 8)
         .frame(height: 24)
@@ -342,15 +343,18 @@ struct FilterPills: View {
     let items: [String]
     @Binding var selection: String
     var compact = false
+    var counts: [String: Int] = [:]
 
     var body: some View {
         HStack(spacing: compact ? 4 : 6) {
             ForEach(items, id: \.self) { item in
                 let on = item == selection
                 Button { selection = item } label: {
-                    Text(item)
+                    HStack(spacing: 6) {
+                        Text(item).foregroundStyle(on ? Color.text1 : Color.text3)
+                        if let n = counts[item] { Text("\(n)").foregroundStyle(Color.text4).monospacedDigit() }
+                    }
                         .font(.inter(compact ? 13 : 15, .medium))
-                        .foregroundStyle(on ? Color.text1 : Color.text3)
                         .padding(.horizontal, compact ? 10 : 13)
                         .frame(height: compact ? 28 : 34)
                         .background(on ? Color.active : Color.clear, in: Capsule())
@@ -380,6 +384,54 @@ struct GroupHead<Trailing: View>: View {
             trailing
         }
         .frame(height: 32)
+    }
+}
+
+/// A list section's head: an optional glyph, the title, a count, and actions on the right.
+struct SectionHead<Leading: View, Trailing: View>: View {
+    let title: String
+    var count: Int?
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 8) {
+            leading
+            Text(title).font(.inter(14, .medium)).foregroundStyle(Color.text1).lineLimit(1)
+            if let count { Text("\(count)").font(.inter(14)).foregroundStyle(Color.text4).monospacedDigit() }
+            Spacer(minLength: 0)
+            trailing
+        }
+        .frame(height: 32)
+    }
+}
+
+extension SectionHead where Leading == EmptyView {
+    init(title: String, count: Int? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.init(title: title, count: count, leading: { EmptyView() }, trailing: trailing)
+    }
+}
+
+extension SectionHead where Leading == EmptyView, Trailing == EmptyView {
+    init(title: String, count: Int? = nil) {
+        self.init(title: title, count: count, leading: { EmptyView() }, trailing: { EmptyView() })
+    }
+}
+
+/// A small round action at the end of a section head.
+struct HeadAction: View {
+    let icon: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.text3)
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }
 

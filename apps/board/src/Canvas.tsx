@@ -1,0 +1,274 @@
+import { ArrowsIn, Minus, Plus, Rectangle, X } from "@phosphor-icons/react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import type { Api, Layout, Task } from "./api.ts";
+import { HostIcon, hostName } from "./hosts.tsx";
+import { PRChip } from "./pr.tsx";
+import { ago, IconButton, STATUS_WORD, StatusIcon } from "./ui.tsx";
+
+const CARD_W = 280;
+const CARD_H = 132;
+const GAP = 20;
+type Group = Layout["groups"][number];
+
+type Drag =
+  | { kind: "pan"; x: number; y: number; ox: number; oy: number }
+  | { kind: "card"; id: string; x: number; y: number; ox: number; oy: number; moved: boolean }
+  | { kind: "group"; id: string; x: number; y: number; ox: number; oy: number; inside: Record<string, { x: number; y: number }> }
+  | { kind: "resize"; id: string; x: number; y: number; ow: number; oh: number };
+
+/** The agents on a free canvas: cards you drag into place and named groups around them, saved on the daemon. */
+export function CanvasView({ api, tasks, lines, onOpen }: { api: Api; tasks: Task[]; lines: Map<number, string>; onOpen: (id: number) => void }) {
+  const [layout, setLayout] = useState<Layout | null>(null);
+  const [view, setView] = useState(() => readView());
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [naming, setNaming] = useState<string | null>(null);
+  const surface = useRef<HTMLDivElement>(null);
+  const save = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  useEffect(() => {
+    let live = true;
+    api.canvas().then(
+      (l) => live && setLayout(l),
+      () => live && setLayout({ cards: {}, groups: [] }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [api]);
+  useEffect(() => {
+    try {
+      localStorage.setItem("canvas-view", JSON.stringify(view));
+    } catch {}
+  }, [view]);
+
+  const commit = useCallback(
+    (next: Layout) => {
+      setLayout(next);
+      clearTimeout(save.current);
+      save.current = setTimeout(() => void api.saveCanvas(next).catch(() => {}), 400);
+    },
+    [api],
+  );
+
+  const placed = useMemo(() => (layout ? place(tasks, layout) : {}), [tasks, layout]);
+
+  const toWorld = (cx: number, cy: number) => {
+    const r = surface.current!.getBoundingClientRect();
+    return { x: (cx - r.left - view.x) / view.z, y: (cy - r.top - view.y) / view.z };
+  };
+
+  const onWheel = (e: React.WheelEvent) => {
+    if (e.ctrlKey || e.metaKey) {
+      const r = surface.current!.getBoundingClientRect();
+      const px = e.clientX - r.left;
+      const py = e.clientY - r.top;
+      const z = clamp(view.z * Math.exp(-e.deltaY * 0.01), 0.3, 2);
+      setView({ z, x: px - ((px - view.x) * z) / view.z, y: py - ((py - view.y) * z) / view.z });
+    } else {
+      setView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
+    }
+  };
+  useEffect(() => {
+    const el = surface.current;
+    if (!el) return;
+    const stop = (e: WheelEvent) => e.preventDefault();
+    el.addEventListener("wheel", stop, { passive: false });
+    return () => el.removeEventListener("wheel", stop);
+  }, [layout]);
+
+  const start = (e: RPointerEvent, d: Drag) => {
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    setDrag(d);
+  };
+  const onMove = (e: RPointerEvent) => {
+    if (!drag || !layout) return;
+    const dx = (e.clientX - drag.x) / (drag.kind === "pan" ? 1 : view.z);
+    const dy = (e.clientY - drag.y) / (drag.kind === "pan" ? 1 : view.z);
+    if (drag.kind === "pan") return setView((v) => ({ ...v, x: drag.ox + dx, y: drag.oy + dy }));
+    if (drag.kind === "card") {
+      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+      if (!drag.moved) setDrag({ ...drag, moved: true });
+      return setLayout({ ...layout, cards: { ...layout.cards, [drag.id]: { x: snap(drag.ox + dx), y: snap(drag.oy + dy) } } });
+    }
+    if (drag.kind === "group") {
+      const cards = { ...layout.cards };
+      for (const [id, p] of Object.entries(drag.inside)) cards[id] = { x: snap(p.x + dx), y: snap(p.y + dy) };
+      return setLayout({ cards, groups: layout.groups.map((g) => (g.id === drag.id ? { ...g, x: snap(drag.ox + dx), y: snap(drag.oy + dy) } : g)) });
+    }
+    setLayout({ ...layout, groups: layout.groups.map((g) => (g.id === drag.id ? { ...g, w: Math.max(240, snap(drag.ow + dx)), h: Math.max(160, snap(drag.oh + dy)) } : g)) });
+  };
+  const onUp = () => {
+    if (!drag || !layout) return setDrag(null);
+    if (drag.kind === "card" && !drag.moved) {
+      setDrag(null);
+      return onOpen(Number(drag.id));
+    }
+    setDrag(null);
+    if (drag.kind !== "pan") commit(layout);
+  };
+
+  const addGroup = () => {
+    if (!layout || !surface.current) return;
+    const r = surface.current.getBoundingClientRect();
+    const c = toWorld(r.left + r.width / 2, r.top + r.height / 2);
+    const id = `g-${Date.now().toString(36)}`;
+    commit({ ...layout, groups: [...layout.groups, { id, name: "New group", x: snap(c.x - 300), y: snap(c.y - 180), w: 600, h: 360 }] });
+    setNaming(id);
+  };
+  const fit = () => {
+    if (!surface.current) return;
+    const boxes = [...Object.values(placed).map((p) => ({ x: p.x, y: p.y, w: CARD_W, h: CARD_H })), ...(layout?.groups ?? [])];
+    if (!boxes.length) return setView({ x: 0, y: 0, z: 1 });
+    const minX = Math.min(...boxes.map((b) => b.x));
+    const minY = Math.min(...boxes.map((b) => b.y));
+    const maxX = Math.max(...boxes.map((b) => b.x + b.w));
+    const maxY = Math.max(...boxes.map((b) => b.y + b.h));
+    const r = surface.current.getBoundingClientRect();
+    const z = clamp(Math.min((r.width - 80) / (maxX - minX), (r.height - 80) / (maxY - minY)), 0.3, 1);
+    setView({ z, x: (r.width - (maxX - minX) * z) / 2 - minX * z, y: (r.height - (maxY - minY) * z) / 2 - minY * z });
+  };
+
+  if (!layout) return <div className="canvas skeleton" />;
+
+  return (
+    <div
+      ref={surface}
+      className={`canvas ${drag?.kind === "pan" ? "panning" : ""}`}
+      onWheel={onWheel}
+      onPointerDown={(e) => start(e, { kind: "pan", x: e.clientX, y: e.clientY, ox: view.x, oy: view.y })}
+      onPointerMove={onMove}
+      onPointerUp={onUp}
+      onPointerCancel={onUp}
+      style={{ backgroundPosition: `${view.x}px ${view.y}px`, backgroundSize: `${24 * view.z}px ${24 * view.z}px` }}
+    >
+      <div className="canvas-world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.z})` }}>
+        {layout.groups.map((g) => (
+          <section key={g.id} className="frame" style={{ left: g.x, top: g.y, width: g.w, height: g.h }}>
+            <header
+              className="frame-head"
+              onPointerDown={(e) => {
+                if (naming === g.id) return;
+                const inside: Record<string, { x: number; y: number }> = {};
+                for (const [id, p] of Object.entries(placed)) if (contains(g, p)) inside[id] = p;
+                start(e, { kind: "group", id: g.id, x: e.clientX, y: e.clientY, ox: g.x, oy: g.y, inside });
+              }}
+              onDoubleClick={() => setNaming(g.id)}
+            >
+              {naming === g.id ? (
+                <input
+                  className="frame-name-input"
+                  autoFocus
+                  defaultValue={g.name}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onBlur={(e) => {
+                    setNaming(null);
+                    commit({ ...layout, groups: layout.groups.map((x) => (x.id === g.id ? { ...x, name: e.currentTarget.value.trim() || x.name } : x)) });
+                  }}
+                  onKeyDown={(e) => (e.key === "Enter" || e.key === "Escape") && e.currentTarget.blur()}
+                />
+              ) : (
+                <span className="frame-name">{g.name}</span>
+              )}
+              <span className="count">{Object.values(placed).filter((p) => contains(g, p)).length}</span>
+              <IconButton
+                label="Remove group"
+                className="small frame-remove"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => commit({ ...layout, groups: layout.groups.filter((x) => x.id !== g.id) })}
+              >
+                <X size={12} />
+              </IconButton>
+            </header>
+            <span className="frame-resize" onPointerDown={(e) => start(e, { kind: "resize", id: g.id, x: e.clientX, y: e.clientY, ow: g.w, oh: g.h })} />
+          </section>
+        ))}
+        {tasks.map((t) => {
+          const p = placed[String(t.id)];
+          if (!p) return null;
+          const line = t.status === "blocked" ? t.progress?.replace(/^waiting on Hanz: /, "") : t.status === "running" ? (lines.get(t.id) ?? t.progress) : t.status === "awaiting" ? t.result : null;
+          return (
+            <article
+              key={t.id}
+              className={`canvas-card ${drag?.kind === "card" && drag.id === String(t.id) && drag.moved ? "dragging" : ""} ${t.status === "blocked" ? "needs-you" : ""}`}
+              style={{ left: p.x, top: p.y, width: CARD_W }}
+              onPointerDown={(e) => {
+                if (e.target instanceof Element && e.target.closest(".pr-chip")) return e.stopPropagation();
+                start(e, { kind: "card", id: String(t.id), x: e.clientX, y: e.clientY, ox: p.x, oy: p.y, moved: false });
+              }}
+            >
+              <div className="card-top">
+                <span className="status-label small">
+                  <StatusIcon status={t.status} />
+                  {STATUS_WORD[t.status]}
+                </span>
+                <span className="card-key">#{t.id}</span>
+              </div>
+              <p className="card-title">{t.title ?? t.goal}</p>
+              {line && <p className={`canvas-line ${t.status === "running" ? "mono" : ""}`}>{line}</p>}
+              <div className="card-meta">
+                <span className="pill" title={hostName(t.host)}>
+                  <HostIcon host={t.host} size={12} />
+                  {t.agent_name ?? "Claude"}
+                </span>
+                {t.pr && <PRChip pr={t.pr} />}
+                <span className="card-time">{ago(t.finished_at ?? t.started_at ?? t.created_at)}</span>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+      <div className="canvas-tools" onPointerDown={(e) => e.stopPropagation()}>
+        <button className="btn btn-secondary" onClick={addGroup}>
+          <Rectangle size={14} />
+          <span className="btn-label">Group</span>
+        </button>
+        <span className="canvas-zoom">
+          <IconButton label="Zoom out" className="small" onClick={() => setView((v) => ({ ...v, z: clamp(v.z / 1.2, 0.3, 2) }))}>
+            <Minus size={12} />
+          </IconButton>
+          <span className="canvas-zoom-n">{Math.round(view.z * 100)}%</span>
+          <IconButton label="Zoom in" className="small" onClick={() => setView((v) => ({ ...v, z: clamp(v.z * 1.2, 0.3, 2) }))}>
+            <Plus size={12} />
+          </IconButton>
+        </span>
+        <IconButton label="Fit everything" className="canvas-fit" onClick={fit}>
+          <ArrowsIn size={14} />
+        </IconButton>
+      </div>
+    </div>
+  );
+}
+
+/** Saved positions, plus a spot for every card that has none: rows under everything else, by status. */
+function place(tasks: Task[], layout: Layout): Record<string, { x: number; y: number }> {
+  const out: Record<string, { x: number; y: number }> = {};
+  let bottom = 0;
+  for (const t of tasks) {
+    const p = layout.cards[String(t.id)];
+    if (p) {
+      out[String(t.id)] = p;
+      bottom = Math.max(bottom, p.y + CARD_H);
+    }
+  }
+  for (const g of layout.groups) bottom = Math.max(bottom, g.y + g.h);
+  const order = ["blocked", "awaiting", "running", "queued", "done", "failed", "stopped"];
+  const rest = tasks.filter((t) => !out[String(t.id)]).sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || b.id - a.id);
+  const top = bottom ? bottom + GAP * 2 : 24;
+  rest.forEach((t, i) => {
+    out[String(t.id)] = { x: 24 + (i % 4) * (CARD_W + GAP), y: top + Math.floor(i / 4) * (CARD_H + GAP) };
+  });
+  return out;
+}
+
+const contains = (g: Group, p: { x: number; y: number }) => p.x >= g.x && p.y >= g.y && p.x < g.x + g.w && p.y < g.y + g.h;
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+const snap = (n: number) => Math.round(n / 4) * 4;
+
+function readView() {
+  try {
+    const v = JSON.parse(localStorage.getItem("canvas-view") ?? "");
+    if (typeof v.x === "number" && typeof v.y === "number" && typeof v.z === "number") return v as { x: number; y: number; z: number };
+  } catch {}
+  return { x: 0, y: 0, z: 1 };
+}

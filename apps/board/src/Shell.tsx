@@ -1,37 +1,82 @@
-import { CaretDown, ChatsCircle, DotsThree, FunnelSimple, Kanban, Key, Lightning, MagnifyingGlass, NotePencil, SignOut, X } from "@phosphor-icons/react";
+import {
+  CalendarCheck,
+  CaretDown,
+  ChatsCircle,
+  CheckCircle,
+  DotsThree,
+  FileText,
+  FunnelSimple,
+  Key,
+  MagnifyingGlass,
+  NotePencil,
+  Robot,
+  SignOut,
+  X,
+} from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Api, Host, Task } from "./api.ts";
-import { HOSTS } from "./hosts.tsx";
 import type { Auth } from "./auth.ts";
-import { BoardView } from "./Board.tsx";
+import { AgentsView, type AgentsMode } from "./Agents.tsx";
 import { Chat } from "./Chat.tsx";
+import { useLive, useMergedTasks } from "./live.ts";
 import { LoginsView } from "./Logins.tsx";
 import mark from "./logo-mark.svg";
 import { NewTask } from "./NewTask.tsx";
-import { QuickJobsView } from "./QuickJobs.tsx";
+import { NotesView } from "./Notes.tsx";
+import { Palette } from "./Palette.tsx";
 import { TaskPanel } from "./TaskPanel.tsx";
+import { TasksView } from "./Tasks.tsx";
+import { TodayView } from "./Today.tsx";
 import { IconButton, Menu, MenuItem, usePoll, usePresence, type HiddenControls } from "./ui.tsx";
 import { UsageCard } from "./UsageCard.tsx";
 
-type View = "board" | "quick" | "chat" | "logins";
-const VIEWS: View[] = ["board", "quick", "chat", "logins"];
-const TITLES: Record<View, string> = { board: "Board", quick: "Quick jobs", chat: "Chat", logins: "Logins" };
-const ICONS: Record<View, (size: number, on?: boolean) => ReactNode> = {
-  board: (s, on) => <Kanban size={s} weight={on ? "fill" : "regular"} />,
-  quick: (s, on) => <Lightning size={s} weight={on ? "fill" : "regular"} />,
+export type View = "today" | "agents" | "tasks" | "notes" | "chat" | "logins";
+const VIEWS: View[] = ["today", "agents", "tasks", "notes", "chat", "logins"];
+export const TITLES: Record<View, string> = { today: "Today", agents: "Agents", tasks: "Tasks", notes: "Notes", chat: "Chat", logins: "Logins" };
+export const ICONS: Record<View, (size: number, on?: boolean) => ReactNode> = {
+  today: (s, on) => <CalendarCheck size={s} weight={on ? "fill" : "regular"} />,
+  agents: (s, on) => <Robot size={s} weight={on ? "fill" : "regular"} />,
+  tasks: (s, on) => <CheckCircle size={s} weight={on ? "fill" : "regular"} />,
+  notes: (s, on) => <FileText size={s} weight={on ? "fill" : "regular"} />,
   chat: (s, on) => <ChatsCircle size={s} weight={on ? "fill" : "regular"} />,
   logins: (s, on) => <Key size={s} weight={on ? "fill" : "regular"} />,
 };
+const TABBAR: View[] = ["today", "agents", "tasks", "notes", "chat"];
 type HostFilter = "all" | Host;
 
-/** The signed-in app: sidebar (or the phone tab bar), the current view or an open task, and the new-task dialog. */
+function initialView(params: URLSearchParams): View {
+  const v = params.get("view");
+  if (v === "board" || v === "quick") return "agents";
+  return VIEWS.find((x) => x === v) ?? "today";
+}
+
+function initialMode(params: URLSearchParams): AgentsMode {
+  const m = params.get("mode") ?? (params.get("view") === "quick" ? "list" : null);
+  if (m === "board" || m === "list" || m === "canvas") return m;
+  try {
+    const saved = localStorage.getItem("agents-mode");
+    if (saved === "board" || saved === "list" || saved === "canvas") return saved;
+  } catch {}
+  return "board";
+}
+
+/** The signed-in app: sidebar (or the phone tab bar), the current view or an open task, the new-task dialog and ⌘K. */
 export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpired: () => void }) {
-  const { data: tasks, error, refresh } = usePoll(() => api.tasks(), 3000, "tasks");
+  const live = useLive(api);
+  const { data: polled, error, refresh } = usePoll(() => api.tasks(), live.connected ? 30_000 : 3000, "tasks");
+  const tasks = useMergedTasks(polled, live.patches);
   const { data: usage } = usePoll(() => api.usage(), 60_000, "usage");
   const { data: agents } = usePoll(() => api.agents(), 600_000, "agents");
   const names = Object.fromEntries((agents ?? []).map((a) => [a.id, a.name]));
   const params = new URLSearchParams(location.search);
-  const [view, setView] = useState<View>(VIEWS.find((v) => v === params.get("view")) ?? "board");
+  const [view, setView] = useState<View>(() => initialView(params));
+  const [mode, setMode] = useState<AgentsMode>(() => initialMode(params));
+  useEffect(() => {
+    try {
+      localStorage.setItem("agents-mode", mode);
+    } catch {}
+  }, [mode]);
+  const [note, setNote] = useState<string | null>(() => params.get("note"));
   // Polled everywhere so the tab can say when Duo is waiting on a passcode; fast while a login runs.
   const [loginsFast, setLoginsFast] = useState(false);
   const logins = usePoll(() => api.logins(), loginsFast ? 1000 : view === "logins" ? 4000 : 10_000, "logins");
@@ -54,24 +99,31 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   const [query, setQuery] = useState("");
   const [filtering, setFiltering] = useState(false);
   const [host, setHost] = useState<HostFilter>("all");
-  const [creating, setCreating] = useState(false);
-  const search = useRef<HTMLInputElement>(null);
+  const [creating, setCreating] = useState<string | false>(false);
+  const [palette, setPalette] = useState(false);
 
   useEffect(() => {
-    if (error === "auth" || logins.error === "auth") onExpired();
-  }, [error, logins.error, onExpired]);
+    if (live.epoch > 1) refresh();
+  }, [live.epoch, refresh]);
+  useEffect(() => {
+    if (error === "auth" || logins.error === "auth" || live.expired) onExpired();
+  }, [error, logins.error, live.expired, onExpired]);
   useEffect(() => {
     const u = new URL(location.href);
     if (open) u.searchParams.set("task", String(open));
     else u.searchParams.delete("task");
-    if (view !== "board") u.searchParams.set("view", view);
+    if (view !== "today") u.searchParams.set("view", view);
     else u.searchParams.delete("view");
+    if (view === "agents" && mode !== "board") u.searchParams.set("mode", mode);
+    else u.searchParams.delete("mode");
+    if (view === "notes" && note) u.searchParams.set("note", note);
+    else u.searchParams.delete("note");
     // The chat keeps its channel in the URL itself; it means nothing anywhere else.
     if (view !== "chat") u.searchParams.delete("channel");
     history.replaceState(history.state, "", u);
-  }, [open, view]);
+  }, [open, view, mode, note]);
   // Opening a task is a history entry, so the browser's back button and the phone's
-  // swipe-back close it instead of leaving the board.
+  // swipe-back close it instead of leaving the page.
   const openTask = (id: number | null) => {
     if (id === null) return closeTask();
     if (open === null) history.pushState({ task: id }, "");
@@ -84,6 +136,11 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   const go = (v: View) => {
     if (open !== null) closeTask();
     setView(v);
+  };
+  const openNote = (path: string) => {
+    if (open !== null) closeTask();
+    setNote(path);
+    setView("notes");
   };
   // The link handler below is registered once; it reaches the current openTask through this.
   const openRef = useRef(openTask);
@@ -109,7 +166,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   }, []);
   useEffect(() => {
     // On a phone the tab bar would ride up on the keyboard; tuck it away while typing.
-    const field = (t: EventTarget | null) => t instanceof HTMLElement && /^(TEXTAREA|INPUT)$/.test(t.tagName);
+    const field = (t: EventTarget | null) => t instanceof HTMLElement && (/^(TEXTAREA|INPUT)$/.test(t.tagName) || t.isContentEditable);
     const on = (e: FocusEvent) => document.body.classList.toggle("typing", field(e.target));
     const off = () => document.body.classList.remove("typing");
     addEventListener("focusin", on);
@@ -121,11 +178,16 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      const typing = e.target instanceof HTMLElement && /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName);
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPalette((p) => !p);
+        return;
+      }
+      const t = e.target;
+      const typing = t instanceof HTMLElement && (/^(TEXTAREA|INPUT|SELECT)$/.test(t.tagName) || t.isContentEditable);
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "c") (e.preventDefault(), setCreating(true));
-      if (e.key === "/") (e.preventDefault(), setFiltering(true));
-      if (e.key === "g") setView((v) => VIEWS[(VIEWS.indexOf(v) + 1) % VIEWS.length]!);
+      if (e.key === "c") (e.preventDefault(), setCreating(""));
+      if (e.key === "/") (e.preventDefault(), setView("agents"), setFiltering(true));
     };
     addEventListener("keydown", k);
     return () => removeEventListener("keydown", k);
@@ -133,43 +195,31 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
 
   const q = query.trim().toLowerCase();
   const matches = (t: Task) =>
-    (!q || `${t.id} ${t.title ?? ""} ${t.goal} ${t.cwd ?? ""}`.toLowerCase().includes(q)) &&
-    (host === "all" || t.kind === "ephemeral" || t.host === host);
+    (!q || `${t.id} ${t.title ?? ""} ${t.goal} ${t.cwd ?? ""}`.toLowerCase().includes(q)) && (host === "all" || t.kind === "ephemeral" || t.host === host);
   const all = tasks ?? [];
   const visible = (t: Task) => showHidden || !t.hidden;
-  const durable = all.filter((t) => t.kind === "durable" && matches(t) && visible(t));
-  const quick = all.filter((t) => t.kind === "ephemeral" && matches(t) && visible(t));
-  const hiddenControls = (kind: Task["kind"]): HiddenControls => ({
+  const shown = all.filter((t) => matches(t) && visible(t));
+  const hiddenControls: HiddenControls = {
     showHidden,
     toggle: () => setShowHidden(!showHidden),
-    count: all.filter((t) => t.kind === kind && t.hidden).length,
-    hideAll: () => void api.hideFinished(kind).then(refresh, () => {}),
-  });
-  const count = (pred: (t: Task) => boolean) => all.filter(pred).length;
-  const stats = { blocked: count((t) => t.kind === "durable" && t.status === "blocked") };
-  const quickBlocked = count((t) => t.kind === "ephemeral" && t.status === "blocked");
-  const quickLive = count((t) => t.kind === "ephemeral" && (t.status === "running" || t.status === "queued" || t.status === "blocked"));
+    count: all.filter((t) => t.hidden).length,
+    hideAll: () => void api.hideFinished().then(refresh, () => {}),
+  };
+  const waiting = all.filter((t) => t.status === "blocked").length;
   useEffect(() => {
-    const waiting = stats.blocked + quickBlocked + codeWanted;
-    document.title = waiting ? `(${waiting}) Agents` : "Agents";
-  }, [stats.blocked, quickBlocked, codeWanted]);
+    const n = waiting + codeWanted;
+    document.title = n ? `(${n}) Agents` : "Agents";
+  }, [waiting, codeWanted]);
   const problem = error ?? (view === "logins" ? logins.error : null);
   const current = all.find((t) => t.id === open) ?? null;
-  const modal = usePresence(creating);
-  const badges: Record<View, { n?: number; warn?: boolean }> = {
-    board: { n: stats.blocked || undefined, warn: true },
-    quick: { n: quickBlocked || quickLive || undefined, warn: quickBlocked > 0 },
-    chat: {},
+  const modal = usePresence(creating !== false);
+  const badges: Partial<Record<View, { n?: number; warn?: boolean }>> = {
+    agents: { n: waiting || undefined, warn: true },
     logins: { n: codeWanted || undefined, warn: true },
   };
   const signOut = () => {
     auth?.signOut();
     location.reload();
-  };
-  const findTasks = () => {
-    if (open !== null) closeTask();
-    if (view !== "board" && view !== "quick") setView("board");
-    setFiltering(true);
   };
   const more = (
     <Menu
@@ -180,12 +230,42 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
         </IconButton>
       )}
     >
-      {() => <MenuItem icon={<SignOut size={14} />} label="Sign out" onClick={signOut} />}
+      {(close) => (
+        <>
+          <MenuItem icon={<MagnifyingGlass size={14} />} label="Search" onClick={() => (setPalette(true), close())} />
+          <MenuItem icon={<Key size={14} />} label="Logins" onClick={() => (go("logins"), close())} />
+          <MenuItem icon={<SignOut size={14} />} label="Sign out" onClick={signOut} />
+        </>
+      )}
     </Menu>
   );
+  const filter =
+    filtering || query ? (
+      <label className="search">
+        <FunnelSimple size={14} />
+        <input
+          autoFocus
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onBlur={() => setFiltering(false)}
+          placeholder="Filter"
+          onKeyDown={(e) => e.key === "Escape" && (setQuery(""), e.currentTarget.blur())}
+        />
+        {query && (
+          <IconButton label="Clear filter" className="small" onMouseDown={(e) => e.preventDefault()} onClick={() => (setQuery(""), setFiltering(false))}>
+            <X size={12} />
+          </IconButton>
+        )}
+      </label>
+    ) : (
+      <button className="btn btn-subtle" onClick={() => setFiltering(true)} title="Filter (/)">
+        <FunnelSimple size={14} />
+        <span className="btn-label">Filter</span>
+      </button>
+    );
 
   return (
-    <div className={`shell ${current ? "has-task" : ""}`}>
+    <div className={`shell ${current ? "has-task" : ""} view-is-${view}`}>
       <aside className="sidebar">
         <div className="sidebar-top">
           <Menu
@@ -199,10 +279,10 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           >
             {() => <MenuItem icon={<SignOut size={14} />} label="Sign out" onClick={signOut} />}
           </Menu>
-          <IconButton label="Filter tasks (/)" onClick={findTasks}>
+          <IconButton label="Search (⌘K)" onClick={() => setPalette(true)}>
             <MagnifyingGlass size={15} />
           </IconButton>
-          <IconButton label="New task (C)" className="compose" onClick={() => setCreating(true)}>
+          <IconButton label="New task (C)" className="compose" onClick={() => setCreating("")}>
             <NotePencil size={15} />
           </IconButton>
         </div>
@@ -211,7 +291,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             <button key={v} className={`nav-item ${view === v ? "on" : ""}`} onClick={() => go(v)} aria-current={view === v ? "page" : undefined}>
               {ICONS[v](15)}
               <span>{TITLES[v]}</span>
-              {badges[v].n !== undefined && <span className={`nav-badge ${badges[v].warn ? "warn" : ""}`}>{badges[v].n}</span>}
+              {badges[v]?.n !== undefined && <span className={`nav-badge ${badges[v]?.warn ? "warn" : ""}`}>{badges[v]?.n}</span>}
             </button>
           ))}
         </nav>
@@ -226,65 +306,41 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           <TaskPanel api={api} task={current} onClose={closeTask} onChanged={refresh} />
         ) : view === "chat" ? (
           <Chat api={api} extra={more} />
+        ) : view === "notes" ? (
+          <NotesView api={api} path={note} onOpen={setNote} live={live.notes} extra={more} />
+        ) : view === "tasks" ? (
+          <TasksView api={api} live={live.todos} onOpenTask={openTask} onTasksChanged={refresh} extra={more} />
+        ) : view === "today" ? (
+          <TodayView api={api} live={live.todos} onOpenTask={openTask} onTasksChanged={refresh} onGo={go} extra={more} />
+        ) : view === "agents" ? (
+          <AgentsView
+            api={api}
+            mode={mode}
+            onMode={setMode}
+            tasks={shown}
+            loaded={!!tasks}
+            failed={!!error}
+            filtered={!!q}
+            lines={live.lines}
+            host={host}
+            onHost={setHost}
+            onOpen={openTask}
+            onNew={() => setCreating("")}
+            hidden={hiddenControls}
+            usage={usage}
+            names={names}
+            filter={filter}
+            extra={more}
+          />
         ) : (
           <>
             <header className="view-head">
               <h1 className="view-title">{TITLES[view]}</h1>
-              {view === "board" && (
-                <div className="tabs host-filter" role="group" aria-label="Host">
-                  {[{ id: "all" as const, name: "All hosts" }, ...HOSTS].map((h) => (
-                    <button key={h.id} className={host === h.id ? "on" : ""} onClick={() => setHost(h.id)}>
-                      {h.name}
-                    </button>
-                  ))}
-                </div>
-              )}
               <span className="grow" />
-              {(view === "board" || view === "quick") &&
-                (filtering || query ? (
-                  <label className="search">
-                    <FunnelSimple size={14} />
-                    <input
-                      ref={search}
-                      autoFocus
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      onBlur={() => setFiltering(false)}
-                      placeholder="Filter"
-                      onKeyDown={(e) => e.key === "Escape" && (setQuery(""), e.currentTarget.blur())}
-                    />
-                    {query && (
-                      <IconButton label="Clear filter" className="small" onMouseDown={(e) => e.preventDefault()} onClick={() => (setQuery(""), setFiltering(false))}>
-                        <X size={12} />
-                      </IconButton>
-                    )}
-                  </label>
-                ) : (
-                  <button className="btn btn-subtle" onClick={() => setFiltering(true)} title="Filter (/)">
-                    <FunnelSimple size={14} />
-                    Filter
-                  </button>
-                ))}
               {more}
             </header>
             <div className={`view-body view-${view}`} key={view}>
-              {view === "board" ? (
-                <BoardView
-                  tasks={durable}
-                  loaded={!!tasks}
-                  failed={!!error}
-                  filtered={!!q}
-                  onOpen={openTask}
-                  onNew={() => setCreating(true)}
-                  usage={usage}
-                  names={names}
-                  hidden={hiddenControls("durable")}
-                />
-              ) : view === "quick" ? (
-                <QuickJobsView tasks={quick} loaded={!!tasks} filtered={!!q} onOpen={openTask} hidden={hiddenControls("ephemeral")} />
-              ) : (
-                <LoginsView api={api} data={logins.data} error={logins.error} refresh={logins.refresh} />
-              )}
+              <LoginsView api={api} data={logins.data} error={logins.error} refresh={logins.refresh} />
             </div>
           </>
         )}
@@ -292,20 +348,14 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
 
       <nav className="tabbar" aria-label="Sections">
         <div className="tabbar-tabs">
-          {VIEWS.map((v) => (
-            <button
-              key={v}
-              className={view === v ? "on" : ""}
-              onClick={() => go(v)}
-              aria-current={view === v ? "page" : undefined}
-              aria-label={TITLES[v]}
-            >
+          {TABBAR.map((v) => (
+            <button key={v} className={view === v ? "on" : ""} onClick={() => go(v)} aria-current={view === v ? "page" : undefined} aria-label={TITLES[v]}>
               {ICONS[v](22, view === v)}
-              {badges[v].n !== undefined && <span className={`tab-badge ${badges[v].warn ? "warn" : ""}`}>{badges[v].n}</span>}
+              {badges[v]?.n !== undefined && <span className={`tab-badge ${badges[v]?.warn ? "warn" : ""}`}>{badges[v]?.n}</span>}
             </button>
           ))}
         </div>
-        <button className="tabbar-compose" onClick={() => setCreating(true)} aria-label="New task">
+        <button className="tabbar-compose" onClick={() => setCreating("")} aria-label="New task">
           <NotePencil size={22} />
         </button>
       </nav>
@@ -314,12 +364,24 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
         <NewTask
           leaving={modal.leaving}
           api={api}
+          goal={creating || ""}
           onClose={() => setCreating(false)}
           onCreated={(t) => {
             setCreating(false);
             refresh();
             openTask(t.id);
           }}
+        />
+      )}
+      {palette && (
+        <Palette
+          api={api}
+          tasks={all}
+          onClose={() => setPalette(false)}
+          onGo={(v) => (go(v), setPalette(false))}
+          onOpenTask={(id) => (openTask(id), setPalette(false))}
+          onOpenNote={(p) => (openNote(p), setPalette(false))}
+          onNewTask={(goal) => (setCreating(goal), setPalette(false))}
         />
       )}
     </div>

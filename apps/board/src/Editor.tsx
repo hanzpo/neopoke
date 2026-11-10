@@ -1,0 +1,209 @@
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { EditorState, RangeSetBuilder } from "@codemirror/state";
+import { Decoration, EditorView, keymap, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { tags as t } from "@lezer/highlight";
+import { useEffect, useRef } from "react";
+
+const look = HighlightStyle.define([
+  { tag: t.heading1, fontSize: "1.6em", fontWeight: "590", color: "var(--text-1)", lineHeight: "1.4" },
+  { tag: t.heading2, fontSize: "1.3em", fontWeight: "590", color: "var(--text-1)" },
+  { tag: t.heading3, fontSize: "1.1em", fontWeight: "590", color: "var(--text-1)" },
+  { tag: [t.heading4, t.heading5, t.heading6], fontWeight: "590", color: "var(--text-1)" },
+  { tag: t.strong, fontWeight: "590", color: "var(--text-1)" },
+  { tag: t.emphasis, fontStyle: "italic" },
+  { tag: t.strikethrough, textDecoration: "line-through", color: "var(--text-3)" },
+  { tag: t.link, color: "var(--link)" },
+  { tag: t.url, color: "var(--text-3)" },
+  { tag: [t.processingInstruction, t.meta, t.contentSeparator], color: "var(--text-4)" },
+  { tag: t.monospace, fontFamily: "var(--mono)", fontSize: "0.88em", color: "var(--text-1)" },
+  { tag: t.quote, color: "var(--text-3)" },
+  { tag: t.list, color: "var(--text-3)" },
+]);
+
+const theme = EditorView.theme(
+  {
+    "&": { color: "var(--text-2)", backgroundColor: "transparent", fontSize: "15px" },
+    "&.cm-focused": { outline: "none" },
+    ".cm-scroller": { fontFamily: "var(--sans)", lineHeight: "1.65", overflow: "visible" },
+    ".cm-content": { padding: "0 0 40vh", caretColor: "var(--text-1)", fontFeatureSettings: '"cv01", "ss03"' },
+    ".cm-line": { padding: "0" },
+    ".cm-cursor": { borderLeftColor: "var(--text-1)" },
+    "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "rgb(94 106 210 / 0.36) !important" },
+    ".cm-wikilink": { color: "var(--link)", cursor: "pointer" },
+    ".cm-codeline": { backgroundColor: "rgb(255 255 255 / 0.03)", fontFamily: "var(--mono)", fontSize: "13px" },
+    ".cm-task": { display: "inline-flex", verticalAlign: "-2px", marginRight: "6px", cursor: "pointer" },
+    ".cm-done": { color: "var(--text-3)", textDecoration: "line-through" },
+    ".cm-meta, .cm-meta *": { color: "var(--text-4) !important", fontSize: "13px" },
+    ".cm-frontmatter, .cm-frontmatter *": {
+      color: "var(--text-4) !important",
+      fontFamily: "var(--mono)",
+      fontSize: "12px !important",
+      fontWeight: "400 !important",
+      lineHeight: "1.6",
+    },
+  },
+  { dark: true },
+);
+
+class Box extends WidgetType {
+  constructor(readonly on: boolean) {
+    super();
+  }
+  eq(o: Box) {
+    return o.on === this.on;
+  }
+  toDOM() {
+    const s = document.createElement("span");
+    s.className = "cm-task";
+    s.setAttribute("aria-label", this.on ? "Done" : "Not done");
+    s.innerHTML = this.on
+      ? '<svg width="14" height="14" viewBox="0 0 14 14"><path fill="var(--indigo)" fill-rule="evenodd" d="M7 0a7 7 0 1 0 0 14A7 7 0 0 0 7 0Zm4.1 5.1a.85.85 0 0 0-1.2-1.2L5.5 8.3 4.1 6.9a.85.85 0 0 0-1.2 1.2l2 2c.33.33.87.33 1.2 0l5-5Z"/></svg>'
+      : '<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="none" stroke="var(--text-3)" stroke-width="1.5"/></svg>';
+    return s;
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
+const TASK = /^(\s*[-*+] )\[( |x|X)\]/;
+const WIKI = /\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g;
+const META = /\[[a-z][\w-]*:: [^\]]*\]|\s\^[a-z0-9-]+$/g;
+
+function frontmatterEnd(view: EditorView): number {
+  const doc = view.state.doc;
+  if (doc.lines < 2 || doc.line(1).text.trim() !== "---") return 0;
+  for (let i = 2; i <= Math.min(doc.lines, 60); i++) if (doc.line(i).text.trim() === "---") return i;
+  return 0;
+}
+
+function decorate(view: EditorView): DecorationSet {
+  const b = new RangeSetBuilder<Decoration>();
+  let fence = false;
+  const front = frontmatterEnd(view);
+  for (const { from, to } of view.visibleRanges) {
+    let pos = from;
+    while (pos <= to) {
+      const line = view.state.doc.lineAt(pos);
+      const text = line.text;
+      if (line.number <= front) {
+        b.add(line.from, line.from, Decoration.line({ class: "cm-frontmatter" }));
+      } else if (/^\s*```/.test(text)) {
+        fence = !fence;
+        b.add(line.from, line.from, Decoration.line({ class: "cm-codeline" }));
+      } else if (fence) {
+        b.add(line.from, line.from, Decoration.line({ class: "cm-codeline" }));
+      } else {
+        const m = TASK.exec(text);
+        const marks: [number, number, Decoration][] = [];
+        if (m) {
+          const at = line.from + m[1]!.length;
+          const on = m[2] !== " ";
+          marks.push([at, at + 3, Decoration.replace({ widget: new Box(on) })]);
+          if (on) marks.push([at + 3, line.to, Decoration.mark({ class: "cm-done" })]);
+        }
+        for (const w of text.matchAll(META)) marks.push([line.from + w.index!, line.from + w.index! + w[0].length, Decoration.mark({ class: "cm-meta" })]);
+        for (const w of text.matchAll(WIKI)) marks.push([line.from + w.index!, line.from + w.index! + w[0].length, Decoration.mark({ class: "cm-wikilink", attributes: { "data-link": w[1]! } })]);
+        marks.sort((a, z) => a[0] - z[0]);
+        for (const [f, e, d] of marks) if (e > f || d.spec.widget) b.add(f, e, d);
+      }
+      pos = line.to + 1;
+    }
+  }
+  return b.finish();
+}
+
+const extras = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = decorate(view);
+    }
+    update(u: ViewUpdate) {
+      if (u.docChanged || u.viewportChanged) this.decorations = decorate(u.view);
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
+
+/** Applies text as the smallest change, so the cursor stays put when an outside edit lands. */
+export function replaceText(view: EditorView, text: string) {
+  const cur = view.state.doc.toString();
+  if (cur === text) return;
+  let a = 0;
+  while (a < cur.length && a < text.length && cur[a] === text[a]) a++;
+  let z = 0;
+  while (z < cur.length - a && z < text.length - a && cur[cur.length - 1 - z] === text[text.length - 1 - z]) z++;
+  view.dispatch({ changes: { from: a, to: cur.length - z, insert: text.slice(a, text.length - z) }, userEvent: "outside" });
+}
+
+/** A Markdown editor that reads like a document: real headings, clickable checkboxes,
+ *  wikilinks that open on click with ⌘ or Ctrl. */
+export function Editor({
+  text,
+  onChange,
+  onLink,
+  bind,
+}: {
+  text: string;
+  onChange: (text: string) => void;
+  onLink: (name: string) => void;
+  /** hands out the view, for outside changes */
+  bind?: (v: EditorView | null) => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const cb = useRef({ onChange, onLink });
+  cb.current = { onChange, onLink };
+  useEffect(() => {
+    const view = new EditorView({
+      parent: host.current!,
+      state: EditorState.create({
+        doc: text,
+        extensions: [
+          history(),
+          keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
+          markdown({ base: markdownLanguage }),
+          syntaxHighlighting(look),
+          EditorView.lineWrapping,
+          theme,
+          extras,
+          EditorView.updateListener.of((u) => {
+            if (u.docChanged && !u.transactions.every((tr) => tr.isUserEvent("outside"))) cb.current.onChange(u.state.doc.toString());
+          }),
+          EditorView.domEventHandlers({
+            mousedown: (e, v) => {
+              const el = e.target instanceof Element ? e.target : null;
+              const box = el?.closest(".cm-task");
+              if (box) {
+                const pos = v.posAtDOM(box);
+                const line = v.state.doc.lineAt(pos);
+                const m = TASK.exec(line.text);
+                if (m) {
+                  const at = line.from + m[1]!.length + 1;
+                  v.dispatch({ changes: { from: at, to: at + 1, insert: m[2] === " " ? "x" : " " } });
+                }
+                e.preventDefault();
+                return true;
+              }
+              const link = el?.closest(".cm-wikilink");
+              if (link && (e.metaKey || e.ctrlKey)) {
+                cb.current.onLink(link.getAttribute("data-link") ?? "");
+                e.preventDefault();
+                return true;
+              }
+              return false;
+            },
+          }),
+        ],
+      }),
+    });
+    bind?.(view);
+    return () => {
+      bind?.(null);
+      view.destroy();
+    };
+  }, []);
+  return <div className="editor" ref={host} />;
+}

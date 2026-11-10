@@ -330,7 +330,7 @@ func (d *Daemon) openFixTask(goal, title string) (*tasks.Task, error) {
 		return nil, fmt.Errorf("no room to report to yet")
 	}
 	cwd := getenv("NEOPOKE_AUTOFIX_CWD", filepath.Join(getenv("NEOPOKE_DURABLE_EC2_ROOT", "/home/ubuntu/projects"), "neopoke"))
-	t, err := d.store.Create(room, goal, "", tasks.CreateOptions{Kind: tasks.Durable, Host: tasks.HostEC2, Cwd: cwd, Agent: d.settings.String("durable.agent")})
+	t, err := d.store.Create(room, goal, "", tasks.CreateOptions{Kind: tasks.Durable, Host: tasks.HostEC2, Cwd: cwd, Agent: defaultAgent(d.settings)})
 	if err != nil {
 		return nil, err
 	}
@@ -520,7 +520,9 @@ func (d *Daemon) startBoard() error {
 		Devices:      devs,
 		Chat:         &boardChat{d},
 		ChooseKind:   d.chooseKind,
-		DefaultAgent: func() string { return d.settings.String("durable.agent") },
+		DefaultAgent: func() string { return defaultAgent(d.settings) },
+		Offered:      func() []string { return offeredAgents(d.settings) },
+		Settings:     d.settings,
 		Pictures:     d.media,
 		Logins:       d.sites,
 		DefaultRoom:  d.boardRoom,

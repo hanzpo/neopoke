@@ -81,14 +81,14 @@ export default function managerTools(pi: ExtensionAPI) {
       context: Type.Optional(Type.String({ description: "Relevant details from the conversation, file paths, constraints" })),
       kind: Type.Optional(
         StringEnum(["ephemeral", "durable"] as const, {
-          description: "ephemeral: quick cheap worker. durable: a coding agent (Claude Code, Codex or OpenCode) in Rex for hard/long work. Omit to let the system pick.",
+          description: "ephemeral: quick cheap worker. durable: a coding agent (Claude Code by default) in Rex for hard/long work. Omit to let the system pick.",
         }),
       ),
       host: Type.Optional(StringEnum(["ec2", "cloud", "mac"] as const, { description: "durable only: where to run. Default ec2 (the server); cloud is the server's separate user for Hanz's cloud agents." })),
       cwd: Type.Optional(Type.String({ description: "durable only: directory to work in, e.g. a repo path" })),
       agent: Type.Optional(
         StringEnum(["claude", "codex", "opencode"] as const, {
-          description: "durable only: which coding agent runs it. Only when Hanz names one; omit for his default.",
+          description: "durable only: which coding agent runs it. Only when Hanz names one; omit for his default. Agents turned off in settings are refused.",
         }),
       ),
     }),

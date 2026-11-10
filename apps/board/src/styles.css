@@ -1206,10 +1206,47 @@ button.callout:hover {
   opacity: 0.6;
 }
 .msg-who {
-  margin-bottom: -6px;
-  color: var(--text-3);
-  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 -4px;
+  line-height: 20px;
+}
+.who-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.who-avatar img {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+}
+.who-name {
+  color: var(--text-1);
   font-weight: var(--medium);
+}
+.who-time {
+  color: var(--text-4);
+  font-size: 12px;
+}
+.initial {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.1);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: var(--semibold);
+}
+.channel-icon.tiny {
+  width: 20px;
+  height: 20px;
+  margin: 0;
 }
 .thinking-line {
   color: var(--text-3);
@@ -1666,6 +1703,14 @@ button.callout:hover {
 }
 .channel-icon.k-errors {
   color: var(--orange);
+}
+.channel-icon:has(.channel-mark) {
+  background: none;
+}
+.channel-mark {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
 }
 .monogram {
   font-weight: var(--semibold);
@@ -2922,7 +2967,15 @@ a.row {
     width: 20px;
     height: 20px;
   }
-  .channel-icon:not(.small) .monogram {
+  .channel-icon:not(.small) .channel-icon:has(.channel-mark) {
+  background: none;
+}
+.channel-mark {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+.monogram {
     font-size: 19px !important;
   }
   .channel-preview {

@@ -11,10 +11,11 @@ import {
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Api, Channel, ChatTurn } from "./api.ts";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
-import { ChatInput, IconButton, Md, StickyScroll, usePoll } from "./ui.tsx";
+import mark from "./logo-mark.svg";
+import { ChatInput, IconButton, Md, StickyScroll, usePoll, Who } from "./ui.tsx";
 
 const ICONS: Record<string, (size: number) => ReactNode> = {
-  main: (s) => <span className="monogram" style={{ fontSize: s }}>n</span>,
+  main: () => <img src={mark} alt="" className="channel-mark" />,
   swejobs: (s) => <Briefcase size={s} weight="fill" />,
   inbox: (s) => <Tray size={s} weight="fill" />,
   school: (s) => <GraduationCap size={s} weight="fill" />,
@@ -285,7 +286,13 @@ function Conversation({
             return (
               <Fragment key={l.key}>
                 {top && <div className="stamp">{top}</div>}
-                {starts && !l.mine && !main && <div className="msg-who">{l.who === "system" ? name : "neo"}</div>}
+                {starts && !l.mine && (
+                  <Who
+                    avatar={l.who === "system" ? <span className={`channel-icon tiny k-${kind}`}>{icon(kind, 11)}</span> : <img src={mark} alt="" />}
+                    name={l.who === "system" ? name : "neo"}
+                    time={l.ts ? clock(at(l.ts)) : null}
+                  />
+                )}
                 <div className={`msg ${l.mine ? "you" : "agent"} ${l.pending ? "pending" : ""}`}>
                   {l.local ? <Pictures api={api} local={l.local} onOpen={setViewing} /> : <Pictures api={api} ids={l.images} onOpen={setViewing} />}
                   {(l.text || !(l.images?.length || l.local?.length)) && (

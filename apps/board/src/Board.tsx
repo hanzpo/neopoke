@@ -1,8 +1,8 @@
-import { Eye, EyeSlash, FolderSimple, TerminalWindow } from "@phosphor-icons/react";
+import { DotsThree, Eye, EyeSlash, Plus } from "@phosphor-icons/react";
 import { HostIcon, hostName } from "./hosts.tsx";
 import type { Status, Task, Usage } from "./api.ts";
 import { PRChip } from "./pr.tsx";
-import { ago, IconButton, isFinished, StatusIcon, type HiddenControls } from "./ui.tsx";
+import { IconButton, isFinished, Menu, MenuItem, StatusIcon, type HiddenControls } from "./ui.tsx";
 import { UsageCard } from "./UsageCard.tsx";
 
 const COLUMNS: { key: Status; title: string; match: (s: Status) => boolean }[] = [
@@ -20,11 +20,12 @@ export function BoardView(p: {
   failed: boolean;
   filtered: boolean;
   onOpen: (id: number) => void;
+  onNew: () => void;
   usage: Usage | null;
   names: Record<string, string>;
   hidden: HiddenControls;
 }) {
-  const { tasks, loaded, failed, onOpen, usage, names, hidden } = p;
+  const { tasks, loaded, failed, onOpen, onNew, usage, names, hidden } = p;
   return (
     <>
       <section className="kanban">
@@ -36,24 +37,36 @@ export function BoardView(p: {
                 <StatusIcon status={c.key} />
                 <span className="column-title">{c.title}</span>
                 <span className="count">{loaded ? items.length : ""}</span>
-                {c.key === "done" && loaded && (
-                  <span className="column-actions">
-                    {hidden.count > 0 && (
-                      <IconButton
-                        label={hidden.showHidden ? "Don't show hidden tasks" : `Show ${hidden.count} hidden`}
-                        className="small"
-                        onClick={hidden.toggle}
-                      >
-                        {hidden.showHidden ? <EyeSlash size={14} /> : <Eye size={14} />}
-                      </IconButton>
-                    )}
-                    {items.some((t) => isFinished(t.status) && !t.hidden) && (
-                      <IconButton label="Hide all finished" className="small" onClick={hidden.hideAll}>
-                        <EyeSlash size={14} />
-                      </IconButton>
-                    )}
-                  </span>
-                )}
+                <span className="column-actions">
+                  <IconButton label="New task" className="small" onClick={onNew}>
+                    <Plus size={14} />
+                  </IconButton>
+                  {c.key === "done" && loaded && (hidden.count > 0 || items.some((t) => isFinished(t.status) && !t.hidden)) && (
+                    <Menu
+                      align="end"
+                      button={(_o, toggle) => (
+                        <IconButton label="More" className="small" onClick={toggle}>
+                          <DotsThree size={16} weight="bold" />
+                        </IconButton>
+                      )}
+                    >
+                      {(close) => (
+                        <>
+                          {hidden.count > 0 && (
+                            <MenuItem
+                              icon={hidden.showHidden ? <EyeSlash size={14} /> : <Eye size={14} />}
+                              label={hidden.showHidden ? "Don't show hidden" : `Show ${hidden.count} hidden`}
+                              onClick={() => (hidden.toggle(), close())}
+                            />
+                          )}
+                          {items.some((t) => isFinished(t.status) && !t.hidden) && (
+                            <MenuItem icon={<EyeSlash size={14} />} label="Hide all finished" onClick={() => (hidden.hideAll(), close())} />
+                          )}
+                        </>
+                      )}
+                    </Menu>
+                  )}
+                </span>
               </div>
               <div className="cards">
                 {!loaded && !failed && <div className="card skeleton" />}
@@ -72,42 +85,46 @@ export function BoardView(p: {
   );
 }
 
+const DOTS = ["var(--red)", "var(--orange)", "var(--yellow)", "var(--green)", "var(--teal)", "var(--blue)", "var(--indigo)", "var(--accent)"];
+const dot = (name: string) => DOTS[[...name].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 7) % DOTS.length];
+
 function Card({ t, onOpen }: { t: Task; onOpen: () => void }) {
   const where = t.cwd?.replace(/^\/home\/(ubuntu|cloud)\/projects\/?/, "").replace(/^~\/projects\/?/, "") || null;
+  const agent = t.agent_name ?? "Claude";
+  const ask = t.status === "blocked" && t.progress ? t.progress.replace(/^waiting on Hanz: /, "") : null;
   return (
-    <button className={`card ${t.hidden ? "is-hidden" : ""}`} onClick={onOpen}>
+    <button className={`card ${t.hidden ? "is-hidden" : ""}`} onClick={onOpen} title={t.goal}>
       <div className="card-top">
         <span className="card-key">#{t.id}</span>
-        <span className="card-time">{ago(t.finished_at ?? t.started_at ?? t.created_at)}</span>
-      </div>
-      <div className="card-title-row">
-        <StatusIcon status={t.status} />
-        <p className="card-title" title={t.goal}>
-          {t.title ?? t.goal}
-        </p>
-      </div>
-      {t.status === "blocked" && t.progress && <p className="card-sub ask">{t.progress.replace(/^waiting on Hanz: /, "")}</p>}
-      {t.status === "running" && t.progress && <p className="card-sub">{t.progress}</p>}
-      {t.status === "awaiting" && t.result && <p className="card-sub">{t.result}</p>}
-      {t.status === "failed" && t.error && <p className="card-sub bad">{t.error}</p>}
-      <div className="card-meta">
-        <span className="pill">
-          <HostIcon host={t.host} size={12} />
-          {hostName(t.host)}
+        <span className="avatar" title={agent}>
+          {agent.charAt(0)}
         </span>
-        {t.pr && <PRChip pr={t.pr} />}
-        {t.status === "done" && t.window && (
+      </div>
+      <p className="card-title">{t.title ?? t.goal}</p>
+      {ask && <p className="card-sub">{ask}</p>}
+      <div className="card-meta">
+        <span className="pill round" title={hostName(t.host)}>
+          <HostIcon host={t.host} size={12} />
+        </span>
+        {t.status === "failed" && (
           <span className="pill">
-            <TerminalWindow size={12} />
-            Window open
+            <i className="pill-dot" style={{ background: "var(--red)" }} />
+            Failed
+          </span>
+        )}
+        {t.status === "stopped" && (
+          <span className="pill">
+            <i className="pill-dot" style={{ background: "var(--text-3)" }} />
+            Stopped
           </span>
         )}
         {where && (
           <span className="pill shrink">
-            <FolderSimple size={12} />
+            <i className="pill-dot" style={{ background: dot(where) }} />
             <span>{where}</span>
           </span>
         )}
+        {t.pr && <PRChip pr={t.pr} />}
       </div>
     </button>
   );

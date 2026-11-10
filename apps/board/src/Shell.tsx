@@ -1,4 +1,4 @@
-import { CaretDown, ChatsCircle, DotsThree, Kanban, Key, Lightning, MagnifyingGlass, NotePencil, SignOut, X } from "@phosphor-icons/react";
+import { CaretDown, ChatsCircle, DotsThree, FunnelSimple, Kanban, Key, Lightning, MagnifyingGlass, NotePencil, SignOut, X } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Api, Host, Task } from "./api.ts";
 import { HOSTS } from "./hosts.tsx";
@@ -52,6 +52,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   }, [showHidden]);
   const [open, setOpen] = useState<number | null>(Number(params.get("task")) || null);
   const [query, setQuery] = useState("");
+  const [filtering, setFiltering] = useState(false);
   const [host, setHost] = useState<HostFilter>("all");
   const [creating, setCreating] = useState(false);
   const search = useRef<HTMLInputElement>(null);
@@ -123,7 +124,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
       const typing = e.target instanceof HTMLElement && /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName);
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "c") (e.preventDefault(), setCreating(true));
-      if (e.key === "/") (e.preventDefault(), search.current?.focus());
+      if (e.key === "/") (e.preventDefault(), setFiltering(true));
       if (e.key === "g") setView((v) => VIEWS[(VIEWS.indexOf(v) + 1) % VIEWS.length]!);
     };
     addEventListener("keydown", k);
@@ -168,7 +169,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   const findTasks = () => {
     if (open !== null) closeTask();
     if (view !== "board" && view !== "quick") setView("board");
-    setTimeout(() => search.current?.focus(), 0);
+    setFiltering(true);
   };
   const more = (
     <Menu
@@ -239,25 +240,31 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
                 </div>
               )}
               <span className="grow" />
-              {(view === "board" || view === "quick") && (
-                <label className="search">
-                  <MagnifyingGlass size={14} />
-                  <input
-                    ref={search}
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Filter"
-                    onKeyDown={(e) => e.key === "Escape" && (setQuery(""), e.currentTarget.blur())}
-                  />
-                  {query ? (
-                    <IconButton label="Clear filter" className="small" onClick={() => setQuery("")}>
-                      <X size={12} />
-                    </IconButton>
-                  ) : (
-                    <kbd>/</kbd>
-                  )}
-                </label>
-              )}
+              {(view === "board" || view === "quick") &&
+                (filtering || query ? (
+                  <label className="search">
+                    <FunnelSimple size={14} />
+                    <input
+                      ref={search}
+                      autoFocus
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      onBlur={() => setFiltering(false)}
+                      placeholder="Filter"
+                      onKeyDown={(e) => e.key === "Escape" && (setQuery(""), e.currentTarget.blur())}
+                    />
+                    {query && (
+                      <IconButton label="Clear filter" className="small" onMouseDown={(e) => e.preventDefault()} onClick={() => (setQuery(""), setFiltering(false))}>
+                        <X size={12} />
+                      </IconButton>
+                    )}
+                  </label>
+                ) : (
+                  <button className="btn btn-subtle" onClick={() => setFiltering(true)} title="Filter (/)">
+                    <FunnelSimple size={14} />
+                    Filter
+                  </button>
+                ))}
               {more}
             </header>
             <div className={`view-body view-${view}`} key={view}>
@@ -268,6 +275,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
                   failed={!!error}
                   filtered={!!q}
                   onOpen={openTask}
+                  onNew={() => setCreating(true)}
                   usage={usage}
                   names={names}
                   hidden={hiddenControls("durable")}

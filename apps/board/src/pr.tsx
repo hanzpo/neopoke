@@ -15,7 +15,7 @@ export function prWords(pr: PullRequest) {
   return [pr.state && STATE[pr.state], checks && CHECKS[checks]].filter(Boolean).join(" · ");
 }
 
-export function PRIcon({ pr, size = 13 }: { pr: PullRequest; size?: number }) {
+export function PRIcon({ pr, size = 12 }: { pr: PullRequest; size?: number }) {
   const Icon = pr.state === "merged" ? GitMerge : GitPullRequest;
   return <Icon size={size} weight="bold" className={`pr-icon pr-${pr.state ?? "unknown"}`} aria-hidden />;
 }
@@ -38,7 +38,7 @@ export function PRChip({ pr }: { pr: PullRequest }) {
     <span
       role="link"
       tabIndex={0}
-      className="chip pr-chip"
+      className="pill pr-chip"
       title={[`${pr.repo}#${pr.number}`, pr.title, prWords(pr)].filter(Boolean).join("\n")}
       onClick={open}
       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && open(e)}
@@ -52,7 +52,7 @@ export function PRChip({ pr }: { pr: PullRequest }) {
 export function PRButton({ pr }: { pr: PullRequest }) {
   return (
     <a className="btn btn-secondary pr-btn" href={pr.url} target="_blank" rel="noreferrer" title={`Open ${pr.repo}#${pr.number} on GitHub`}>
-      <PRIcon pr={pr} size={15} />
+      <PRIcon pr={pr} size={14} />
       <span className="btn-label">#{pr.number}</span>
       <ChecksIcon pr={pr} />
     </a>
@@ -62,9 +62,9 @@ export function PRButton({ pr }: { pr: PullRequest }) {
 export function PRDetails({ pr }: { pr: PullRequest }) {
   const words = prWords(pr);
   return (
-    <dd className="pr-details">
+    <div className="pr-details">
       <a href={pr.url} target="_blank" rel="noreferrer" className="pr-link">
-        <PRIcon pr={pr} size={15} />
+        <PRIcon pr={pr} size={14} />
         <span>{pr.title ?? `${pr.repo}#${pr.number}`}</span>
       </a>
       <span className="muted">
@@ -73,10 +73,10 @@ export function PRDetails({ pr }: { pr: PullRequest }) {
       </span>
       {pr.branch && (
         <span className="pr-branch mono">
-          <GitBranch size={13} />
+          <GitBranch size={12} />
           {pr.branch}
         </span>
       )}
-    </dd>
+    </div>
   );
 }

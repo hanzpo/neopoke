@@ -3,8 +3,6 @@ import {
   BellSlash,
   Briefcase,
   CaretLeft,
-  CaretRight,
-  ChatsCircle,
   Flower,
   GraduationCap,
   Hash,
@@ -14,17 +12,17 @@ import {
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Api, Channel, ChatTurn } from "./api.ts";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
-import { ChatInput, IconButton, Md, StickyScroll, useIndicator, usePoll } from "./ui.tsx";
+import { ChatInput, IconButton, Md, StickyScroll, usePoll } from "./ui.tsx";
 
 const ICONS: Record<string, (size: number) => ReactNode> = {
-  main: (s) => <span className="monogram" style={{ fontSize: s * 1.05 }}>n</span>,
+  main: (s) => <span className="monogram" style={{ fontSize: s }}>n</span>,
   swejobs: (s) => <Briefcase size={s} weight="fill" />,
   inbox: (s) => <Tray size={s} weight="fill" />,
   school: (s) => <GraduationCap size={s} weight="fill" />,
   cycle: (s) => <Flower size={s} weight="fill" />,
   errors: (s) => <WarningOctagon size={s} weight="fill" />,
 };
-const icon = (kind: string, size = 16) => (ICONS[kind] ?? ((s: number) => <Hash size={s} weight="bold" />))(size);
+const icon = (kind: string, size = 14) => (ICONS[kind] ?? ((s: number) => <Hash size={s} weight="bold" />))(size);
 
 const CHANNEL_KEY = "agents-channel";
 
@@ -36,20 +34,20 @@ const clock = (d: Date) => d.toLocaleTimeString([], { hour: "numeric", minute: "
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 const yesterday = (d: Date) => sameDay(d, new Date(Date.now() - 86_400_000));
 
-/** Messages' list times: "3:42 PM" today, "Yesterday", a weekday this week, else a date. */
+/** List times: "3:42 PM" today, "Yesterday", a weekday this week, else a date. */
 function short(iso: string): string {
   const d = at(iso);
   if (sameDay(d, new Date())) return clock(d);
   if (yesterday(d)) return "Yesterday";
-  if (Date.now() - d.getTime() < 6 * 86_400_000) return d.toLocaleDateString([], { weekday: "long" });
-  return d.toLocaleDateString([], { month: "numeric", day: "numeric", year: "2-digit" });
+  if (Date.now() - d.getTime() < 6 * 86_400_000) return d.toLocaleDateString([], { weekday: "short" });
+  return d.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
-/** Bursts further apart than this get their own centred timestamp, as in Messages. */
+/** Bursts further apart than this get their own timestamp. */
 export const GAP = 15 * 60_000;
 
-/** The centred line above a burst: the day in bold, then the time. */
-export function stamp(d: Date): ReactNode {
+/** The line above a burst: the day, then the time. */
+export function stamp(d: Date): string {
   const day = sameDay(d, new Date())
     ? "Today"
     : yesterday(d)
@@ -57,11 +55,7 @@ export function stamp(d: Date): ReactNode {
       : Date.now() - d.getTime() < 6 * 86_400_000
         ? d.toLocaleDateString([], { weekday: "long" })
         : d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
-  return (
-    <>
-      <b>{day}</b> {clock(d)}
-    </>
-  );
+  return `${day}, ${clock(d)}`;
 }
 
 function initialChannel(): string {
@@ -76,14 +70,13 @@ function initialChannel(): string {
 
 /** Channels: neo itself plus a room per recipe feed (SWE jobs, Inbox, School), each its own
  *  conversation with neo. A list beside the conversation on a desktop; on a phone, the list
- *  first and a tap into one, like Messages. */
-export function Chat({ api }: { api: Api }) {
+ *  first and a tap into one. */
+export function Chat({ api, extra }: { api: Api; extra?: ReactNode }) {
   const { data: channels, error, refresh } = usePoll(() => api.channels(), 5000, "channels");
   const [kind, setKind] = useState(initialChannel);
   // Phones show one pane at a time; a channel named in the URL opens straight into it.
   const [open, setOpen] = useState(() => new URLSearchParams(location.search).has("channel"));
   const [muted, setMuted] = useState<Record<string, boolean>>({});
-  const list = useIndicator<HTMLDivElement>(`${kind}-${channels?.length}`);
 
   useEffect(() => {
     try {
@@ -95,7 +88,12 @@ export function Chat({ api }: { api: Api }) {
   }, [kind]);
 
   // An older daemon without channels: just the one conversation, as before.
-  if (error && error !== "auth" && !channels) return <Conversation api={api} name="neo" kind="main" />;
+  if (error && error !== "auth" && !channels)
+    return (
+      <section className="inbox solo open">
+        <Conversation api={api} name="neo" kind="main" />
+      </section>
+    );
 
   const all = channels ?? [];
   const current = all.find((c) => c.kind === kind) ?? all[0];
@@ -111,46 +109,47 @@ export function Chat({ api }: { api: Api }) {
   };
 
   return (
-    <section className={`chats ${open ? "open" : ""}`}>
-      <div className="channel-list has-ind" role="listbox" aria-label="Channels" ref={list}>
-        {!channels && <p className="quiet">Loading channels…</p>}
-        {all.map((c) => (
-          <div
-            key={c.id}
-            className={`channel ${c === current ? "on" : ""} ${isMuted(c) ? "muted" : ""}`}
-            role="option"
-            aria-selected={c === current}
-            onContextMenu={(e) => (e.preventDefault(), toggleMute(c))}
-          >
-            <button className="channel-open" onClick={() => choose(c)}>
-              <span className={`channel-icon k-${c.kind}`}>{icon(c.kind)}</span>
-              <span className="channel-text">
-                <span className="channel-top">
-                  <span className="channel-name">{c.name}</span>
-                  {isMuted(c) && <BellSlash size={12} className="channel-muted" aria-label="Muted" />}
-                  {c.last && <span className="channel-time">{short(c.last.ts)}</span>}
-                  <CaretRight size={13} weight="bold" className="channel-chevron" aria-hidden />
-                </span>
-                <span className="channel-preview">
-                  {c.busy ? (
-                    <span className="dots" aria-label="neo is replying">
-                      <span />
-                      <span />
-                      <span />
+    <section className={`inbox ${open ? "open" : ""}`}>
+      <div className="inbox-list">
+        <header className="view-head">
+          <h1 className="view-title">Chat</h1>
+          <span className="grow" />
+          {extra}
+        </header>
+        <div className="channels" role="listbox" aria-label="Channels">
+          {all.map((c) => (
+            <div
+              key={c.id}
+              className={`channel ${c === current ? "on" : ""} ${isMuted(c) ? "muted" : ""}`}
+              role="option"
+              aria-selected={c === current}
+              onContextMenu={(e) => (e.preventDefault(), toggleMute(c))}
+            >
+              <button className="channel-open" onClick={() => choose(c)}>
+                <span className={`channel-icon k-${c.kind}`}>{icon(c.kind, 16)}</span>
+                <span className="channel-text">
+                  <span className="channel-top">
+                    <span className="channel-name">{c.name}</span>
+                    {isMuted(c) && <BellSlash size={12} className="channel-muted" aria-label="Muted" />}
+                  </span>
+                  <span className="channel-bottom">
+                    <span className="channel-preview">
+                      {c.busy
+                        ? "Thinking…"
+                        : c.last
+                          ? `${c.last.role === "user" ? "You: " : ""}${plain(c.last.text).replace(/\*\*/g, "").replace(/\s+/g, " ")}`
+                          : ""}
                     </span>
-                  ) : c.last ? (
-                    `${c.last.role === "user" ? "You: " : ""}${plain(c.last.text).replace(/\*\*/g, "").replace(/\s+/g, " ")}`
-                  ) : (
-                    "No messages yet"
-                  )}
+                    {c.last && <span className="channel-time">{short(c.last.ts)}</span>}
+                  </span>
                 </span>
-              </span>
-            </button>
-            <IconButton label={isMuted(c) ? "Unmute" : "Mute notifications"} className="channel-mute small" onClick={() => toggleMute(c)}>
-              {isMuted(c) ? <Bell size={14} /> : <BellSlash size={14} />}
-            </IconButton>
-          </div>
-        ))}
+              </button>
+              <IconButton label={isMuted(c) ? "Unmute" : "Mute notifications"} className="channel-mute small" onClick={() => toggleMute(c)}>
+                {isMuted(c) ? <Bell size={13} /> : <BellSlash size={13} />}
+              </IconButton>
+            </div>
+          ))}
+        </div>
       </div>
       {current ? (
         <Conversation
@@ -180,11 +179,10 @@ type Line = {
   local?: Picture[];
   ts?: string;
   pending?: boolean;
-  enter?: boolean;
 };
 
 /** The timestamp above a message, when it starts a new burst. */
-function stampAbove(l: Line, prev?: Line): ReactNode {
+function stampAbove(l: Line, prev?: Line): string | null {
   if (!l.ts) return null;
   if (prev && !prev.ts) return null;
   if (prev?.ts && at(l.ts).getTime() - at(prev.ts).getTime() < GAP) return null;
@@ -244,11 +242,6 @@ function Conversation({
   // A sent message shows at once and drops out once the daemon has recorded it.
   const shown = pending.filter((p) => mine <= p.after);
   const busy = !!data?.busy || shown.length > 0;
-  // Only messages that arrive while the chat is open animate in, not the history on load.
-  // Your own land as the pending bubble did, so only neo's get the entrance.
-  const seen = useRef<number | null>(null);
-  if (data && seen.current === null) seen.current = lastId;
-  const fresh = (id: number, role: string) => seen.current !== null && id > seen.current && role !== "user";
   const main = kind === "main";
   const lines: Line[] = [
     ...turns.map((t) => ({
@@ -258,87 +251,63 @@ function Conversation({
       text: t.text,
       images: t.images,
       ts: t.ts,
-      enter: fresh(t.id, t.role),
     })),
-    ...shown.map((p, i) => ({ key: `p${i}`, mine: true, who: "you", text: p.text, local: p.pictures, pending: true, enter: true })),
+    ...shown.map((p, i) => ({ key: `p${i}`, mine: true, who: "you", text: p.text, local: p.pictures, pending: true })),
   ];
-  const lastMine = lines.findLastIndex((l) => l.mine);
 
   return (
     <div className={`conversation ${pics.dragging ? "dragging" : ""}`} {...pics.drop}>
       {onBack && (
-        <header className="conversation-head">
-          <IconButton label="Channels" className="mobile-only conversation-back" onClick={onBack}>
-            <CaretLeft size={20} weight="bold" />
+        <header className="view-head">
+          <IconButton label="Channels" className="mobile-only" onClick={onBack}>
+            <CaretLeft size={16} />
           </IconButton>
-          <span className={`conversation-who ${busy ? "busy" : ""}`}>
-            <span className={`channel-icon k-${kind}`}>{icon(kind, 15)}</span>
-            <span className="conversation-name">
-              {name}
-              <CaretRight size={10} weight="bold" aria-hidden />
-            </span>
-          </span>
+          <span className={`channel-icon small k-${kind}`}>{icon(kind, 12)}</span>
+          <span className="view-title">{name}</span>
+          <span className="grow" />
           {onMute && (
-            <IconButton label={muted ? "Unmute" : "Mute notifications"} className="small conversation-mute" onClick={onMute}>
-              {muted ? <BellSlash size={16} /> : <Bell size={16} />}
+            <IconButton label={muted ? "Unmute" : "Mute notifications"} onClick={onMute}>
+              {muted ? <BellSlash size={15} /> : <Bell size={15} />}
             </IconButton>
           )}
         </header>
       )}
-      <StickyScroll watch={`${lastId}-${shown.length}-${busy}`} head={turns[0]?.id} onTop={loadOlder} className="chat-scroll">
-        {!data && !error && <p className="quiet">Loading the conversation…</p>}
-        {older.loading && <p className="quiet chat-older">Loading earlier messages…</p>}
-        {error && error !== "auth" && <p className="quiet">{error}</p>}
-        {data && !turns.length && !shown.length && (
-          <div className="empty-state">
-            <ChatsCircle size={28} />
-            <p>
-              {!data.room
-                ? "Message neo in Matrix once first; the board joins that conversation."
-                : main
-                  ? "No messages yet. Say something to neo."
-                  : `Nothing in ${name} yet. Posts land here, and neo answers here with this channel's context.`}
-            </p>
-          </div>
-        )}
-        {lines.map((l, i) => {
-          const prev = lines[i - 1];
-          const next = lines[i + 1];
-          const top = stampAbove(l, prev);
-          const starts = !!top || prev?.who !== l.who;
-          const ends = !next || next.who !== l.who || !!stampAbove(next, l);
-          // neo's last bubble hands its tail to the typing bubble below it.
-          const tail = ends && !(!l.mine && busy && !next);
-          return (
-            <Fragment key={l.key}>
-              {top && <div className="chat-stamp">{top}</div>}
-              {starts && !l.mine && !main && <div className="chat-sender">{l.who === "system" ? name : "neo"}</div>}
-              <div
-                className={`bubble ${l.mine ? "from-you" : "from-neo"} ${starts ? "start" : ""} ${tail ? "tail" : ""} ${l.pending ? "pending" : ""} ${l.enter ? "enter" : ""}`}
-              >
-                {l.local ? <Pictures api={api} local={l.local} onOpen={setViewing} /> : <Pictures api={api} ids={l.images} onOpen={setViewing} />}
-                {(l.text || !(l.images?.length || l.local?.length)) && (
-                  <div className="say-text" title={l.ts ? at(l.ts).toLocaleString() : undefined}>
-                    {/* Recipe posts break lines with single newlines, which markdown would join. */}
-                    {l.mine ? l.text : <Md>{l.who === "system" ? plain(l.text).replace(/\n(?!\n)/g, "  \n") : l.text}</Md>}
-                  </div>
-                )}
-              </div>
-              {i === lastMine && <div className="chat-receipt">{l.pending ? "Sending…" : "Delivered"}</div>}
-            </Fragment>
-          );
-        })}
-        {busy && (
-          <div className={`bubble from-neo typing tail enter ${lines.at(-1)?.mine === false ? "" : "start"}`} role="status" aria-label="neo is replying">
-            <div className="say-text">
-              <span />
-              <span />
-              <span />
+      <StickyScroll watch={`${lastId}-${shown.length}-${busy}`} head={turns[0]?.id} onTop={loadOlder} className="convo-scroll">
+        <div className="thread">
+          {!data && !error && <p className="quiet">Loading…</p>}
+          {older.loading && <p className="quiet">Loading earlier messages…</p>}
+          {error && error !== "auth" && <p className="quiet">{error}</p>}
+          {data && !data.room && !turns.length && !shown.length && (
+            <p className="quiet">Message neo in Matrix once first; the board joins that conversation.</p>
+          )}
+          {lines.map((l, i) => {
+            const prev = lines[i - 1];
+            const top = stampAbove(l, prev);
+            const starts = !!top || prev?.who !== l.who;
+            return (
+              <Fragment key={l.key}>
+                {top && <div className="stamp">{top}</div>}
+                {starts && !l.mine && !main && <div className="msg-who">{l.who === "system" ? name : "neo"}</div>}
+                <div className={`msg ${l.mine ? "you" : "agent"} ${l.pending ? "pending" : ""}`}>
+                  {l.local ? <Pictures api={api} local={l.local} onOpen={setViewing} /> : <Pictures api={api} ids={l.images} onOpen={setViewing} />}
+                  {(l.text || !(l.images?.length || l.local?.length)) && (
+                    <div className="msg-text" title={l.ts ? at(l.ts).toLocaleString() : undefined}>
+                      {/* Recipe posts break lines with single newlines, which markdown would join. */}
+                      {l.mine ? l.text : <Md>{l.who === "system" ? plain(l.text).replace(/\n(?!\n)/g, "  \n") : l.text}</Md>}
+                    </div>
+                  )}
+                </div>
+              </Fragment>
+            );
+          })}
+          {busy && (
+            <div className="thinking-line" role="status">
+              Thinking…
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </StickyScroll>
-      <div className="chat-compose">
+      <div className="thread compose">
         {pics.problemLine}
         {pics.input}
         <ChatInput

@@ -1,106 +1,80 @@
-import { Eye, EyeSlash, List } from "@phosphor-icons/react";
-import type { CSSProperties } from "react";
-import type { Task } from "./api.ts";
-import { ago, Button, duration, isFinished, Lozenge, StatusIcon, type HiddenControls } from "./ui.tsx";
+import { Eye, EyeSlash } from "@phosphor-icons/react";
+import type { Status, Task } from "./api.ts";
+import { ago, duration, IconButton, isFinished, StatusIcon, type HiddenControls } from "./ui.tsx";
 
-/** Quick (ephemeral) jobs as a table, with hide controls above it. */
+const GROUPS: { key: Status; title: string; match: (s: Status) => boolean }[] = [
+  { key: "blocked", title: "Needs you", match: (s) => s === "blocked" },
+  { key: "running", title: "Working", match: (s) => s === "running" },
+  { key: "awaiting", title: "Awaiting instructions", match: (s) => s === "awaiting" },
+  { key: "queued", title: "Queued", match: (s) => s === "queued" },
+  { key: "done", title: "Finished", match: isFinished },
+];
+
+/** Quick (ephemeral) jobs as a list grouped by state. */
 export function QuickJobsView({
   tasks,
   loaded,
   filtered,
-  open,
   onOpen,
   hidden,
 }: {
   tasks: Task[];
   loaded: boolean;
   filtered: boolean;
-  open: number | null;
   onOpen: (id: number) => void;
   hidden: HiddenControls;
 }) {
-  return (
-    <>
-      <div className="view-actions">
-        {hidden.count > 0 && (
-          <Button variant="subtle" onClick={hidden.toggle}>
-            {hidden.showHidden ? <EyeSlash size={16} /> : <Eye size={16} />}
-            {hidden.showHidden ? "Don't show hidden" : `Show ${hidden.count} hidden`}
-          </Button>
-        )}
-        {tasks.some((t) => isFinished(t.status) && !t.hidden) && (
-          <Button variant="subtle" onClick={hidden.hideAll}>
-            <EyeSlash size={16} />
-            Hide finished
-          </Button>
-        )}
-      </div>
-      <QuickTable tasks={tasks} loaded={loaded} filtered={filtered} onOpen={onOpen} active={open} />
-    </>
-  );
-}
-
-function QuickTable(p: { tasks: Task[]; loaded: boolean; filtered: boolean; onOpen: (id: number) => void; active: number | null }) {
-  if (!p.loaded) return <div className="table-wrap skeleton" style={{ height: 240 }} />;
-  if (!p.tasks.length)
+  if (!loaded)
     return (
-      <div className="empty-state">
-        <List size={28} />
-        <p>{p.filtered ? "No quick jobs match." : "No quick jobs yet. neo starts these for small lookups."}</p>
+      <div className="list">
+        <div className="group-head skeleton" />
       </div>
     );
+  if (!tasks.length && !hidden.count) return <p className="view-empty">{filtered ? "No quick jobs match" : "No quick jobs"}</p>;
   return (
-    <div className="table-wrap">
-      <table className="table quick-table">
-        <thead>
-          <tr>
-            <th style={{ width: 130 }}>Status</th>
-            <th>Job</th>
-            <th className="hide-sm">Latest</th>
-            <th style={{ width: 110 }} className="hide-sm">
-              Started
-            </th>
-            <th style={{ width: 80 }} className="num hide-sm">
-              Took
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {p.tasks.map((t, i) => (
-            <tr
-              key={t.id}
-              className={t.id === p.active ? "active" : ""}
-              onClick={() => p.onOpen(t.id)}
-              tabIndex={0}
-              onKeyDown={(e) => e.key === "Enter" && p.onOpen(t.id)}
-              style={{ "--i": Math.min(i, 12) } as CSSProperties}
-            >
-              <td className="cell-status">
-                <span className="hide-sm">
-                  <Lozenge key={t.status} status={t.status} />
+    <div className="list">
+      {GROUPS.map((g) => {
+        const items = tasks.filter((t) => g.match(t.status));
+        const controls = g.key === "done";
+        if (!items.length && !(controls && hidden.count)) return null;
+        return (
+          <section key={g.key}>
+            <div className="group-head">
+              <StatusIcon status={g.key} />
+              <span className="group-title">{g.title}</span>
+              <span className="count">{items.length}</span>
+              {controls && (
+                <span className="column-actions">
+                  {hidden.count > 0 && (
+                    <IconButton label={hidden.showHidden ? "Don't show hidden" : `Show ${hidden.count} hidden`} className="small" onClick={hidden.toggle}>
+                      {hidden.showHidden ? <EyeSlash size={14} /> : <Eye size={14} />}
+                    </IconButton>
+                  )}
+                  {items.some((t) => !t.hidden) && (
+                    <IconButton label="Hide finished" className="small" onClick={hidden.hideAll}>
+                      <EyeSlash size={14} />
+                    </IconButton>
+                  )}
                 </span>
-                <span className="mobile-only-inline">
-                  <StatusIcon key={t.status} status={t.status} />
+              )}
+            </div>
+            {items.map((t) => (
+              <button key={t.id} className={`row ${t.hidden ? "is-hidden" : ""}`} onClick={() => onOpen(t.id)}>
+                <StatusIcon status={t.status} />
+                <span className="row-key">#{t.id}</span>
+                <span className="row-text">
+                  <span className="row-title">{t.title ?? t.goal}</span>
+                  <span className={`row-sub ${t.status === "failed" ? "bad" : ""}`}>{latest(t)}</span>
                 </span>
-              </td>
-              <td className="cell-title">
-                <span className="cell-key">#{t.id}</span> {t.title ?? t.goal}
-                {/* On a phone the other columns are gone, so the latest line and time sit under the title. */}
-                <span className="cell-sub mobile-only">
-                  {[latest(t), ago(t.started_at ?? t.created_at)].filter(Boolean).join(" · ")}
-                </span>
-              </td>
-              <td className="cell-muted hide-sm">
-                <span className="clamp">{latest(t)}</span>
-              </td>
-              <td className="cell-muted hide-sm">{ago(t.started_at ?? t.created_at)}</td>
-              <td className="num cell-muted hide-sm">{duration(t.started_at, t.finished_at)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+                <span className="row-meta hide-sm">{duration(t.started_at, t.finished_at)}</span>
+                <span className="row-meta row-time">{ago(t.started_at ?? t.created_at)}</span>
+              </button>
+            ))}
+          </section>
+        );
+      })}
     </div>
   );
 }
 
-const latest = (t: Task) => (t.status === "running" ? (t.progress ?? "") : (t.result ?? t.error ?? ""));
+const latest = (t: Task) => (t.status === "running" || t.status === "blocked" ? (t.progress ?? "") : (t.result ?? t.error ?? "")).replace(/\s+/g, " ");

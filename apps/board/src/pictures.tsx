@@ -1,4 +1,4 @@
-import { ImageSquare, Plus, X } from "@phosphor-icons/react";
+import { ImageSquare, Paperclip, X } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Api } from "./api.ts";
@@ -103,7 +103,7 @@ export function Lightbox({ url, onClose }: { url: string; onClose: () => void })
     <div className="lightbox" role="dialog" aria-modal="true" aria-label="Picture" tabIndex={-1} ref={ref} onClick={onClose}>
       <img src={url} alt="" onClick={(e) => e.stopPropagation()} />
       <IconButton label="Close (Esc)" className="lightbox-close" onClick={onClose}>
-        <X size={20} />
+        <X size={16} />
       </IconButton>
     </div>,
     document.body,
@@ -118,7 +118,7 @@ export function Tray({ pictures, onRemove }: { pictures: Picture[]; onRemove: (i
         <span key={p.preview} className="pic-chip">
           <img src={p.preview} alt="" />
           <IconButton label="Remove picture" className="pic-remove" onClick={() => onRemove(i)}>
-            <X size={12} weight="bold" />
+            <X size={10} weight="bold" />
           </IconButton>
         </span>
       ))}
@@ -198,7 +198,7 @@ export function usePictures() {
     ),
     button: (
       <IconButton label="Attach pictures" className="attach" disabled={pictures.length >= MAX_PICTURES} onClick={() => picker.current?.click()}>
-        <Plus size={18} weight="bold" />
+        <Paperclip size={15} />
       </IconButton>
     ),
     tray: pictures.length ? <Tray pictures={pictures} onRemove={(i) => setPictures((p) => p.filter((_, j) => j !== i))} /> : undefined,

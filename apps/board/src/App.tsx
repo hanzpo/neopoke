@@ -90,9 +90,7 @@ function SignIn({ auth }: { auth: Auth | null }) {
       <div className="signin-card">
         <img src={mark} alt="" className="mark-lg" />
         <h1>Sign in to agents</h1>
-        <p>
-          Everything neo and its agents are working on. Use the Google account neo knows; the board only works from devices on your tailnet.
-        </p>
+        <p>Use the Google account neo knows. The board only works from devices on your tailnet.</p>
         <div ref={el} className="gbutton" />
       </div>
     </main>

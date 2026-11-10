@@ -1,4 +1,4 @@
-import { ArrowClockwise, Browser, DeviceMobile, Key, SignIn, Warning } from "@phosphor-icons/react";
+import { ArrowClockwise, Browser, DeviceMobile, SignIn, Warning } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Api, LiveLogin, LoginPhase, Logins, SiteLogin, Status } from "./api.ts";
 import { ago, Button, StatusIcon } from "./ui.tsx";
@@ -16,20 +16,20 @@ const PHASE: Record<LoginPhase, { word: string; status: Status }> = {
 /** neo's own website logins: each site's session, the browser's login as it happens, and
  *  the Duo passcode box, so the code never has to go through chat. */
 export function LoginsView({ api, data, error, refresh }: { api: Api; data: Logins | null; error: string | null; refresh: () => void }) {
-  if (!data) return error ? null : <div className="table-wrap skeleton" style={{ height: 240 }} />;
+  if (!data) return error ? null : <div className="page"><div className="site-list skeleton" /></div>;
   const waiting = data.sites.find((s) => s.waitingForCode);
   return (
-    <>
+    <div className="page">
       {!data.browser && (
-        <div className="callout warn compact">
-          <Warning size={16} weight="fill" />
+        <div className="callout">
+          <Warning size={14} weight="fill" />
           <span>The browser isn't answering, so logins can't run right now.</span>
         </div>
       )}
       {waiting && <Passcode key={waiting.site} api={api} site={waiting} live={data.live} onSent={refresh} />}
       {data.live && <LiveSession api={api} live={data.live} />}
       <SiteList api={api} sites={data.sites} onChanged={refresh} />
-    </>
+    </div>
   );
 }
 
@@ -65,7 +65,7 @@ function Passcode({ api, site, live, onSent }: { api: Api; site: SiteLogin; live
   return (
     <form className="passcode" onSubmit={submit}>
       <div className="passcode-head">
-        <DeviceMobile size={20} />
+        <DeviceMobile size={16} />
         <div>
           <h2>Duo passcode for {site.hosts[0] ?? site.site}</h2>
           <p>
@@ -104,11 +104,11 @@ function LiveSession({ api, live }: { api: Api; live: LiveLogin }) {
   return (
     <section className="live">
       <header className="live-head">
-        <Browser size={18} />
+        <Browser size={15} />
         <h2>{live.running ? "Logging in" : "Last login"}</h2>
-        <span className="chip">{live.site ?? new URL(live.url).host}</span>
-        <span className={`lozenge lz-${phase.status}`}>
-          <StatusIcon status={phase.status} size={12} />
+        <span className="pill">{live.site ?? new URL(live.url).host}</span>
+        <span className="status-label">
+          <StatusIcon status={phase.status} />
           {phase.word}
         </span>
         <span className="live-time">{live.running ? seconds(end - live.started_at) : ago(new Date(end * 1000).toISOString())}</span>
@@ -159,10 +159,7 @@ function useShot(api: Api, shotAt: number | null): string | null {
 function SiteList({ api, sites, onChanged }: { api: Api; sites: SiteLogin[]; onChanged: () => void }) {
   if (!sites.length)
     return (
-      <div className="empty-state">
-        <Key size={28} />
-        <p>No sites configured. Add one to the sites.logins setting.</p>
-      </div>
+      <p className="view-empty">No sites configured. Add one to the sites.logins setting.</p>
     );
   return (
     <div className="site-list">
@@ -193,12 +190,12 @@ function SiteRow({ api, site, onChanged }: { api: Api; site: SiteLogin; onChange
   const state = sessionState(site);
   return (
     <div className="site">
-      <StatusIcon status={state.status} size={16} />
+      <StatusIcon status={state.status} />
       <div className="site-main">
         <div className="site-title">
           <span className="site-name">{site.site}</span>
           {site.hosts.map((h) => (
-            <span key={h} className="chip">
+            <span key={h} className="pill">
               {h}
             </span>
           ))}
@@ -222,11 +219,11 @@ function SiteRow({ api, site, onChanged }: { api: Api; site: SiteLogin; onChange
           disabled={!!busy || !!site.running}
           title="Check the session without logging in"
         >
-          <ArrowClockwise size={16} />
+          <ArrowClockwise size={14} />
           {busy === "check" ? "Checking…" : "Check"}
         </Button>
         <Button variant="secondary" onClick={() => run("login")} disabled={!!busy || !!site.running || !site.credentials}>
-          <SignIn size={16} />
+          <SignIn size={14} />
           {site.running ? "Logging in…" : "Log in"}
         </Button>
       </div>

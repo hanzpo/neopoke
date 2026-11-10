@@ -30,9 +30,15 @@ type Fact struct {
 	SupersededBy *int64  `json:"superseded_by"`
 	RetiredAt    *string `json:"retired_at"`
 	ExpiresAt    *string `json:"expires_at"`
+	// BlockID and Note place the fact in Hanz's vault: the line ending ^BlockID in agents/neo/<Note>.md.
+	BlockID *string `json:"block_id,omitempty"`
+	Note    *string `json:"note,omitempty"`
 }
 
-const factColumns = "id, text, kind, source, created_at, superseded_by, retired_at, expires_at"
+const factColumns = "id, text, kind, source, created_at, superseded_by, retired_at, expires_at, block_id, note"
+
+// currentWhere is "not superseded, not retired": what a line in the notes stands for, expired or not.
+const currentWhere = "superseded_by is null and retired_at is null"
 
 // liveWhere is the "not superseded, not retired, not expired" filter.
 const liveWhere = "superseded_by is null and retired_at is null and (expires_at is null or expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
@@ -68,6 +74,36 @@ func NewStore(d *sql.DB) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	cols := map[string]bool{}
+	rows, err := d.Query("pragma table_info(facts)")
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var (
+			cid, notnull, pk int
+			name, typ        string
+			dflt             any
+		)
+		if rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk) == nil {
+			cols[name] = true
+		}
+	}
+	rows.Close()
+	for _, c := range []string{"block_id", "note"} {
+		if cols[c] {
+			continue
+		}
+		if err := db.RetryBusy(func() error { _, err := d.Exec("alter table facts add column " + c + " text"); return err }); err != nil {
+			return nil, err
+		}
+	}
+	if err := db.RetryBusy(func() error {
+		_, err := d.Exec("create index if not exists facts_block on facts(block_id)")
+		return err
+	}); err != nil {
+		return nil, err
+	}
 	return &Store{db: d}, nil
 }
 
@@ -75,7 +111,7 @@ type scanner interface{ Scan(dest ...any) error }
 
 func scanFact(r scanner) (*Fact, error) {
 	var f Fact
-	if err := r.Scan(&f.ID, &f.Text, &f.Kind, &f.Source, &f.CreatedAt, &f.SupersededBy, &f.RetiredAt, &f.ExpiresAt); err != nil {
+	if err := r.Scan(&f.ID, &f.Text, &f.Kind, &f.Source, &f.CreatedAt, &f.SupersededBy, &f.RetiredAt, &f.ExpiresAt, &f.BlockID, &f.Note); err != nil {
 		return nil, err
 	}
 	return &f, nil
@@ -154,9 +190,55 @@ func (s *Store) Search(query string, limit int) []*Fact {
 	if match == "" {
 		return []*Fact{}
 	}
-	return s.many(`select f.id, f.text, f.kind, f.source, f.created_at, f.superseded_by, f.retired_at, f.expires_at
+	return s.many(`select f.id, f.text, f.kind, f.source, f.created_at, f.superseded_by, f.retired_at, f.expires_at, f.block_id, f.note
          from facts_fts s join facts f on f.id = s.rowid
          where facts_fts match ? and f.superseded_by is null and f.retired_at is null
            and (f.expires_at is null or f.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))
          order by bm25(facts_fts) limit ?`, match, limit)
+}
+
+// InsertNoted stores a fact that lives on a line of the notes. expires is an ISO time or nil.
+func (s *Store) InsertNoted(text, kind, source string, expires *string, blockID, note string) (*Fact, error) {
+	if source == "" {
+		source = "auto"
+	}
+	return scanFact(s.db.QueryRow("insert into facts (text, kind, source, expires_at, block_id, note) values (?, ?, ?, ?, ?, ?) returning "+factColumns,
+		jsTrim(text), kind, source, expires, blockID, note))
+}
+
+// Place points a fact at its line in the notes.
+func (s *Store) Place(id int64, blockID, note, kind string) error {
+	_, err := s.db.Exec("update facts set block_id = ?, note = ?, kind = ? where id = ?", blockID, note, kind, id)
+	return err
+}
+
+// SetExpires changes when a fact expires (nil for never).
+func (s *Store) SetExpires(id int64, expires *string) error {
+	_, err := s.db.Exec("update facts set expires_at = ? where id = ?", expires, id)
+	return err
+}
+
+// Noted is every current fact that has a line in the notes, expired ones included.
+func (s *Store) Noted() []*Fact {
+	return s.many("select " + factColumns + " from facts where block_id is not null and " + currentWhere + " order by id")
+}
+
+// ByBlock is the current fact on the line ^blockID, nil if none.
+func (s *Store) ByBlock(blockID string) *Fact {
+	f, err := scanFact(s.db.QueryRow("select "+factColumns+" from facts where block_id = ? and "+currentWhere+" order by id desc limit 1", blockID))
+	if err != nil {
+		return nil
+	}
+	return f
+}
+
+// Unnoted is every live fact with no line in the notes yet, newest first.
+func (s *Store) Unnoted() []*Fact {
+	return s.many("select " + factColumns + " from facts where block_id is null and " + liveWhere + " order by id desc")
+}
+
+// Unplace drops every current fact's place in the notes, so they are exported again.
+func (s *Store) Unplace() error {
+	_, err := s.db.Exec("update facts set block_id = null, note = null where " + currentWhere)
+	return err
 }

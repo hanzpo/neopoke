@@ -755,6 +755,7 @@ func (d *Daemon) Run() error {
 		ctx, stop := context.WithCancel(context.Background())
 		d.addCloser(stop)
 		go tickFinishedTodos(ctx, d.notes, d.store, 20*time.Second)
+		go d.openMemoryNotes(ctx)
 	}
 	port, closeAPI, err := StartAPI(APIDeps{
 		Token:      d.apiToken,
@@ -807,6 +808,11 @@ func (d *Daemon) Run() error {
 	}
 	if err := d.startBoard(); err != nil {
 		return err
+	}
+	if d.notes != nil {
+		if err := ensureMemoryJob(d.sched.Store, mainRoom); err != nil {
+			log.Printf("[memory] schedule: %v", err)
+		}
 	}
 	d.sched.Start()
 	// Nothing is left unhandled: failing schedules and CI runs become incidents too,
@@ -1570,4 +1576,40 @@ func jsTrim(s string) string {
 		}
 		return r >= 0x2000 && r <= 0x200a
 	})
+}
+
+// openMemoryNotes moves memory into the vault's agents/neo/ notes; the first time, it
+// seeds them from Hanz's goals, school notes and to-do list.
+func (d *Daemon) openMemoryNotes(ctx context.Context) {
+	created, err := d.memory.UseVault(ctx, d.notes)
+	if err != nil {
+		log.Printf("[memory] notes: %v", err)
+		d.report("daemon:memory-notes", "neo's memory notes could not be set up", err.Error(), 1, 0)
+		return
+	}
+	log.Printf("[memory] notes in %s/%s", d.notes.Root, memory.NotesDir)
+	if !created {
+		return
+	}
+	res, err := d.memory.Seed(ctx)
+	if err != nil {
+		log.Printf("[memory] seed: %v", err)
+		return
+	}
+	log.Printf("[memory] seeded: %+v", res)
+}
+
+// ensureMemoryJob adds the nightly memory tidy (4am Toronto) unless a job by that name exists.
+func ensureMemoryJob(st *scheduler.Store, room string) error {
+	for _, j := range st.List() {
+		if j.Name == "memory-consolidate" {
+			return nil
+		}
+	}
+	if room == "" {
+		return nil
+	}
+	_, err := st.Add(scheduler.NewJob{Name: "memory-consolidate", Expression: "0 4 * * *", Timezone: tz.Name, Kind: scheduler.Script,
+		Payload: `{"path":"memory-consolidate"}`, RoomID: room, TimeoutSeconds: 900})
+	return err
 }

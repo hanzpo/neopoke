@@ -53,7 +53,40 @@ a toolless `pi -p` on the `extract` model (`models.yaml`) that emits self-contai
 sentences. Each new fact is checked by Jev against existing ones and
 supersedes a restated/updated one (history kept). neo also has `remember`,
 `recall`, `forget` tools. Every decision is logged to `decisions.jsonl`
-(sites `memory.gate`, `memory.supersede`, `memory.recall`).
+(sites `memory.gate`, `memory.supersede`, `memory.recall`, `memory.forgotten`,
+`memory.migrate`).
+
+With a vault (`NEOPOKE_VAULT`), the facts live as notes Hanz can read and edit, in
+`agents/neo/`: `preferences.md`, `about.md`, `goals.md`, `school.md`, `people.md`,
+`projects.md`, `for-now.md`, plus `forgotten.md` and a short `README.md`. Each fact
+is one line, `- <sentence> [since:: YYYY-MM-DD] [expires:: YYYY-MM-DD] ^<id>`, with
+`expires` only in `for-now.md`. The note is picked from the kind (preference, goal,
+ephemeral) or, for plain facts, the extractor's `topic` (school, people, projects,
+else about). The `facts` table stays as the index: `block_id` and `note` tie each
+row to its line, so recall, FTS and the per-session skip set work as before.
+
+- Every write saves the note first (`vault.Save`, merged with edits from other
+  devices), then the table. A superseding fact rewrites the old line in place,
+  same `^id`; the old row is kept and points at the new one.
+- A sync re-reads the notes on startup, before recall when the folder changed, and
+  after every write. A line whose text changed replaces its row; a line moved to
+  another note moves the row; a new line (no `^id`) gets an id and a row; a row
+  whose `^id` is in no note was deleted by Hanz, so it is retired and its text goes
+  to `forgotten.md`. A new line without an id that reads like a deleted one (word
+  overlap >= 0.8) counts as an edit of it.
+- Before saving a fact, it is checked against `forgotten.md`: near-exact text,
+  then a Jev question. A match is not saved. `forget` moves the line to
+  `forgotten.md`.
+- `memory-consolidate` (scheduler job, 04:00 Toronto, `deploy/scripts/memory-consolidate`
+  -> `POST /memory/consolidate`) retires expired lines, then runs one toolless
+  `pi -p` on the `extract` model over the last day's chat and all the notes. It
+  returns add/update/retire/move ops, applied through the same write path, one
+  save per note. The daemon adds the job on startup if it is missing.
+- On first start (no `agents/neo/`), the daemon creates the folder, registers it
+  in `agents/INDEX.md`, exports the live facts (newest wording wins; near-duplicates
+  by word overlap or Jev are superseded into it), and seeds the notes with one
+  consolidation over `areas/goals.md`, `areas/school/` and `to do.md`.
+- Without a vault, memory is SQLite only, as before.
 
 ## History (episodic)
 

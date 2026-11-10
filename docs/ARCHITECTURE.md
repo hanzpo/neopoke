@@ -234,6 +234,13 @@ Two different things. Memory is lossy and semantic: durable facts about Hanz, ga
 on the way in and reranked by Jev on the way out. History is exact and dated: every turn,
 searchable with FTS5, for when he refers to something specific from weeks ago.
 
+Memory is kept as Markdown notes in Hanz's vault (`agents/neo/`, one note per topic, one
+fact per line with a `^id`), so he can read and edit it in his notes app. The `facts` table
+is the index for recall and maps each row to its line. Writes go to the note first; a sync
+reconciles the table with his edits; deleted lines go to `forgotten.md` and are not learned
+again. A nightly job (`memory-consolidate`, 4am) tidies the notes from the day's chat. See
+`apps/agent/internal/daemon/README.md` for the details.
+
 ### Google (`apps/agent/internal/google`)
 
 One OAuth client, refresh token in the secrets directory, used only by the daemon. Gmail
@@ -252,6 +259,7 @@ Everything lives under `~neo/.neopoke`:
 | Chrome profile and cookies | `chrome-profile/`, `cookies.json` |
 | Worker scratch space | `workspace/`, owned by `neo-worker` |
 | Records | `decisions.jsonl`, `audit.jsonl`, `*.log` |
+| neo's memory, as notes Hanz edits | `agents/neo/` in the vault (`NEOPOKE_VAULT`) |
 | Latest rate limits per agent | `agent-usage.json` |
 
 There is no separate database server and no ORM: `node:sqlite` directly.

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -323,10 +324,26 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 				kind = k
 			}
 			f, err := d.Memory.Remember(ctx, str(b["text"]), kind, "tool")
+			if errors.Is(err, memory.ErrForgotten) {
+				send(200, map[string]string{"skipped": "forgotten", "text": str(b["text"])})
+				return nil
+			}
 			if err != nil {
 				return err
 			}
 			send(201, f)
+			return nil
+		}
+		if r.Method == http.MethodPost && p(1) == "consolidate" && len(parts) == 2 {
+			var turns []memory.Turn
+			for _, t := range d.History.Store.ChatSince(db.ISO(time.Now().Add(-24*time.Hour)), 400) {
+				turns = append(turns, memory.Turn{Role: t.Role, Text: t.Text})
+			}
+			res, err := d.Memory.Consolidate(ctx, turns, "")
+			if err != nil {
+				return err
+			}
+			send(200, res)
 			return nil
 		}
 		if r.Method == http.MethodGet && len(parts) == 1 {
@@ -338,7 +355,7 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 			return nil
 		}
 		if id, ok := pathID(p(1)); r.Method == http.MethodPost && p(2) == "forget" && ok {
-			send(200, map[string]bool{"forgotten": d.Memory.Store.Forget(id)})
+			send(200, map[string]bool{"forgotten": d.Memory.Forget(ctx, id)})
 			return nil
 		}
 	case "schedules":

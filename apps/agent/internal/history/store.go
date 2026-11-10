@@ -180,6 +180,11 @@ func (s *Store) ChatTurnsBefore(roomID string, before int64, limit int) []*Turn 
 	return rows
 }
 
+// ChatSince is Hanz's and neo's messages in every room since ts (ISO), oldest first, capped.
+func (s *Store) ChatSince(ts string, limit int) []*Turn {
+	return reverse(s.many("select "+columns+" from turns where ts >= ? and role in ('user','assistant') order by id desc limit ?", ts, limit))
+}
+
 // LatestUserRoom is the room Hanz last wrote in, for things that need a room to
 // report to ("" when none).
 func (s *Store) LatestUserRoom() string {

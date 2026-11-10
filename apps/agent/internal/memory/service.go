@@ -7,8 +7,12 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/jev"
+	"github.com/hanzpo/neopoke/apps/agent/internal/vault"
 )
 
 // ExtractFunc turns a message into fact sentences (see Extractor.Extract).
@@ -22,15 +26,29 @@ type Options struct {
 	EphemeralTTLDays float64
 	// Extract is the generation step; nil uses a default Extractor (real pi).
 	Extract ExtractFunc
+	// Generate runs the consolidation prompt; nil uses a toolless pi on the extract model.
+	Generate GenerateFunc
 }
+
+// GenerateFunc answers a system prompt and a user message with text.
+type GenerateFunc func(ctx context.Context, system, user string) (string, error)
 
 // Service recalls and ingests facts.
 type Service struct {
-	Store   *Store
-	jev     jev.Evaluator
-	log     *jev.DecisionLog
-	ttl     float64
-	extract ExtractFunc
+	Store    *Store
+	jev      jev.Evaluator
+	log      *jev.DecisionLog
+	ttl      float64
+	extract  ExtractFunc
+	generate GenerateFunc
+
+	notes atomic.Pointer[vault.Vault]
+	// mu serialises note writes and syncs.
+	mu    sync.Mutex
+	stamp string
+	now   func() time.Time
+	// beforeSave runs just before a note is saved (tests).
+	beforeSave func(path string)
 }
 
 // NewService wires a store to Jev and the decision log.
@@ -43,7 +61,11 @@ func NewService(store *Store, o Options) *Service {
 	if ex == nil {
 		ex = (&Extractor{}).Extract
 	}
-	return &Service{Store: store, jev: o.Jev, log: o.Log, ttl: ttl, extract: ex}
+	gen := o.Generate
+	if gen == nil {
+		gen = (&Extractor{Timeout: 5 * time.Minute}).Generate
+	}
+	return &Service{Store: store, jev: o.Jev, log: o.Log, ttl: ttl, extract: ex, generate: gen, now: time.Now}
 }
 
 func (s *Service) configured() bool { return s.jev != nil && s.jev.Configured() }
@@ -54,6 +76,12 @@ func (s *Service) configured() bool { return s.jev != nil && s.jev.Configured() 
 func (s *Service) Recall(ctx context.Context, prompt string, recent []Turn, skip map[int64]bool) []RecallPick {
 	// Lexical hits first, then the rest of the live facts (newest first) up to a cap.
 	// Jev judges relevance semantically, so small stores are sent whole.
+	if s.notes.Load() != nil && s.mu.TryLock() {
+		if err := s.syncIfChanged(ctx); err != nil {
+			log.Printf("[memory] sync: %v", err)
+		}
+		s.mu.Unlock()
+	}
 	last := recent
 	if len(last) > 2 {
 		last = last[len(last)-2:]
@@ -163,7 +191,10 @@ func (s *Service) Ingest(ctx context.Context, prompt string, recent []Turn, sour
 	}
 	stored := []*Fact{}
 	for _, e := range extracted {
-		f, err := s.Remember(ctx, e.Text, e.Kind, source)
+		f, err := s.RememberTopic(ctx, e.Text, e.Kind, e.Topic, source)
+		if err == ErrForgotten {
+			continue
+		}
 		if err != nil {
 			return stored, err
 		}
@@ -175,52 +206,89 @@ func (s *Service) Ingest(ctx context.Context, prompt string, recent []Turn, sour
 // Remember stores a fact, replacing an existing one if Jev says it's a
 // restatement or update. source is "tool" when empty.
 func (s *Service) Remember(ctx context.Context, text, kind, source string) (*Fact, error) {
+	return s.RememberTopic(ctx, text, kind, "", source)
+}
+
+// RememberTopic is Remember with the extractor's topic, which picks the note for plain
+// facts. With a vault the fact is written to its note first; ErrForgotten means Hanz
+// asked to forget it.
+func (s *Service) RememberTopic(ctx context.Context, text, kind, topic, source string) (*Fact, error) {
 	if source == "" {
 		source = "tool"
 	}
-	similar := s.candidates(text, 30)
-	var replaces int64
-	if len(similar) > 0 && s.configured() {
-		type existing struct {
-			ID   int64  `json:"id"`
-			Text string `json:"text"`
+	if s.notes.Load() == nil {
+		replaces := s.supersedes(ctx, text)
+		ttl := 0.0
+		if kind == Ephemeral {
+			ttl = s.ttl
 		}
-		ex := make([]existing, len(similar))
-		for i, f := range similar {
-			ex[i] = existing{f.ID, f.Text}
-		}
-		state := struct {
-			NewFact  string     `json:"new_fact"`
-			Existing []existing `json:"existing"`
-		}{text, ex}
-		questions := jev.Questions{"s": SupersedeQuestion(similar)}
-		res, err := s.jev.Evaluate(ctx, state, questions)
+		fact, err := s.Store.Insert(text, kind, source, ttl)
 		if err != nil {
-			log.Printf("[memory] supersede jev error: %s", err.Error())
-		} else {
-			replaces = DecideSupersede(res.Answers["s"], 0.6)
-			var meta any
-			if replaces != 0 {
-				meta = replaces
-			}
-			s.log.Record("memory.supersede", state, questions, res, map[string]any{"replaces": meta})
+			return nil, err
 		}
+		return fact, s.replaced(fact, replaces)
 	}
-	ttl := 0.0
-	if kind == Ephemeral {
-		ttl = s.ttl
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.syncIfChanged(ctx); err != nil {
+		log.Printf("[memory] sync: %v", err)
 	}
-	fact, err := s.Store.Insert(text, kind, source, ttl)
-	if err != nil {
+	text = oneLine(text)
+	if s.forgotten(ctx, text) {
+		return nil, ErrForgotten
+	}
+	b := s.batch()
+	var out *Fact
+	if err := b.remember(text, kind, topic, source, s.supersedes(ctx, text), "", "", &out); err != nil {
 		return nil, err
 	}
+	if err := b.commit(ctx, true); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Service) replaced(fact *Fact, replaces int64) error {
 	note := ""
 	if replaces != 0 {
 		if err := s.Store.Supersede(replaces, fact.ID); err != nil {
-			return fact, err
+			return err
 		}
 		note = fmt.Sprintf(", replaces #%d", replaces)
 	}
-	log.Printf("[memory] +#%d (%s%s) %s", fact.ID, kind, note, text)
-	return fact, nil
+	log.Printf("[memory] +#%d (%s%s) %s", fact.ID, fact.Kind, note, fact.Text)
+	return nil
+}
+
+// supersedes is the id of the live fact text restates or updates (0 for none), per Jev.
+func (s *Service) supersedes(ctx context.Context, text string) int64 {
+	similar := s.candidates(text, 30)
+	if len(similar) == 0 || !s.configured() {
+		return 0
+	}
+	type existing struct {
+		ID   int64  `json:"id"`
+		Text string `json:"text"`
+	}
+	ex := make([]existing, len(similar))
+	for i, f := range similar {
+		ex[i] = existing{f.ID, f.Text}
+	}
+	state := struct {
+		NewFact  string     `json:"new_fact"`
+		Existing []existing `json:"existing"`
+	}{text, ex}
+	questions := jev.Questions{"s": SupersedeQuestion(similar)}
+	res, err := s.jev.Evaluate(ctx, state, questions)
+	if err != nil {
+		log.Printf("[memory] supersede jev error: %s", err.Error())
+		return 0
+	}
+	replaces := DecideSupersede(res.Answers["s"], 0.6)
+	var meta any
+	if replaces != 0 {
+		meta = replaces
+	}
+	s.log.Record("memory.supersede", state, questions, res, map[string]any{"replaces": meta})
+	return replaces
 }

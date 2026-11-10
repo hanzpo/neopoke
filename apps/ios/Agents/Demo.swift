@@ -87,20 +87,28 @@ enum Demo {
 
         - [ ] Finish CS 241 assignment 5 [due:: \(day(-1))]
         - [ ] Study for the STAT 231 midterm [due:: \(day(1))]
+        - [ ] Fix calendar events losing their end time [agent:: 47] ^k3f9
+        - [x] Renew the bus pass
 
         # this term
 
-        - [ ] Finish reading DDIA chapter 7
+        - [ ] Finish reading DDIA chapter 7, see [[cs 241]]
         """,
         "goals.md": "# Goals\n\nShip the life manager on the phone.\nRun three times a week.\n",
         "areas/school/cs 241.md": """
         # CS 241
 
-        Foundations of sequential programs.
+        Foundations of **sequential programs**.
+
+        ## Dates
 
         - Midterm: Oct 30, 7pm, MC 2066
         - Assignments due Fridays at 5pm
         - Late policy: 2 slip days per term
+
+        ### Tools
+
+        Run `wlp4scan` on each test first.
 
         ```
         ./wlp4scan < input.wlp4 > tokens

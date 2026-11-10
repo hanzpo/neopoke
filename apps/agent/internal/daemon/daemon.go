@@ -48,6 +48,7 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tz"
 	"github.com/hanzpo/neopoke/apps/agent/internal/usage"
+	"github.com/hanzpo/neopoke/apps/agent/internal/vault"
 )
 
 // room is one Matrix room's conversation.
@@ -95,6 +96,7 @@ type Daemon struct {
 	google   *google.Auth
 	gmail    *google.Gmail
 	calendar *google.Calendar
+	notes    *vault.Vault
 	sites    *sites.Login
 	channels *channels.Store
 	pusher   *push.Pusher
@@ -501,6 +503,19 @@ func (d *Daemon) startBoard() error {
 	d.mu.Lock()
 	d.devices = devs
 	d.mu.Unlock()
+	canvas, err := NewCanvas(d.sqlDB)
+	if err != nil {
+		return err
+	}
+	notes := vault.New(getenv("NEOPOKE_VAULT", filepath.Join(os.Getenv("HOME"), "vault")), getenv("NSYNC_BIN", ""))
+	if notes == nil {
+		log.Printf("[board] no notes vault; notes and todos are off")
+	} else {
+		ctx, stop := context.WithCancel(context.Background())
+		d.addCloser(stop)
+		go tickFinishedTodos(ctx, notes, d.store, 20*time.Second)
+	}
+	d.notes = notes
 	port, _ := strconv.Atoi(getenv("NEOPOKE_BOARD_PORT", "7340"))
 	bound, closeFn, err := StartBoard(BoardDeps{
 		Store:        d.store,
@@ -517,6 +532,9 @@ func (d *Daemon) startBoard() error {
 		DefaultRoom:  d.boardRoom,
 		Audit:        d.audit,
 		Origins:      strings.Split(getenv("NEOPOKE_BOARD_ORIGINS", "https://agents.hanzpo.com,http://localhost:5173"), ","),
+		Vault:        notes,
+		Canvas:       canvas,
+		Today:        todaySources{d},
 	}, port)
 	if err != nil {
 		return err

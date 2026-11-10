@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/devices"
 	"github.com/hanzpo/neopoke/apps/agent/internal/googleid"
@@ -26,6 +27,7 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/sites"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
 	"github.com/hanzpo/neopoke/apps/agent/internal/usage"
+	"github.com/hanzpo/neopoke/apps/agent/internal/vault"
 )
 
 // BoardURL is where the board lives, for links back into it from chat.
@@ -162,6 +164,11 @@ type BoardDeps struct {
 	Chat     BoardChat
 	Pictures Pictures
 	Logins   Logins
+	// Vault is Hanz's notes (nil when the box has no nsync clone); Canvas the agents
+	// canvas layout; Today the Today page's other sources.
+	Vault  *vault.Vault
+	Canvas *Canvas
+	Today  TodayDeps
 }
 
 // maxBody leaves room for MaxImages pictures as base64 plus the text.
@@ -220,7 +227,11 @@ done:
 }
 
 // Board is the board's HTTP handler.
-type Board struct{ deps BoardDeps }
+type Board struct {
+	deps    BoardDeps
+	hubOnce sync.Once
+	streams *streamHub
+}
 
 // NewBoard makes the handler.
 func NewBoard(deps BoardDeps) *Board { return &Board{deps: deps} }
@@ -533,6 +544,9 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 	if p(1) == "logins" && d.Logins != nil {
 		return bd.logins(w, r, cors, send, p, decoded)
 	}
+	if handled, err := bd.handleLife(w, r, p, cors, send); handled || err != nil {
+		return err
+	}
 	if p(1) != "tasks" {
 		send(404, map[string]string{"error": "not found"})
 		return nil
@@ -564,35 +578,11 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 		if err != nil {
 			return err
 		}
-		room := d.DefaultRoom()
-		if !truthy(b["goal"]) {
-			send(400, map[string]string{"error": "goal required"})
-			return nil
-		}
-		if room == "" {
-			send(409, map[string]string{"error": "no chat room to report to yet; message neo once first"})
-			return nil
-		}
-		goal := str(b["goal"])
-		agent := agentOf(b, d.DefaultAgent)
-		if err := tasks.CheckAgent(agent); err != nil {
-			send(400, map[string]string{"error": err.Error()})
-			return nil
-		}
-		kind := kindOf(b)
-		if kind == "" {
-			kind = d.ChooseKind(ctx, goal, "")
-		}
-		t, err := d.Store.Create(room, goal, optStr(b, "context"), tasks.CreateOptions{Kind: kind, Host: hostOf(b), Cwd: optStr(b, "cwd"), Agent: agent})
+		status, out, err := bd.createTask(ctx, b)
 		if err != nil {
 			return err
 		}
-		if kind == tasks.Durable {
-			d.Durable.Pump()
-		} else {
-			d.Runner.Pump()
-		}
-		send(201, boardTask(d.Store.Get(t.ID), nil))
+		send(status, out)
 		return nil
 	}
 
@@ -831,6 +821,38 @@ func (bd *Board) logins(w http.ResponseWriter, r *http.Request, cors map[string]
 var apnsToken = regexp.MustCompile(`(?i)^[0-9a-f]{32,200}$`)
 
 // boardTask is a task for the board: no hook token, and its attach command (null for workers).
+// createTask starts a task from a board request body (goal, context, kind, host, cwd,
+// agent): the status and body to answer with, the task's map on success.
+func (bd *Board) createTask(ctx context.Context, b map[string]any) (int, map[string]any, error) {
+	d := bd.deps
+	room := d.DefaultRoom()
+	if !truthy(b["goal"]) {
+		return 400, map[string]any{"error": "goal required"}, nil
+	}
+	if room == "" {
+		return 409, map[string]any{"error": "no chat room to report to yet; message neo once first"}, nil
+	}
+	goal := str(b["goal"])
+	agent := agentOf(b, d.DefaultAgent)
+	if err := tasks.CheckAgent(agent); err != nil {
+		return 400, map[string]any{"error": err.Error()}, nil
+	}
+	kind := kindOf(b)
+	if kind == "" {
+		kind = d.ChooseKind(ctx, goal, optStr(b, "context"))
+	}
+	t, err := d.Store.Create(room, goal, optStr(b, "context"), tasks.CreateOptions{Kind: kind, Host: hostOf(b), Cwd: optStr(b, "cwd"), Agent: agent})
+	if err != nil {
+		return 0, nil, err
+	}
+	if kind == tasks.Durable {
+		d.Durable.Pump()
+	} else {
+		d.Runner.Pump()
+	}
+	return 201, boardTask(d.Store.Get(t.ID), nil), nil
+}
+
 func boardTask(t *tasks.Task, extra map[string]any) map[string]any {
 	var attach any
 	if t.Kind == tasks.Durable {

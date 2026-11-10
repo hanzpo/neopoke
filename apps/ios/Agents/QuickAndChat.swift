@@ -65,6 +65,7 @@ struct ChatView: View {
     private struct Line: Identifiable {
         let id: String
         let mine: Bool
+        var who = "user"
         let text: String
         let date: Date?
         var images: [String] = []
@@ -77,7 +78,7 @@ struct ChatView: View {
     private static let gap: TimeInterval = 15 * 60
 
     private var lines: [Line] {
-        let sent: [Line] = (chat?.turns ?? []).map { Line(id: "t\($0.id)", mine: $0.role == "user", text: $0.text, date: $0.ts.date, images: $0.images ?? []) }
+        let sent: [Line] = (chat?.turns ?? []).map { Line(id: "t\($0.id)", mine: $0.role == "user", who: $0.role, text: $0.text, date: $0.ts.date, images: $0.images ?? []) }
         let sending: [Line] = pending.map { Line(id: $0.id.uuidString, mine: true, text: $0.text, date: nil, outgoing: $0) }
         return sent + sending
     }
@@ -155,8 +156,14 @@ struct ChatView: View {
                             .padding(.horizontal, 12)
                             .padding(.top, i == 0 ? 4 : 24)
                     }
-                    message(line)
-                        .padding(.top, stamp != nil ? 10 : prev?.mine != line.mine ? 18 : 8)
+                    let gap: CGFloat = stamp != nil ? 10 : prev?.mine != line.mine ? 18 : 8
+                    if !line.mine && (prev == nil || prev?.who != line.who || stamp != nil) {
+                        author(line)
+                            .padding(.top, stamp != nil ? 10 : prev == nil ? 0 : 18)
+                        message(line).padding(.top, 6)
+                    } else {
+                        message(line).padding(.top, gap)
+                    }
                     if let out = line.outgoing, out.failed {
                         Button { retry(out) } label: {
                             Text("Not sent. Tap to retry").font(.inter(12, .medium)).foregroundStyle(Color.tRed)
@@ -170,7 +177,7 @@ struct ChatView: View {
                     Text("Thinking…")
                         .font(.inter(15, .medium))
                         .foregroundStyle(Color.text3)
-                        .padding(.horizontal, 12)
+                        .padding(.leading, MessageText.inset)
                         .padding(.top, 18)
                         .transition(.opacity)
                         .accessibilityLabel("neo is thinking")
@@ -221,9 +228,17 @@ struct ChatView: View {
         return "\(d.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())), \(time)"
     }
 
+    @ViewBuilder private func author(_ line: Line) -> some View {
+        if line.who == "system" && !channel.main {
+            Who(name: channel.name, time: line.date) { ChannelAvatar(kind: channel.kind, size: 20) }
+        } else {
+            Who(name: "neo", time: line.date) { NeoAvatar() }
+        }
+    }
+
     private func message(_ line: Line) -> some View {
         VStack(alignment: line.mine ? .trailing : .leading, spacing: 6) {
-            if line.hasPictures { pictures(line).padding(.leading, line.mine ? 0 : 12) }
+            if line.hasPictures { pictures(line).padding(.leading, line.mine ? 0 : MessageText.inset) }
             if !line.text.isEmpty || !line.hasPictures {
                 MessageText(text: line.text, mine: line.mine)
                     .contextMenu {
@@ -245,11 +260,48 @@ struct ChatView: View {
     }
 }
 
-/// Your message in a box; the agent's reply as plain text, lined up with the words in the box.
+/// Who wrote a run of replies, as at the top of a Linear comment: avatar, name and time.
+struct Who<Avatar: View>: View {
+    let name: String
+    let time: Date?
+    @ViewBuilder var avatar: Avatar
+
+    var body: some View {
+        HStack(spacing: 8) {
+            avatar.frame(width: 20, height: 20).clipShape(Circle())
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(name).font(.inter(14, .medium)).foregroundStyle(Color.text1)
+                if let time {
+                    Text(time.formatted(date: .omitted, time: .shortened)).font(.inter(13)).foregroundStyle(Color.text4).monospacedDigit()
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct NeoAvatar: View {
+    var body: some View { Image("Mark").resizable().scaledToFill().clipShape(Circle()) }
+}
+
+/// An agent's avatar: the first letter of its name.
+struct InitialAvatar: View {
+    let name: String
+    var body: some View {
+        Text(String(name.prefix(1))).font(.inter(10, .semibold)).foregroundStyle(Color.text2)
+            .frame(width: 20, height: 20)
+            .background(Color.white.opacity(0.1), in: Circle())
+    }
+}
+
+/// Your message in a box; the other side's reply as plain text, lined up under its author's name.
 struct MessageText: View {
     let text: String
     let mine: Bool
     var size: CGFloat = 16
+
+    /// where the other side's text starts: past the 20pt avatar and its 8pt gap
+    static let inset: CGFloat = 28
 
     var body: some View {
         if mine {
@@ -268,7 +320,8 @@ struct MessageText: View {
                 .foregroundStyle(Color.text2)
                 .tint(Color.link)
                 .lineSpacing(3)
-                .padding(.horizontal, 12)
+                .padding(.leading, Self.inset)
+                .padding(.trailing, 12)
         }
     }
 }

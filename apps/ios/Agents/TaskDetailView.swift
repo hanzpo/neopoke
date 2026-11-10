@@ -155,6 +155,22 @@ private enum Block: Hashable {
     case say(TranscriptEntry)
     case compact(TranscriptEntry)
     case steps([TranscriptEntry])
+
+    /// the agent's own: its replies and its steps
+    var agent: Bool {
+        switch self {
+        case .say(let e): e.role != "user"
+        case .steps: true
+        case .compact: false
+        }
+    }
+
+    var date: Date? {
+        switch self {
+        case .say(let e), .compact(let e): e.ts?.date
+        case .steps(let items): items.first?.ts?.date
+        }
+    }
 }
 
 private func blocks(_ entries: [TranscriptEntry]) -> [Block] {
@@ -214,11 +230,15 @@ struct ConversationView: View {
                 // Not lazy: animating to the bottom of a lazy stack lands on rows it hasn't
                 // built yet and shows blank until the next scroll. The transcript is capped.
                 VStack(alignment: .leading, spacing: 16) {
-                    ForEach(Array(blocks(entries).enumerated()), id: \.offset) { _, b in
-                        switch b {
-                        case .say(let e): say(e)
-                        case .compact(let e): CompactedView(entry: e)
-                        case .steps(let items): StepsView(items: items)
+                    let all = blocks(entries)
+                    ForEach(Array(all.enumerated()), id: \.offset) { i, b in
+                        if b.agent && (i == 0 || !all[i - 1].agent) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Who(name: who, time: b.date) { InitialAvatar(name: who) }
+                                block(b)
+                            }
+                        } else {
+                            block(b)
                         }
                     }
                     ForEach(pending) { p in
@@ -234,7 +254,7 @@ struct ConversationView: View {
                     }
                     if task.status == .running {
                         Text("Thinking…").font(.inter(15, .medium)).foregroundStyle(Color.text3)
-                            .padding(.horizontal, 12)
+                            .padding(.leading, MessageText.inset)
                             .accessibilityLabel("\(task.durable ? task.agentLabel : "The worker") is working")
                     }
                 }
@@ -295,13 +315,21 @@ struct ConversationView: View {
         }
     }
 
+    @ViewBuilder private func block(_ b: Block) -> some View {
+        switch b {
+        case .say(let e): say(e)
+        case .compact(let e): CompactedView(entry: e)
+        case .steps(let items): StepsView(items: items)
+        }
+    }
+
     private func say(_ e: TranscriptEntry) -> some View {
         let you = e.role == "user"
         let text = you ? (e.text.components(separatedBy: "\n\nYou are durable task #").first ?? e.text) : e.text
         return VStack(alignment: you ? .trailing : .leading, spacing: 6) {
             if let images = e.images, !images.isEmpty {
                 PictureGrid(sources: images.map { .remote($0) }, alignment: you ? .trailing : .leading) { viewing = Viewed(image: $0) }
-                    .padding(.leading, you ? 0 : 12)
+                    .padding(.leading, you ? 0 : MessageText.inset)
             }
             if !text.isEmpty || (e.images ?? []).isEmpty {
                 MessageText(text: text, mine: you)
@@ -382,7 +410,8 @@ struct StepsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, MessageText.inset)
+        .padding(.trailing, 12)
     }
 }
 

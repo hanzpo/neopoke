@@ -458,10 +458,14 @@ enum Demo {
         [
             "room": "!jobs:hanzpo.com", "busy": false,
             "turns": [
-                ["id": 1, "role": "assistant", "ts": ago(1490),
+                ["id": 1, "role": "system", "ts": ago(1490),
                  "text": "[swejobs] 2 new postings:\n**Vercel** Software Engineer, Runtime\n**Ramp** Frontend Engineer"],
-                ["id": 2, "role": "assistant", "ts": ago(48),
+                ["id": 2, "role": "system", "ts": ago(48),
                  "text": "[swejobs] 3 new postings:\n**Linear** Product Engineer\n**Figma** Software Engineer, New Grad\n**Stripe** Backend Intern"],
+                ["id": 3, "role": "user", "ts": ago(20), "text": "Which of these take new grads?"],
+                ["id": 4, "role": "assistant", "ts": ago(19),
+                 "text": "Figma's role is for new grads. Linear and Stripe ask for a year or more, though Stripe's is an internship you could still apply to."],
+                ["id": 5, "role": "assistant", "ts": ago(19), "text": "Want me to draft the Figma application?"],
             ],
         ]
     }

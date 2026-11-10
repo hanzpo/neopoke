@@ -32,7 +32,7 @@ What neo, Hanz's assistant, knows about him. neo reads these notes before it ans
 
 - [[preferences]]: how Hanz likes things done
 - [[about]]: facts about Hanz
-- [[goals]]: what he's working towards
+- [[neo-goals]]: what he's working towards
 - [[school]]: courses, terms, exams
 - [[people]]: people in his life
 - [[projects]]: things he builds or runs
@@ -58,6 +58,9 @@ func (s *Service) UseVault(ctx context.Context, v *vault.Vault) (created bool, e
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.notes.Store(v)
+	if err := renameOld(ctx, v); err != nil {
+		return false, err
+	}
 	if _, err := os.Stat(filepath.Join(v.Root, filepath.FromSlash(NotesDir))); errors.Is(err, os.ErrNotExist) {
 		created = true
 		if err := s.Store.Unplace(); err != nil {
@@ -73,6 +76,27 @@ func (s *Service) UseVault(ctx context.Context, v *vault.Vault) (created bool, e
 	return created, s.syncNow(ctx)
 }
 
+// renameOld moves notes made under names that clash with others in the vault to their
+// current names, fixing links to them.
+func renameOld(ctx context.Context, v *vault.Vault) error {
+	moves := [][2]string{{NotesDir + "/README.md", Overview}}
+	for t, f := range files {
+		moves = append(moves, [2]string{NotesDir + "/" + t + ".md", NotesDir + "/" + f + ".md"})
+	}
+	for _, m := range moves {
+		if _, err := v.Read(m[0]); err != nil {
+			continue
+		}
+		if _, err := v.Read(m[1]); err == nil {
+			continue
+		}
+		if err := v.Move(ctx, m[0], m[1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Service) today() string { return day(s.now()) }
 
 func (s *Service) create(ctx context.Context) error {
@@ -82,15 +106,15 @@ func (s *Service) create(ctx context.Context) error {
 			return err
 		}
 	}
-	r, err := b.doc(NotesDir + "/README.md")
+	r, err := b.doc(Overview)
 	if err != nil {
 		return err
 	}
 	if r.file == nil {
 		r.lines = strings.Split(fmt.Sprintf(readme, s.today()), "\n")
 	}
-	if idx, err := b.doc("agents/INDEX.md"); err == nil && idx.file != nil && !strings.Contains(idx.text(), "neo/README") {
-		idx.add("", "## neo", "", "- [neo's memory](neo/README.md): what Hanz's assistant knows about him, one note per topic")
+	if idx, err := b.doc("agents/INDEX.md"); err == nil && idx.file != nil && !strings.Contains(idx.text(), "neo/neo-overview") && !strings.Contains(idx.text(), "neo/README") {
+		idx.add("", "## neo", "", "- [neo's memory](neo/neo-overview.md): what Hanz's assistant knows about him, one note per topic")
 	}
 	return b.commit(ctx, false)
 }
@@ -115,7 +139,7 @@ func (b *batch) doc(path string) (*doc, error) {
 	case err == nil:
 		d = &doc{path: path, file: f, lines: strings.Split(f.Text, "\n")}
 	case errors.Is(err, vault.ErrNotFound) && strings.HasPrefix(path, NotesDir+"/"):
-		topic := strings.TrimSuffix(filepath.Base(path), ".md")
+		topic := topicOfFile(filepath.Base(path))
 		d = newDoc(path, titles[topic], b.s.today())
 	case errors.Is(err, vault.ErrNotFound):
 		d = &doc{path: path}

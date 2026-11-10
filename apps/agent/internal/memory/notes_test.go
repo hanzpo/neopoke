@@ -43,7 +43,11 @@ func noted(t *testing.T, j jev.Evaluator, files map[string]string, o Options) (*
 
 func note(t *testing.T, v *vault.Vault, topic string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(v.Root, NotesDir, topic+".md"))
+	path := filepath.Join(v.Root, filepath.FromSlash(notePath(topic)))
+	if topic == "README" {
+		path = filepath.Join(v.Root, filepath.FromSlash(Overview))
+	}
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +87,7 @@ func TestUseVaultCreatesTheNotes(t *testing.T) {
 		t.Fatal(note(t, v, "about"))
 	}
 	idx, _ := os.ReadFile(filepath.Join(v.Root, "agents/INDEX.md"))
-	if !strings.Contains(string(idx), "- x\n\n## neo\n\n- [neo's memory](neo/README.md)") {
+	if !strings.Contains(string(idx), "- x\n\n## neo\n\n- [neo's memory](neo/neo-overview.md)") {
 		t.Fatal(string(idx))
 	}
 	if created, err := s.UseVault(context.Background(), v); created || err != nil {
@@ -518,5 +522,21 @@ func TestEntryRoundTripAndOps(t *testing.T) {
 	}
 	if got := ParseFacts(`[{"text":"Hanz takes CS 241.","kind":"fact","topic":"school"},{"text":"Hanz likes jazz.","kind":"preference","topic":"music"}]`); got[0].Topic != "school" || got[1].Topic != "" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestOldNoteNamesAreMovedToTheirNewNames(t *testing.T) {
+	s, v, _ := noted(t, &fakeJev{}, map[string]string{
+		NotesDir + "/README.md": "# neo's memory\n",
+		NotesDir + "/goals.md":  "---\ntags: [neo, kb, memory]\n---\n# Goals\n- Hanz wants to run a marathon. [since:: 2026-11-10] ^abc123\n",
+	}, Options{})
+	if _, err := os.Stat(filepath.Join(v.Root, NotesDir, "goals.md")); !os.IsNotExist(err) {
+		t.Fatal("goals.md still there")
+	}
+	if lineOf(note(t, v, "goals"), "marathon") == "" || !strings.Contains(note(t, v, "README"), "neo's memory") {
+		t.Fatal(note(t, v, "goals"))
+	}
+	if f := s.Store.Search("marathon", 5); len(f) != 1 || f[0].Kind != Goal {
+		t.Fatalf("%+v", f)
 	}
 }

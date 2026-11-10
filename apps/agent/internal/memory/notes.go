@@ -39,7 +39,30 @@ func isTopic(t string) bool {
 	return false
 }
 
-func notePath(topic string) string { return NotesDir + "/" + topic + ".md" }
+// files are topic notes whose plain name is taken elsewhere in Hanz's vault, where
+// names must be unique for [[links]] to resolve.
+var files = map[string]string{"goals": "neo-goals"}
+
+// Overview is the folder's hub note, named like the vault's other domain hubs.
+const Overview = NotesDir + "/neo-overview.md"
+
+func notePath(topic string) string {
+	if f, ok := files[topic]; ok {
+		return NotesDir + "/" + f + ".md"
+	}
+	return NotesDir + "/" + topic + ".md"
+}
+
+// topicOfFile is the topic a note file holds.
+func topicOfFile(name string) string {
+	name = strings.TrimSuffix(name, ".md")
+	for t, f := range files {
+		if f == name {
+			return t
+		}
+	}
+	return name
+}
 
 // kindOf is the kind of fact a note holds.
 func kindOf(topic string) string {

@@ -57,7 +57,7 @@ supersedes a restated/updated one (history kept). neo also has `remember`,
 `memory.migrate`).
 
 With a vault (`NEOPOKE_VAULT`), the facts live as notes Hanz can read and edit, in
-`agents/neo/`: `preferences.md`, `about.md`, `goals.md`, `school.md`, `people.md`,
+`agents/neo/`: `preferences.md`, `about.md`, `neo-goals.md`, `school.md`, `people.md`,
 `projects.md`, `for-now.md`, plus `forgotten.md` and a short `README.md`. Each fact
 is one line, `- <sentence> [since:: YYYY-MM-DD] [expires:: YYYY-MM-DD] ^<id>`, with
 `expires` only in `for-now.md`. The note is picked from the kind (preference, goal,

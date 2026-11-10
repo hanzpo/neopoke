@@ -18,54 +18,60 @@ import (
 
 // Spec describes one known setting. Type is "number", "string", "boolean" or "string[]".
 type Spec struct {
-	Key         string
+	Key string
+	// Label is the setting's name in the board's settings.
+	Label       string
 	Type        string
 	Default     any
 	Description string
 	Min, Max    *float64
-	OneOf       []string
+	// OneOf limits a string, or each item of a string list, to these values.
+	OneOf []string
+	// NonEmpty refuses an empty list.
+	NonEmpty bool
 }
 
 func f(v float64) *float64 { return &v }
 
 // Catalogue is every known setting, in display order. Add here when a new tunable appears.
 var Catalogue = []Spec{
-	{Key: "thread.idle_minutes", Type: "number", Default: 60.0, Min: f(5), Max: f(1440), Description: "Minutes of silence before a conversation resets on its own"},
-	{Key: "workers.max_concurrent", Type: "number", Default: 3.0, Min: f(1), Max: f(8), Description: "How many background workers may run at once"},
-	{Key: "notify.room", Type: "string", Default: "", Description: "Matrix room id where recipes post (defaults to the owner DM)"},
-	{Key: "inbox.room", Type: "string", Default: "", Description: "Matrix room for urgent-email interrupts, the Inbox channel (defaults to notify.room)"},
-	{Key: "school.room", Type: "string", Default: "", Description: "Matrix room for D2L deadlines, the School channel (defaults to notify.room)"},
-	{Key: "d2l.courses", Type: "string[]", Default: []string{}, Description: "D2L course name prefixes to monitor, e.g. ECON 371"},
-	{Key: "d2l.remind_hours", Type: "number", Default: 36.0, Min: f(1), Max: f(336), Description: "Post a reminder when a deadline is within this many hours"},
-	{Key: "d2l.digest_days", Type: "number", Default: 7.0, Min: f(1), Max: f(60), Description: "How far ahead the morning digest looks"},
-	{Key: "email.urgent_interrupt", Type: "boolean", Default: true, Description: "Post right away when an email needs action now (else it waits for the morning brief)"},
-	{Key: "email.calendar_events", Type: "boolean", Default: true, Description: "Add interviews, assessment deadlines and appointments from email to the calendar"},
-	{Key: "email.lookback_hours", Type: "number", Default: 24.0, Min: f(1), Max: f(168), Description: "How far back email triage looks for new mail"},
-	{Key: "calendar.remind_minutes", Type: "number", Default: 30.0, Min: f(0), Max: f(1440), Description: "Minutes before a timed event to post a reminder (0 disables)"},
-	{Key: "brief.enabled", Type: "boolean", Default: true, Description: "Post the 8am brief (today's events, deadlines, mail needing action)"},
-	{Key: "courses.sites", Type: "string[]", Default: []string{}, Description: "Public course pages with deadline tables, as 'COURSE|URL', e.g. CS 240|https://student.cs.uwaterloo.ca/~cs240/f26/assignments.phtml"},
-	{Key: "deadlines.sync_calendar", Type: "boolean", Default: true, Description: "Mirror upcoming deadlines into the main Google Calendar (with 1-day and 2-hour reminders)"},
-	{Key: "sites.logins", Type: "string[]", Default: []string{
+	{Key: "thread.idle_minutes", Label: "Conversation reset after", Type: "number", Default: 60.0, Min: f(5), Max: f(1440), Description: "Minutes of silence before a conversation resets on its own"},
+	{Key: "workers.max_concurrent", Label: "Workers at once", Type: "number", Default: 3.0, Min: f(1), Max: f(8), Description: "How many background workers may run at once"},
+	{Key: "notify.room", Label: "Notification room", Type: "string", Default: "", Description: "Matrix room id where recipes post (defaults to the owner DM)"},
+	{Key: "inbox.room", Label: "Inbox room", Type: "string", Default: "", Description: "Matrix room for urgent-email interrupts, the Inbox channel (defaults to notify.room)"},
+	{Key: "school.room", Label: "School room", Type: "string", Default: "", Description: "Matrix room for D2L deadlines, the School channel (defaults to notify.room)"},
+	{Key: "d2l.courses", Label: "D2L courses", Type: "string[]", Default: []string{}, Description: "D2L course name prefixes to monitor, e.g. ECON 371"},
+	{Key: "d2l.remind_hours", Label: "Deadline reminder", Type: "number", Default: 36.0, Min: f(1), Max: f(336), Description: "Post a reminder when a deadline is within this many hours"},
+	{Key: "d2l.digest_days", Label: "Deadline digest range", Type: "number", Default: 7.0, Min: f(1), Max: f(60), Description: "How far ahead the morning digest looks"},
+	{Key: "email.urgent_interrupt", Label: "Urgent email right away", Type: "boolean", Default: true, Description: "Post right away when an email needs action now (else it waits for the morning brief)"},
+	{Key: "email.calendar_events", Label: "Add events from email", Type: "boolean", Default: true, Description: "Add interviews, assessment deadlines and appointments from email to the calendar"},
+	{Key: "email.lookback_hours", Label: "Email lookback", Type: "number", Default: 24.0, Min: f(1), Max: f(168), Description: "How far back email triage looks for new mail"},
+	{Key: "calendar.remind_minutes", Label: "Event reminder", Type: "number", Default: 30.0, Min: f(0), Max: f(1440), Description: "Minutes before a timed event to post a reminder (0 disables)"},
+	{Key: "brief.enabled", Label: "Morning brief", Type: "boolean", Default: true, Description: "Post the 8am brief (today's events, deadlines, mail needing action)"},
+	{Key: "courses.sites", Label: "Course pages", Type: "string[]", Default: []string{}, Description: "Public course pages with deadline tables, as 'COURSE|URL', e.g. CS 240|https://student.cs.uwaterloo.ca/~cs240/f26/assignments.phtml"},
+	{Key: "deadlines.sync_calendar", Label: "Deadlines on calendar", Type: "boolean", Default: true, Description: "Mirror upcoming deadlines into the main Google Calendar (with 1-day and 2-hour reminders)"},
+	{Key: "sites.logins", Label: "Site logins", Type: "string[]", Default: []string{
 		"uwaterloo|uwaterloo.ca|https://uwaterloo.ca/final-examination-schedule/saml_login?destination=%2Ffinal-examination-schedule%2F%3Fcheck_logged_in%3D1|https://uwaterloo.ca",
 		"uwaterloo-learn|learn.uwaterloo.ca,outline.uwaterloo.ca|https://learn.uwaterloo.ca/d2l/login?target=%2fd2l%2fhome|https://learn.uwaterloo.ca|uwaterloo",
 	}, Description: "Sites neo can log into itself, as 'SITE|host1,host2|login URL|done origin|optional credential SITE'; credentials live in secrets/site-SITE.json"},
-	{Key: "swejobs.enabled", Type: "boolean", Default: true, Description: "Watch company boards for new SWE/quant internships every minute"},
-	{Key: "swejobs.room", Type: "string", Default: "", Description: "Matrix room for internship alerts (defaults to notify.room)"},
-	{Key: "swejobs.allow", Type: "string[]", Default: []string{}, Description: "Extra companies to alert on even if not in the curated list or Jev says no, e.g. Rilla"},
-	{Key: "swejobs.block", Type: "string[]", Default: []string{}, Description: "Companies never to alert on, whatever the list or Jev says"},
-	{Key: "swejobs.jev_threshold", Type: "number", Default: 0.85, Min: f(0), Max: f(1), Description: "Jev P(elite or hot startup) a new company must reach to count as Shopify/Rilla/Kalshi tier"},
-	{Key: "cycle.enabled", Type: "boolean", Default: false, Description: "Post reminders from Hanz's partner's cycle (fertile window, ovulation, period) in the Cycle channel"},
-	{Key: "cycle.last_period", Type: "string", Default: "", Description: "First day of her most recent period, YYYY-MM-DD; set it whenever Hanz says a new one started"},
-	{Key: "cycle.length", Type: "number", Default: 28.0, Min: f(21), Max: f(45), Description: "Her usual cycle length in days (ovulation is taken as 14 days before the next period)"},
-	{Key: "cycle.name", Type: "string", Default: "", Description: "Her name, for the cycle reminders (blank: \"her\")"},
-	{Key: "errors.room", Type: "string", Default: "", Description: "Matrix room for errors and the fix tasks they open, the Errors channel (defaults to notify.room)"},
-	{Key: "cycle.room", Type: "string", Default: "", Description: "Matrix room for cycle reminders, the Cycle channel (defaults to notify.room)"},
-	{Key: "memory.recall_max", Type: "number", Default: 5.0, Min: f(0), Max: f(20), Description: "Max remembered facts injected per turn (0 disables recall)"},
-	{Key: "memory.recent_turns", Type: "number", Default: 20.0, Min: f(0), Max: f(100), Description: "Messages from the end of the chat given to each new conversation thread (0 disables)"},
-	{Key: "durable.agent", Type: "string", Default: "claude", OneOf: []string{"claude", "codex", "opencode"}, Description: "Coding agent for durable tasks that don't name one: claude, codex or opencode"},
-	{Key: "durable.model.claude", Type: "string", Default: "", Description: "Model for Claude Code tasks (blank: Claude Code's default)"},
-	{Key: "durable.model.codex", Type: "string", Default: "", Description: "Model for Codex tasks, e.g. gpt-5.6-luna (blank: Codex's default)"},
-	{Key: "durable.model.opencode", Type: "string", Default: "", Description: "Model for OpenCode tasks as provider/model, e.g. opencode-go/glm-5.3-flash (blank: OpenCode's default)"},
+	{Key: "swejobs.enabled", Label: "Internship alerts", Type: "boolean", Default: true, Description: "Watch company boards for new SWE/quant internships every minute"},
+	{Key: "swejobs.room", Label: "Internship room", Type: "string", Default: "", Description: "Matrix room for internship alerts (defaults to notify.room)"},
+	{Key: "swejobs.allow", Label: "Always alert on", Type: "string[]", Default: []string{}, Description: "Extra companies to alert on even if not in the curated list or Jev says no, e.g. Rilla"},
+	{Key: "swejobs.block", Label: "Never alert on", Type: "string[]", Default: []string{}, Description: "Companies never to alert on, whatever the list or Jev says"},
+	{Key: "swejobs.jev_threshold", Label: "New company bar", Type: "number", Default: 0.85, Min: f(0), Max: f(1), Description: "Jev P(elite or hot startup) a new company must reach to count as Shopify/Rilla/Kalshi tier"},
+	{Key: "cycle.enabled", Label: "Cycle reminders", Type: "boolean", Default: false, Description: "Post reminders from Hanz's partner's cycle (fertile window, ovulation, period) in the Cycle channel"},
+	{Key: "cycle.last_period", Label: "Last period", Type: "string", Default: "", Description: "First day of her most recent period, YYYY-MM-DD; set it whenever Hanz says a new one started"},
+	{Key: "cycle.length", Label: "Cycle length", Type: "number", Default: 28.0, Min: f(21), Max: f(45), Description: "Her usual cycle length in days (ovulation is taken as 14 days before the next period)"},
+	{Key: "cycle.name", Label: "Her name", Type: "string", Default: "", Description: "Her name, for the cycle reminders (blank: \"her\")"},
+	{Key: "errors.room", Label: "Errors room", Type: "string", Default: "", Description: "Matrix room for errors and the fix tasks they open, the Errors channel (defaults to notify.room)"},
+	{Key: "cycle.room", Label: "Cycle room", Type: "string", Default: "", Description: "Matrix room for cycle reminders, the Cycle channel (defaults to notify.room)"},
+	{Key: "memory.recall_max", Label: "Facts per turn", Type: "number", Default: 5.0, Min: f(0), Max: f(20), Description: "Max remembered facts injected per turn (0 disables recall)"},
+	{Key: "memory.recent_turns", Label: "Messages carried over", Type: "number", Default: 20.0, Min: f(0), Max: f(100), Description: "Messages from the end of the chat given to each new conversation thread (0 disables)"},
+	{Key: "durable.agents", Label: "Agents offered", Type: "string[]", Default: []string{"claude", "opencode"}, OneOf: []string{"claude", "codex", "opencode"}, NonEmpty: true, Description: "Coding agents new durable tasks can use; the others stay installed but aren't offered"},
+	{Key: "durable.agent", Label: "Default agent", Type: "string", Default: "claude", OneOf: []string{"claude", "codex", "opencode"}, Description: "Coding agent for durable tasks that don't name one; the first offered agent when this one is off"},
+	{Key: "durable.model.claude", Label: "Claude model", Type: "string", Default: "", Description: "Model for Claude Code tasks (blank: Claude Code's default)"},
+	{Key: "durable.model.codex", Label: "Codex model", Type: "string", Default: "", Description: "Model for Codex tasks, e.g. gpt-5.6-luna (blank: Codex's default)"},
+	{Key: "durable.model.opencode", Label: "OpenCode model", Type: "string", Default: "", Description: "Model for OpenCode tasks as provider/model, e.g. opencode-go/glm-5.3-flash (blank: OpenCode's default)"},
 }
 
 // Lookup returns the spec for key.
@@ -195,15 +201,32 @@ type Entry struct {
 	Description string `json:"description"`
 	Overridden  bool   `json:"overridden"`
 	known       bool
+	spec        Spec
 }
 
-// MarshalJSON keeps a known key's default even when it is "" or false.
+// MarshalJSON keeps a known key's default even when it is "" or false, and adds what a
+// form needs to edit it: label, type, limits and choices.
 func (e Entry) MarshalJSON() ([]byte, error) {
 	m := map[string]any{"key": e.Key, "value": e.Value, "description": e.Description, "overridden": e.Overridden}
+	order := []string{"key", "value", "default", "description", "overridden"}
 	if e.known {
 		m["default"] = e.Default
+		m["label"], m["type"] = e.spec.Label, e.spec.Type
+		order = append(order, "label", "type")
+		if e.spec.Min != nil {
+			m["min"] = *e.spec.Min
+			order = append(order, "min")
+		}
+		if e.spec.Max != nil {
+			m["max"] = *e.spec.Max
+			order = append(order, "max")
+		}
+		if len(e.spec.OneOf) > 0 {
+			m["choices"] = e.spec.OneOf
+			order = append(order, "choices")
+		}
 	}
-	return marshalOrdered(m, []string{"key", "value", "default", "description", "overridden"})
+	return marshalOrdered(m, order)
 }
 
 // List is every known key with its effective value, plus any unknown overrides.
@@ -237,7 +260,7 @@ func (s *Store) List() ([]Entry, error) {
 		if !ok {
 			v = spec.Default
 		}
-		out = append(out, Entry{Key: spec.Key, Value: v, Default: spec.Default, Description: spec.Description, Overridden: ok, known: true})
+		out = append(out, Entry{Key: spec.Key, Value: v, Default: spec.Default, Description: spec.Description, Overridden: ok, known: true, spec: spec})
 	}
 	for _, o := range over {
 		if _, ok := Lookup(o.k); !ok {
@@ -296,9 +319,16 @@ func Coerce(spec Spec, raw any) (any, error) {
 		}
 		out := []string{}
 		for _, x := range items {
-			if x = strings.TrimSpace(x); x != "" {
-				out = append(out, x)
+			if x = strings.TrimSpace(x); x == "" || slices.Contains(out, x) {
+				continue
 			}
+			if len(spec.OneOf) > 0 && !slices.Contains(spec.OneOf, x) {
+				return nil, fmt.Errorf("%s: %q isn't one of %s", key, x, strings.Join(spec.OneOf, ", "))
+			}
+			out = append(out, x)
+		}
+		if spec.NonEmpty && len(out) == 0 {
+			return nil, fmt.Errorf("%s needs at least one", key)
 		}
 		return out, nil
 	default:

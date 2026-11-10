@@ -63,7 +63,7 @@ func TestDefaultsSetResetList(t *testing.T) {
 		t.Fatal("custom")
 	}
 	b, _ := json.Marshal(find("notify.room"))
-	if string(b) != `{"key":"notify.room","value":"","default":"","description":"Matrix room id where recipes post (defaults to the owner DM)","overridden":false}` {
+	if string(b) != `{"key":"notify.room","value":"","default":"","description":"Matrix room id where recipes post (defaults to the owner DM)","overridden":false,"label":"Notification room","type":"string"}` {
 		t.Fatal(string(b))
 	}
 	b, _ = json.Marshal(find("custom.flag"))
@@ -98,5 +98,30 @@ func TestOneOf(t *testing.T) {
 	}
 	if _, err := s.Set("durable.agent", "gemini"); err == nil || !strings.Contains(err.Error(), "claude, codex, opencode") {
 		t.Fatal(err)
+	}
+}
+
+func TestAgentsOfferedIsAListOfKnownAgents(t *testing.T) {
+	s := open(t)
+	if got := s.Strings("durable.agents"); strings.Join(got, ",") != "claude,opencode" {
+		t.Fatalf("default %v", got)
+	}
+	if v, err := s.Set("durable.agents", []any{"claude", " codex", "claude"}); err != nil || strings.Join(v.([]string), ",") != "claude,codex" {
+		t.Fatalf("set = %v, %v", v, err)
+	}
+	if _, err := s.Set("durable.agents", "claude, gemini"); err == nil || !strings.Contains(err.Error(), "gemini") {
+		t.Fatalf("unknown agent accepted: %v", err)
+	}
+	if _, err := s.Set("durable.agents", []any{}); err == nil {
+		t.Fatal("empty list accepted")
+	}
+	list, _ := s.List()
+	for _, e := range list {
+		if e.Key == "durable.agents" {
+			b, _ := json.Marshal(e)
+			if !strings.Contains(string(b), `"label":"Agents offered","type":"string[]","choices":["claude","codex","opencode"]`) {
+				t.Fatal(string(b))
+			}
+		}
 	}
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/devices"
 	"github.com/hanzpo/neopoke/apps/agent/internal/googleid"
 	"github.com/hanzpo/neopoke/apps/agent/internal/media"
+	"github.com/hanzpo/neopoke/apps/agent/internal/settings"
 	"github.com/hanzpo/neopoke/apps/agent/internal/sites"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
 	"github.com/hanzpo/neopoke/apps/agent/internal/usage"
@@ -154,6 +155,8 @@ type BoardDeps struct {
 	Verifier     Verifier
 	ChooseKind   func(ctx context.Context, goal, context string) string
 	DefaultAgent func() string
+	// Offered are the agents new tasks may use (nil: all of them).
+	Offered func() []string
 	// DefaultRoom is the Matrix room new board-created tasks report back to ("" when none yet).
 	DefaultRoom func() string
 	Audit       func(entry map[string]any)
@@ -169,6 +172,8 @@ type BoardDeps struct {
 	Vault  *vault.Vault
 	Canvas *Canvas
 	Today  TodayDeps
+	// Settings are the daemon's tunables, for the board's settings dialog.
+	Settings *settings.Store
 }
 
 // maxBody leaves room for MaxImages pictures as base64 plus the text.
@@ -458,10 +463,46 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 			def = d.DefaultAgent()
 		}
 		out := []map[string]any{}
-		for _, id := range tasks.AgentIDs() {
+		for _, id := range bd.offered() {
 			out = append(out, map[string]any{"id": id, "name": tasks.AgentByID(id).Name(), "default": id == def})
 		}
 		send(200, out)
+		return nil
+	}
+	if p(1) == "settings" && d.Settings != nil {
+		if r.Method == http.MethodGet {
+			list, err := d.Settings.List()
+			if err != nil {
+				return err
+			}
+			send(200, list)
+			return nil
+		}
+		b, err := bd.body(r)
+		if err != nil {
+			return err
+		}
+		key := str(b["key"])
+		if _, known := settings.Lookup(key); !known {
+			send(400, map[string]string{"error": "unknown setting"})
+			return nil
+		}
+		switch {
+		case r.Method == http.MethodPost && p(2) == "":
+			v, err := d.Settings.Set(key, b["value"])
+			if err != nil {
+				send(400, map[string]string{"error": err.Error()})
+				return nil
+			}
+			send(200, map[string]any{"key": key, "value": v})
+		case r.Method == http.MethodPost && p(2) == "reset":
+			if _, err := d.Settings.Reset(key); err != nil {
+				return err
+			}
+			send(200, map[string]any{"key": key, "value": d.Settings.Get(key)})
+		default:
+			send(404, map[string]string{"error": "not found"})
+		}
 		return nil
 	}
 	if p(1) == "usage" {
@@ -834,7 +875,7 @@ func (bd *Board) createTask(ctx context.Context, b map[string]any) (int, map[str
 	}
 	goal := str(b["goal"])
 	agent := agentOf(b, d.DefaultAgent)
-	if err := tasks.CheckAgent(agent); err != nil {
+	if err := checkOffered(agent, bd.offered()); err != nil {
 		return 400, map[string]any{"error": err.Error()}, nil
 	}
 	kind := kindOf(b)
@@ -851,6 +892,13 @@ func (bd *Board) createTask(ctx context.Context, b map[string]any) (int, map[str
 		d.Runner.Pump()
 	}
 	return 201, boardTask(d.Store.Get(t.ID), nil), nil
+}
+
+func (bd *Board) offered() []string {
+	if bd.deps.Offered != nil {
+		return bd.deps.Offered()
+	}
+	return tasks.AgentIDs()
 }
 
 func boardTask(t *tasks.Task, extra map[string]any) map[string]any {

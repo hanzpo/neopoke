@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
+	"github.com/hanzpo/neopoke/apps/agent/internal/settings"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
 	"github.com/hanzpo/neopoke/apps/agent/internal/vault"
 )
@@ -247,5 +248,55 @@ func TestTodoMoveAndListRoutes(t *testing.T) {
 	}
 	if res, _ := c.do("POST", "/api/todos/lists", hanz, map[string]any{"op": "explode", "name": "now"}); res.StatusCode != 400 {
 		t.Fatal("bad op", res.StatusCode)
+	}
+}
+
+func TestSettingsAndOfferedAgents(t *testing.T) {
+	sqlDB, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sqlDB.Close() })
+	st, err := settings.New(sqlDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(NewBoard(BoardDeps{
+		Store: newTaskStore(t), Runner: &fakeRunner{}, Durable: &fakeDurable{}, Verifier: fakeVerifier{},
+		ChooseKind:   func(context.Context, string, string) string { return tasks.Durable },
+		DefaultRoom:  func() string { return "!r" }, Audit: func(map[string]any) {},
+		DefaultAgent: func() string { return defaultAgent(st) }, Offered: func() []string { return offeredAgents(st) },
+		Settings:     st,
+	}))
+	defer srv.Close()
+	c := client{t, srv.URL}
+	_, body := c.do("GET", "/api/agents", hanz, nil)
+	if strings.Contains(string(body), "codex") || !strings.Contains(string(body), `"id":"claude"`) {
+		t.Fatalf("agents %s", body)
+	}
+	res, body := c.do("POST", "/api/tasks", hanz, map[string]any{"goal": "x", "kind": "durable", "agent": "codex"})
+	if res.StatusCode != 400 || !strings.Contains(string(body), "turned off") {
+		t.Fatalf("%d %s", res.StatusCode, body)
+	}
+	if res, body := c.do("POST", "/api/settings", hanz, map[string]any{"key": "durable.agents", "value": []string{"opencode"}}); res.StatusCode != 200 {
+		t.Fatalf("%d %s", res.StatusCode, body)
+	}
+	_, body = c.do("GET", "/api/agents", hanz, nil)
+	if string(body) != `[{"default":true,"id":"opencode","name":"OpenCode"}]` {
+		t.Fatalf("after: %s", body)
+	}
+	if res, _ := c.do("POST", "/api/settings", hanz, map[string]any{"key": "durable.agents", "value": []string{}}); res.StatusCode != 400 {
+		t.Fatal("empty list accepted")
+	}
+	if res, _ := c.do("POST", "/api/settings", hanz, map[string]any{"key": "nope", "value": 1}); res.StatusCode != 400 {
+		t.Fatal("unknown key accepted")
+	}
+	res, body = c.do("POST", "/api/settings/reset", hanz, map[string]any{"key": "durable.agents"})
+	if res.StatusCode != 200 || !strings.Contains(string(body), `["claude","opencode"]`) {
+		t.Fatalf("reset %d %s", res.StatusCode, body)
+	}
+	_, body = c.do("GET", "/api/settings", hanz, nil)
+	if !strings.Contains(string(body), `"label":"Agents offered"`) {
+		t.Fatalf("list %s", body)
 	}
 }

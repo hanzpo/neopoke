@@ -100,8 +100,8 @@ func (a *API) createTask(ctx context.Context, b map[string]any) (int, map[string
 		return 400, map[string]any{"error": "roomId and goal required"}, nil
 	}
 	goal, context := str(b["goal"]), optStr(b, "context")
-	agent := agentOf(b, func() string { return d.Settings.String("durable.agent") })
-	if err := tasks.CheckAgent(agent); err != nil {
+	agent := agentOf(b, func() string { return defaultAgent(d.Settings) })
+	if err := checkOffered(agent, offeredAgents(d.Settings)); err != nil {
 		return 400, map[string]any{"error": err.Error()}, nil
 	}
 	kind := kindOf(b)

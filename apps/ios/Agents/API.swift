@@ -247,6 +247,9 @@ struct API {
     }()
 
     private func call<T: Decodable>(_ method: String, _ path: String, _ body: [String: Any?]? = nil, timeout: TimeInterval = 20) async throws -> T {
+        #if DEBUG
+        if Demo.on { return try Self.decoder.decode(T.self, from: Demo.response(method, path)) }
+        #endif
         var req = URLRequest(url: URL(string: path, relativeTo: Config.api)!)
         req.httpMethod = method
         req.timeoutInterval = timeout
@@ -288,6 +291,9 @@ struct API {
     }
     /// A stored chat picture's bytes.
     func media(_ id: String) async throws -> Data {
+        #if DEBUG
+        if Demo.on { throw APIError.unreachable }
+        #endif
         var req = URLRequest(url: URL(string: "api/chat/media/\(Self.escape(id))", relativeTo: Config.api)!)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let data: Data, res: URLResponse

@@ -1,157 +1,195 @@
 import SwiftUI
+import UIKit
 
-/// Apple's dark appearance (iOS 27): system backgrounds, labels and colours, plus the
-/// Messages bubble colours. Matches agents.hanzpo.com.
 extension Color {
     init(hex: UInt32) {
         self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
     }
 
-    // systemBackground and the elevated greys
-    static let bgSidebar = Color(hex: 0x000000)
-    static let bg = Color(hex: 0x000000)
-    static let surface = Color(hex: 0x1C1C1E)
-    static let surface2 = Color(hex: 0x2C2C2E)
-    static let surface3 = Color(hex: 0x3A3A3C)
-    static let line = Color(hex: 0x38383A)
-    // label, a softer label, secondaryLabel, tertiaryLabel
-    static let fgStrong = Color.white
-    static let fg = Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255, opacity: 0.86)
-    static let fg2 = Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255, opacity: 0.6)
-    static let fg3 = Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255, opacity: 0.38)
-    // system colours, dark appearance (the old names stay so every view keeps working)
-    static let gRed = Color(hex: 0xFF453A)
-    static let gOrange = Color(hex: 0xFF9F0A)
-    static let gYellow = Color(hex: 0xFFD60A)
-    static let gGreen = Color(hex: 0x30D158)
-    static let gAqua = Color(hex: 0x64D2FF)
-    static let gBlue = Color(hex: 0x0A84FF)
-    static let gPurple = Color(hex: 0xBF5AF2)
-    static let gGrey = Color(hex: 0x8E8E93)
-    static let termBg = Color(hex: 0x0A0A0A)
-    static let accent = Color(hex: 0x0A84FF)
-    // Messages
-    static let imsgBlue = Color(hex: 0x0B84FE)
-    static let imsgGrey = Color(hex: 0x262628)
-    static let imsgLink = Color(hex: 0x4CA5FF)
+    static let bg = Color(hex: 0x090A0B)
+    static let bg1 = Color(hex: 0x0F1011)
+    static let bg2 = Color(hex: 0x141516)
+    static let bg3 = Color(hex: 0x191A1B)
+    static let pop = Color(hex: 0x1B1C1E)
+    static let termBg = Color(hex: 0x08090A)
+    static let hover = Color.white.opacity(0.03)
+    static let active = Color.white.opacity(0.07)
+
+    static let line = Color.white.opacity(0.05)
+    static let line2 = Color.white.opacity(0.08)
+    static let line3 = Color.white.opacity(0.12)
+
+    static let text1 = Color(hex: 0xF7F8F8)
+    static let text2 = Color(hex: 0xD0D6E0)
+    static let text3 = Color(hex: 0x8A8F98)
+    static let text4 = Color(hex: 0x62666D)
+
+    static let tRed = Color(hex: 0xEB5757)
+    static let tOrange = Color(hex: 0xFC7840)
+    static let tYellow = Color(hex: 0xF2C94C)
+    static let tGreen = Color(hex: 0x27A644)
+    static let tBlue = Color(hex: 0x4EA7FC)
+    static let tIndigo = Color(hex: 0x5E6AD2)
+    static let accent = Color(hex: 0x7170FF)
+    static let link = Color(hex: 0x828FFF)
+    static let sendFill = Color(hex: 0xE5E5E6)
+}
+
+enum InterWeight: CGFloat {
+    case regular = 400
+    case medium = 510
+    case semibold = 590
+}
+
+private var interFonts: [String: UIFont] = [:]
+
+extension UIFont {
+    static func inter(_ size: CGFloat, _ weight: InterWeight = .regular) -> UIFont {
+        let key = "\(size)-\(weight.rawValue)"
+        if let f = interFonts[key] { return f }
+        let variation = UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String)
+        let tag = UIFontDescriptor.FeatureKey(rawValue: kCTFontOpenTypeFeatureTag as String)
+        let value = UIFontDescriptor.FeatureKey(rawValue: kCTFontOpenTypeFeatureValue as String)
+        // Variation axes by their four-character tags: 'wght' and 'opsz'.
+        let d = UIFontDescriptor(fontAttributes: [
+            .name: "InterVariable",
+            variation: [0x7767_6874: weight.rawValue, 0x6F70_737A: min(max(size, 14), 32)],
+            .featureSettings: [[tag: "cv01", value: 1], [tag: "ss03", value: 1]],
+        ])
+        let f = UIFont(descriptor: d, size: size)
+        interFonts[key] = f
+        return f
+    }
+}
+
+extension Font {
+    static func inter(_ size: CGFloat, _ weight: InterWeight = .regular) -> Font {
+        Font(UIFont.inter(size, weight))
+    }
+
+    static func mono(_ size: CGFloat) -> Font {
+        .system(size: size, design: .monospaced)
+    }
 }
 
 extension Status {
     var color: Color {
         switch self {
-        case .queued: .gGrey
-        case .running: .gBlue
-        case .blocked: .gYellow
-        case .awaiting: .gPurple
-        case .done: .gGreen
-        case .failed: .gRed
-        case .stopped: .fg3
+        case .queued: .text4
+        case .running: .tYellow
+        case .blocked: .tOrange
+        case .awaiting: .tGreen
+        case .done: .tIndigo
+        case .failed: .tRed
+        case .stopped: .text3
         }
     }
 }
 
-/// Linear-style status glyph, the same shapes as the web board: the shape carries the state.
+/// The board's StatusIcon, drawn from the same 14-unit geometry.
 struct StatusIcon: View {
     let status: Status
     var size: CGFloat = 14
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ZStack {
-            glyph(status.color)
-                .id(status)
-                // A state change morphs: the old glyph shrinks away as the new one pops in.
-                .transition(.scale(scale: 0.4).combined(with: .opacity))
+        Canvas { ctx, sz in
+            let s = sz.width / 14
+            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * s, y: y * s) }
+            let c = GraphicsContext.Shading.color(status.color)
+            let glyph = GraphicsContext.Shading.color(.bg1)
+            let ring = Path(ellipseIn: CGRect(x: s, y: s, width: 12 * s, height: 12 * s))
+            let disc = Path(ellipseIn: CGRect(origin: .zero, size: sz))
+            switch status {
+            case .queued:
+                ctx.stroke(ring, with: c, style: StrokeStyle(lineWidth: 1.5 * s, dash: [1.4 * s, 1.74 * s], dashPhase: 0.65 * s))
+            case .running, .awaiting:
+                ctx.stroke(ring, with: c, lineWidth: 1.5 * s)
+                var pie = Path()
+                pie.move(to: p(7, 7))
+                pie.addLine(to: p(7, 3.5))
+                pie.addArc(center: p(7, 7), radius: 3.5 * s, startAngle: .degrees(-90), endAngle: .degrees(status == .running ? 90 : 180), clockwise: false)
+                pie.closeSubpath()
+                ctx.fill(pie, with: c)
+            case .blocked:
+                ctx.fill(disc, with: c)
+                var bar = Path()
+                bar.move(to: p(7, 3.6))
+                bar.addLine(to: p(7, 7.5))
+                ctx.stroke(bar, with: glyph, style: StrokeStyle(lineWidth: 1.6 * s, lineCap: .round))
+                ctx.fill(Path(ellipseIn: CGRect(x: 6.05 * s, y: 9.15 * s, width: 1.9 * s, height: 1.9 * s)), with: glyph)
+            case .done:
+                ctx.drawLayer { l in
+                    l.fill(disc, with: c)
+                    l.blendMode = .destinationOut
+                    var check = Path()
+                    check.move(to: p(3.5, 7.5))
+                    check.addLine(to: p(5.5, 9.5))
+                    check.addLine(to: p(10.5, 4.5))
+                    l.stroke(check, with: .color(.black), style: StrokeStyle(lineWidth: 1.7 * s, lineCap: .round, lineJoin: .round))
+                }
+            case .failed, .stopped:
+                ctx.fill(disc, with: c)
+                var cross = Path()
+                cross.move(to: p(4.7, 4.7))
+                cross.addLine(to: p(9.3, 9.3))
+                cross.move(to: p(9.3, 4.7))
+                cross.addLine(to: p(4.7, 9.3))
+                ctx.stroke(cross, with: glyph, style: StrokeStyle(lineWidth: 1.5 * s, lineCap: .round))
+            }
         }
-        .animation(reduceMotion ? nil : .bouncy(duration: 0.35), value: status)
         .frame(width: size, height: size)
         .accessibilityLabel(status.word)
     }
-
-    @ViewBuilder private func glyph(_ c: Color) -> some View {
-        ZStack {
-            switch status {
-            case .queued:
-                Circle().strokeBorder(c, style: StrokeStyle(lineWidth: size * 0.11, dash: [size * 0.16, size * 0.13]))
-            case .running:
-                Circle().strokeBorder(c, lineWidth: size * 0.11)
-                // The half-fill turns slowly, so work in progress reads as alive.
-                HalfCircle().fill(c).padding(size * 0.25)
-                    .phaseAnimator(reduceMotion ? [0.0] : [0.0, 360.0]) { v, angle in
-                        v.rotationEffect(.degrees(angle))
-                    } animation: { angle in
-                        angle == 0 ? nil : .linear(duration: 2.4)
-                    }
-            case .awaiting:
-                Circle().strokeBorder(c, lineWidth: size * 0.11)
-                Circle().fill(c).padding(size * 0.31)
-            case .blocked:
-                Circle().fill(c)
-                Image(systemName: "exclamationmark").font(.system(size: size * 0.6, weight: .heavy)).foregroundStyle(Color.black)
-            case .done:
-                Circle().fill(c)
-                Image(systemName: "checkmark").font(.system(size: size * 0.5, weight: .heavy)).foregroundStyle(Color.white)
-            case .failed, .stopped:
-                Circle().fill(c)
-                Image(systemName: "xmark").font(.system(size: size * 0.45, weight: .heavy)).foregroundStyle(Color.white)
-            }
-        }
-    }
 }
 
-struct HalfCircle: Shape {
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: r.midX, y: r.minY))
-        p.addArc(center: CGPoint(x: r.midX, y: r.midY), radius: r.width / 2, startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: false)
-        p.closeSubpath()
-        return p
-    }
-}
-
-struct Lozenge: View {
-    let status: Status
-    var body: some View {
-        HStack(spacing: 5) {
-            StatusIcon(status: status, size: 11)
-            Text(status.word).font(.caption.weight(.semibold))
-        }
-        .foregroundStyle(status.color)
-        .contentTransition(.interpolate)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(status.color.opacity(0.16), in: Capsule())
-        .animation(.smooth(duration: 0.3), value: status)
-    }
-}
-
-struct Chip: View {
+struct Pill<Leading: View>: View {
     let text: String
-    var icon: String?
+    var mono = false
+    @ViewBuilder var leading: Leading
+
     var body: some View {
         HStack(spacing: 4) {
-            if let icon { Image(systemName: icon).font(.caption2) }
-            Text(text).font(.caption).lineLimit(1)
+            leading
+            Text(text).font(mono ? .mono(11) : .inter(12, .medium)).lineLimit(1)
         }
-        .foregroundStyle(Color.fg2)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2)
-        .background(Color(red: 120 / 255, green: 120 / 255, blue: 128 / 255, opacity: 0.24), in: RoundedRectangle(cornerRadius: 6))
+        .foregroundStyle(Color.text3)
+        .padding(.leading, 7)
+        .padding(.trailing, 8)
+        .frame(height: 24)
+        .overlay(Capsule().strokeBorder(Color.line2))
+    }
+}
+
+extension Pill where Leading == EmptyView {
+    init(_ text: String, mono: Bool = false) {
+        self.init(text: text, mono: mono) { EmptyView() }
+    }
+}
+
+extension Pill where Leading == PillIcon {
+    init(_ text: String, icon: String) {
+        self.init(text: text) { PillIcon(name: icon) }
+    }
+}
+
+struct PillIcon: View {
+    let name: String
+    var body: some View {
+        Image(systemName: name).font(.system(size: 10, weight: .medium))
     }
 }
 
 extension PullRequest {
     var color: Color {
         switch state {
-        case "open": .gGreen
-        case "merged": .gPurple
-        case "closed": .gRed
-        default: .gGrey
+        case "open": .tGreen
+        case "merged": .accent
+        case "closed": .tRed
+        default: .text3
         }
     }
 }
 
-/// A pull request's icon, coloured by its state as on GitHub.
 struct PRIcon: View {
     let pr: PullRequest
     var body: some View {
@@ -159,48 +197,259 @@ struct PRIcon: View {
     }
 }
 
-/// The PR's checks as a shape: tick, cross or clock.
 struct ChecksIcon: View {
     let pr: PullRequest
     var body: some View {
         switch pr.liveChecks {
-        case "passing": Image(systemName: "checkmark").foregroundStyle(Color.gGreen)
-        case "failing": Image(systemName: "xmark").foregroundStyle(Color.gRed)
-        case "pending": Image(systemName: "clock").foregroundStyle(Color.gYellow)
+        case "passing": Image(systemName: "checkmark").foregroundStyle(Color.tGreen)
+        case "failing": Image(systemName: "xmark").foregroundStyle(Color.tRed)
+        case "pending": Image(systemName: "clock").foregroundStyle(Color.tYellow)
         default: EmptyView()
         }
     }
 }
 
-struct PRChip: View {
+struct PRPill: View {
     let pr: PullRequest
     var body: some View {
         HStack(spacing: 4) {
             PRIcon(pr: pr)
-            Text("#\(pr.number)").foregroundStyle(Color.fg)
+            Text("#\(pr.number)").font(.inter(12, .medium)).foregroundStyle(Color.text3)
             ChecksIcon(pr: pr)
         }
-        .font(.caption2.weight(.semibold))
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2)
-        .background(Color(red: 120 / 255, green: 120 / 255, blue: 128 / 255, opacity: 0.24), in: RoundedRectangle(cornerRadius: 6))
+        .font(.system(size: 10, weight: .semibold))
+        .padding(.leading, 7)
+        .padding(.trailing, 8)
+        .frame(height: 24)
+        .overlay(Capsule().strokeBorder(Color.line2))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Pull request \(pr.number), \(pr.words)")
     }
 }
 
-/// Agents' and neo's replies are markdown; render inline markdown and keep line breaks.
-func markdown(_ s: String) -> AttributedString {
-    (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+func markdown(_ s: String, size: CGFloat = 16) -> AttributedString {
+    guard var out = try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else {
+        return AttributedString(s)
+    }
+    let styled = out.runs.compactMap { run in run.inlinePresentationIntent.map { ($0, run.range) } }
+    for (intent, range) in styled {
+        if intent.contains(.code) {
+            out[range].font = .mono(size - 2)
+            out[range].foregroundColor = .text1
+        } else if intent.contains(.stronglyEmphasized) {
+            out[range].font = .inter(size, .semibold)
+            out[range].foregroundColor = .text1
+        }
+    }
+    return out
+}
+
+struct HeaderIcon: View {
+    let name: String
+    var size: CGFloat = 44
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: size * 0.4, weight: .medium))
+            .foregroundStyle(Color.text1)
+            .frame(width: size, height: size)
+            .contentShape(Rectangle())
+    }
+}
+
+/// One round button, or several joined in a pill, as at the top of every Linear screen.
+struct HeaderButtons<Content: View>: View {
+    var size: CGFloat = 44
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        HStack(spacing: 0) { content }
+            .frame(minWidth: size, minHeight: size)
+            .background(Color.pop, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.line2))
+            .buttonStyle(.plain)
+    }
+}
+
+struct RoundButton: View {
+    let icon: String
+    let label: String
+    var size: CGFloat = 44
+    let action: () -> Void
+
+    var body: some View {
+        HeaderButtons(size: size) {
+            Button(action: action) { HeaderIcon(name: icon, size: size) }
+                .accessibilityLabel(label)
+        }
+    }
+}
+
+struct ScreenHeader<Trailing: View>: View {
+    let title: String
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(title).font(.inter(24, .semibold)).tracking(-0.4).foregroundStyle(Color.text1)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            trailing
+        }
+        .frame(height: 44)
+        .padding(.horizontal, 20)
+        .padding(.top, 2)
+        .padding(.bottom, 10)
+    }
+}
+
+/// The top of a pushed page: a round back button, an optional title, and round actions.
+struct PageHeader<Trailing: View>: View {
+    var title: String?
+    @ViewBuilder var trailing: Trailing
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        HStack(spacing: 12) {
+            RoundButton(icon: "chevron.left", label: "Back") { dismiss() }
+            if let title {
+                Text(title).font(.inter(16, .medium)).foregroundStyle(Color.text1).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            trailing
+        }
+        .frame(height: 44)
+        .padding(.horizontal, 20)
+        .padding(.top, 2)
+        .padding(.bottom, 8)
+    }
+}
+
+struct FilterPills: View {
+    let items: [String]
+    @Binding var selection: String
+    var compact = false
+
+    var body: some View {
+        HStack(spacing: compact ? 4 : 6) {
+            ForEach(items, id: \.self) { item in
+                let on = item == selection
+                Button { selection = item } label: {
+                    Text(item)
+                        .font(.inter(compact ? 13 : 15, .medium))
+                        .foregroundStyle(on ? Color.text1 : Color.text3)
+                        .padding(.horizontal, compact ? 10 : 13)
+                        .frame(height: compact ? 28 : 34)
+                        .background(on ? Color.active : Color.clear, in: Capsule())
+                        .overlay(Capsule().strokeBorder(on ? Color.line2 : Color.clear))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .sensoryFeedback(.selection, trigger: selection)
+    }
+}
+
+struct GroupHead<Trailing: View>: View {
+    let status: Status
+    let title: String
+    let count: Int
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 8) {
+            StatusIcon(status: status, size: 14)
+            Text(title).font(.inter(14, .medium)).foregroundStyle(Color.text1)
+            Text("\(count)").font(.inter(14)).foregroundStyle(Color.text4).monospacedDigit()
+            Spacer(minLength: 0)
+            trailing
+        }
+        .frame(height: 32)
+    }
+}
+
+struct SectionLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).font(.inter(14, .medium)).foregroundStyle(Color.text3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The top of a Linear sheet: a round close button, a centred pill, and an action on the right.
+struct SheetHeader<Trailing: View>: View {
+    let title: String
+    var mark = false
+    let close: () -> Void
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        ZStack {
+            HStack(spacing: 7) {
+                if mark {
+                    Image("Mark").resizable().frame(width: 16, height: 16).clipShape(.rect(cornerRadius: 4))
+                }
+                Text(title).font(.inter(15, .medium)).foregroundStyle(Color.text1)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 40)
+            .background(Color.pop, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.line2))
+            HStack {
+                RoundButton(icon: "xmark", label: "Close", size: 40, action: close)
+                Spacer()
+                trailing
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 12)
+    }
 }
 
 extension View {
-    /// Hides the tab bar while something is pushed on this navigation stack: a conversation
-    /// or task page gets the whole screen. Applied to the stack and driven by its path, so the
-    /// bar goes as the push starts and comes back as the pop starts. Hidden from inside the
-    /// pushed view instead, iOS only brought it back after the pop had finished, a beat late.
-    func tabBarHiddenWhenPushed(_ pushed: Bool) -> some View {
-        toolbarVisibility(pushed ? .hidden : .visible, for: .tabBar)
-            .animation(.smooth(duration: 0.3), value: pushed)
+    func plainRow(top: CGFloat = 0, bottom: CGFloat = 0, horizontal: CGFloat = 16) -> some View {
+        listRowInsets(EdgeInsets(top: top, leading: horizontal, bottom: bottom, trailing: horizontal))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.bg)
+    }
+
+    func plainList() -> some View {
+        listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 0)
+            .contentMargins(.bottom, 96, for: .scrollContent)
+            .background(Color.bg)
+    }
+
+    func toast(_ text: Binding<String?>) -> some View {
+        overlay(alignment: .top) {
+            if let t = text.wrappedValue {
+                Text(t).font(.inter(13, .medium)).foregroundStyle(Color.text1)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Color.pop, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.line3))
+                    .padding(.top, 4)
+                    .task { try? await Task.sleep(for: .seconds(3)); text.wrappedValue = nil }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy, value: text.wrappedValue)
+    }
+}
+
+// The navigation bar is hidden everywhere, which switches the edge swipe back off; this keeps it.
+extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
+    override open func viewDidLoad() {
+        super.viewDidLoad()
+        interactivePopGestureRecognizer?.delegate = self
+    }
+
+    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        viewControllers.count > 1
     }
 }

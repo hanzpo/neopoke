@@ -24,6 +24,7 @@ targets:
           UIColorName: AccentColor
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIUserInterfaceStyle: Dark
+        UIAppFonts: [InterVariable.ttf]
         # Only HTTPS, which is exempt: skips App Store Connect's export compliance question.
         ITSAppUsesNonExemptEncryption: false
         CFBundleURLTypes:

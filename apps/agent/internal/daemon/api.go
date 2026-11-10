@@ -334,6 +334,14 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 			send(201, f)
 			return nil
 		}
+		if r.Method == http.MethodPost && p(1) == "consolidate" && len(parts) == 2 && q.Get("seed") == "1" {
+			res, err := d.Memory.Seed(ctx)
+			if err != nil {
+				return err
+			}
+			send(200, res)
+			return nil
+		}
 		if r.Method == http.MethodPost && p(1) == "consolidate" && len(parts) == 2 {
 			var turns []memory.Turn
 			for _, t := range d.History.Store.ChatSince(db.ISO(time.Now().Add(-24*time.Hour)), 400) {

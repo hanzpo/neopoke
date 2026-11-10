@@ -51,6 +51,13 @@ export default function managerTools(pi: ExtensionAPI) {
     "calendar_update",
     "calendar_delete",
     "site_login",
+    "todos",
+    "todo_add",
+    "todo_edit",
+    "todo_run",
+    "notes_search",
+    "note_read",
+    "note_write",
   ];
   pi.on("session_start", async () => {
     const have = new Set(pi.getAllTools().map((t) => t.name));
@@ -496,6 +503,138 @@ export default function managerTools(pi: ExtensionAPI) {
     async execute(_id, p) {
       const r = await api("POST", "/sites/login", { site: p.site, asked: true }).catch((e: Error) => ({ ok: false, message: e.message }));
       return text(r.message ?? JSON.stringify(r));
+    },
+  });
+
+  // ---- Hanz's to-do list (to do.md in his nsync vault) and his notes ----
+  const fmtTodo = (t: any) =>
+    `${t.id ? `^${t.id}` : `line ${t.line}`} [${t.done ? "x" : " "}] ${t.text}` +
+    `${t.fields?.due ? ` (due ${t.fields.due})` : ""}` +
+    `${t.task ? ` — task #${t.task.id} ${t.task.status}` : ""}` +
+    `${t.heading?.length ? `  · ${t.heading[t.heading.length - 1]}` : ""}`;
+  pi.registerTool({
+    name: "todos",
+    label: "To-do list",
+    description: "Hanz's to-do list (to do.md in his notes), grouped under its headings, with each item's id, due date and linked agent task.",
+    promptSnippet: "Read Hanz's to-do list",
+    promptGuidelines: [
+      "This list is Hanz's own source of truth for what he has to do. Check it when he asks what's on his plate, and before adding something that may already be there.",
+    ],
+    parameters: Type.Object({ done: Type.Optional(Type.Boolean({ description: "include ticked items" })) }),
+    async execute(_id, p) {
+      const d = await api("GET", "/todos");
+      const items = d.items.filter((t: any) => p.done || !t.done);
+      return text(items.length ? `${items.map(fmtTodo).join("\n")}\n\nheadings: ${d.headings.join(", ")}` : "the to-do list is empty");
+    },
+  });
+  pi.registerTool({
+    name: "todo_add",
+    label: "Add to-do",
+    description: "Add an item to Hanz's to-do list, under one of its headings, optionally with a due date.",
+    promptSnippet: "Put something on Hanz's to-do list",
+    promptGuidelines: [
+      "Add todos for things Hanz has to do himself: assignments you found, emails that need his reply, follow-ups he mentions. Keep the text short and in his voice, lower case like the rest of the list.",
+    ],
+    parameters: Type.Object({
+      text: Type.String(),
+      under: Type.Optional(Type.String({ description: "heading to put it under; default the first list" })),
+      due: Type.Optional(Type.String({ description: "YYYY-MM-DD" })),
+    }),
+    async execute(_id, p) {
+      const t = await api("POST", "/todos", { text: p.text, under: p.under, fields: p.due ? { due: p.due } : undefined });
+      return text(`added: ${fmtTodo(t)}`);
+    },
+  });
+  pi.registerTool({
+    name: "todo_edit",
+    label: "Edit to-do",
+    description: "Change one item on Hanz's to-do list: tick or untick it, reword it, set or clear a field such as due, move it under another heading, or delete it.",
+    promptSnippet: "Tick, reword, move or remove a to-do",
+    promptGuidelines: [
+      "Address an item by its ^id from `todos`, or by `line N` when it has no id.",
+      "Tick an item once you see it is done (a submission confirmed, an email sent). Tell Hanz what you ticked.",
+    ],
+    parameters: Type.Object({
+      target: Type.String({ description: "^id or a line number" }),
+      tick: Type.Optional(Type.Boolean()),
+      untick: Type.Optional(Type.Boolean()),
+      text: Type.Optional(Type.String()),
+      due: Type.Optional(Type.String({ description: "YYYY-MM-DD, or empty to clear" })),
+      move_under: Type.Optional(Type.String()),
+      delete: Type.Optional(Type.Boolean()),
+    }),
+    async execute(_id, p) {
+      const target = String(p.target).replace(/^line\s+/i, "");
+      const fields = p.due !== undefined ? { due: p.due } : undefined;
+      const t = await api("POST", "/todos/edit", { target, tick: p.tick, untick: p.untick, text: p.text, fields, move_under: p.move_under, delete: p.delete });
+      return text(t.ok ? "deleted" : `now: ${fmtTodo(t)}`);
+    },
+  });
+  pi.registerTool({
+    name: "todo_run",
+    label: "Run to-do",
+    description: "Start a background agent on an item of Hanz's to-do list. The item becomes the goal, the notes under it the context, and the item links to the task and gets ticked when it's done.",
+    promptSnippet: "Hand a to-do to an agent",
+    promptGuidelines: ["Use todo_run instead of delegate when the work is already an item on the list, so the list shows its progress."],
+    parameters: Type.Object({
+      target: Type.String({ description: "^id or a line number" }),
+      note: Type.Optional(Type.String({ description: "extra context for the agent" })),
+      kind: Type.Optional(StringEnum(["ephemeral", "durable"] as const)),
+      host: Type.Optional(StringEnum(["ec2", "cloud", "mac"] as const)),
+      cwd: Type.Optional(Type.String()),
+    }),
+    async execute(_id, p) {
+      const target = String(p.target).replace(/^line\s+/i, "");
+      const d = await api("POST", "/todos/run", { ...p, target });
+      return text(`started ${fmt(d.task)}`);
+    },
+  });
+  pi.registerTool({
+    name: "notes_search",
+    label: "Search notes",
+    description: "Search Hanz's notes vault (school, goals, projects, people, the agents knowledge base) by words. Returns matching notes and lines.",
+    promptSnippet: "Look something up in Hanz's notes",
+    promptGuidelines: ["Search his notes before asking Hanz something he may have written down: course details, plans, project notes."],
+    parameters: Type.Object({ query: Type.String(), limit: Type.Optional(Type.Number()) }),
+    async execute(_id, p) {
+      const hits = await api("GET", `/notes/search?q=${encodeURIComponent(p.query)}&limit=${p.limit ?? 30}`);
+      return text(hits.length ? hits.map((h: any) => (h.line ? `${h.path}:${h.line}: ${h.text}` : h.path)).join("\n") : "no matches");
+    },
+  });
+  pi.registerTool({
+    name: "note_read",
+    label: "Read note",
+    description: "Read one note from Hanz's vault by its path.",
+    promptSnippet: "Open one of Hanz's notes",
+    parameters: Type.Object({ path: Type.String({ description: "vault-relative, e.g. areas/school/cs 241.md" }) }),
+    async execute(_id, p) {
+      const f = await api("GET", `/notes/file?path=${encodeURIComponent(p.path)}`);
+      return text(f.text.length > 30000 ? `${f.text.slice(0, 30000)}\n…(cut)` : f.text);
+    },
+  });
+  pi.registerTool({
+    name: "note_write",
+    label: "Write note",
+    description: "Create a note in Hanz's vault, or append to one. Use it for research results, briefs and anything Hanz should keep, instead of a long chat message.",
+    promptSnippet: "Save something to Hanz's notes",
+    promptGuidelines: [
+      "Put long results (comparisons, research, plans) in a note under inbox/ and send Hanz a one-line summary with the note's path.",
+      "Never rewrite a note Hanz wrote; append to it instead.",
+    ],
+    parameters: Type.Object({
+      path: Type.String({ description: "vault-relative path ending in .md" }),
+      text: Type.String(),
+      append: Type.Optional(Type.Boolean({ description: "add to the end of an existing note" })),
+    }),
+    async execute(_id, p) {
+      if (p.append) {
+        const f = await api("GET", `/notes/file?path=${encodeURIComponent(p.path)}`);
+        const next = `${f.text.replace(/\n*$/, "\n\n")}${p.text.trim()}\n`;
+        await api("POST", "/notes/file", { path: p.path, base: f.text, version: f.version, text: next });
+        return text(`appended to ${p.path}`);
+      }
+      await api("POST", "/notes/file", { path: p.path, text: p.text.endsWith("\n") ? p.text : `${p.text}\n` });
+      return text(`wrote ${p.path}`);
     },
   });
 }

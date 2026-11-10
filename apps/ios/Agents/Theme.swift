@@ -172,6 +172,19 @@ extension Pill where Leading == PillIcon {
     }
 }
 
+struct PillDot: View {
+    let color: Color
+    var body: some View {
+        Circle().fill(color).frame(width: 7, height: 7).padding(.horizontal, 2)
+    }
+
+    static func color(for name: String) -> Color {
+        let all: [Color] = [.tRed, .tOrange, .tYellow, .tGreen, .tBlue, .tIndigo, .accent]
+        let n = name.unicodeScalars.reduce(UInt32(7)) { ($0 &* 31) &+ $1.value }
+        return all[Int(n % UInt32(all.count))]
+    }
+}
+
 struct PillIcon: View {
     let name: String
     var body: some View {

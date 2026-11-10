@@ -259,7 +259,7 @@ struct Todos: Codable {
     let path: String
     let version: String
     var items: [Todo]
-    let headings: [String]
+    var headings: [String]
 }
 
 struct Today: Codable {
@@ -269,7 +269,7 @@ struct Today: Codable {
     let deadlines: [Deadline]
     let events: [Event]
     let eventsError: String?
-    let inbox: [Mail]
+    var inbox: [Mail]
     var todos: [Todo]
     let waiting: [AgentTask]
 }
@@ -317,12 +317,12 @@ struct Pushed: Decodable {
 }
 
 enum APIError: LocalizedError {
-    case signedOut, unreachable, server(String)
+    case signedOut, unreachable, server(String), stale(String)
     var errorDescription: String? {
         switch self {
         case .signedOut: "Signed out"
         case .unreachable: "Can't reach neo. Is Tailscale on?"
-        case .server(let m): m
+        case .server(let m), .stale(let m): m
         }
     }
 }
@@ -354,6 +354,7 @@ struct API {
         if code == 401 { throw APIError.signedOut }
         guard (200..<300).contains(code) else {
             let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+            if code == 409 { throw APIError.stale(msg ?? "Error 409") }
             throw APIError.server(msg ?? "Error \(code)")
         }
         return try Self.decoder.decode(T.self, from: data)
@@ -431,6 +432,22 @@ struct API {
         var body: [String: Any?] = edit
         body["target"] = target
         let _: Ignored = try await call("POST", "api/todos/edit", body)
+    }
+    /// `target` and `before` are "^id" or a line number; a line number needs the `version` it was read at.
+    func moveTodo(_ target: String, list: String?, before: String?, version: String?) async throws {
+        let _: Ignored = try await call("POST", "api/todos/move", ["target": target, "list": list, "before": before, "version": version])
+    }
+    /// op is add, rename, delete or move; returns the lists after it.
+    func lists(_ op: String, name: String, to: String? = nil, before: String? = nil) async throws -> [String] {
+        struct R: Decodable { let headings: [String] }
+        let r: R = try await call("POST", "api/todos/lists", ["op": op, "name": name, "to": to, "before": before])
+        return r.headings
+    }
+    /// Drops a mail from Today; true when Gmail archived it too.
+    func archiveMail(_ id: String) async throws -> Bool {
+        struct R: Decodable { let archived: Bool }
+        let r: R = try await call("POST", "api/inbox/archive", ["id": id])
+        return r.archived
     }
     func runTodo(_ target: String) async throws { let _: Ignored = try await call("POST", "api/todos/run", ["target": target], timeout: 60) }
 

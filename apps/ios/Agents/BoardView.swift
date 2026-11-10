@@ -156,9 +156,16 @@ struct UsageView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
+    /// Agents in use: a reading in the last 3 days, or the default agent.
     private var agents: [Usage.Agent] {
         let order = model.agents.map(\.id)
-        return (model.usage?.agents ?? []).filter { !$0.windows.isEmpty }.sorted {
+        let main = model.agents.first { $0.default }?.id
+        return (model.usage?.agents ?? []).filter { a in
+            guard !a.windows.isEmpty else { return false }
+            if a.id == main { return true }
+            guard let at = a.at?.date else { return false }
+            return Date().timeIntervalSince(at) <= 3 * 86400
+        }.sorted {
             (order.firstIndex(of: $0.id) ?? .max, $0.id) < (order.firstIndex(of: $1.id) ?? .max, $1.id)
         }
     }
@@ -171,14 +178,16 @@ struct UsageView: View {
                     ForEach(agents, id: \.id) { a in
                         SectionLabel(model.agentName(a.id)).padding(.top, 16).padding(.bottom, 4)
                         ForEach(Array(a.windows.enumerated()), id: \.offset) { _, w in
-                            meter(w.label, w.usedPercentage, Date(timeIntervalSince1970: w.resetsAt))
+                            let resets = Date(timeIntervalSince1970: w.resetsAt)
+                            let reset = w.resetsAt > 0 && resets < Date()
+                            meter(w.label, reset ? nil : w.usedPercentage, reset ? nil : resets, at: a.at)
                         }
                     }
                     if let g = model.usage?.go {
                         SectionLabel("OpenCode Go").padding(.top, 16).padding(.bottom, 4)
-                        meter("5 hours", g.rolling?.percent, g.rolling?.resetsAt.date)
-                        meter("Week", g.weekly?.percent, g.weekly?.resetsAt.date)
-                        meter("Month", g.monthly?.percent, g.monthly?.resetsAt.date)
+                        goMeter("5 hours", g.rolling)
+                        goMeter("Week", g.weekly)
+                        goMeter("Month", g.monthly)
                     }
                     Button { model.signOut() } label: {
                         HStack(spacing: 10) {
@@ -203,28 +212,38 @@ struct UsageView: View {
         .task { await model.loadAgents() }
     }
 
-    @ViewBuilder private func meter(_ label: String, _ pct: Double?, _ resets: Date?) -> some View {
-        if let pct {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(label).font(.inter(15)).foregroundStyle(Color.text1)
-                    if let resets {
-                        Text("Resets \(resets.formatted(.relative(presentation: .named)))").font(.inter(13)).foregroundStyle(Color.text4)
-                    }
-                    Spacer(minLength: 0)
-                    Text("\(Int(pct.rounded()))%").font(.inter(15)).monospacedDigit().foregroundStyle(Color.text2)
-                }
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.08))
-                        Capsule().fill(pct >= 80 ? Color.tOrange : Color.text3)
-                            .frame(width: g.size.width * min(max(pct, 0), 100) / 100)
-                    }
-                }
-                .frame(height: 3)
-            }
-            .padding(.vertical, 10)
-            .accessibilityElement(children: .combine)
+    @ViewBuilder private func goMeter(_ label: String, _ w: Usage.GoWindow?) -> some View {
+        if let w, (w.resetsAt.date ?? .distantFuture) > Date() {
+            meter(label, w.percent, w.resetsAt.date, at: nil)
         }
+    }
+
+    /// A window's use; nil `pct` is a window that has reset since its last reading.
+    private func meter(_ label: String, _ pct: Double?, _ resets: Date?, at: String?) -> some View {
+        let stale = at.flatMap(\.date).map { Date().timeIntervalSince($0) > 6 * 3600 } ?? false
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(label).font(.inter(15)).foregroundStyle(Color.text1)
+                if let resets {
+                    Text("Resets \(resets.formatted(.relative(presentation: .named)))").font(.inter(13)).foregroundStyle(Color.text4)
+                }
+                Spacer(minLength: 0)
+                Text(pct.map { "\(Int($0.rounded()))%" } ?? "–").font(.inter(15)).monospacedDigit().foregroundStyle(Color.text2)
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.08))
+                    Capsule().fill((pct ?? 0) >= 80 ? Color.tOrange : Color.text3)
+                        .frame(width: g.size.width * min(max(pct ?? 0, 0), 100) / 100)
+                }
+            }
+            .frame(height: 3)
+            if stale, let at {
+                Text("As of \(at.ago.lowercased())").font(.inter(13)).foregroundStyle(Color.text4)
+            }
+        }
+        .opacity(pct == nil || stale ? 0.5 : 1)
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
     }
 }

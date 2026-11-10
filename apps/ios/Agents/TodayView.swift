@@ -12,6 +12,7 @@ struct TodayView: View {
         NavigationStack(path: $model.todayPath) {
             VStack(spacing: 0) {
                 ScreenHeader(title: "Today") { EmptyView() }
+                ScrollViewReader { proxy in
                 List {
                     if let e = model.todoError {
                         Text(e).font(.inter(14)).foregroundStyle(Color.tRed).plainRow(bottom: 8, horizontal: 20)
@@ -57,24 +58,55 @@ struct TodayView: View {
                         if !data.inbox.isEmpty {
                             SectionHead(title: "Inbox", count: data.inbox.count)
                                 .plainRow(top: 14, bottom: 2, horizontal: 20)
-                            ForEach(data.inbox, id: \.self) { m in
-                                Button { open("https://mail.google.com/mail/u/0/#all/\(m.id)") } label: {
-                                    LifeRow(icon: "envelope", title: m.subject.isEmpty ? "(no subject)" : m.subject, sub: sender(m.from), meta: nil)
+                                .id("inbox")
+                            ForEach(data.inbox, id: \.id) { m in
+                                HStack(alignment: .top, spacing: 4) {
+                                    Button { open("https://mail.google.com/mail/u/0/#all/\(m.id)") } label: {
+                                        LifeRow(icon: "envelope", title: m.subject.isEmpty ? "(no subject)" : m.subject, sub: sender(m.from), meta: nil)
+                                    }
+                                    .buttonStyle(.plain)
+                                    Button { model.archiveMail(m.id) } label: {
+                                        Image(systemName: "archivebox").font(.system(size: 14, weight: .medium)).foregroundStyle(Color.text3)
+                                            .frame(width: 32, height: 42)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Archive")
+                                    .padding(.trailing, -6)
                                 }
-                                .buttonStyle(.plain)
                                 .plainRow(top: 8, bottom: 8, horizontal: 20)
+                                .swipeActions(edge: .trailing) {
+                                    Button("Archive", systemImage: "archivebox") { model.archiveMail(m.id) }.tint(.tIndigo)
+                                }
                             }
                         }
                     }
                 }
                 .plainList()
-                .animation(.smooth(duration: 0.3), value: data?.todos.map { "\($0.key)\($0.done)" })
+                .animation(.smooth(duration: 0.3), value: (data?.todos.map { "\($0.key)\($0.done)" } ?? []) + (data?.inbox.map(\.id) ?? []))
                 .refreshable { await model.loadToday() }
+                #if DEBUG
+                .task {
+                    // Simulator testing: `-scrollTo inbox` scrolls to the mail.
+                    guard let to = UserDefaults.standard.string(forKey: "scrollTo") else { return }
+                    try? await Task.sleep(for: .seconds(0.8))
+                    proxy.scrollTo(to, anchor: .top)
+                }
+                #endif
+                }
             }
             .background(Color.bg)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Int.self) { TaskDetailView(id: $0) }
             .task(id: model.todosEpoch) { await model.loadToday() }
+            #if DEBUG
+            .task {
+                // Simulator testing: `-demoArchive 18f2a` archives that mail once Today has loaded.
+                guard Demo.on, let id = UserDefaults.standard.string(forKey: "demoArchive") else { return }
+                try? await Task.sleep(for: .seconds(1.2))
+                model.archiveMail(id)
+            }
+            #endif
             .task {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(30))

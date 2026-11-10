@@ -86,6 +86,14 @@ struct Tabs: View {
                     .transition(.opacity.combined(with: .offset(y: 12)))
             }
         }
+        .overlay(alignment: .bottom) {
+            if let t = model.toast {
+                ToastBar(toast: t)
+                    .padding(.bottom, model.pushed ? 12 : 66)
+                    .transition(.opacity.combined(with: .offset(y: 8)))
+                    .id(t.id)
+            }
+        }
         .animation(.smooth(duration: 0.25), value: model.pushed)
         .ignoresSafeArea(.keyboard)
         .sensoryFeedback(.selection, trigger: model.tab)
@@ -99,6 +107,43 @@ struct Tabs: View {
             model.openTask = id
             return .handled
         })
+    }
+}
+
+/// What just happened, for 5s, with an undo when there is one.
+struct ToastBar: View {
+    let toast: AppModel.Toast
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Text(toast.text).font(.inter(14, .medium)).foregroundStyle(Color.text1).lineLimit(2)
+            if let undo = toast.undo {
+                Button {
+                    undo()
+                    close()
+                } label: {
+                    Text("Undo").font(.inter(14, .semibold)).foregroundStyle(Color.link)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .frame(minHeight: 44)
+        .background(Color.pop, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.line3))
+        .padding(.horizontal, 20)
+        .task {
+            try? await Task.sleep(for: .seconds(5))
+            close()
+        }
+    }
+
+    private func close() {
+        if model.toast == toast { withAnimation(.snappy) { model.toast = nil } }
     }
 }
 

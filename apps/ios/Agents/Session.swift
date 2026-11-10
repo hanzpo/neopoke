@@ -296,11 +296,159 @@ final class AppModel {
         if let i = today?.todos.firstIndex(where: { $0.key == t.key }) { change(&today!.todos[i]) }
     }
 
+    /// A line at the bottom of the screen for 5s, with an undo when there is one.
+    struct Toast: Equatable {
+        let id = UUID()
+        let text: String
+        let undo: (() -> Void)?
+        static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
+    }
+    var toast: Toast?
+
+    func show(_ text: String, undo: (() -> Void)? = nil) {
+        withAnimation(.snappy) { toast = Toast(text: text, undo: undo) }
+    }
+
     func editTodo(_ t: Todo, _ edit: [String: Any], optimistic: ((inout Todo) -> Void)? = nil) {
+        if edit["delete"] as? Bool == true { return deleteTodo(t) }
         if let optimistic { withAnimation(.smooth(duration: 0.25)) { patch(t, optimistic) } }
         Task {
             do { try await api?.editTodo(t.target, edit) } catch { todoError = error.localizedDescription }
             await reloadTodos()
+        }
+        if edit["tick"] as? Bool == true {
+            show("Done") { [weak self] in self?.editTodo(t, ["untick": true]) { $0.done = false } }
+        }
+    }
+
+    /// Deletes a todo; undo saves the note's earlier text, merged with anything since.
+    private func deleteTodo(_ t: Todo) {
+        withAnimation(.smooth(duration: 0.25)) {
+            todos?.items.removeAll { $0.key == t.key }
+            today?.todos.removeAll { $0.key == t.key }
+        }
+        Task {
+            guard let api else { return }
+            let before = try? await api.note(t.path)
+            do { try await api.editTodo(t.target, ["delete": true]) } catch {
+                todoError = error.localizedDescription
+                await reloadTodos()
+                return
+            }
+            await reloadTodos()
+            let after = try? await api.note(t.path)
+            guard let before, let after else { return show("Deleted") }
+            show("Deleted") { [weak self] in
+                Task {
+                    do { _ = try await api.saveNote(t.path, base: after.text, version: after.version, text: before.text) } catch {
+                        self?.todoError = error.localizedDescription
+                    }
+                    await self?.reloadTodos()
+                }
+            }
+        }
+    }
+
+    /// `items` with `t` and the lines under it taken out and put into `list`, above `before` or at its end.
+    static func relocated(_ items: [Todo], _ t: Todo, to list: String, before: Todo?) -> [Todo] {
+        guard let s = items.firstIndex(where: { $0.key == t.key }) else { return items }
+        var e = s + 1
+        while e < items.count, (items[e].indent ?? 0) > (t.indent ?? 0) { e += 1 }
+        var rest = items
+        var block = Array(rest[s..<e])
+        rest.removeSubrange(s..<e)
+        for i in block.indices {
+            var h = block[i].heading ?? []
+            if h.isEmpty { h = [list] } else { h[h.count - 1] = list }
+            block[i].heading = list.isEmpty ? [] : h
+        }
+        let at = before.flatMap { b in rest.firstIndex { $0.key == b.key } }
+            ?? rest.lastIndex { $0.section == list }.map { $0 + 1 } ?? rest.count
+        rest.insert(contentsOf: block, at: at)
+        return rest
+    }
+
+    /// Moves a todo, with its sub-items, above `before` or to the end of `list`.
+    func moveTodo(_ t: Todo, to list: String, before: Todo?) {
+        guard let d = todos else { return }
+        let moved = Self.relocated(d.items, t, to: list, before: before)
+        if moved.map(\.key) == d.items.map(\.key) && t.section == list { return }
+        withAnimation(.smooth(duration: 0.25)) { todos?.items = moved }
+        Task {
+            guard let api else { return }
+            do {
+                try await api.moveTodo(t.target, list: list, before: before?.target, version: d.version)
+            } catch APIError.stale {
+                await loadTodos()
+                let items = todos?.items ?? []
+                let same = { (x: Todo) in items.first { $0.text == x.text && $0.section == x.section } }
+                if let fresh = same(t) {
+                    do {
+                        try await api.moveTodo(fresh.target, list: list, before: before.flatMap(same)?.target, version: todos?.version)
+                    } catch { todoError = error.localizedDescription }
+                }
+            } catch {
+                todoError = error.localizedDescription
+            }
+            await reloadTodos()
+        }
+    }
+
+    /// "Move to…": the end of `list`, which is made when it's new.
+    func moveUnder(_ t: Todo, _ list: String) {
+        guard let d = todos, list != t.section else { return }
+        withAnimation(.smooth(duration: 0.25)) {
+            if !d.headings.contains(list) { todos?.headings.append(list) }
+            todos?.items = Self.relocated(d.items, t, to: list, before: nil)
+        }
+        Task {
+            do { try await api?.editTodo(t.target, ["move_under": list]) } catch { todoError = error.localizedDescription }
+            await reloadTodos()
+        }
+    }
+
+    /// Adds, renames, deletes or moves a list: op is add, rename, delete or move.
+    func listOp(_ op: String, _ name: String, to: String? = nil, before: String? = nil) {
+        withAnimation(.smooth(duration: 0.25)) {
+            guard var d = todos else { return }
+            switch op {
+            case "add":
+                d.headings.append(name)
+            case "rename":
+                guard let to, let i = d.headings.firstIndex(of: name) else { break }
+                d.headings[i] = to
+                for j in d.items.indices where d.items[j].section == name {
+                    var h = d.items[j].heading ?? []
+                    if !h.isEmpty { h[h.count - 1] = to }
+                    d.items[j].heading = h
+                }
+            case "delete":
+                d.headings.removeAll { $0 == name }
+                d.items.removeAll { $0.section == name }
+            case "move":
+                d.headings.removeAll { $0 == name }
+                d.headings.insert(name, at: before.flatMap { d.headings.firstIndex(of: $0) } ?? d.headings.count)
+            default: break
+            }
+            todos = d
+        }
+        Task {
+            do { _ = try await api?.lists(op, name: name, to: to, before: before) } catch { todoError = error.localizedDescription }
+            await reloadTodos()
+        }
+    }
+
+    /// Takes a mail off Today, and archives it in Gmail when allowed.
+    func archiveMail(_ id: String) {
+        withAnimation(.smooth(duration: 0.25)) { today?.inbox.removeAll { $0.id == id } }
+        Task {
+            do {
+                let archived = try await api?.archiveMail(id) ?? false
+                show(archived ? "Archived" : "Removed from Today. Gmail needs permission to archive.")
+            } catch {
+                todoError = error.localizedDescription
+                await loadToday()
+            }
         }
     }
 
@@ -313,11 +461,13 @@ final class AppModel {
         }
     }
 
-    func addTodo(_ text: String, under: String) {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    func addTodo(_ raw: String, under: String) {
+        let (text, due) = parseDue(raw)
         guard !text.isEmpty else { return }
         Task {
-            do { try await api?.addTodo(text, under: under.isEmpty ? nil : under) } catch { todoError = error.localizedDescription }
+            do { try await api?.addTodo(text, under: under.isEmpty ? nil : under, fields: due.map { ["due": $0] }) } catch {
+                todoError = error.localizedDescription
+            }
             await reloadTodos()
         }
     }

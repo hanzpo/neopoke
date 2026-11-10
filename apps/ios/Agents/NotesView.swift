@@ -275,6 +275,16 @@ final class NoteDoc {
         }
     }
 
+    /// A wikilink's note: the exact path without .md first, then a note whose file name matches.
+    func resolve(_ name: String) async -> String? {
+        guard let api, let all = try? await api.notes() else { return nil }
+        let n = name.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: #"\.md$"#, with: "", options: .regularExpression)
+        let bare = { (p: String) in p.lowercased().replacingOccurrences(of: #"\.md$"#, with: "", options: .regularExpression) }
+        if let hit = all.first(where: { bare($0.path) == n }) { return hit.path }
+        let last = String(n.split(separator: "/").last ?? Substring(n))
+        return all.first { String(bare($0.path).split(separator: "/").last ?? "") == last }?.path
+    }
+
     func discard() {
         timer?.cancel()
         pending = nil
@@ -320,7 +330,11 @@ struct NoteView: View {
                     .padding(.horizontal, 20).padding(.bottom, 8)
             }
             if let doc {
-                NoteText(doc: doc)
+                NoteText(doc: doc) { name in
+                    Task {
+                        if let to = await doc.resolve(name) { model.notesPath.append(to) }
+                    }
+                }
                     .opacity(doc.loaded ? 1 : 0)
                     .ignoresSafeArea(.container, edges: .bottom)
             } else {
@@ -410,16 +424,16 @@ struct NoteView: View {
     }
 }
 
-/// The note's text in a UITextView: Inter 16, with code fences in monospace.
+/// The note's text in a UITextView, styled like the board's editor: real headings, bold,
+/// code, wikilinks you tap to open, and quiet fields, block ids and frontmatter.
 struct NoteText: UIViewRepresentable {
     let doc: NoteDoc
+    let openLink: (String) -> Void
 
     func makeUIView(context: Context) -> UITextView {
         let v = UITextView()
         v.backgroundColor = UIColor(Color.bg)
-        v.textColor = UIColor(Color.text1)
         v.tintColor = UIColor(Color.accent)
-        v.font = .inter(16)
         v.keyboardAppearance = .dark
         v.alwaysBounceVertical = true
         v.keyboardDismissMode = .interactive
@@ -430,57 +444,177 @@ struct NoteText: UIViewRepresentable {
         v.delegate = context.coordinator
         v.typingAttributes = Self.base
         v.attributedText = Self.styled(doc.initial)
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
+        tap.delegate = context.coordinator
+        v.addGestureRecognizer(tap)
+        let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.held(_:)))
+        hold.delegate = context.coordinator
+        v.addGestureRecognizer(hold)
         doc.view = v
         return v
     }
 
-    func updateUIView(_ v: UITextView, context: Context) {}
+    func updateUIView(_ v: UITextView, context: Context) {
+        context.coordinator.openLink = openLink
+    }
 
-    func makeCoordinator() -> Coordinator { Coordinator(doc: doc) }
+    func makeCoordinator() -> Coordinator { Coordinator(doc: doc, openLink: openLink) }
 
-    final class Coordinator: NSObject, UITextViewDelegate {
+    final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         let doc: NoteDoc
-        init(doc: NoteDoc) { self.doc = doc }
+        var openLink: (String) -> Void
+        private var linkTapped = false
+
+        init(doc: NoteDoc, openLink: @escaping (String) -> Void) {
+            self.doc = doc
+            self.openLink = openLink
+        }
 
         func textViewDidChange(_ v: UITextView) {
             NoteText.restyle(v)
             MainActor.assumeIsolated { doc.edited(v.text) }
         }
+
+        func textViewShouldBeginEditing(_ v: UITextView) -> Bool {
+            defer { linkTapped = false }
+            return !linkTapped
+        }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let v = g.view as? UITextView, link(in: v, at: g.location(in: v)) != nil else { return false }
+            if g is UITapGestureRecognizer {
+                guard !v.isFirstResponder else { return false }
+                linkTapped = true
+            }
+            return true
+        }
+
+        @objc func tapped(_ g: UITapGestureRecognizer) {
+            guard let v = g.view as? UITextView, let name = link(in: v, at: g.location(in: v)) else { return }
+            linkTapped = false
+            openLink(name)
+        }
+
+        @objc func held(_ g: UILongPressGestureRecognizer) {
+            guard g.state == .began, let v = g.view as? UITextView, let name = link(in: v, at: g.location(in: v)) else { return }
+            openLink(name)
+        }
+
+        private func link(in v: UITextView, at point: CGPoint) -> String? {
+            guard let pos = v.closestPosition(to: point) else { return nil }
+            let i = v.offset(from: v.beginningOfDocument, to: pos)
+            let storage = v.textStorage
+            for at in [i, i - 1] where at >= 0 && at < storage.length {
+                guard let name = storage.attribute(NoteText.wikiKey, at: at, effectiveRange: nil) as? String else { continue }
+                if let r = v.textRange(from: v.position(from: v.beginningOfDocument, offset: at) ?? pos, to: v.position(from: v.beginningOfDocument, offset: at + 1) ?? pos),
+                   v.firstRect(for: r).insetBy(dx: -6, dy: -6).contains(point) {
+                    return name
+                }
+            }
+            return nil
+        }
     }
+
+    static let wikiKey = NSAttributedString.Key("noteWikilink")
+    private static let size: CGFloat = 16
+    private static let codeBg = UIColor.white.withAlphaComponent(0.03)
 
     private static let base: [NSAttributedString.Key: Any] = {
         let p = NSMutableParagraphStyle()
         p.lineSpacing = 5
-        return [.font: UIFont.inter(16), .foregroundColor: UIColor(Color.text1), .paragraphStyle: p]
+        return [.font: UIFont.inter(size), .foregroundColor: UIColor(Color.text2), .paragraphStyle: p]
     }()
 
-    private static let code: [NSAttributedString.Key: Any] = [
+    private static let codeLine: [NSAttributedString.Key: Any] = [
         .font: UIFont.monospacedSystemFont(ofSize: 14, weight: .regular),
-        .foregroundColor: UIColor(Color.text2),
+        .foregroundColor: UIColor(Color.text1),
+        .backgroundColor: codeBg,
     ]
+
+    private static let front: [NSAttributedString.Key: Any] = [
+        .font: UIFont.monospacedSystemFont(ofSize: 12, weight: .regular),
+        .foregroundColor: UIColor(Color.text4),
+    ]
+
+    private static func rx(_ p: String) -> NSRegularExpression { try! NSRegularExpression(pattern: p) }
+    private static let heading = rx(#"^(#{1,6})\s"#)
+    private static let listMark = rx(#"^\s*(?:[-*+]|\d+[.)])\s"#)
+    private static let task = rx(#"^(\s*[-*+] )\[([ xX])\]"#)
+    private static let bold = rx(#"\*\*[^*\n]+\*\*"#)
+    private static let code = rx(#"`[^`\n]+`"#)
+    private static let wiki = rx(#"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]"#)
+    private static let meta = rx(#"\[[a-z][\w-]*:: [^\]]*\]|\s\^[a-z0-9-]+$"#)
 
     static func styled(_ text: String) -> NSAttributedString {
         let s = NSMutableAttributedString(string: text, attributes: base)
-        applyFences(s)
+        apply(s)
         return s
     }
 
-    private static func applyFences(_ s: NSMutableAttributedString) {
+    private static func apply(_ s: NSMutableAttributedString) {
         let ns = s.string as NSString
-        var inside = false
-        var start = 0
-        ns.enumerateSubstrings(in: NSRange(location: 0, length: ns.length), options: [.byLines, .substringNotRequired]) { _, range, enclosing, _ in
-            let line = ns.substring(with: range).trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("```") {
-                if inside {
-                    s.addAttributes(code, range: NSRange(location: start, length: NSMaxRange(enclosing) - start))
-                } else {
-                    start = enclosing.location
-                }
-                inside.toggle()
+        var lines: [(range: NSRange, enclosing: NSRange)] = []
+        ns.enumerateSubstrings(in: NSRange(location: 0, length: ns.length), options: [.byLines, .substringNotRequired]) { _, r, e, _ in
+            lines.append((r, e))
+        }
+        var frontEnd = -1
+        if lines.count > 1, ns.substring(with: lines[0].range).trimmingCharacters(in: .whitespaces) == "---" {
+            for i in 1..<min(lines.count, 60) where ns.substring(with: lines[i].range).trimmingCharacters(in: .whitespaces) == "---" {
+                frontEnd = i
+                break
             }
         }
-        if inside { s.addAttributes(code, range: NSRange(location: start, length: ns.length - start)) }
+        var fence = false
+        for (n, (r, e)) in lines.enumerated() {
+            let line = ns.substring(with: r)
+            if n <= frontEnd {
+                s.addAttributes(front, range: e)
+                continue
+            }
+            if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                fence.toggle()
+                s.addAttributes(codeLine, range: e)
+                continue
+            }
+            if fence {
+                s.addAttributes(codeLine, range: e)
+                continue
+            }
+            let local = NSRange(location: 0, length: r.length)
+            func at(_ x: NSRange) -> NSRange { NSRange(location: r.location + x.location, length: x.length) }
+            var lineSize = size
+            if let h = heading.firstMatch(in: line, range: local) {
+                let level = h.range(at: 1).length
+                lineSize = size * ([1.6, 1.3, 1.1][safe: level - 1] ?? 1)
+                s.addAttributes([.font: UIFont.inter(lineSize, .semibold), .foregroundColor: UIColor(Color.text1)], range: r)
+                s.addAttribute(.foregroundColor, value: UIColor(Color.text4), range: at(h.range(at: 1)))
+            } else if let m = listMark.firstMatch(in: line, range: local) {
+                s.addAttribute(.foregroundColor, value: UIColor(Color.text3), range: at(m.range))
+            }
+            if let t = task.firstMatch(in: line, range: local), t.range(at: 2).length == 1, (line as NSString).substring(with: t.range(at: 2)) != " " {
+                var from = t.range.location + t.range.length
+                if from < r.length, (line as NSString).character(at: from) == 32 { from += 1 }
+                s.addAttributes([.foregroundColor: UIColor(Color.text3), .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                                 .strikethroughColor: UIColor(Color.text3)],
+                                range: at(NSRange(location: from, length: r.length - from)))
+            }
+            for m in bold.matches(in: line, range: local) {
+                s.addAttributes([.font: UIFont.inter(lineSize, .semibold), .foregroundColor: UIColor(Color.text1)], range: at(m.range))
+            }
+            for m in code.matches(in: line, range: local) {
+                s.addAttributes([.font: UIFont.monospacedSystemFont(ofSize: lineSize * 0.88, weight: .regular),
+                                 .foregroundColor: UIColor(Color.text1), .backgroundColor: codeBg], range: at(m.range))
+            }
+            for m in meta.matches(in: line, range: local) {
+                s.addAttributes([.font: UIFont.inter(13), .foregroundColor: UIColor(Color.text4)], range: at(m.range))
+            }
+            for m in wiki.matches(in: line, range: local) {
+                let name = (line as NSString).substring(with: m.range(at: 1))
+                s.addAttributes([.foregroundColor: UIColor(Color.link), wikiKey: name], range: at(m.range))
+            }
+        }
     }
 
     static func restyle(_ v: UITextView) {
@@ -488,7 +622,7 @@ struct NoteText: UIViewRepresentable {
         let sel = v.selectedRange
         storage.beginEditing()
         storage.setAttributes(base, range: NSRange(location: 0, length: storage.length))
-        applyFences(storage)
+        apply(storage)
         storage.endEditing()
         v.selectedRange = sel
         v.typingAttributes = base
@@ -520,4 +654,8 @@ struct NoteText: UIViewRepresentable {
         restyle(v)
         v.selectedRange = sel
     }
+}
+
+extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }

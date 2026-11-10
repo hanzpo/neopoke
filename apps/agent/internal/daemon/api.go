@@ -25,6 +25,7 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/settings"
 	"github.com/hanzpo/neopoke/apps/agent/internal/sites"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
+	"github.com/hanzpo/neopoke/apps/agent/internal/vault"
 )
 
 // APIDeps are the loopback API's dependencies.
@@ -47,6 +48,8 @@ type APIDeps struct {
 	Gmail      *google.Gmail
 	Calendar   *google.Calendar
 	Sites      *sites.Login
+	// Vault is Hanz's notes, nil when the box has no nsync clone.
+	Vault *vault.Vault
 	// Alert posts an operator alert to the Errors channel.
 	Alert func(text string)
 	// Notify posts a notice into a room and records it for the manager.
@@ -87,6 +90,37 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := a.handle(r, send); err != nil {
 		send(statusOf(err), map[string]string{"error": err.Error()})
 	}
+}
+
+// createTask is delegate: a task for the room in b's roomId.
+func (a *API) createTask(ctx context.Context, b map[string]any) (int, map[string]any, error) {
+	d := a.deps
+	if !truthy(b["roomId"]) || !truthy(b["goal"]) {
+		return 400, map[string]any{"error": "roomId and goal required"}, nil
+	}
+	goal, context := str(b["goal"]), optStr(b, "context")
+	agent := agentOf(b, func() string { return d.Settings.String("durable.agent") })
+	if err := tasks.CheckAgent(agent); err != nil {
+		return 400, map[string]any{"error": err.Error()}, nil
+	}
+	kind := kindOf(b)
+	if kind == "" {
+		kind = d.ChooseKind(ctx, goal, context)
+	}
+	t, err := d.Store.Create(str(b["roomId"]), goal, context, tasks.CreateOptions{Kind: kind, Host: hostOf(b), Cwd: optStr(b, "cwd"), Agent: agent})
+	if err != nil {
+		return 0, nil, err
+	}
+	if kind == tasks.Durable {
+		d.Durable.Pump()
+	} else {
+		d.Runner.Pump()
+	}
+	created := d.Store.Get(t.ID)
+	if kind == tasks.Durable {
+		return 201, pubTask(created, map[string]any{"attach": tasks.AttachCommand(created)}), nil
+	}
+	return 201, pubTask(created, nil), nil
 }
 
 func (a *API) handle(r *http.Request, send func(int, any)) error {
@@ -139,39 +173,24 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 	body := func() (map[string]any, error) { return readBody(r, 0) }
 
 	switch p(0) {
+	case "notes", "todos":
+		room := r.Header.Get("x-neopoke-room")
+		va := vaultAPI{vault: d.Vault, store: d.Store, changed: func() {}, create: func(ctx context.Context, b map[string]any) (int, map[string]any, error) {
+			b["roomId"] = room
+			return a.createTask(ctx, b)
+		}}
+		return va.serve(r, p(0), p(1), send)
 	case "tasks":
 		if r.Method == http.MethodPost && len(parts) == 1 {
 			b, err := body()
 			if err != nil {
 				return err
 			}
-			if !truthy(b["roomId"]) || !truthy(b["goal"]) {
-				return errMsg(400, "roomId and goal required")
-			}
-			goal, context := str(b["goal"]), optStr(b, "context")
-			agent := agentOf(b, func() string { return d.Settings.String("durable.agent") })
-			if err := tasks.CheckAgent(agent); err != nil {
-				return errMsg(400, err.Error())
-			}
-			kind := kindOf(b)
-			if kind == "" {
-				kind = d.ChooseKind(ctx, goal, context)
-			}
-			t, err := d.Store.Create(str(b["roomId"]), goal, context, tasks.CreateOptions{Kind: kind, Host: hostOf(b), Cwd: optStr(b, "cwd"), Agent: agent})
+			status, out, err := a.createTask(ctx, b)
 			if err != nil {
 				return err
 			}
-			if kind == tasks.Durable {
-				d.Durable.Pump()
-			} else {
-				d.Runner.Pump()
-			}
-			created := d.Store.Get(t.ID)
-			if kind == tasks.Durable {
-				send(201, pubTask(created, map[string]any{"attach": tasks.AttachCommand(created)}))
-			} else {
-				send(201, pubTask(created, nil))
-			}
+			send(status, out)
 			return nil
 		}
 		if r.Method == http.MethodGet && len(parts) == 1 {

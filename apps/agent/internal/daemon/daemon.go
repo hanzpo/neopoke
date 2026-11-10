@@ -507,15 +507,7 @@ func (d *Daemon) startBoard() error {
 	if err != nil {
 		return err
 	}
-	notes := vault.New(getenv("NEOPOKE_VAULT", filepath.Join(os.Getenv("HOME"), "vault")), getenv("NSYNC_BIN", ""))
-	if notes == nil {
-		log.Printf("[board] no notes vault; notes and todos are off")
-	} else {
-		ctx, stop := context.WithCancel(context.Background())
-		d.addCloser(stop)
-		go tickFinishedTodos(ctx, notes, d.store, 20*time.Second)
-	}
-	d.notes = notes
+	notes := d.notes
 	port, _ := strconv.Atoi(getenv("NEOPOKE_BOARD_PORT", "7340"))
 	bound, closeFn, err := StartBoard(BoardDeps{
 		Store:        d.store,
@@ -756,6 +748,14 @@ func (d *Daemon) Run() error {
 		return err
 	}
 	apiPort, _ := strconv.Atoi(getenv("NEOPOKE_API_PORT", "7331"))
+	d.notes = vault.New(getenv("NEOPOKE_VAULT", filepath.Join(os.Getenv("HOME"), "vault")), getenv("NSYNC_BIN", ""))
+	if d.notes == nil {
+		log.Printf("[vault] no notes vault; notes and todos are off")
+	} else {
+		ctx, stop := context.WithCancel(context.Background())
+		d.addCloser(stop)
+		go tickFinishedTodos(ctx, d.notes, d.store, 20*time.Second)
+	}
 	port, closeAPI, err := StartAPI(APIDeps{
 		Token:      d.apiToken,
 		Audit:      d.audit,
@@ -772,6 +772,7 @@ func (d *Daemon) Run() error {
 		Gmail:      d.gmail,
 		Calendar:   d.calendar,
 		Sites:      d.sites,
+		Vault:      d.notes,
 		Notify:     d.postNotice,
 		Alert:      func(t string) { go d.notifyErrors(t) },
 		Report:     d.incidents.Report,

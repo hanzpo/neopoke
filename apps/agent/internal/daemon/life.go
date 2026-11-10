@@ -115,13 +115,30 @@ func (bd *Board) handleLife(w http.ResponseWriter, r *http.Request, p func(int) 
 	default:
 		return false, nil
 	}
-	if d.Vault == nil {
+	va := vaultAPI{vault: d.Vault, store: d.Store, create: bd.createTask, changed: bd.hub().nudge}
+	return true, va.serve(r, p(1), p(2), send)
+}
+
+// vaultAPI is the notes and to-do routes, shared by the board and neo's loopback API.
+// create starts a task from a request body; changed tells listeners the vault moved.
+type vaultAPI struct {
+	vault   *vault.Vault
+	store   *tasks.Store
+	create  func(ctx context.Context, b map[string]any) (int, map[string]any, error)
+	changed func()
+}
+
+// serve answers /notes/<action> and /todos/<action>.
+func (va vaultAPI) serve(r *http.Request, kind, action string, send func(int, any)) error {
+	ctx := r.Context()
+	if va.vault == nil {
 		send(503, map[string]string{"error": "the notes vault isn't set up on the box"})
-		return true, nil
+		return nil
 	}
-	v := d.Vault
+	v := va.vault
 	q := r.URL.Query()
-	fail := func(err error) (bool, error) {
+	body := func() (map[string]any, error) { return readBody(r, 8<<20) }
+	fail := func(err error) error {
 		switch {
 		case errors.Is(err, vault.ErrBadPath):
 			send(400, map[string]string{"error": err.Error()})
@@ -130,91 +147,90 @@ func (bd *Board) handleLife(w http.ResponseWriter, r *http.Request, p func(int) 
 		default:
 			send(500, map[string]string{"error": err.Error()})
 		}
-		return true, nil
+		return nil
 	}
-
-	if p(1) == "notes" {
+	if kind == "notes" {
 		switch {
-		case r.Method == http.MethodGet && p(2) == "":
+		case r.Method == http.MethodGet && action == "":
 			list, err := v.List()
 			if err != nil {
 				return fail(err)
 			}
 			send(200, list)
-		case r.Method == http.MethodGet && p(2) == "file":
+		case r.Method == http.MethodGet && action == "file":
 			f, err := v.Read(q.Get("path"))
 			if err != nil {
 				return fail(err)
 			}
 			send(200, f)
-		case r.Method == http.MethodGet && p(2) == "search":
+		case r.Method == http.MethodGet && action == "search":
 			send(200, nonNilHits(v.Search(q.Get("q"), intParam(r, "limit", 50))))
-		case r.Method == http.MethodGet && p(2) == "backlinks":
+		case r.Method == http.MethodGet && action == "backlinks":
 			send(200, nonNilHits(v.Backlinks(q.Get("path"))))
-		case r.Method == http.MethodPost && p(2) == "file":
-			b, err := bd.body(r)
+		case r.Method == http.MethodPost && action == "file":
+			b, err := body()
 			if err != nil {
-				return true, err
+				return err
 			}
 			saved, err := v.Save(ctx, str(b["path"]), optStr(b, "base"), optStr(b, "version"), str(b["text"]))
 			if err != nil {
 				if strings.Contains(err.Error(), "already exists") {
 					send(409, map[string]string{"error": err.Error()})
-					return true, nil
+					return nil
 				}
 				return fail(err)
 			}
-			bd.hub().nudge()
+			va.changed()
 			send(200, saved)
-		case r.Method == http.MethodPost && p(2) == "move":
-			b, err := bd.body(r)
+		case r.Method == http.MethodPost && action == "move":
+			b, err := body()
 			if err != nil {
-				return true, err
+				return err
 			}
 			if err := v.Move(ctx, str(b["from"]), str(b["to"])); err != nil {
 				return fail(err)
 			}
-			bd.hub().nudge()
+			va.changed()
 			send(200, map[string]string{"path": str(b["to"])})
-		case r.Method == http.MethodPost && p(2) == "delete":
-			b, err := bd.body(r)
+		case r.Method == http.MethodPost && action == "delete":
+			b, err := body()
 			if err != nil {
-				return true, err
+				return err
 			}
 			if err := v.Delete(str(b["path"])); err != nil {
 				return fail(err)
 			}
-			bd.hub().nudge()
+			va.changed()
 			send(200, map[string]bool{"ok": true})
 		default:
 			send(404, map[string]string{"error": "not found"})
 		}
-		return true, nil
+		return nil
 	}
 
 	switch {
-	case r.Method == http.MethodGet && p(2) == "":
+	case r.Method == http.MethodGet && action == "":
 		list, version, err := v.Todos(ctx)
 		if err != nil {
 			return fail(err)
 		}
-		send(200, map[string]any{"path": vault.TodoFile, "version": version, "items": bd.withTasks(list), "headings": v.Headings()})
-	case r.Method == http.MethodPost && p(2) == "":
-		b, err := bd.body(r)
+		send(200, map[string]any{"path": vault.TodoFile, "version": version, "items": va.withTasks(list), "headings": v.Headings()})
+	case r.Method == http.MethodPost && action == "":
+		b, err := body()
 		if err != nil {
-			return true, err
+			return err
 		}
 		t, err := v.AddTodo(ctx, str(b["text"]), optStr(b, "under"), strMap(b["fields"]), false)
 		if err != nil {
 			send(400, map[string]string{"error": err.Error()})
-			return true, nil
+			return nil
 		}
-		bd.hub().nudge()
-		send(201, bd.withTask(*t))
-	case r.Method == http.MethodPost && p(2) == "edit":
-		b, err := bd.body(r)
+		va.changed()
+		send(201, va.withTask(*t))
+	case r.Method == http.MethodPost && action == "edit":
+		b, err := body()
 		if err != nil {
-			return true, err
+			return err
 		}
 		var e vault.Edit
 		raw, _ := json.Marshal(b)
@@ -222,34 +238,34 @@ func (bd *Board) handleLife(w http.ResponseWriter, r *http.Request, p func(int) 
 		t, err := v.EditTodo(ctx, str(b["target"]), e)
 		if err != nil {
 			send(400, map[string]string{"error": err.Error()})
-			return true, nil
+			return nil
 		}
-		bd.hub().nudge()
+		va.changed()
 		if t == nil {
 			send(200, map[string]bool{"ok": true})
-			return true, nil
+			return nil
 		}
-		send(200, bd.withTask(*t))
-	case r.Method == http.MethodPost && p(2) == "run":
-		b, err := bd.body(r)
+		send(200, va.withTask(*t))
+	case r.Method == http.MethodPost && action == "run":
+		b, err := body()
 		if err != nil {
-			return true, err
+			return err
 		}
-		status, out, err := bd.runTodo(ctx, str(b["target"]), b)
+		status, out, err := va.runTodo(ctx, str(b["target"]), b)
 		if err != nil {
-			return true, err
+			return err
 		}
 		send(status, out)
 	default:
 		send(404, map[string]string{"error": "not found"})
 	}
-	return true, nil
+	return nil
 }
 
 // runTodo starts an agent on a todo: the line is the goal, the lines around it the
 // context, and the todo gets a block id and an agent:: field pointing at the task.
-func (bd *Board) runTodo(ctx context.Context, target string, b map[string]any) (int, map[string]any, error) {
-	v := bd.deps.Vault
+func (va vaultAPI) runTodo(ctx context.Context, target string, b map[string]any) (int, map[string]any, error) {
+	v := va.vault
 	list, _, err := v.Todos(ctx)
 	if err != nil {
 		return 0, nil, err
@@ -260,7 +276,7 @@ func (bd *Board) runTodo(ctx context.Context, target string, b map[string]any) (
 	}
 	if id := t.Fields["agent"]; id != "" {
 		if n, err := strconv.ParseInt(strings.TrimPrefix(id, "#"), 10, 64); err == nil {
-			if old := bd.deps.Store.Get(n); old != nil && !finished(old.Status) {
+			if old := va.store.Get(n); old != nil && !finished(old.Status) {
 				return 409, map[string]any{"error": fmt.Sprintf("task #%d is already working on it", n)}, nil
 			}
 		}
@@ -278,7 +294,7 @@ func (bd *Board) runTodo(ctx context.Context, target string, b map[string]any) (
 	req["goal"] = linked.Text
 	extra := strings.TrimSpace(optStr(b, "note"))
 	req["context"] = strings.TrimSpace(v.Context(*linked) + "\n" + extra)
-	status, out, err := bd.createTask(ctx, req)
+	status, out, err := va.create(ctx, req)
 	if err != nil || status != 201 {
 		return status, out, err
 	}
@@ -287,8 +303,8 @@ func (bd *Board) runTodo(ctx context.Context, target string, b map[string]any) (
 	if err != nil {
 		return 0, nil, err
 	}
-	bd.hub().nudge()
-	return 201, map[string]any{"task": out, "todo": bd.withTask(*done)}, nil
+	va.changed()
+	return 201, map[string]any{"task": out, "todo": va.withTask(*done)}, nil
 }
 
 func finished(status string) bool {
@@ -296,13 +312,13 @@ func finished(status string) bool {
 }
 
 // withTask is a todo with the task its agent:: field points at, when there is one.
-func (bd *Board) withTask(t vault.Todo) map[string]any {
+func (va vaultAPI) withTask(t vault.Todo) map[string]any {
 	raw, _ := json.Marshal(t)
 	m := map[string]any{}
 	json.Unmarshal(raw, &m)
 	if id := t.Fields["agent"]; id != "" {
 		if n, err := strconv.ParseInt(strings.TrimPrefix(id, "#"), 10, 64); err == nil {
-			if task := bd.deps.Store.Get(n); task != nil {
+			if task := va.store.Get(n); task != nil {
 				m["task"] = map[string]any{"id": task.ID, "status": task.Status, "kind": task.Kind, "title": task.Title, "progress": task.Progress}
 			}
 		}
@@ -310,10 +326,10 @@ func (bd *Board) withTask(t vault.Todo) map[string]any {
 	return m
 }
 
-func (bd *Board) withTasks(list []vault.Todo) []map[string]any {
+func (va vaultAPI) withTasks(list []vault.Todo) []map[string]any {
 	out := make([]map[string]any, 0, len(list))
 	for _, t := range list {
-		out = append(out, bd.withTask(t))
+		out = append(out, va.withTask(t))
 	}
 	return out
 }
@@ -372,7 +388,7 @@ func (bd *Board) today(ctx context.Context) map[string]any {
 					picked = append(picked, t)
 				}
 			}
-			out["todos"] = bd.withTasks(picked)
+			out["todos"] = vaultAPI{vault: d.Vault, store: d.Store}.withTasks(picked)
 		}
 	}
 	var waiting []map[string]any

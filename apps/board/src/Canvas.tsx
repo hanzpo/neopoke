@@ -79,6 +79,7 @@ export function CanvasView({ api, tasks, lines, onOpen }: { api: Api; tasks: Tas
   const start = (e: RPointerEvent, d: Drag) => {
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    if (d.kind !== "pan" && layout && Object.keys(placed).some((id) => !layout.cards[id])) setLayout({ ...layout, cards: { ...placed, ...layout.cards } });
     setDrag(d);
   };
   const onMove = (e: RPointerEvent) => {

@@ -748,7 +748,7 @@ func (d *Daemon) Run() error {
 		return err
 	}
 	apiPort, _ := strconv.Atoi(getenv("NEOPOKE_API_PORT", "7331"))
-	d.notes = vault.New(getenv("NEOPOKE_VAULT", filepath.Join(os.Getenv("HOME"), "vault")), getenv("NSYNC_BIN", ""))
+	d.notes = vault.New(os.Getenv("NEOPOKE_VAULT"), getenv("NSYNC_BIN", ""))
 	if d.notes == nil {
 		log.Printf("[vault] no notes vault; notes and todos are off")
 	} else {

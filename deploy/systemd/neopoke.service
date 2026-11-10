@@ -10,6 +10,7 @@ WorkingDirectory=/opt/neopoke/apps/agent
 Environment=HOME=/home/neo
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 Environment=NEOPOKE_HOME=/home/neo/.neopoke
+Environment=NEOPOKE_VAULT=/home/neo/vault
 Environment=NEOPOKE_REPO=/opt/neopoke
 Environment=NEOPOKE_OWNERS=@hanz:hanzpo.com
 Environment=NEOPOKE_WORKER_USER=neo-worker

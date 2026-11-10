@@ -27,9 +27,10 @@ export function BoardView(p: {
   onNew: () => void;
   usage: Usage | null;
   names: Record<string, string>;
+  main?: string;
   hidden: HiddenControls;
 }) {
-  const { tasks, loaded, failed, onOpen, onNew, usage, names, hidden } = p;
+  const { tasks, loaded, failed, onOpen, onNew, usage, names, main, hidden } = p;
   return (
     <>
       <section className="kanban">
@@ -83,7 +84,7 @@ export function BoardView(p: {
         })}
       </section>
       <div className="mobile-only usage-mobile">
-        <UsageCard usage={usage} names={names} />
+        <UsageCard usage={usage} names={names} main={main} />
       </div>
     </>
   );

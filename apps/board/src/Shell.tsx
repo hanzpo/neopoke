@@ -296,7 +296,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           ))}
         </nav>
         <div className="sidebar-foot">
-          <UsageCard usage={usage} names={names} />
+          <UsageCard usage={usage} names={names} main={agents?.find((a) => a.default)?.id} />
         </div>
       </aside>
 
@@ -330,6 +330,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             hidden={hiddenControls}
             usage={usage}
             names={names}
+            main={agents?.find((a) => a.default)?.id}
             filter={filter}
             extra={more}
           />

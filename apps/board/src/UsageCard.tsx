@@ -15,22 +15,26 @@ const windows = (l: AgentLimits) =>
 
 /** A reading older than this shows dimmed, with its age on hover. */
 const STALE = 6 * 3600_000;
+/** An agent with no reading for this long isn't in use; only the default one still shows. */
+const IDLE = 3 * 86400_000;
 
-type Row = { label: string; pct: number; resets?: number; at?: string };
+type Row = { label: string; pct: number | null; resets?: number; at?: string };
 
-/** Each agent's rate-limit windows. A window that has reset since its last reading is
- *  left out: the number no longer says anything. */
-export function UsageCard({ usage, names = {} }: { usage: Usage | null; names?: Record<string, string> }) {
+/** Each agent's rate-limit windows, for the agents in use. A window that has reset since
+ *  its last reading shows no number, since the old one no longer says anything. */
+export function UsageCard({ usage, names = {}, main }: { usage: Usage | null; names?: Record<string, string>; main?: string }) {
   const now = Date.now();
   const fmt = (ms: number) => new Date(ms).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
   const rows: Row[] = [];
   for (const [id, l] of Object.entries(usage ?? {})) {
     if (id === "go" || !l) continue;
     const limits = l as AgentLimits;
+    const at = limits.at as string | undefined;
+    if (id !== main && (!at || now - Date.parse(at) > IDLE)) continue;
     for (const w of windows(limits)) {
       const resets = w.resets_at * 1000;
-      if (resets && resets < now) continue;
-      rows.push({ label: `${names[id] ?? id} · ${span(w.window_minutes)}`, pct: w.used_percentage, resets, at: limits.at as string | undefined });
+      const reset = !!resets && resets < now;
+      rows.push({ label: `${names[id] ?? id} · ${span(w.window_minutes)}`, pct: reset ? null : w.used_percentage, resets, at });
     }
   }
   const g = usage?.go;
@@ -49,16 +53,19 @@ export function UsageCard({ usage, names = {} }: { usage: Usage | null; names?: 
     <div className="usage-card">
       <div className="usage-title">Usage</div>
       {rows.map((r) => {
-        const stale = !!r.at && now - Date.parse(r.at) > STALE;
-        const title = [r.at && `As of ${ago(r.at).toLowerCase()}`, r.resets && `Resets ${fmt(r.resets)}`].filter(Boolean).join(" · ");
+        const stale = r.pct === null || (!!r.at && now - Date.parse(r.at) > STALE);
+        const title =
+          r.pct === null
+            ? `Reset ${r.resets ? fmt(r.resets) : ""}; no reading since. It updates while a task runs.`
+            : [r.at && `As of ${ago(r.at).toLowerCase()}`, r.resets && `Resets ${fmt(r.resets)}`].filter(Boolean).join(" · ");
         return (
           <div className={`meter ${stale ? "stale" : ""}`} key={r.label} title={title || undefined}>
             <div className="meter-row">
               <span>{r.label}</span>
-              <span className="meter-num">{Math.round(r.pct)}%</span>
+              <span className="meter-num">{r.pct === null ? "–" : `${Math.round(r.pct)}%`}</span>
             </div>
             <div className="meter-track">
-              <div className={`meter-fill ${r.pct >= 80 ? "hot" : ""}`} style={{ width: `${Math.min(100, r.pct)}%` }} />
+              <div className={`meter-fill ${(r.pct ?? 0) >= 80 ? "hot" : ""}`} style={{ width: `${Math.min(100, r.pct ?? 0)}%` }} />
             </div>
           </div>
         );

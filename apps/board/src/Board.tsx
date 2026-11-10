@@ -1,6 +1,8 @@
 import { DotsThree, Eye, EyeSlash, Plus } from "@phosphor-icons/react";
+import type { ReactNode } from "react";
 import { HostIcon, hostName } from "./hosts.tsx";
-import type { Status, Task, Usage } from "./api.ts";
+import type { Api, Status, Task, Usage } from "./api.ts";
+import { TaskMenu } from "./TaskMenu.tsx";
 import { PRChip } from "./pr.tsx";
 import { IconButton, isFinished, Menu, MenuItem, StatusIcon, type HiddenControls } from "./ui.tsx";
 import { UsageCard } from "./UsageCard.tsx";
@@ -15,6 +17,8 @@ const COLUMNS: { key: Status; title: string; match: (s: Status) => boolean }[] =
 
 /** Durable tasks as a board, one column per state. */
 export function BoardView(p: {
+  api: Api;
+  onChanged: () => void;
   tasks: Task[];
   loaded: boolean;
   failed: boolean;
@@ -71,7 +75,7 @@ export function BoardView(p: {
               <div className="cards">
                 {!loaded && !failed && <div className="card skeleton" />}
                 {items.map((t) => (
-                  <Card key={t.id} t={t} onOpen={() => onOpen(t.id)} />
+                  <Card key={t.id} t={t} onOpen={() => onOpen(t.id)} menu={<TaskMenu api={p.api} t={t} onOpen={() => onOpen(t.id)} onChanged={p.onChanged} />} />
                 ))}
               </div>
             </div>
@@ -88,14 +92,23 @@ export function BoardView(p: {
 const DOTS = ["var(--red)", "var(--orange)", "var(--yellow)", "var(--green)", "var(--teal)", "var(--blue)", "var(--indigo)", "var(--accent)"];
 const dot = (name: string) => DOTS[[...name].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 7) % DOTS.length];
 
-function Card({ t, onOpen }: { t: Task; onOpen: () => void }) {
+function Card({ t, onOpen, menu }: { t: Task; onOpen: () => void; menu: ReactNode }) {
   const where = t.cwd?.replace(/^\/home\/(ubuntu|cloud)\/projects\/?/, "").replace(/^~\/projects\/?/, "") || null;
   const agent = t.agent_name ?? "Claude";
   const ask = t.status === "blocked" && t.progress ? t.progress.replace(/^waiting on Hanz: /, "") : null;
   return (
-    <button className={`card ${t.hidden ? "is-hidden" : ""}`} onClick={onOpen} title={t.goal}>
+    <div
+      role="button"
+      tabIndex={0}
+      className={`card ${t.hidden ? "is-hidden" : ""}`}
+      onClick={onOpen}
+      onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && onOpen()}
+      title={t.goal}
+    >
       <div className="card-top">
         <span className="card-key">#{t.id}</span>
+        <span className="grow" />
+        {menu}
         <span className="avatar" title={agent}>
           {agent.charAt(0)}
         </span>
@@ -126,6 +139,6 @@ function Card({ t, onOpen }: { t: Task; onOpen: () => void }) {
         )}
         {t.pr && <PRChip pr={t.pr} />}
       </div>
-    </button>
+    </div>
   );
 }

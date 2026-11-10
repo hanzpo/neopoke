@@ -30,6 +30,7 @@ export function AgentsView(p: {
   onHost: (h: "all" | Host) => void;
   onOpen: (id: number) => void;
   onNew: () => void;
+  onChanged: () => void;
   hidden: HiddenControls;
   usage: Usage | null;
   names: Record<string, string>;
@@ -64,11 +65,11 @@ export function AgentsView(p: {
       </header>
       <div className={`view-body view-${p.mode}`} key={p.mode}>
         {p.mode === "board" ? (
-          <BoardView tasks={durable} loaded={p.loaded} failed={p.failed} filtered={p.filtered} onOpen={p.onOpen} onNew={p.onNew} usage={p.usage} names={p.names} hidden={p.hidden} />
+          <BoardView api={p.api} onChanged={p.onChanged} tasks={durable} loaded={p.loaded} failed={p.failed} filtered={p.filtered} onOpen={p.onOpen} onNew={p.onNew} usage={p.usage} names={p.names} hidden={p.hidden} />
         ) : p.mode === "list" ? (
           <ListView tasks={p.tasks} loaded={p.loaded} filtered={p.filtered} onOpen={p.onOpen} hidden={p.hidden} />
         ) : (
-          <CanvasView api={p.api} tasks={durable} lines={p.lines} onOpen={p.onOpen} hidden={p.hidden} />
+          <CanvasView api={p.api} tasks={durable} lines={p.lines} onOpen={p.onOpen} hidden={p.hidden} onChanged={p.onChanged} />
         )}
       </div>
     </>

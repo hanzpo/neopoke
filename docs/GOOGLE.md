@@ -22,8 +22,12 @@ Scopes: `gmail.readonly`, `gmail.compose`, `calendar.events`. neo never sends ma
    daemon's `/email/status` whether Google answers. No restart: the daemon rereads the token
    on every call. It exits non-zero, with the manual commands, if any step fails.
    `--no-install` only prints those commands.
-5. `daemon.log` shows `google: connected (3 scopes)` on the next start. That line only means
+5. `daemon.log` shows `google: connected (4 scopes)` on the next start. That line only means
    the files exist; `GET /email/status` is the real check (it refreshes the token).
+
+Scopes: Gmail read, compose (drafts) and modify (only the board's archive button uses it: it
+removes the INBOX label), and Calendar events. A token granted before modify was added keeps
+working; archiving then only clears the mail from Today until the consent is run again.
 
 ## Where things live
 

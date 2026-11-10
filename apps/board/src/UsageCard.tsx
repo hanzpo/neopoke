@@ -13,49 +13,56 @@ const windows = (l: AgentLimits) =>
     .filter((w): w is Window => typeof w === "object" && w !== null && "used_percentage" in w)
     .sort((a, b) => (a.window_minutes ?? 0) - (b.window_minutes ?? 0));
 
+/** A reading older than this shows dimmed, with its age on hover. */
+const STALE = 6 * 3600_000;
+
+type Row = { label: string; pct: number; resets?: number; at?: string };
+
+/** Each agent's rate-limit windows. A window that has reset since its last reading is
+ *  left out: the number no longer says anything. */
 export function UsageCard({ usage, names = {} }: { usage: Usage | null; names?: Record<string, string> }) {
+  const now = Date.now();
   const fmt = (ms: number) => new Date(ms).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
-  const meter = (label: string, pct?: number, resetsMs?: number) =>
-    pct !== undefined && (
-      <div className="meter" key={label} title={resetsMs ? `Resets ${fmt(resetsMs)}` : undefined}>
-        <div className="meter-row">
-          <span>{label}</span>
-          <span className="meter-num">{Math.round(pct)}%</span>
-        </div>
-        <div className="meter-track">
-          <div className={`meter-fill ${pct >= 80 ? "hot" : ""}`} style={{ width: `${Math.min(100, pct)}%` }} />
-        </div>
-      </div>
-    );
-  const agents = Object.entries(usage ?? {})
-    .filter(([id, l]) => id !== "go" && l)
-    .map(([id, l]) => ({ name: names[id] ?? id, limits: l as AgentLimits }));
+  const rows: Row[] = [];
+  for (const [id, l] of Object.entries(usage ?? {})) {
+    if (id === "go" || !l) continue;
+    const limits = l as AgentLimits;
+    for (const w of windows(limits)) {
+      const resets = w.resets_at * 1000;
+      if (resets && resets < now) continue;
+      rows.push({ label: `${names[id] ?? id} · ${span(w.window_minutes)}`, pct: w.used_percentage, resets, at: limits.at as string | undefined });
+    }
+  }
   const g = usage?.go;
+  for (const [label, w] of [
+    ["OpenCode Go · 5 hours", g?.rolling],
+    ["OpenCode Go · week", g?.weekly],
+    ["OpenCode Go · month", g?.monthly],
+  ] as const) {
+    if (!w) continue;
+    const resets = Date.parse(w.resetsAt);
+    if (resets && resets < now) continue;
+    rows.push({ label, pct: w.percent, resets });
+  }
+  if (!rows.length) return null;
   return (
     <div className="usage-card">
       <div className="usage-title">Usage</div>
-      {agents.length ? (
-        agents.flatMap(({ name, limits }) =>
-          windows(limits).map((w) => meter(`${name} · ${span(w.window_minutes)}`, w.used_percentage, w.resets_at * 1000)),
-        )
-      ) : (
-        <div className="usage-none">Agent limits show up once a session reports them.</div>
-      )}
-      {g && (
-        <>
-          {meter("OpenCode Go · 5 hours", g.rolling?.percent, g.rolling && Date.parse(g.rolling.resetsAt))}
-          {meter("OpenCode Go · week", g.weekly?.percent, g.weekly && Date.parse(g.weekly.resetsAt))}
-          {meter("OpenCode Go · month", g.monthly?.percent, g.monthly && Date.parse(g.monthly.resetsAt))}
-        </>
-      )}
-      {agents.some((a) => a.limits.at) && (
-        <div className="usage-none">
-          {agents
-            .filter((a) => a.limits.at)
-            .map((a) => `${a.name} as of ${ago(a.limits.at as string).toLowerCase()}`)
-            .join(" · ")}
-        </div>
-      )}
+      {rows.map((r) => {
+        const stale = !!r.at && now - Date.parse(r.at) > STALE;
+        const title = [r.at && `As of ${ago(r.at).toLowerCase()}`, r.resets && `Resets ${fmt(r.resets)}`].filter(Boolean).join(" · ");
+        return (
+          <div className={`meter ${stale ? "stale" : ""}`} key={r.label} title={title || undefined}>
+            <div className="meter-row">
+              <span>{r.label}</span>
+              <span className="meter-num">{Math.round(r.pct)}%</span>
+            </div>
+            <div className="meter-track">
+              <div className={`meter-fill ${r.pct >= 80 ? "hot" : ""}`} style={{ width: `${Math.min(100, r.pct)}%` }} />
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }

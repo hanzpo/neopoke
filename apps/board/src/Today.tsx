@@ -1,9 +1,9 @@
-import { EnvelopeSimple, GraduationCap } from "@phosphor-icons/react";
+import { Archive, EnvelopeSimple, GraduationCap } from "@phosphor-icons/react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { Api, Today, Todo, TodoEdit } from "./api.ts";
 import type { View } from "./Shell.tsx";
-import { TodoRow } from "./Tasks.tsx";
-import { ago, StatusIcon, STATUS_WORD } from "./ui.tsx";
+import { ToastBar, TodoRow } from "./Tasks.tsx";
+import { ago, IconButton, StatusIcon, STATUS_WORD } from "./ui.tsx";
 
 const target = (t: Todo) => (t.id ? `^${t.id}` : String(t.line));
 
@@ -26,6 +26,12 @@ export function TodayView({
   const [data, setData] = useState<Today | null>(null);
   const [headings, setHeadings] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
   const load = useCallback(() => {
     api.today().then(
       (d) => (setData(d), setError(null)),
@@ -43,8 +49,17 @@ export function TodayView({
   }, [load]);
 
   const edit = (t: Todo, e: TodoEdit, optimistic?: Partial<Todo>) => {
-    if (optimistic) setData((d) => d && { ...d, todos: d.todos.map((x) => (x.line === t.line ? { ...x, ...optimistic } : x)) });
+    if (e.delete) setData((d) => d && { ...d, todos: d.todos.filter((x) => x.line !== t.line) });
+    else if (optimistic) setData((d) => d && { ...d, todos: d.todos.map((x) => (x.line === t.line ? { ...x, ...optimistic } : x)) });
     api.editTodo(target(t), e).then(load, (err: Error) => (setError(err.message), load()));
+    if (e.tick) setToast({ text: "Done", undo: () => void api.editTodo(target(t), { untick: true }).then(load) });
+  };
+  const archive = (id: string) => {
+    setData((d) => d && { ...d, inbox: d.inbox.filter((m) => m.id !== id) });
+    api.archiveMail(id).then(
+      (r) => setToast({ text: r.archived ? "Archived" : "Removed from Today. Gmail needs permission to archive." }),
+      (err: Error) => (setError(err.message), load()),
+    );
   };
   const run = (t: Todo) =>
     api.runTodo(target(t)).then(
@@ -154,13 +169,16 @@ export function TodayView({
                     <span className="count">{data.inbox.length}</span>
                   </div>
                   {data.inbox.map((m) => (
-                    <a key={m.id} className="row" href={`https://mail.google.com/mail/u/0/#all/${m.id}`} target="_blank" rel="noreferrer">
+                    <div key={m.id} className="row mail-row">
                       <EnvelopeSimple size={14} className="row-icon" />
-                      <span className="row-text">
+                      <a className="row-text" href={`https://mail.google.com/mail/u/0/#all/${m.id}`} target="_blank" rel="noreferrer">
                         <span className="row-title">{m.subject || "(no subject)"}</span>
                         <span className="row-sub">{m.from.replace(/<.*>/, "").trim() || m.from}</span>
-                      </span>
-                    </a>
+                      </a>
+                      <IconButton label="Archive" className="small mail-archive" onClick={() => archive(m.id)}>
+                        <Archive size={14} />
+                      </IconButton>
+                    </div>
                   ))}
                 </section>
               )}
@@ -168,6 +186,7 @@ export function TodayView({
           </div>
         )}
       </div>
+      <ToastBar toast={toast} onClose={() => setToast(null)} />
     </>
   );
 }

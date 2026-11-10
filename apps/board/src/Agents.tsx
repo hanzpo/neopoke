@@ -68,7 +68,7 @@ export function AgentsView(p: {
         ) : p.mode === "list" ? (
           <ListView tasks={p.tasks} loaded={p.loaded} filtered={p.filtered} onOpen={p.onOpen} hidden={p.hidden} />
         ) : (
-          <CanvasView api={p.api} tasks={durable.filter((t) => !t.hidden)} lines={p.lines} onOpen={p.onOpen} />
+          <CanvasView api={p.api} tasks={durable} lines={p.lines} onOpen={p.onOpen} hidden={p.hidden} />
         )}
       </div>
     </>

@@ -50,7 +50,12 @@ export function CanvasView({ api, tasks, lines, onOpen }: { api: Api; tasks: Tas
     [api],
   );
 
-  const placed = useMemo(() => (layout ? place(tasks, layout) : {}), [tasks, layout]);
+  const placed = layout?.cards ?? {};
+  const missing = useMemo(() => (layout ? tasks.filter((t) => !layout.cards[String(t.id)]).map((t) => t.id) : []), [tasks, layout]);
+  useEffect(() => {
+    if (!layout || !missing.length) return;
+    commit({ ...layout, cards: { ...layout.cards, ...freeSpots(missing, layout) } });
+  }, [layout, missing, commit]);
 
   const toWorld = (cx: number, cy: number) => {
     const r = surface.current!.getBoundingClientRect();
@@ -79,7 +84,6 @@ export function CanvasView({ api, tasks, lines, onOpen }: { api: Api; tasks: Tas
   const start = (e: RPointerEvent, d: Drag) => {
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    if (d.kind !== "pan" && layout && Object.keys(placed).some((id) => !layout.cards[id])) setLayout({ ...layout, cards: { ...placed, ...layout.cards } });
     setDrag(d);
   };
   const onMove = (e: RPointerEvent) => {
@@ -241,24 +245,27 @@ export function CanvasView({ api, tasks, lines, onOpen }: { api: Api; tasks: Tas
   );
 }
 
-/** Saved positions, plus a spot for every card that has none: rows under everything else, by status. */
-function place(tasks: Task[], layout: Layout): Record<string, { x: number; y: number }> {
+/** A spot for each new card: the first grid cells, row by row, that overlap no card or group. */
+function freeSpots(ids: number[], layout: Layout): Record<string, { x: number; y: number }> {
+  const taken = [
+    ...Object.values(layout.cards).map((p) => ({ x: p.x, y: p.y, w: CARD_W, h: CARD_H })),
+    ...layout.groups.map((g) => ({ x: g.x, y: g.y, w: g.w, h: g.h })),
+  ];
   const out: Record<string, { x: number; y: number }> = {};
-  let bottom = 0;
-  for (const t of tasks) {
-    const p = layout.cards[String(t.id)];
-    if (p) {
-      out[String(t.id)] = p;
-      bottom = Math.max(bottom, p.y + CARD_H);
+  let cell = 0;
+  for (const id of ids) {
+    for (;; cell++) {
+      const x = 24 + (cell % 4) * (CARD_W + GAP);
+      const y = 24 + Math.floor(cell / 4) * (CARD_H + GAP);
+      const box = { x, y, w: CARD_W, h: CARD_H };
+      if (!taken.some((t) => box.x < t.x + t.w + GAP && t.x < box.x + box.w + GAP && box.y < t.y + t.h + GAP && t.y < box.y + box.h + GAP)) {
+        out[String(id)] = { x, y };
+        taken.push(box);
+        cell++;
+        break;
+      }
     }
   }
-  for (const g of layout.groups) bottom = Math.max(bottom, g.y + g.h);
-  const order = ["blocked", "awaiting", "running", "queued", "done", "failed", "stopped"];
-  const rest = tasks.filter((t) => !out[String(t.id)]).sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || b.id - a.id);
-  const top = bottom ? bottom + GAP * 2 : 24;
-  rest.forEach((t, i) => {
-    out[String(t.id)] = { x: 24 + (i % 4) * (CARD_W + GAP), y: top + Math.floor(i / 4) * (CARD_H + GAP) };
-  });
   return out;
 }
 

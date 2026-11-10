@@ -91,28 +91,33 @@ struct TaskCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text("#\(task.id)")
+                Text("#\(task.id)").font(.inter(12)).monospacedDigit().foregroundStyle(Color.text4)
                 Spacer(minLength: 0)
-                Text((task.finishedAt ?? task.startedAt ?? task.createdAt).ago)
+                if task.durable {
+                    Text(String(task.agentLabel.prefix(1)))
+                        .font(.inter(9, .semibold)).foregroundStyle(Color.text2)
+                        .frame(width: 16, height: 16)
+                        .background(Color.white.opacity(0.1), in: Circle())
+                }
             }
-            .font(.inter(12)).monospacedDigit()
-            .foregroundStyle(Color.text4)
             .frame(height: 22)
-            HStack(alignment: .top, spacing: 8) {
-                StatusIcon(status: task.status, size: 15).padding(.top, 3)
-                Text(task.heading).font(.inter(15, .medium)).foregroundStyle(Color.text1).lineLimit(3)
-                    .lineSpacing(2)
-            }
-            if let sub {
-                Text(sub.0).font(.inter(14)).foregroundStyle(sub.1).lineLimit(task.status == .blocked ? 3 : 2)
-                    .lineSpacing(2)
-                    .padding(.top, 5)
+            Text(task.heading).font(.inter(15, .medium)).foregroundStyle(Color.text2).lineLimit(3)
+                .lineSpacing(2)
+                .padding(.vertical, 2)
+            if task.status == .blocked, let q = task.question {
+                Text(q).font(.inter(14)).foregroundStyle(Color.text3).lineLimit(2).lineSpacing(2)
             }
             if task.durable {
                 HStack(spacing: 4) {
-                    Pill(task.place.name, icon: task.place.icon)
+                    PillIcon(name: task.place.icon)
+                        .foregroundStyle(Color.text3)
+                        .frame(width: 24, height: 24)
+                        .overlay(Circle().strokeBorder(Color.line2))
+                        .accessibilityLabel(task.place.name)
+                    if task.status == .failed { Pill(text: "Failed") { PillDot(color: .tRed) } }
+                    if task.status == .stopped { Pill(text: "Stopped") { PillDot(color: .text3) } }
+                    if let folder = task.folder { Pill(text: folder) { PillDot(color: PillDot.color(for: folder)) } }
                     if let pr = task.pr { PRPill(pr: pr) }
-                    if let folder = task.folder { Pill(folder) }
                 }
                 .padding(.top, 10)
             }
@@ -122,16 +127,6 @@ struct TaskCard: View {
         .background(Color.bg1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.line2))
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    private var sub: (String, Color)? {
-        switch task.status {
-        case .blocked: task.question.map { ($0, .text2) }
-        case .awaiting: task.result.map { ($0, .text3) }
-        case .running: task.progress.map { ($0, .text3) }
-        case .failed: task.error.map { ($0, .tRed) }
-        default: nil
-        }
     }
 }
 

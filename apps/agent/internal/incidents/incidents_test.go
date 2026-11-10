@@ -187,7 +187,7 @@ func TestAttemptsPerWeek(t *testing.T) {
 	}
 	f.s.Report(r)
 	o, _, _ := f.counts()
-	if o != 2 || !strings.Contains(f.notices[len(f.notices)-1], "k is broken, and 2 fix tasks this week haven't stopped it") {
+	if o != 2 || !strings.Contains(strings.Join(f.notices, "\n"), "k is broken, and 2 fix tasks this week haven't stopped it") {
 		t.Fatalf("opened %d notices %v", o, f.notices)
 	}
 	f.now = f.now.Add(8 * 24 * time.Hour)

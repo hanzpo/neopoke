@@ -95,6 +95,22 @@ export function Lozenge({ status }: { status: Status }) {
   );
 }
 
+/** Who wrote the messages below: an avatar, a name and the time, as on a Linear comment. */
+export function Who({ avatar, name, time }: { avatar: ReactNode; name: string; time?: string | null }) {
+  return (
+    <div className="msg-who">
+      <span className="who-avatar">{avatar}</span>
+      <span className="who-name">{name}</span>
+      {time && <span className="who-time">{time}</span>}
+    </div>
+  );
+}
+
+/** A round letter avatar for an agent. */
+export function Initial({ name }: { name: string }) {
+  return <span className="initial">{name.charAt(0).toUpperCase()}</span>;
+}
+
 export const isFinished = (s: Status) => s === "done" || s === "failed" || s === "stopped";
 
 /** Show/hide state for finished tasks, shared by the board and quick jobs. */

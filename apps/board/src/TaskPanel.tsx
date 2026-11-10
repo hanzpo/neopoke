@@ -18,7 +18,7 @@ import { HostIcon, hostName } from "./hosts.tsx";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
 import { GAP, stamp } from "./Chat.tsx";
 import { PRButton, PRDetails } from "./pr.tsx";
-import { Button, ChatInput, duration, IconButton, Lozenge, Md, STATUS_WORD, StatusIcon, StickyScroll, usePoll, usePresence } from "./ui.tsx";
+import { Button, ChatInput, duration, IconButton, Initial, Lozenge, Md, STATUS_WORD, StatusIcon, StickyScroll, usePoll, usePresence, Who } from "./ui.tsx";
 
 type Tab = "conversation" | "terminal" | "activity";
 
@@ -292,7 +292,7 @@ function Conversation({
     `d${task.id}-${streaming}`,
   );
   const draft = streaming ? unfinished(draftData?.text ?? "", data ?? []) : "";
-  const who = durable ? agentName(task) : "The worker";
+  const who = durable ? agentName(task) : "Worker";
   // Durable tasks take messages while their window is open; quick jobs only while running or blocked.
   const canSend = durable ? !!task.window : task.status === "running" || task.status === "blocked";
 
@@ -304,13 +304,15 @@ function Conversation({
           {!data && !error && <p className="quiet">Loading…</p>}
           {error && error !== "auth" && <p className="quiet">{error}</p>}
           {blocks.map((b, i) => {
-            if (b.kind === "steps") return <Steps key={i} items={b.items} live={working && i === blocks.length - 1} />;
             if (b.kind === "compact") return <Compacted key={i} e={b.e} />;
-            const top = stampAt(b.e.ts, prevTs(blocks, i));
+            const top = b.kind === "say" ? stampAt(b.e.ts, prevTs(blocks, i)) : null;
+            const agent = b.kind === "steps" || b.e.role === "assistant";
+            const head = agent && (!!top || !agentBefore(blocks, i)) ? <Who avatar={<Initial name={who} />} name={who} time={timeOf(b)} /> : null;
             return (
               <Fragment key={i}>
                 {top && <div className="stamp">{top}</div>}
-                <Say e={b.e} api={api} onOpen={setViewing} />
+                {head}
+                {b.kind === "steps" ? <Steps items={b.items} live={working && i === blocks.length - 1} /> : <Say e={b.e} api={api} onOpen={setViewing} />}
               </Fragment>
             );
           })}
@@ -320,6 +322,7 @@ function Conversation({
               {p.text && <div className="msg-text">{p.text}</div>}
             </div>
           ))}
+          {draft && !agentBefore(blocks, blocks.length) && <Who avatar={<Initial name={who} />} name={who} />}
           {draft && (
             <div className="msg agent">
               <div className="msg-text">
@@ -327,7 +330,7 @@ function Conversation({
               </div>
             </div>
           )}
-          {working && <div className="thinking-line">{who} is working…</div>}
+          {working && <div className="thinking-line">{durable ? who : "The worker"} is working…</div>}
         </div>
       </StickyScroll>
       <div className="thread compose">
@@ -398,6 +401,18 @@ function prevTs(blocks: Block[], i: number): string | null {
     if (b.kind === "say") return b.e.ts;
   }
   return null;
+}
+
+/** Whether the block before i is the agent's (its steps or its reply), so i continues its run. */
+function agentBefore(blocks: Block[], i: number): boolean {
+  const b = blocks[i - 1];
+  if (!b) return false;
+  return b.kind === "steps" || (b.kind === "say" && b.e.role === "assistant");
+}
+
+function timeOf(b: Block): string | null {
+  const ts = b.kind === "steps" ? b.items[0]?.ts : b.e.ts;
+  return ts ? new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
 }
 
 /** A stamp above a message that starts a new burst. */

@@ -368,24 +368,15 @@ func (s *swejobs) done() {
 	s.close()
 }
 
-// errorsRoom is where a board's outage is reported: the Errors channel, so the SWE
-// jobs channel holds postings only.
+// errorsRoom is where a board's outage is reported: the Errors channel. Postings
+// themselves go to the Jobs page, which imports them from swejobs_postings.
 func (s *swejobs) errorsRoom() (string, error) {
-	if r := s.settings.String("errors.room"); r != "" {
-		return r, nil
+	for _, k := range []string{"errors.room", "notify.room"} {
+		if r := s.settings.String(k); r != "" {
+			return r, nil
+		}
 	}
-	return s.room()
-}
-
-func (s *swejobs) room() (string, error) {
-	r := s.settings.String("swejobs.room")
-	if r == "" {
-		r = s.settings.String("notify.room")
-	}
-	if r == "" {
-		return "", errors.New("set swejobs.room or notify.room")
-	}
-	return r, nil
+	return "", errors.New("set errors.room or notify.room")
 }
 
 type sourceRow struct {
@@ -947,37 +938,12 @@ func (s *swejobs) run(cat *Catalogue) error {
 		}
 	}
 
-	if len(hits) > 0 {
-		paras := make([]string, len(hits))
-		for i, h := range hits {
-			via := ""
-			if lists[h.p.Source] {
-				via = "via " + h.p.Source
-			}
-			var meta []string
-			for _, x := range []string{h.p.Location, Ago(h.p.PostedAt, now), via, h.note} {
-				if x != "" {
-					meta = append(meta, x)
-				}
-			}
-			paras[i] = fmt.Sprintf("🚨 **%s** — %s\n%s\n%s", h.p.Company, h.p.Title, strings.Join(meta, " · "), h.p.URL)
-		}
-		room, err := s.room()
-		if err != nil {
-			return err
-		}
-		// One message per posting would bury the room during a big drop; one per run is
-		// enough to ping the phone, and each posting stays its own paragraph.
-		if err := s.env.postMatrix(room, strings.Join(paras, "\n\n"), s.dry, swejobsActor); err != nil {
-			return err
-		}
-	}
 	if len(hits) > 0 || seeded > 0 || len(fresh) > 0 || len(failed) > 0 {
 		failList := ""
 		if len(failed) > 0 {
 			failList = fmt.Sprintf(" (%s)", strings.Join(failed[:min(5, len(failed))], ", "))
 		}
-		s.env.logf("sources ok %d, failed %d%s; new %d, posted %d, seeded %d, jev %d",
+		s.env.logf("sources ok %d, failed %d%s; new %d, passed %d, seeded %d, jev %d",
 			len(results), len(failed), failList, len(fresh), len(hits), seeded, b.jevCalls)
 	}
 	return nil

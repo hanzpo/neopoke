@@ -25,6 +25,7 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/devices"
 	"github.com/hanzpo/neopoke/apps/agent/internal/googleid"
 	"github.com/hanzpo/neopoke/apps/agent/internal/media"
+	"github.com/hanzpo/neopoke/apps/agent/internal/jobs"
 	"github.com/hanzpo/neopoke/apps/agent/internal/settings"
 	"github.com/hanzpo/neopoke/apps/agent/internal/sites"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
@@ -174,6 +175,9 @@ type BoardDeps struct {
 	// canvas layout; Today the Today page's other sources.
 	Vault  *vault.Vault
 	Canvas *Canvas
+	// Jobs is the job tracker; Filler fills applications in for review.
+	Jobs   *jobs.Store
+	Filler *jobs.Filler
 	// Browsers are the box's Chrome tabs, to watch and take over.
 	Browsers *Browsers
 	// Cycle is the period tracker; LogCycle records one day.
@@ -489,6 +493,9 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 		}
 		send(200, map[string]string{"attach": attach})
 		return nil
+	}
+	if p(1) == "jobs" && d.Jobs != nil {
+		return handleJobs(d.Jobs, d.Filler, w, r, p, send)
 	}
 	if p(1) == "browser" && d.Browsers != nil {
 		return d.Browsers.handle(w, r, p, cors, send)

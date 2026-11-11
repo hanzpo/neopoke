@@ -29,6 +29,7 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/channels"
 	"github.com/hanzpo/neopoke/apps/agent/internal/cycle"
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
+	"github.com/hanzpo/neopoke/apps/agent/internal/jobs"
 	"github.com/hanzpo/neopoke/apps/agent/internal/devices"
 	"github.com/hanzpo/neopoke/apps/agent/internal/google"
 	"github.com/hanzpo/neopoke/apps/agent/internal/googleid"
@@ -101,6 +102,8 @@ type Daemon struct {
 	notes    *vault.Vault
 	cycles   *cycle.Store
 	browsers *Browsers
+	jobs     *jobs.Store
+	filler   *jobs.Filler
 	// dismissOnce adds email_triage.dismissed_at the first time Today needs it.
 	dismissOnce sync.Once
 	sites       *sites.Login
@@ -527,6 +530,12 @@ func (d *Daemon) startBoard() error {
 	}
 	d.cycles = cycles
 	d.browsers = NewBrowsers(cdp.New(getenv("NEOPOKE_CHROME_URL", "http://127.0.0.1:9222")))
+	if d.jobs, err = jobs.Open(d.sqlDB); err != nil {
+		return err
+	}
+	d.jobs.Unstick()
+	d.filler = &jobs.Filler{Store: d.jobs, Chrome: d.browsers.Chrome, Tabs: d.browsers, Jev: jobs.JevFromEnv()}
+	go d.importJobs(d.ctx)
 	d.adoptCycleSettings()
 	canvas, err := NewCanvas(d.sqlDB)
 	if err != nil {
@@ -555,6 +564,8 @@ func (d *Daemon) startBoard() error {
 		Canvas:       canvas,
 		Cycle:        d.cycleSummary,
 		Browsers:     d.browsers,
+		Jobs:         d.jobs,
+		Filler:       d.filler,
 		LogCycle:     d.cycles.Set,
 		Today:        todaySources{d},
 	}, port)

@@ -140,7 +140,7 @@ func newSwejobsWorld(t *testing.T) *swejobsWorld {
 		t.Fatal(err)
 	}
 	w.cat = cat
-	w.te.set(t, "swejobs.room", "!jobs")
+	w.te.set(t, "errors.room", "!errors")
 	w.te.set(t, "swejobs.block", []string{"Blocked Co"})
 	w.runAt = func(min float64) string {
 		t.Helper()
@@ -196,7 +196,7 @@ func TestSwejobsSeedsThenPostsWithDedupeBarAndETags(t *testing.T) {
 
 	// Run 1: every source is new, so its postings are recorded silently.
 	out := w.runAt(0)
-	if out != "sources ok 4, failed 1 (workday:nvidia); new 0, posted 0, seeded 2, jev 0\n" {
+	if out != "sources ok 4, failed 1 (workday:nvidia); new 0, passed 0, seeded 2, jev 0\n" {
 		t.Fatalf("%q", out)
 	}
 	if len(te.notices()) != 0 {
@@ -239,8 +239,8 @@ func TestSwejobsSeedsThenPostsWithDedupeBarAndETags(t *testing.T) {
 		b.nuft = "## Alphabet\n|Role|Links|\n|SWE|[✅ Summer](https://careers.google.com/x)|\n"
 	})
 	out = w.runAt(2)
-	if out != "bar: Hudson River Trading p=0.30 -> no\nbar: Ramp p=0.90 -> yes\nsources ok 3, failed 0; new 4, posted 2, seeded 0, jev 2\n" &&
-		out != "bar: Ramp p=0.90 -> yes\nbar: Hudson River Trading p=0.30 -> no\nsources ok 3, failed 0; new 4, posted 2, seeded 0, jev 2\n" {
+	if out != "bar: Hudson River Trading p=0.30 -> no\nbar: Ramp p=0.90 -> yes\nsources ok 3, failed 0; new 4, passed 2, seeded 0, jev 2\n" &&
+		out != "bar: Ramp p=0.90 -> yes\nbar: Hudson River Trading p=0.30 -> no\nsources ok 3, failed 0; new 4, passed 2, seeded 0, jev 2\n" {
 		t.Fatalf("%q", out)
 	}
 	for _, h := range w.hosts() {
@@ -253,18 +253,9 @@ func TestSwejobsSeedsThenPostsWithDedupeBarAndETags(t *testing.T) {
 			t.Fatal("greenhouse poll not conditional")
 		}
 	}
-	n := te.notices()
-	if len(n) != 1 || n[0]["roomId"] != "!jobs" || n[0]["source"] != swejobsActor {
-		t.Fatalf("%v", n)
-	}
-	paras := strings.Split(n[0]["text"].(string), "\n\n")
-	sort.Strings(paras)
-	want := []string{
-		"🚨 **Google** — Software Engineering Intern (Summer)\nvia nuft\nhttps://careers.google.com/x",
-		"🚨 **Ramp** — Software Engineer Intern\nNYC · posted 4m ago · via simplify · new company, Jev 0.90\nhttps://jobs.ashbyhq.com/ramp/abc?utm_source=simplify",
-	}
-	if strings.Join(paras, "|") != strings.Join(want, "|") {
-		t.Fatalf("%q", paras)
+	// Postings that pass the bar wait in the table for the Jobs page; nothing goes to Matrix.
+	if n := te.notices(); len(n) != 0 {
+		t.Fatalf("posted to Matrix: %v", n)
 	}
 	for key, status := range map[string]string{
 		"url:simplify.jobs/p/stripe": "duplicate",
@@ -297,8 +288,11 @@ func TestSwejobsSeedsThenPostsWithDedupeBarAndETags(t *testing.T) {
 			t.Fatal("rediscovered the doc_id")
 		}
 	}
-	if n := te.notices(); len(n) != 1 || n[0]["text"] != "🚨 **Meta** — Production Engineering Intern\nMenlo Park, CA\nhttps://www.metacareers.com/jobs/2/" {
-		t.Fatalf("%v", n)
+	if n := te.notices(); len(n) != 0 {
+		t.Fatalf("posted to Matrix: %v", n)
+	}
+	if te.str(t, "select count(*) from swejobs_postings where status = 'notified' and company = 'Meta'") != "1" {
+		t.Fatal("Meta's new posting not passed")
 	}
 	if w.jev.states != nil && len(w.jev.states) != 2 {
 		t.Fatal("re-judged a cached company")
@@ -309,7 +303,7 @@ func TestSwejobsSeedsThenPostsWithDedupeBarAndETags(t *testing.T) {
 
 	// Run 4: workday has failed for an hour: one alert. Run 5: no second alert.
 	w.runAt(61)
-	n = te.notices()
+	n := te.notices()
 	if len(n) != 1 || n[0]["text"] != "swejobs: workday:nvidia has failed for an hour (HTTP 429). Its postings are not being watched until it recovers." || n[0]["source"] != swejobsActor {
 		t.Fatalf("%v", n)
 	}

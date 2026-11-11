@@ -40,7 +40,7 @@ func TestEnsureChannels(t *testing.T) {
 	for _, c := range list {
 		got = append(got, [3]string{c.Kind, c.RoomID, c.Name})
 	}
-	want := [][3]string{{"main", "!main", "neo"}, {"swejobs", "!jobs", "SWE jobs"}, {"inbox", "!new-1", "Inbox"}, {"school", "!new-2", "School"}, {"errors", "!new-3", "Errors"}}
+	want := [][3]string{{"main", "!main", "neo"}, {"inbox", "!new-1", "Inbox"}, {"school", "!new-2", "School"}, {"errors", "!new-3", "Errors"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatal(got)
 	}
@@ -51,10 +51,10 @@ func TestEnsureChannels(t *testing.T) {
 	if err := Ensure(store, settings, "!main", create); err != nil || len(made) != 3 {
 		t.Fatal("a second boot creates nothing")
 	}
-	if ok, _ := store.SetMuted("!jobs", true); !ok {
+	if ok, _ := store.SetMuted("!new-1", true); !ok {
 		t.Fatal("mute")
 	}
-	if c, _ := store.Get("!jobs"); c == nil || c.Muted != 1 {
+	if c, _ := store.Get("!new-1"); c == nil || c.Muted != 1 {
 		t.Fatal(c)
 	}
 	if ok, _ := store.SetMuted("!elsewhere", true); ok {
@@ -81,7 +81,7 @@ func TestAddRepointsKind(t *testing.T) {
 	s2, _ := New(d2)
 	n := 0
 	Ensure(s2, fakeSettings{}, "", func(string, string) (string, error) { n++; return fmt.Sprint("!", n), nil })
-	if c, _ := s2.ByKind("main"); c != nil || n != 4 {
+	if c, _ := s2.ByKind("main"); c != nil || n != 3 {
 		t.Fatal(c, n)
 	}
 }

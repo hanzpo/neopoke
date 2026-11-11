@@ -207,14 +207,29 @@ func (s *Scheduler) tick() {
 	s.reconcile()
 }
 
-// reconcile closes agent runs whose task has finished.
+// reconcile moves agent runs along with their tasks: running once the task starts, closed
+// once it ends. A run whose task is gone, or that never got one, is failed rather than
+// left open, where it would hold the job back from its next run.
 func (s *Scheduler) reconcile() {
 	for _, r := range s.Store.Running() {
 		if r.TaskID == nil || *r.TaskID == 0 {
+			// A script run has no task; an agent run gets one moments after it starts.
+			j := s.Store.Get(r.JobID)
+			started, err := time.Parse(time.RFC3339Nano, r.StartedAt)
+			if j != nil && j.Kind == Agent && err == nil && s.Now().Sub(started) > 10*time.Minute {
+				s.Store.Finish(r.ID, RunFailed, FinishFields{Error: db.Ptr("never got a task")})
+			}
 			continue
 		}
 		t := s.tasks.Get(*r.TaskID)
-		if t == nil || (t.Status != tasks.Done && t.Status != tasks.Failed && t.Status != tasks.Stopped) {
+		if t == nil {
+			s.Store.Finish(r.ID, RunFailed, FinishFields{Error: db.Ptr("its task is gone")})
+			continue
+		}
+		if t.Status != tasks.Done && t.Status != tasks.Failed && t.Status != tasks.Stopped {
+			if t.Status != tasks.Queued && r.Status == RunQueued {
+				s.Store.Begin(r.ID)
+			}
 			continue
 		}
 		status := "failed"
@@ -414,7 +429,15 @@ func (s *Scheduler) runScript(j *Job, runID int64) {
 	output := out.String()
 
 	if runErr == nil {
-		s.Store.Finish(runID, "succeeded", FinishFields{ExitCode: db.Ptr(0), Output: &output})
+		s.Store.Finish(runID, RunSucceeded, FinishFields{ExitCode: db.Ptr(0), Output: &output})
+		return
+	}
+	s.mu.Lock()
+	shutting := s.stopped
+	s.mu.Unlock()
+	if shutting && ctx.Err() != nil {
+		// Killed because the daemon is stopping (a deploy), not because the script failed.
+		s.Store.Finish(runID, RunFailed, FinishFields{Output: &output, Error: db.Ptr("daemon stopped before it finished")})
 		return
 	}
 	var msg string

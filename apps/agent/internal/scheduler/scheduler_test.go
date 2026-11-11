@@ -404,11 +404,11 @@ func TestAgentJobQueuesTaskAndReconciles(t *testing.T) {
 	if string(b) != `{"skipped":"previous run active"}` {
 		t.Fatal(string(b))
 	}
-	// a still-running task leaves the run alone
+	// a still-running task marks the run running and leaves it open
 	ts.SetStatus(res.Task, tasks.Running, tasks.StatusFields{})
 	s.reconcile()
-	if store.History(job.ID, 1)[0].Status != "queued" {
-		t.Fatal("reconciled too early")
+	if store.History(job.ID, 1)[0].Status != "running" {
+		t.Fatal("reconciled too early, or not marked running")
 	}
 	ts.SetStatus(res.Task, tasks.Done, tasks.StatusFields{Result: "3 emails"})
 	s.reconcile()
@@ -528,8 +528,11 @@ func TestScriptTimeoutAndShutdownAbort(t *testing.T) {
 	}
 	s.Shutdown()
 	s.wait()
-	if run := store.History(job2.ID, 1)[0]; *run.Error != "The operation was aborted" {
+	if run := store.History(job2.ID, 1)[0]; run.Status != "failed" || *run.Error != "daemon stopped before it finished" {
 		t.Fatalf("%+v", run)
+	}
+	if ns := n.get(); len(ns) != 1 {
+		t.Fatalf("a deploy's shutdown reported as a script failure: %q", ns)
 	}
 }
 
@@ -610,5 +613,41 @@ func TestJobFromBody(t *testing.T) {
 	}
 	if _, err := JobFromBody([]byte(`nope`)); err == nil {
 		t.Fatal("bad json")
+	}
+}
+
+func TestRunsEndOnceAndOrphansFollowTheirTask(t *testing.T) {
+	if err := Runs.Check(RunSucceeded, RunFailed); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	s, store, ts, _, _ := newScheduler(t, dir)
+	job := mustAdd(t, store, NewJob{Name: "a", Expression: "0 9 * * *", Timezone: "UTC", Kind: Agent, Payload: `{"goal":"g"}`, RoomID: "!r"})
+	res, err := s.RunNow(job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !store.Finish(res.Run, RunFailed, FinishFields{Error: db.Ptr("first")}) || store.Finish(res.Run, RunSucceeded, FinishFields{}) {
+		t.Fatal("a run ended twice")
+	}
+	res2, _ := s.RunNow(job.ID)
+	if res2.Run == 0 {
+		t.Fatalf("second run skipped: %+v", res2)
+	}
+	store.Start(job.ID, "a script's run", RunRunning)
+	if store.FailOrphans("daemon restarted") != 1 {
+		t.Fatal("only the run with no task is an orphan")
+	}
+	for _, r := range store.History(job.ID, 10) {
+		if r.ID == res2.Run && r.Status != RunQueued {
+			t.Fatalf("an agent run was failed at restart: %+v", r)
+		}
+	}
+	ts.SetStatus(res2.Task, tasks.Failed, tasks.StatusFields{Error: "daemon restarted"})
+	s.reconcile()
+	for _, r := range store.History(job.ID, 10) {
+		if r.ID == res2.Run && r.Status != RunFailed {
+			t.Fatalf("run not closed with its task: %+v", r)
+		}
 	}
 }

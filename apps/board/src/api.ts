@@ -229,6 +229,7 @@ export function client(token: string) {
     create: (b: { goal: string; kind?: string; host?: string; cwd?: string; agent?: string }) => call<Task>("POST", "/api/tasks", b),
     agents: () => call<Agent[]>("GET", "/api/agents"),
     settings: () => call<Setting[]>("GET", "/api/settings"),
+    openLogin: (host: string) => call<{ attach: string }>("POST", "/api/agents/login", { host }),
     cycle: () => call<CycleSummary>("GET", "/api/cycle"),
     logCycle: (d: CycleDay) => call<CycleSummary>("POST", "/api/cycle", d),
     setSetting: (key: string, value: unknown) => call<{ key: string; value: unknown }>("POST", "/api/settings", { key, value }),

@@ -65,6 +65,8 @@ type Durable interface {
 	Capture(id int64, pane, lines int) (string, error)
 	Transcript(id int64, limit int) ([]tasks.TranscriptEntry, error)
 	Draft(id int64) (string, error)
+	// OpenLogin opens a window running Claude Code's login on host; the attach command.
+	OpenLogin(host string) (string, error)
 }
 
 // Runner is what the APIs need of the ephemeral worker runner.
@@ -461,7 +463,7 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 			return nil
 		}
 	}
-	if p(1) == "agents" {
+	if p(1) == "agents" && p(2) == "" {
 		def := tasks.DefaultAgent
 		if d.DefaultAgent != nil {
 			def = d.DefaultAgent()
@@ -471,6 +473,19 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 			out = append(out, map[string]any{"id": id, "name": tasks.AgentByID(id).Name(), "default": id == def})
 		}
 		send(200, out)
+		return nil
+	}
+	if p(1) == "agents" && p(2) == "login" && r.Method == http.MethodPost {
+		b, err := bd.body(r)
+		if err != nil {
+			return err
+		}
+		attach, err := d.Durable.OpenLogin(str(b["host"]))
+		if err != nil {
+			send(502, map[string]string{"error": err.Error()})
+			return nil
+		}
+		send(200, map[string]string{"attach": attach})
 		return nil
 	}
 	if p(1) == "cycle" && d.Cycle != nil {

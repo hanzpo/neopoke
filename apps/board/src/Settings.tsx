@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Api, Setting } from "./api.ts";
 import { IconButton, Menu, MenuItem } from "./ui.tsx";
+import { ClaudeLogin } from "./ClaudeLogin.tsx";
 import { setPrefs, usePrefs, type Prefs } from "./prefs.ts";
 
 const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode" };
@@ -79,6 +80,17 @@ export function SettingsDialog({ api, onClose, onChanged }: { api: Api; onClose:
           {error && <div className="banner">{error}</div>}
           <div className="settings-list">
             {section === "Appearance" && <Appearance />}
+            {section === "Agents" && (
+              <div className="setting">
+                <div className="setting-text">
+                  <div className="setting-label">Claude login</div>
+                  <div className="setting-desc">Sign Claude Code in again on the server when its login lapses</div>
+                </div>
+                <div className="setting-control">
+                  <ClaudeLogin api={api} />
+                </div>
+              </div>
+            )}
             {shown.map((s) => (
               <div key={s.key} className="setting">
                 <div className="setting-text">

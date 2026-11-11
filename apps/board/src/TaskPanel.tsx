@@ -12,6 +12,7 @@ import {
   Stop,
   Wrench,
 } from "@phosphor-icons/react";
+import { ClaudeLogin } from "./ClaudeLogin.tsx";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import type { Api, Status, Task, TranscriptEntry } from "./api.ts";
 import { HostIcon, hostName } from "./hosts.tsx";
@@ -179,7 +180,13 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
         <div className="issue-main">
           {/* A blocked task's question, off the conversation tab, where it is already the
               latest message. One line; clicking it goes to the chat. */}
-          {task.status === "blocked" && task.progress && tab !== "conversation" && (
+          {task.status === "blocked" && / is logged out on /.test(task.progress ?? "") && (
+            <div className="callout login-callout">
+              <span>{agentName(task)} is logged out on {task.host === "cloud" ? "the cloud user" : "the server"}.</span>
+              <ClaudeLogin api={api} host={task.host} compact onDone={() => void api.message(task.id, "You're logged in again. Carry on where you left off.").then(onChanged)} />
+            </div>
+          )}
+          {task.status === "blocked" && task.progress && tab !== "conversation" && !/ is logged out on /.test(task.progress) && (
             <button className="callout" title={`${durable ? agentName(task) : "The worker"} is waiting on you`} onClick={() => setTab("conversation")}>
               <Question size={14} weight="fill" />
               <span>{task.progress.replace(/^waiting on Hanz: /, "").replace(/\*\*/g, "")}</span>

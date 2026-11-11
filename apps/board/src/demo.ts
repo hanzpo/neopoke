@@ -494,6 +494,7 @@ export function demoClient(): Api {
       return on.map((id) => ({ id, name: names[id], default: id === (on.includes(def) ? def : on[0]) }));
     },
     settings: async () => demoSettings.map((x) => ({ ...x })),
+    openLogin: async (host: string) => ({ attach: `rex do session.select session_id="$(rex -S ${host === "cloud" ? "cloud" : "neopoke"} session inspect neopoke-agent --json | jq -r .session_id)" window_id=w-login` }),
     cycle: async () => demoCycle(),
     logCycle: async (d: CycleDay) => {
       cycleDays = cycleDays.filter((x) => x.day !== d.day);

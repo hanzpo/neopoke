@@ -613,6 +613,21 @@ function TermView({ api, task, pane }: { api: Api; task: number; pane: number })
         });
       });
       term.onData((data) => conn.send({ t: "input", data }));
+      let wheel = 0;
+      term.attachCustomWheelEventHandler((e) => {
+        if (!term.wasmTerm?.isAlternateScreen()) return false;
+        if (!term.hasMouseTracking()) return true;
+        const box = el.getBoundingClientRect();
+        const col = Math.min(term.cols, Math.max(1, Math.floor(((e.clientX - box.left) / box.width) * term.cols) + 1));
+        const row = Math.min(term.rows, Math.max(1, Math.floor(((e.clientY - box.top) / box.height) * term.rows) + 1));
+        wheel += e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY : e.deltaY / (box.height / term.rows);
+        const steps = Math.trunc(wheel);
+        wheel -= steps;
+        const button = steps < 0 ? 64 : 65;
+        const one = term.getMode(1006) ? `\x1b[<${button};${col};${row}M` : `\x1b[M${String.fromCharCode(32 + button, 32 + col, 32 + row)}`;
+        if (steps) conn.send({ t: "input", data: one.repeat(Math.min(Math.abs(steps), 10)) });
+        return true;
+      });
       const resized = term.onResize(size);
       const ro = new ResizeObserver(() => fit.fit());
       ro.observe(el);

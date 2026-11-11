@@ -190,33 +190,18 @@ struct BrowserTab: Codable, Identifiable, Hashable {
     let url: String
     let title: String
     let holder: Holder?
+    /// one Hanz opened or used, or a job's; the rest are background tabs
+    let yours: Bool?
 
-    var mine: Bool { holder?.by == "hanz" }
+    var isYours: Bool { yours ?? false }
     var host: String { URL(string: url)?.host() ?? url }
 }
 
-/// What a tab's live socket pushes.
-struct TabMessage: Decodable {
-    var t: String
-    /// a dialog's kind: alert, confirm, prompt or beforeunload
-    var type: String?
-    var data: String?
-    var w: Double?
-    var h: Double?
-    var url: String?
-    var title: String?
-    var back: Bool?
-    var forward: Bool?
-    var on: Bool?
-    var message: String?
-    var `default`: String?
-    var multiple: Bool?
-    var text: String?
-    var error: String?
-
-    enum CodingKeys: String, CodingKey {
-        case t, type, data, w, h, url, title, back, forward, on, message, `default`, multiple, text, error
-    }
+/// Where the server's Neko listens and its login.
+struct NekoLogin: Codable {
+    let port: Int
+    let user: String
+    let password: String
 }
 
 /// A site neo logs itself into and what it knows about it.
@@ -316,10 +301,8 @@ extension API {
     func browserTabs() async throws -> [BrowserTab] { try await call("GET", "api/browser/tabs", plain: true) }
     func openTab(_ url: String) async throws -> BrowserTab { try await call("POST", "api/browser/tabs", ["url": url], plain: true) }
     func closeTab(_ id: String) async throws { let _: Ignored = try await call("POST", "api/browser/tabs/\(Self.escape(id))/close", [:]) }
-    func releaseTab(_ id: String) async throws { let _: Ignored = try await call("POST", "api/browser/tabs/\(Self.escape(id))/release", [:]) }
-    func tabInput(_ id: String, _ input: [String: Any]) async throws {
-        let _: Ignored = try await call("POST", "api/browser/tabs/\(Self.escape(id))/input", input)
-    }
+    func activateTab(_ id: String) async throws { let _: Ignored = try await call("POST", "api/browser/tabs/\(Self.escape(id))/activate", [:]) }
+    func nekoLogin() async throws -> NekoLogin { try await call("GET", "api/browser/neko", plain: true) }
 
     func logins() async throws -> Logins { try await call("GET", "api/logins") }
     func startLogin(_ site: String) async throws { let _: Ignored = try await call("POST", "api/logins/\(Self.escape(site))/login", [:]) }

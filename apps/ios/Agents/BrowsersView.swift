@@ -1,8 +1,7 @@
 import SwiftUI
-import UniformTypeIdentifiers
+import WebKit
 
-/// The box's Chrome: every tab agents have open, live, any of which Hanz can take over;
-/// and the sites neo logs itself into.
+/// The box's Chrome through Neko, over the tabs Hanz cares about; and the sites neo logs itself into.
 struct BrowsersView: View {
     @Environment(AppModel.self) private var model
     @State private var mode: String = {
@@ -15,26 +14,70 @@ struct BrowsersView: View {
     }()
     @State private var tabs: [BrowserTab]?
     @State private var error: String?
+    @State private var current: String?
+    @State private var width: CGFloat = 0
+    @State private var showBackground: Bool = {
+        #if DEBUG
+        // Simulator testing: `-browserBackground YES` lists the background tabs too.
+        return UserDefaults.standard.bool(forKey: "browserBackground")
+        #else
+        return false
+        #endif
+    }()
 
     var body: some View {
-        @Bindable var model = model
-        NavigationStack(path: $model.browsersPath) {
-            VStack(spacing: 0) {
+        let full = model.browserFull
+        VStack(spacing: 0) {
+            if !full {
                 ScreenHeader(title: "Browsers") {
-                    if mode == "Tabs" { RoundButton(icon: "plus", label: "New tab") { newTab() } }
+                    if mode == "Tabs" {
+                        HeaderButtons {
+                            Button { model.browserFull = true } label: { HeaderIcon(name: "arrow.up.left.and.arrow.down.right") }
+                                .accessibilityLabel("Maximize")
+                            Button { newTab() } label: { HeaderIcon(name: "plus") }
+                                .accessibilityLabel("New tab")
+                        }
+                    }
                 }
                 FilterPills(items: ["Tabs", "Site logins"], selection: $mode)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.top, -4)
                     .padding(.bottom, 6)
-                if mode == "Tabs" { list } else { LoginsView() }
             }
-            .background(Color.bg)
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: String.self) { id in
-                TabViewer(id: id, tab: tabs?.first { $0.id == id }) { await load() }
+            if mode == "Tabs" {
+                NekoViewer()
+                    .clipShape(RoundedRectangle(cornerRadius: full ? 0 : 6, style: .continuous))
+                    .overlay {
+                        if !full { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.line2) }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: full ? .infinity : nil)
+                    .frame(height: full ? nil : (width - 16) * 10 / 16)
+                    .padding(.horizontal, full ? 0 : 8)
+                    .ignoresSafeArea(edges: full ? .all : [])
+                    .overlay(alignment: .topTrailing) {
+                        if full {
+                            RoundButton(icon: "arrow.down.right.and.arrow.up.left", label: "Restore") { model.browserFull = false }
+                                .padding(12)
+                        }
+                    }
+                if !full { list }
+            } else {
+                LoginsView()
             }
+        }
+        .background(full ? Color.black : Color.bg)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .statusBarHidden(full)
+        .onChange(of: model.browserFull, initial: true) { orient(model.browserFull) }
+        .onChange(of: mode) { model.browserFull = false }
+        .onDisappear { model.browserFull = false }
+        .task(id: model.browserTab) {
+            guard let id = model.browserTab else { return }
+            model.browserTab = nil
+            mode = "Tabs"
+            current = id
+            try? await model.api?.activateTab(id)
         }
         .task {
             while !Task.isCancelled {
@@ -45,40 +88,66 @@ struct BrowsersView: View {
     }
 
     private var list: some View {
-        List {
+        let all = tabs ?? []
+        let yours = all.filter(\.isYours)
+        let background = all.filter { !$0.isYours }
+        let selected = current ?? yours.first?.id
+        return List {
             if let error {
                 Text(error).font(.inter(14)).foregroundStyle(Color.tRed).plainRow(top: 8, horizontal: 20)
             }
-            ForEach(tabs ?? []) { t in
-                Button { model.browsersPath.append(t.id) } label: {
-                    HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: "globe").font(.system(size: 15, weight: .medium)).foregroundStyle(Color.text3).frame(width: 18, height: 22)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(t.title.isEmpty ? t.url : t.title).font(.inter(16, .medium)).foregroundStyle(Color.text1).lineLimit(1)
-                            Text(t.host).font(.inter(15)).foregroundStyle(Color.text3).lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                        if let h = t.holder { Pill(t.mine ? "You" : (h.label ?? "Agent")) }
+            if tabs != nil && error == nil && yours.isEmpty {
+                Text("No tabs").font(.inter(15)).foregroundStyle(Color.text3).plainRow(top: 16, horizontal: 20)
+            }
+            ForEach(yours + (showBackground ? background : [])) { t in
+                row(t, on: t.id == selected).plainRow(top: 1, bottom: 1, horizontal: 8)
+            }
+            if !background.isEmpty {
+                Button { showBackground.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Text("\(showBackground ? "Hide" : "Show") background tabs").foregroundStyle(Color.text3)
+                        Text("\(background.count)").monospacedDigit().foregroundStyle(Color.text4)
                     }
+                    .font(.inter(14))
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .plainRow(top: 10, bottom: 10, horizontal: 20)
-                .swipeActions {
-                    Button("Close", systemImage: "xmark", role: .destructive) {
-                        Task {
-                            try? await model.api?.closeTab(t.id)
-                            await load()
-                        }
-                    }
-                }
-            }
-            if tabs?.isEmpty == true {
-                Text("No tabs open").font(.inter(15)).foregroundStyle(Color.text3).plainRow(top: 24, horizontal: 20)
             }
         }
         .plainList()
+        .padding(.top, 8)
         .refreshable { await load() }
+    }
+
+    private func row(_ t: BrowserTab, on: Bool) -> some View {
+        Button { activate(t.id) } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "globe").font(.system(size: 15, weight: .medium)).foregroundStyle(Color.text3).frame(width: 18, height: 22)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t.title.isEmpty ? t.url : t.title).font(.inter(16, .medium))
+                        .foregroundStyle(t.isYours ? Color.text1 : Color.text3).lineLimit(1)
+                    Text(t.host).font(.inter(15)).foregroundStyle(Color.text3).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if let h = t.holder, h.by != "hanz" { Pill(h.label ?? "Agent") }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(on ? Color.ink(0.06) : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .swipeActions {
+            Button("Close", systemImage: "xmark", role: .destructive) {
+                Task {
+                    try? await model.api?.closeTab(t.id)
+                    await load()
+                }
+            }
+        }
     }
 
     private func load() async {
@@ -91,455 +160,93 @@ struct BrowsersView: View {
         }
     }
 
+    private func activate(_ id: String) {
+        current = id
+        Task {
+            do { try await model.api?.activateTab(id) } catch { model.show(error.localizedDescription) }
+        }
+    }
+
     private func newTab() {
         Task {
             do {
                 guard let t = try await model.api?.openTab("") else { return }
+                current = t.id
                 await load()
-                model.browsersPath.append(t.id)
             } catch {
                 model.show(error.localizedDescription)
             }
         }
     }
+
+    /// Maximized, Neko turns landscape to fill the screen with the desktop.
+    private func orient(_ full: Bool) {
+        guard let scene = UIApplication.shared.connectedScenes.first(where: { $0 is UIWindowScene }) as? UIWindowScene else { return }
+        scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: full ? .landscapeRight : .portrait))
+    }
 }
 
-/// One tab's live socket: frames and page events in, input out.
-@MainActor
-final class LiveTab {
-    private var task: URLSessionWebSocketTask?
-    #if DEBUG
-    private var demo: ((String) -> Void)?
-    #endif
-
-    /// Reads messages until the socket closes; throws when it drops.
-    func run(id: String, token: String, opened: () -> Void, on: @escaping (TabMessage) -> Void) async throws {
-        #if DEBUG
-        if Demo.on {
-            demo = { text in Demo.liveInput(id, text, reply: on) }
-            opened()
-            while true { try await Task.sleep(for: .seconds(3600)) }
-        }
-        #endif
-        var c = URLComponents(url: URL(string: "api/browser/tabs/\(API.escape(id))/ws", relativeTo: Config.api)!.absoluteURL, resolvingAgainstBaseURL: false)!
-        c.scheme = c.scheme == "http" ? "ws" : "wss"
-        let t = URLSession.shared.webSocketTask(with: c.url!, protocols: ["bearer", token])
-        t.maximumMessageSize = 16 << 20
-        task = t
-        t.resume()
-        defer { t.cancel(with: .goingAway, reason: nil) }
-        var first = true
-        while !Task.isCancelled {
-            let m = try await t.receive()
-            if first {
-                first = false
-                opened()
-            }
-            let data: Data? = switch m {
-            case .string(let s): Data(s.utf8)
-            case .data(let d): d
-            @unknown default: nil
-            }
-            if let data, let msg = try? JSONDecoder().decode(TabMessage.self, from: data) { on(msg) }
-        }
-    }
-
-    /// Sends once the socket is up; the server reports when the page isn't reachable.
-    func send(_ m: [String: Any]) {
-        guard let d = try? JSONSerialization.data(withJSONObject: m), let s = String(data: d, encoding: .utf8) else { return }
-        #if DEBUG
-        if let demo { return demo(s) }
-        #endif
-        task?.send(.string(s)) { _ in }
-    }
-
-    func close() { task?.cancel(with: .goingAway, reason: nil) }
-}
-
-/// Calls `tick` once per display frame while running, to coalesce scrolls.
-final class FramePump: NSObject {
-    private var link: CADisplayLink?
-    var tick: () -> Void = {}
-
-    func start() {
-        guard link == nil else { return }
-        let l = CADisplayLink(target: self, selector: #selector(fire))
-        l.add(to: .main, forMode: .common)
-        link = l
-    }
-
-    func stop() {
-        link?.invalidate()
-        link = nil
-    }
-
-    @objc private func fire() { tick() }
-}
-
-private let keyCodes = ["Backspace": 8, "Tab": 9, "Enter": 13, "Escape": 27, "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40]
-
-/// One tab, live over a WebSocket: its screen as frames come in; taps, drags and typing go back.
-struct TabViewer: View {
-    let id: String
-    let tab: BrowserTab?
-    let changed: () async -> Void
+/// Neko's web client (github.com/m1k1o/neko): a WebRTC stream of the box's Chrome with its
+/// own tabs and address bar, signed in with the server's Neko user.
+private struct NekoViewer: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.displayScale) private var scale
-    @State private var live = LiveTab()
-    @State private var pump = FramePump()
-    @State private var frame: (image: UIImage, w: Double, h: Double)?
-    @State private var url = ""
-    @State private var canBack = false
-    @State private var canForward = false
-    @State private var loading = false
-    @State private var connected = false
-    @State private var everConnected = false
-    @State private var gone = false
-    @State private var error: String?
-    @State private var dialog: TabMessage?
-    @State private var answer = ""
-    @State private var wantsFiles: Bool?
-    @State private var typing: Bool = {
-        #if DEBUG
-        // Simulator testing: `-tabKeyboard YES` brings up the typing bar.
-        return UserDefaults.standard.bool(forKey: "tabKeyboard")
-        #else
-        return false
-        #endif
-    }()
-    @State private var buffer = " "
-    @State private var viewport: CGSize = .zero
-    @State private var shown: CGSize = .zero
-    @State private var scrolling = false
-    @State private var dragged: CGSize = .zero
-    @State private var wheel: (x: Double, y: Double, dx: Double, dy: Double)?
-    @FocusState private var urlFocused: Bool
-    @FocusState private var keysFocused: Bool
+    @State private var url: URL?
+    @State private var note: String?
 
     var body: some View {
-        VStack(spacing: 0) {
-            PageHeader(title: tab?.title.isEmpty == false ? tab?.title : tab?.host) {
-                HeaderButtons {
-                    Button { typing.toggle() } label: { HeaderIcon(name: typing ? "keyboard.chevron.compact.down" : "keyboard") }
-                        .accessibilityLabel(typing ? "Hide keyboard" : "Type")
-                    Menu {
-                        if tab?.mine == true {
-                            Button("Hand back", systemImage: "arrow.uturn.backward") { handBack() }
-                        }
-                        Button("Close tab", systemImage: "xmark", role: .destructive) { close() }
-                    } label: { HeaderIcon(name: "ellipsis") }
-                    .accessibilityLabel("More")
+        ZStack {
+            if let url {
+                Color.black
+                NekoWeb(url: url)
+            } else {
+                Color.bg1
+                if let note {
+                    Text(note).font(.inter(14)).foregroundStyle(Color.text3).multilineTextAlignment(.center).padding(20)
                 }
             }
-            bar
-            status
-            surface
-            if typing { keys }
         }
-        .background { Color.bg.ignoresSafeArea() }
-        .toolbar(.hidden, for: .navigationBar)
-        .onAppear { url = tab?.url ?? "" }
-        .onChange(of: typing) { keysFocused = typing }
-        .task(id: viewport) {
-            try? await Task.sleep(for: .milliseconds(150))
-            if !Task.isCancelled { sendView() }
-        }
-        .task(id: id) { await connect() }
-        .onDisappear {
-            pump.stop()
-            live.close()
-        }
-        .alert(dialog?.message ?? "", isPresented: Binding(get: { dialog != nil }, set: { if !$0 { dialog = nil } })) {
-            if dialog?.type == "prompt" { TextField("", text: $answer) }
-            Button("OK") { live.send(["t": "dialog", "accept": true, "text": answer]) }
-            if dialog?.type != "alert" {
-                Button("Cancel", role: .cancel) { live.send(["t": "dialog", "accept": false]) }
-            }
-        }
-        .fileImporter(isPresented: Binding(get: { wantsFiles != nil }, set: { if !$0 { wantsFiles = nil } }),
-                      allowedContentTypes: [.item], allowsMultipleSelection: wantsFiles == true) { result in
-            guard case .success(let urls) = result, !urls.isEmpty else { return }
-            let files: [[String: Any]] = urls.compactMap { u in
-                let scoped = u.startAccessingSecurityScopedResource()
-                defer { if scoped { u.stopAccessingSecurityScopedResource() } }
-                guard let d = try? Data(contentsOf: u) else { return nil }
-                return ["name": u.lastPathComponent, "data": d.base64EncodedString()]
-            }
-            live.send(["t": "files", "files": files])
-        }
-        #if DEBUG
         .task {
-            // Simulator testing: `-demoTap 0.25,0.5` taps that point of the picture, as fractions;
-            // `-demoScroll YES` drags up the page for a moment.
-            try? await Task.sleep(for: .seconds(1.5))
-            if let t = UserDefaults.standard.string(forKey: "demoTap") {
-                let xy = t.split(separator: ",").compactMap { Double($0) }
-                if xy.count == 2, let f = frame { click(map(CGPoint(x: xy[0] * shown.width, y: xy[1] * shown.height), f)) }
+            #if DEBUG
+            if Demo.on {
+                note = "The browser stream only runs against the server"
+                return
             }
-            if UserDefaults.standard.bool(forKey: "demoScroll"), let f = frame {
-                for i in 1...10 {
-                    scroll(to: CGSize(width: 0, height: -Double(i) * 12), at: CGPoint(x: shown.width / 2, y: shown.height / 2), f)
-                    try? await Task.sleep(for: .milliseconds(16))
-                }
-                endScroll()
-            }
-        }
-        #endif
-    }
-
-    private var bar: some View {
-        HStack(spacing: 4) {
-            HeadAction(icon: "chevron.left", label: "Back") { live.send(["t": "back"]) }
-                .disabled(!canBack).opacity(canBack ? 1 : 0.35)
-            HeadAction(icon: "chevron.right", label: "Forward") { live.send(["t": "forward"]) }
-                .disabled(!canForward).opacity(canForward ? 1 : 0.35)
-            HeadAction(icon: loading ? "xmark" : "arrow.clockwise", label: loading ? "Stop" : "Reload") { live.send(["t": loading ? "stop" : "reload"]) }
-            TextField("", text: $url, prompt: Text("Search or enter address").foregroundStyle(Color.text4))
-                .font(.inter(15)).foregroundStyle(Color.text1)
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.go)
-                .focused($urlFocused)
-                .onSubmit {
-                    var u = url.trimmingCharacters(in: .whitespaces)
-                    if !u.contains("://") && !u.isEmpty { u = "https://" + u }
-                    live.send(["t": "nav", "url": u])
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-                .background(Color.bg2, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.line2))
-        }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 10)
-    }
-
-    @ViewBuilder private var status: some View {
-        if let tab, let h = tab.holder {
-            HStack(spacing: 10) {
-                Text(tab.mine ? "You have this tab" : "\(h.label ?? "An agent is using this tab"). Tap to take over.")
-                    .font(.inter(14)).foregroundStyle(Color.text3).lineLimit(2)
-                Spacer(minLength: 0)
-                if tab.mine {
-                    Button("Hand back") { handBack() }.buttonStyle(.plain).font(.inter(14, .medium)).foregroundStyle(Color.text1)
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 8)
-        }
-        if everConnected && !connected && !gone {
-            Text("Reconnecting…").font(.inter(13)).foregroundStyle(Color.text4).padding(.horizontal, 20).padding(.bottom, 6)
-        }
-        if let error { Text(error).font(.inter(13)).foregroundStyle(Color.tRed).padding(.horizontal, 20).padding(.bottom, 6) }
-    }
-
-    private var surface: some View {
-        GeometryReader { g in
-            Group {
-                if gone {
-                    Text("This tab was closed").font(.inter(15)).foregroundStyle(Color.text3)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let f = frame {
-                    Image(uiImage: f.image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .onGeometryChange(for: CGSize.self) { $0.size } action: { shown = $0 }
-                        .gesture(pointer(f))
-                        .frame(width: g.size.width, height: g.size.height, alignment: .top)
-                } else {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.bg2)
-                }
-            }
-            .onAppear { viewport = g.size }
-            .onChange(of: g.size) { viewport = g.size }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .padding(.horizontal, 8)
-    }
-
-    /// A tap clicks where it lands; a drag scrolls the page under it, one wheel event per frame.
-    private func pointer(_ f: (image: UIImage, w: Double, h: Double)) -> some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { v in
-                if !scrolling && hypot(v.translation.width, v.translation.height) < 8 { return }
-                scroll(to: v.translation, at: v.location, f)
-            }
-            .onEnded { v in
-                if scrolling { return endScroll() }
-                click(map(v.location, f))
-            }
-    }
-
-    private func scroll(to translation: CGSize, at location: CGPoint, _ f: (image: UIImage, w: Double, h: Double)) {
-        if !scrolling {
-            scrolling = true
-            pump.tick = { flushWheel() }
-            pump.start()
-        }
-        let sx = f.w / max(shown.width, 1), sy = f.h / max(shown.height, 1)
-        let p = map(location, f)
-        var w = wheel ?? (p.x, p.y, 0, 0)
-        w.dx -= (translation.width - dragged.width) * sx
-        w.dy -= (translation.height - dragged.height) * sy
-        w.x = p.x
-        w.y = p.y
-        wheel = w
-        dragged = translation
-    }
-
-    private func flushWheel() {
-        guard let w = wheel, w.dx != 0 || w.dy != 0 else { return }
-        live.send(["t": "mouse", "type": "wheel", "x": w.x, "y": w.y, "dx": w.dx, "dy": w.dy])
-        wheel = (w.x, w.y, 0, 0)
-    }
-
-    private func endScroll() {
-        flushWheel()
-        pump.stop()
-        scrolling = false
-        dragged = .zero
-        wheel = nil
-    }
-
-    private func click(_ p: CGPoint) {
-        if typing { keysFocused = true }
-        live.send(["t": "mouse", "type": "down", "x": p.x, "y": p.y, "button": "left", "clicks": 1])
-        live.send(["t": "mouse", "type": "up", "x": p.x, "y": p.y, "button": "left", "clicks": 1])
-    }
-
-    /// A point on the picture as page CSS pixels.
-    private func map(_ p: CGPoint, _ f: (image: UIImage, w: Double, h: Double)) -> CGPoint {
-        CGPoint(x: p.x / max(shown.width, 1) * f.w, y: p.y / max(shown.height, 1) * f.h)
-    }
-
-    private var keys: some View {
-        VStack(spacing: 8) {
-            TextField("", text: $buffer)
-                .font(.inter(16)).foregroundStyle(Color.text1)
-                .overlay(alignment: .leading) {
-                    if buffer == " " {
-                        Text("Type into the page").font(.inter(16)).foregroundStyle(Color.text4).padding(.leading, 6).allowsHitTesting(false)
-                    }
-                }
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .focused($keysFocused)
-                .submitLabel(.return)
-                .onSubmit {
-                    key("Enter")
-                    keysFocused = true
-                }
-                .onChange(of: buffer) { old, new in typed(old, new) }
-                .padding(.horizontal, 14)
-                .frame(height: 40)
-                .background(Color.bg2, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.line2))
-            HStack(spacing: 6) {
-                ForEach([("Tab", "Tab"), ("arrow.left", "ArrowLeft"), ("arrow.up", "ArrowUp"), ("arrow.down", "ArrowDown"), ("arrow.right", "ArrowRight"), ("delete.left", "Backspace")], id: \.1) { label, k in
-                    Button { key(k) } label: {
-                        Group {
-                            if label == "Tab" { Text("Tab").font(.inter(14, .medium)) } else { Image(systemName: label).font(.system(size: 13, weight: .semibold)) }
-                        }
-                        .foregroundStyle(Color.text1)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 36)
-                        .background(Color.pop, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.line2))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(k)
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-    }
-
-    /// The field always holds one space, so a delete on an empty line still shows up as a change.
-    private func typed(_ old: String, _ new: String) {
-        guard new != " " else { return }
-        if new.count < old.count {
-            for _ in 0..<(old.count - new.count) { key("Backspace") }
-        } else if new.hasPrefix(old) {
-            live.send(["t": "text", "text": String(new.dropFirst(old.count))])
-        } else {
-            live.send(["t": "text", "text": new.trimmingCharacters(in: .whitespaces)])
-        }
-        buffer = " "
-    }
-
-    private func key(_ k: String) {
-        let code = keyCodes[k] ?? 0
-        live.send(["t": "key", "type": "down", "key": k, "code": k, "keyCode": code, "text": k == "Enter" ? "\r" : ""])
-        live.send(["t": "key", "type": "up", "key": k, "code": k, "keyCode": code, "text": ""])
-    }
-
-    private func sendView() {
-        guard connected, viewport.width > 0, viewport.height > 0 else { return }
-        live.send(["t": "view", "w": Int(viewport.width), "h": Int(viewport.height), "dpr": min(2, scale)])
-    }
-
-    private func handBack() {
-        Task {
-            try? await model.api?.releaseTab(id)
-            await changed()
-        }
-    }
-
-    private func close() {
-        Task {
-            try? await model.api?.closeTab(id)
-            await changed()
-            dismiss()
-        }
-    }
-
-    private func receive(_ m: TabMessage) {
-        switch m.t {
-        case "frame":
-            if let d = m.data.flatMap({ Data(base64Encoded: $0) }), let img = UIImage(data: d) {
-                frame = (img, m.w ?? Double(img.size.width), m.h ?? Double(img.size.height))
-            }
-        case "nav":
-            if let u = m.url, !urlFocused { url = u }
-            canBack = m.back ?? false
-            canForward = m.forward ?? false
-        case "loading": loading = m.on ?? false
-        case "dialog":
-            answer = m.default ?? ""
-            dialog = m
-        case "files": wantsFiles = m.multiple ?? false
-        case "copied":
-            if let t = m.text {
-                UIPasteboard.general.string = t
-                model.show("Copied")
-            }
-        case "error": error = m.error
-        case "gone": gone = true
-        default: break
-        }
-    }
-
-    private func connect() async {
-        var wait = 0.5
-        while !Task.isCancelled && !gone, let token = model.token {
+            #endif
+            guard let api = model.api else { return }
             do {
-                try await live.run(id: id, token: token, opened: {
-                    connected = true
-                    everConnected = true
-                    error = nil
-                    wait = 0.5
-                    sendView()
-                }, on: receive)
-            } catch {}
-            connected = false
-            if Task.isCancelled || gone { return }
-            try? await Task.sleep(for: .seconds(wait))
-            wait = min(wait * 2, 8)
+                let n = try await api.nekoLogin()
+                var c = URLComponents(url: Config.api, resolvingAgainstBaseURL: false)!
+                c.port = n.port
+                c.path = "/"
+                c.queryItems = [URLQueryItem(name: "usr", value: n.user), URLQueryItem(name: "pwd", value: n.password), URLQueryItem(name: "embed", value: "1")]
+                url = c.url
+            } catch {
+                note = error.localizedDescription
+            }
         }
     }
+}
+
+private struct NekoWeb: UIViewRepresentable {
+    let url: URL
+
+    func makeUIView(context: Context) -> WKWebView {
+        let c = WKWebViewConfiguration()
+        c.allowsInlineMediaPlayback = true
+        c.mediaTypesRequiringUserActionForPlayback = []
+        let w = WKWebView(frame: .zero, configuration: c)
+        w.isOpaque = false
+        w.backgroundColor = .black
+        w.scrollView.backgroundColor = .black
+        w.scrollView.isScrollEnabled = false
+        w.scrollView.bounces = false
+        w.scrollView.contentInsetAdjustmentBehavior = .never
+        w.load(URLRequest(url: url))
+        return w
+    }
+
+    func updateUIView(_ w: WKWebView, context: Context) {}
 }
 
 /// neo's own website logins: each site's session, the login running now, and the Duo

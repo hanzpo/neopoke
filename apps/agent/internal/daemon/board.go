@@ -922,6 +922,20 @@ func (bd *Board) createTask(ctx context.Context, b map[string]any) (int, map[str
 	if err := checkOffered(agent, bd.offered()); err != nil {
 		return 400, map[string]any{"error": err.Error()}, nil
 	}
+	raw, err := pictures(b)
+	if err != nil {
+		return 0, nil, err
+	}
+	if len(raw) > 0 && d.Pictures == nil {
+		return 400, map[string]any{"error": "this daemon takes no pictures"}, nil
+	}
+	for _, data := range raw {
+		img, err := d.Pictures.Save(data, 0)
+		if err != nil {
+			return 0, nil, err
+		}
+		goal += "\n" + media.Marker(d.Pictures.Path(img.ID))
+	}
 	kind := kindOf(b)
 	if kind == "" {
 		kind = d.ChooseKind(ctx, goal, optStr(b, "context"))
@@ -952,6 +966,7 @@ func boardTask(t *tasks.Task, extra map[string]any) map[string]any {
 	}
 	m := pubTask(t, extra)
 	m["attach"] = attach
+	m["goal"], m["images"] = media.SplitPictures(t.Goal)
 	return m
 }
 

@@ -3,6 +3,7 @@ import { HOSTS, HostIcon, hostName } from "./hosts.tsx";
 import { useEffect, useState, type FormEvent } from "react";
 import type { Agent, Api, Host, Task } from "./api.ts";
 import mark from "./logo-mark.svg";
+import { imageFiles, usePictures } from "./pictures.tsx";
 import { Button, IconButton, Menu, MenuItem } from "./ui.tsx";
 
 export function NewTask({
@@ -27,6 +28,7 @@ export function NewTask({
   const [agent, setAgent] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const pics = usePictures();
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
     if (!goal.trim() || busy) return;
@@ -39,6 +41,7 @@ export function NewTask({
           host,
           cwd: cwd.trim() || undefined,
           agent: agent ?? undefined,
+          images: pics.pictures.length ? pics.pictures.map((p) => p.data) : undefined,
         }),
       );
     } catch (e2) {
@@ -63,7 +66,13 @@ export function NewTask({
   return (
     <>
       <div className={`scrim ${leaving ? "leaving" : ""}`} onClick={onClose} />
-      <form className={`modal ${leaving ? "leaving" : ""}`} onSubmit={submit} role="dialog" aria-label="New agent">
+      <form
+        className={`modal ${leaving ? "leaving" : ""} ${pics.dragging ? "dragging" : ""}`}
+        onSubmit={submit}
+        {...pics.drop}
+        role="dialog"
+        aria-label="New agent"
+      >
         <header className="modal-head">
           <span className="pill">
             <img src={mark} alt="" className="pill-mark" />
@@ -83,8 +92,15 @@ export function NewTask({
           value={goal}
           onChange={(e) => setGoal(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && (e.preventDefault(), void submit())}
+          onPaste={(e) => {
+            const files = imageFiles(e.clipboardData.files);
+            if (!files.length) return;
+            e.preventDefault();
+            void pics.attach(files);
+          }}
           placeholder="Describe the outcome and what done looks like"
         />
+        {pics.tray && <div className="modal-pics">{pics.tray}</div>}
         <div className="modal-props">
           {agents.length > 1 && (
             <Menu
@@ -139,6 +155,9 @@ export function NewTask({
           </label>
         </div>
         <footer className="modal-foot">
+          {pics.input}
+          {pics.button}
+          {pics.problemLine}
           {err && <p className="form-error">{err}</p>}
           <span className="grow" />
           <Button variant="primary" type="submit" disabled={busy || !goal.trim()}>

@@ -8,7 +8,10 @@ export type Host = "ec2" | "mac";
 
 export interface Task {
   id: number;
+  /** the prompt, without its pictures */
   goal: string;
+  /** ids of pictures sent with the prompt; fetch each with `media` */
+  images?: string[];
   context: string | null;
   status: Status;
   kind: "ephemeral" | "durable";
@@ -277,7 +280,7 @@ export function client(token: string) {
     /** the reply the agent is writing right now ("" when none) */
     draft: (id: number) => call<{ text: string }>("GET", `/api/tasks/${id}/draft`),
     screen: (id: number, pane: number) => call<{ screen: string }>("GET", `/api/tasks/${id}/screen?pane=${pane}`),
-    create: (b: { goal: string; kind?: string; host?: string; cwd?: string; agent?: string }) => call<Task>("POST", "/api/tasks", b),
+    create: (b: { goal: string; kind?: string; host?: string; cwd?: string; agent?: string; images?: string[] }) => call<Task>("POST", "/api/tasks", b),
     agents: () => call<Agent[]>("GET", "/api/agents"),
     settings: () => call<Setting[]>("GET", "/api/settings"),
     openLogin: (host: string) => call<{ command: string }>("POST", "/api/agents/login", { host }),

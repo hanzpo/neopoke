@@ -320,6 +320,17 @@ func TestBoardSignInListCORSChatPictures(t *testing.T) {
 	if last[0] != "this one" || !regexp.MustCompile(`chat-media/[0-9a-f-]{36}\.png$`).MatchString(last[1]) {
 		t.Fatal(last)
 	}
+	// A picture with a new task: its marker goes in the goal, and the board gets it apart.
+	res, body = c.do("POST", "/api/tasks", auth, map[string]any{"goal": "match this", "kind": "durable", "images": []string{base64.StdEncoding.EncodeToString(png)}})
+	var made map[string]any
+	json.Unmarshal(body, &made)
+	if res.StatusCode != 201 || made["goal"] != "match this" || len(made["images"].([]any)) != 1 {
+		t.Fatal(res.StatusCode, string(body))
+	}
+	stored := store.Get(int64(made["id"].(float64))).Goal
+	if !regexp.MustCompile(`^match this\n\[Picture: .*chat-media/[0-9a-f-]{36}\.png\]$`).MatchString(stored) {
+		t.Fatal(stored)
+	}
 	// Too large a body is refused outright.
 	if res, _ := c.do("POST", "/api/chat", auth, strings.Repeat("x", maxBody+10)); res.StatusCode != 413 {
 		t.Fatal("too large", res.StatusCode)

@@ -11,6 +11,7 @@ import {
   GearSix,
   Drop,
   Globe,
+  Lightning,
   MagnifyingGlass,
   NotePencil,
   Robot,
@@ -32,18 +33,29 @@ import { NotesView } from "./Notes.tsx";
 import { Palette } from "./Palette.tsx";
 import { TaskPanel } from "./TaskPanel.tsx";
 import { TasksView } from "./Tasks.tsx";
+import { ListView } from "./List.tsx";
 import { TodayView } from "./Today.tsx";
 import { IconButton, Menu, MenuItem, Resizer, usePoll, usePresence, widthVars, type HiddenControls } from "./ui.tsx";
 import { setPrefs, usePrefs } from "./prefs.ts";
 import { SettingsDialog } from "./Settings.tsx";
 import { UsageCard } from "./UsageCard.tsx";
 
-export type View = "home" | "agents" | "todos" | "notes" | "chat" | "jobs" | "cycle" | "browsers";
-const VIEWS: View[] = ["home", "agents", "todos", "notes", "chat", "jobs", "cycle", "browsers"];
+export type View = "home" | "agents" | "todos" | "notes" | "chat" | "jobs" | "quick" | "cycle" | "browsers";
+const VIEWS: View[] = ["home", "agents", "todos", "notes", "chat", "jobs", "quick", "cycle", "browsers"];
 /** In the sidebar itself; the rest sit under More. */
 const MAIN: View[] = ["home", "agents", "todos", "notes", "chat", "jobs"];
 const EXTRA: View[] = VIEWS.filter((v) => !MAIN.includes(v));
-export const TITLES: Record<View, string> = { home: "Home", agents: "Agents", todos: "To-dos", notes: "Notes", chat: "Chat", jobs: "Jobs", cycle: "Cycle", browsers: "Browsers" };
+export const TITLES: Record<View, string> = {
+  home: "Home",
+  agents: "Agents",
+  todos: "To-dos",
+  notes: "Notes",
+  chat: "Chat",
+  jobs: "Jobs",
+  quick: "Quick jobs",
+  cycle: "Cycle",
+  browsers: "Browsers",
+};
 export const ICONS: Record<View, (size: number, on?: boolean) => ReactNode> = {
   home: (s, on) => <House size={s} weight={on ? "fill" : "regular"} />,
   agents: (s, on) => <Robot size={s} weight={on ? "fill" : "regular"} />,
@@ -51,6 +63,7 @@ export const ICONS: Record<View, (size: number, on?: boolean) => ReactNode> = {
   notes: (s, on) => <FileText size={s} weight={on ? "fill" : "regular"} />,
   chat: (s, on) => <ChatsCircle size={s} weight={on ? "fill" : "regular"} />,
   jobs: (s, on) => <Briefcase size={s} weight={on ? "fill" : "regular"} />,
+  quick: (s, on) => <Lightning size={s} weight={on ? "fill" : "regular"} />,
   cycle: (s, on) => <Drop size={s} weight={on ? "fill" : "regular"} />,
   browsers: (s, on) => <Globe size={s} weight={on ? "fill" : "regular"} />,
 };
@@ -64,7 +77,7 @@ function initialView(params: URLSearchParams): View {
 }
 
 function initialMode(params: URLSearchParams): AgentsMode {
-  const m = params.get("mode") ?? (params.get("view") === "quick" ? "list" : null);
+  const m = params.get("mode");
   if (m === "board" || m === "list" || m === "canvas" || m === "chats") return m;
   try {
     const saved = localStorage.getItem("agents-mode");
@@ -227,17 +240,24 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
 
   const q = query.trim().toLowerCase();
   const matches = (t: Task) =>
-    (!q || `${t.id} ${t.title ?? ""} ${t.goal} ${t.cwd ?? ""}`.toLowerCase().includes(q)) && (host === "all" || t.kind === "ephemeral" || t.host === host);
+    (!q || `${t.id} ${t.title ?? ""} ${t.goal} ${t.cwd ?? ""}`.toLowerCase().includes(q)) &&
+    (host === "all" || t.kind === "ephemeral" || t.host === host);
   const all = tasks ?? [];
   const visible = (t: Task) => showHidden || !t.hidden;
   const shown = all.filter((t) => matches(t) && visible(t));
   const hiddenControls: HiddenControls = {
     showHidden,
     toggle: () => setShowHidden(!showHidden),
-    count: all.filter((t) => t.hidden).length,
-    hideAll: () => void api.hideFinished().then(refresh, () => {}),
+    count: all.filter((t) => t.hidden && t.kind === "durable").length,
+    hideAll: () => void api.hideFinished("durable").then(refresh, () => {}),
+  };
+  const quickHidden: HiddenControls = {
+    ...hiddenControls,
+    count: all.filter((t) => t.hidden && t.kind === "ephemeral").length,
+    hideAll: () => void api.hideFinished("ephemeral").then(refresh, () => {}),
   };
   const waiting = all.filter((t) => t.status === "blocked").length;
+  const waitingAgents = all.filter((t) => t.status === "blocked" && t.kind === "durable").length;
   useEffect(() => {
     const n = waiting + codeWanted;
     document.title = n ? `(${n}) ${PRODUCT}` : PRODUCT;
@@ -246,7 +266,8 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   const current = all.find((t) => t.id === open) ?? null;
   const modal = usePresence(creating !== false);
   const badges: Partial<Record<View, { n?: number; warn?: boolean }>> = {
-    agents: { n: waiting || undefined, warn: true },
+    agents: { n: waitingAgents || undefined, warn: true },
+    quick: { n: waiting - waitingAgents || undefined, warn: true },
     browsers: { n: codeWanted || undefined, warn: true },
     jobs: { n: reviewing || undefined },
   };
@@ -288,7 +309,12 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           onKeyDown={(e) => e.key === "Escape" && (setQuery(""), e.currentTarget.blur())}
         />
         {query && (
-          <IconButton label="Clear filter" className="small" onMouseDown={(e) => e.preventDefault()} onClick={() => (setQuery(""), setFiltering(false))}>
+          <IconButton
+            label="Clear filter"
+            className="small"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => (setQuery(""), setFiltering(false))}
+          >
             <X size={12} />
           </IconButton>
         )}
@@ -301,7 +327,10 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
     );
 
   return (
-    <div className={`shell ${current ? "has-task" : ""} ${prefs.sidebar ? "" : "no-sidebar"} view-is-${view}`} style={widthVars(prefs.widths)}>
+    <div
+      className={`shell ${current ? "has-task" : ""} ${prefs.sidebar ? "" : "no-sidebar"} view-is-${view}`}
+      style={widthVars(prefs.widths)}
+    >
       <aside className="sidebar" inert={!prefs.sidebar}>
         <Resizer name="sidebar" edge="right" min={200} max={360} />
         <div className="sidebar-top">
@@ -333,7 +362,12 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
         </div>
         <nav className="nav">
           {MAIN.map((v) => (
-            <button key={v} className={`nav-item ${view === v ? "on" : ""}`} onClick={() => go(v)} aria-current={view === v ? "page" : undefined}>
+            <button
+              key={v}
+              className={`nav-item ${view === v ? "on" : ""}`}
+              onClick={() => go(v)}
+              aria-current={view === v ? "page" : undefined}
+            >
               {ICONS[v](15)}
               <span>{TITLES[v]}</span>
               {badges[v]?.n !== undefined && <span className={`nav-badge ${badges[v]?.warn ? "warn" : ""}`}>{badges[v]?.n}</span>}
@@ -346,7 +380,9 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
                 <button className={`nav-item ${here ? "on" : ""} ${o ? "open" : ""}`} onClick={toggle} aria-haspopup="menu">
                   {here ? ICONS[view](15) : <DotsThree size={15} weight="bold" />}
                   <span>{here ? TITLES[view] : "More"}</span>
-                  {!here && EXTRA.some((v) => badges[v]?.n) && <span className="nav-badge warn">{EXTRA.reduce((n, v) => n + (badges[v]?.n ?? 0), 0)}</span>}
+                  {!here && EXTRA.some((v) => badges[v]?.n) && (
+                    <span className="nav-badge warn">{EXTRA.reduce((n, v) => n + (badges[v]?.n ?? 0), 0)}</span>
+                  )}
                 </button>
               );
             }}
@@ -354,7 +390,13 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             {(close) => (
               <>
                 {EXTRA.map((v) => (
-                  <MenuItem key={v} icon={ICONS[v](14)} label={TITLES[v]} hint={badges[v]?.n ? String(badges[v]?.n) : undefined} onClick={() => (close(), go(v))} />
+                  <MenuItem
+                    key={v}
+                    icon={ICONS[v](14)}
+                    label={TITLES[v]}
+                    hint={badges[v]?.n ? String(badges[v]?.n) : undefined}
+                    onClick={() => (close(), go(v))}
+                  />
                 ))}
                 <MenuItem icon={<GearSix size={14} />} label="Settings" hint="⌘," onClick={() => (close(), setSettings(true))} />
               </>
@@ -388,6 +430,24 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
               go("browsers");
             }}
           />
+        ) : view === "quick" ? (
+          <>
+            <header className="view-head">
+              <h1 className="view-title">Quick jobs</h1>
+              <span className="grow" />
+              {filter}
+              {more}
+            </header>
+            <div className="view-body view-list">
+              <ListView
+                tasks={shown.filter((t) => t.kind === "ephemeral")}
+                loaded={!!tasks}
+                filtered={!!q}
+                onOpen={openTask}
+                hidden={quickHidden}
+              />
+            </div>
+          </>
         ) : view === "cycle" ? (
           <CycleView api={api} extra={more} />
         ) : view === "notes" ? (
@@ -395,13 +455,21 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
         ) : view === "todos" ? (
           <TasksView api={api} live={live.todos} onOpenTask={openTask} onTasksChanged={refresh} extra={more} />
         ) : view === "home" ? (
-          <TodayView api={api} live={live.todos} onOpenTask={openTask} onTasksChanged={refresh} onGo={go} onNewTask={() => setCreating("")} extra={more} />
+          <TodayView
+            api={api}
+            live={live.todos}
+            onOpenTask={openTask}
+            onTasksChanged={refresh}
+            onGo={go}
+            onNewTask={() => setCreating("")}
+            extra={more}
+          />
         ) : view === "agents" ? (
           <AgentsView
             api={api}
             mode={mode}
             onMode={setMode}
-            tasks={shown}
+            tasks={shown.filter((t) => t.kind === "durable")}
             loaded={!!tasks}
             failed={!!error}
             filtered={!!q}
@@ -428,7 +496,13 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
       <nav className="tabbar" aria-label="Sections">
         <div className="tabbar-tabs">
           {[...TABBAR].map((v) => (
-            <button key={v} className={view === v ? "on" : ""} onClick={() => go(v)} aria-current={view === v ? "page" : undefined} aria-label={TITLES[v]}>
+            <button
+              key={v}
+              className={view === v ? "on" : ""}
+              onClick={() => go(v)}
+              aria-current={view === v ? "page" : undefined}
+              aria-label={TITLES[v]}
+            >
               {ICONS[v](22, view === v)}
               {badges[v]?.n !== undefined && <span className={`tab-badge ${badges[v]?.warn ? "warn" : ""}`}>{badges[v]?.n}</span>}
             </button>
@@ -439,7 +513,9 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             button={(_o, toggle) => (
               <button className={!TABBAR.includes(view) ? "on" : ""} onClick={toggle} aria-label="More">
                 {TABBAR.includes(view) ? <DotsThree size={22} weight="bold" /> : ICONS[view](22, true)}
-                {EXTRA.some((v) => badges[v]?.n) && <span className="tab-badge warn">{EXTRA.reduce((n, v) => n + (badges[v]?.n ?? 0), 0)}</span>}
+                {EXTRA.some((v) => badges[v]?.n) && (
+                  <span className="tab-badge warn">{EXTRA.reduce((n, v) => n + (badges[v]?.n ?? 0), 0)}</span>
+                )}
               </button>
             )}
           >

@@ -11,7 +11,7 @@ const GROUPS: { key: Status; title: string; match: (s: Status) => boolean }[] = 
   { key: "done", title: "Finished", match: isFinished },
 ];
 
-/** Every task, agents and quick jobs, as a list grouped by state. */
+/** Tasks as a list grouped by state. */
 export function ListView({
   tasks,
   loaded,

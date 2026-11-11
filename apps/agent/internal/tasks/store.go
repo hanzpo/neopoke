@@ -46,7 +46,7 @@ type Task struct {
 	// Progress is the last progress line, for status queries.
 	Progress *string `json:"progress"`
 	Kind     string  `json:"kind"`
-	// Host is where a durable task's Rex window lives ("ec2", "cloud" or "mac").
+	// Host is where a durable task's Rex window lives ("ec2" or "mac").
 	Host *string `json:"host"`
 	// Window is the Rex ID of a durable task's window, e.g. "window:01a…".
 	Window *string `json:"window"`

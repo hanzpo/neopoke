@@ -195,7 +195,7 @@ func TestUsageReportedFromCodexTranscript(t *testing.T) {
 
 func TestLoginCommandPerHost(t *testing.T) {
 	for host, want := range map[string]string{
-		"ec2": `ssh -t neopoke 'bash -lc "claude /login"'`, "cloud": `ssh -t neopoke 'sudo -iu cloud bash -lc "claude /login"'`, "mac": "claude /login",
+		"ec2": `ssh -t neopoke 'bash -lc "claude /login"'`, "mac": "claude /login",
 	} {
 		if got, err := LoginCommand(host); err != nil || got != want {
 			t.Errorf("%s: %q %v", host, got, err)

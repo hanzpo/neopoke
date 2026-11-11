@@ -168,9 +168,7 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   `/run/neopoke-rex/server.sock`), so windows outlive daemon restarts and deploys; on boot the
   daemon re-adopts them. It also listens on the tailnet at `http://neopoke:7400` through the box's
   tailscaled, admitting only the tailnet owner, so the Rex app on the Mac opens its sessions as
-  the host `neopoke`. The cloud host is a second Rex server on the box
-  (`neopoke-rex-cloud`, as the user `cloud`, at `http://neopoke:7401`, the Rex host `cloud`),
-  for Hanz's cloud agents apart from neopoke's own work; neopoke runs tasks there the same way. The daemon never starts a Rex
+  the host `neopoke`. The daemon never starts a Rex
   server itself: a Mac whose Rex app is not running counts as asleep. A queued task whose host
   cannot be reached stays quietly queued and retries each tick; a host that refuses neopoke (an
   unauthorised key, a missing `rex`) is reported to Hanz right away, since retrying will not

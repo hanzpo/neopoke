@@ -1,6 +1,5 @@
 // The hosts durable tasks run on. On EC2 the daemon (user neo) drives the `ubuntu`
-// user's Rex server, and the cloud host is the `cloud` user's on the same box, both
-// through one sudoers rule; on the Mac it goes over SSH through
+// user's Rex server through a sudoers rule; on the Mac it goes over SSH through
 // Tailscale. Everything else (Claude, the shell, a dev server) runs inside Rex's blocks.
 
 package tasks
@@ -20,13 +19,12 @@ import (
 
 // Hosts a durable task can run on.
 const (
-	HostEC2   = "ec2"
-	HostMac   = "mac"
-	HostCloud = "cloud"
+	HostEC2 = "ec2"
+	HostMac = "mac"
 )
 
 // Hosts are every host, in the order the board lists them.
-var Hosts = []string{HostEC2, HostCloud, HostMac}
+var Hosts = []string{HostEC2, HostMac}
 
 // IsHost is whether name is one of Hosts.
 func IsHost(name string) bool { return slices.Contains(Hosts, name) }
@@ -146,18 +144,6 @@ func HostConfigs(lookup func(string) (string, bool), apiPort func() int) map[str
 			// neopoke-rex.service's server (deploy/systemd).
 			RexServer:   env("NEOPOKE_DURABLE_EC2_REX_SERVER", "/run/neopoke-rex/server.sock"),
 			WorkRoot:    env("NEOPOKE_DURABLE_EC2_ROOT", "/home/ubuntu/projects"),
-			Repo:        env("NEOPOKE_REPO", "/opt/neopoke"),
-			Cat:         "/usr/bin/cat",
-			HookURLFunc: hookURL,
-		},
-		// The cloud agents' own user and Rex server on the EC2 box
-		// (neopoke-rex-cloud.service), apart from neopoke's own work.
-		HostCloud: {
-			Name:        HostCloud,
-			Prefix:      words("NEOPOKE_DURABLE_CLOUD_PREFIX", "sudo -n -u cloud -H"),
-			Rex:         env("NEOPOKE_DURABLE_EC2_REX", "/usr/bin/rex"),
-			RexServer:   env("NEOPOKE_DURABLE_CLOUD_REX_SERVER", "/run/neopoke-rex-cloud/server.sock"),
-			WorkRoot:    env("NEOPOKE_DURABLE_CLOUD_ROOT", "/home/cloud/projects"),
 			Repo:        env("NEOPOKE_REPO", "/opt/neopoke"),
 			Cat:         "/usr/bin/cat",
 			HookURLFunc: hookURL,

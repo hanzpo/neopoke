@@ -14,12 +14,9 @@ import (
 func TestHostConfigsDefaultsAndEnv(t *testing.T) {
 	none := func(string) (string, bool) { return "", false }
 	h := HostConfigs(none, func() int { return 7331 })
-	ec2, cloud, mac := h[HostEC2], h[HostCloud], h[HostMac]
-	if ec2.Name != "ec2" || cloud.Name != "cloud" || mac.Name != "mac" || len(h) != len(Hosts) {
+	ec2, mac := h[HostEC2], h[HostMac]
+	if ec2.Name != "ec2" || mac.Name != "mac" || len(h) != len(Hosts) {
 		t.Fatal("names")
-	}
-	if strings.Join(cloud.Prefix, " ") != "sudo -n -u cloud -H" || cloud.Rex != "/usr/bin/rex" || cloud.RexServer != "/run/neopoke-rex-cloud/server.sock" || cloud.WorkRoot != "/home/cloud/projects" || cloud.HookBase() != "http://127.0.0.1:7331" || cloud.Cat != "/usr/bin/cat" {
-		t.Fatalf("cloud = %+v", cloud)
 	}
 	if strings.Join(ec2.Prefix, " ") != "sudo -n -u ubuntu -H" || ec2.Rex != "/usr/bin/rex" || ec2.RexServer != "/run/neopoke-rex/server.sock" || ec2.WorkRoot != "/home/ubuntu/projects" || ec2.Repo != "/opt/neopoke" {
 		t.Fatalf("ec2 = %+v", ec2)

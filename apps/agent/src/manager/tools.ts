@@ -86,7 +86,7 @@ export default function managerTools(pi: ExtensionAPI) {
           description: "ephemeral: quick cheap worker. durable: a coding agent (Claude Code by default) in Rex for hard/long work. Omit to let the system pick.",
         }),
       ),
-      host: Type.Optional(StringEnum(["ec2", "cloud", "mac"] as const, { description: "durable only: where to run. Default ec2 (the server); cloud is the server's separate user for Hanz's cloud agents." })),
+      host: Type.Optional(StringEnum(["ec2", "mac"] as const, { description: "durable only: where to run. Default ec2 (the server)." })),
       cwd: Type.Optional(Type.String({ description: "durable only: directory to work in, e.g. a repo path" })),
       agent: Type.Optional(
         StringEnum(["claude", "codex", "opencode"] as const, {
@@ -583,7 +583,7 @@ export default function managerTools(pi: ExtensionAPI) {
       target: Type.String({ description: "^id or a line number" }),
       note: Type.Optional(Type.String({ description: "extra context for the agent" })),
       kind: Type.Optional(StringEnum(["ephemeral", "durable"] as const)),
-      host: Type.Optional(StringEnum(["ec2", "cloud", "mac"] as const)),
+      host: Type.Optional(StringEnum(["ec2", "mac"] as const)),
       cwd: Type.Optional(Type.String()),
     }),
     async execute(_id, p) {

@@ -56,22 +56,24 @@ if ! cmp -s "$REPO_DIR/deploy/systemd/neopoke-chrome.service" /etc/systemd/syste
 if ! /usr/bin/rex server --help >/dev/null 2>&1; then
   curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh && echo "installed rex"
 fi
-REX_UNITS="neopoke-rex neopoke-rex-cloud"
+REX_UNITS="neopoke-rex"
 REX_CHANGED=""
 for u in $REX_UNITS; do
   cmp -s "$REPO_DIR/deploy/systemd/$u.service" "/etc/systemd/system/$u.service" || REX_CHANGED="$REX_CHANGED $u"
 done
-# sudoers: the daemon may run pi as neo-worker, and drive ubuntu's and cloud's Rex for durable tasks.
+# sudoers: the daemon may run pi as neo-worker, and drive ubuntu's Rex for durable tasks.
 # umask_override: workers create group-readable files (artifacts) the daemon can deliver.
 # The rex rule is effectively ubuntu's shell (durable tasks run their coding agent as ubuntu);
 # accepted by Hanz 2026-10-05 (see the security model in docs/ARCHITECTURE.md).
-printf 'Defaults:neo umask_override, umask=0007\nneo ALL=(neo-worker) NOPASSWD:SETENV: /usr/local/bin/pi\nneo ALL=(ubuntu, cloud) NOPASSWD: /usr/bin/rex, /usr/bin/cat\n' | sudo tee /etc/sudoers.d/neopoke.new >/dev/null
+printf 'Defaults:neo umask_override, umask=0007\nneo ALL=(neo-worker) NOPASSWD:SETENV: /usr/local/bin/pi\nneo ALL=(ubuntu) NOPASSWD: /usr/bin/rex, /usr/bin/cat\n' | sudo tee /etc/sudoers.d/neopoke.new >/dev/null
 sudo chmod 440 /etc/sudoers.d/neopoke.new
 sudo visudo -cf /etc/sudoers.d/neopoke.new >/dev/null && sudo mv /etc/sudoers.d/neopoke.new /etc/sudoers.d/neopoke
-if [ -f /etc/systemd/system/neopoke-tmux.service ]; then
-  sudo systemctl disable --now neopoke-tmux >/dev/null 2>&1 || true
-  sudo rm -f /etc/systemd/system/neopoke-tmux.service && echo "removed neopoke-tmux"
-fi
+for old in neopoke-tmux neopoke-rex-cloud; do
+  if [ -f "/etc/systemd/system/$old.service" ]; then
+    sudo systemctl disable --now "$old" >/dev/null 2>&1 || true
+    sudo rm -f "/etc/systemd/system/$old.service" && echo "removed $old"
+  fi
+done
 sudo cp "$REPO_DIR"/deploy/systemd/*.service "$REPO_DIR"/deploy/systemd/*.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now neopoke-watch.timer >/dev/null 2>&1 || true

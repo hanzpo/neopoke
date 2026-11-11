@@ -598,6 +598,7 @@ func TestAdoptKeepsLiveWindowsAndSkipsAnUnreachableMac(t *testing.T) {
 	mk := func(host, window, status string) *Task {
 		task, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable, Host: host})
 		h.store.SetDurable(task.ID, DurableFields{Window: &window})
+		h.store.SetStatus(task.ID, Running, StatusFields{})
 		h.store.SetStatus(task.ID, status, StatusFields{})
 		return task
 	}
@@ -1117,5 +1118,32 @@ func TestWatchdogBlocksWhenClaudeIsLoggedOut(t *testing.T) {
 	h.d.Tick(time.Now())
 	if got := h.store.Get(task.ID); got.Status != Blocked || !strings.Contains(Str(got.Progress), "logged out on the server") {
 		t.Fatalf("status = %s, progress = %q", got.Status, Str(got.Progress))
+	}
+}
+
+func TestStopWhileStartingDropsTheWindowAndPastesNothing(t *testing.T) {
+	h := setupDurable(t, "finished", []string{"loading"}, nil)
+	task, _ := h.store.Create("!r", "fix the flaky test", "", CreateOptions{Kind: Durable})
+	h.d.Pump()
+	waitFor(func() bool { return h.store.Get(task.ID).Status == Running })
+	if msg, _ := h.d.Message(task.ID, "hello?", nil); msg != "task #1 has not started yet" {
+		t.Fatalf("message while starting = %q", msg)
+	}
+	if msg, _ := h.d.Stop(task.ID); msg != "stopped task #1 before it started" {
+		t.Fatalf("stop = %q", msg)
+	}
+	waitFor(func() bool { return Str(h.store.Get(task.ID).Window) == "" })
+	got := h.store.Get(task.ID)
+	if got.Status != Stopped || Str(got.Window) != "" {
+		t.Fatalf("task = %s window %q", got.Status, Str(got.Window))
+	}
+	if h.rex.lastPaste() != "" {
+		t.Fatal("the goal was pasted into a stopped task")
+	}
+	if len(h.rex.find("window close -s neopoke-agent "+win1)) != 1 {
+		t.Fatal("the half-built window was left open")
+	}
+	if h.d.Close(task.ID); h.store.Get(task.ID).Status != Done {
+		t.Fatal("closing a stopped task should finish it")
 	}
 }

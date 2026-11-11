@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
@@ -424,9 +425,10 @@ func (s *Store) Queued(kind string) []*Task {
 	return s.many("select "+columns+" from tasks where status = 'queued' and kind = ? order by id asc", kind)
 }
 
-// LiveDurable are durable tasks with a live window (running, blocked, awaiting, or done but not closed).
+// LiveDurable are durable tasks with a live window (running, blocked, awaiting, stopped,
+// or done but not closed).
 func (s *Store) LiveDurable() []*Task {
-	return s.many("select " + columns + " from tasks where kind = 'durable' and window is not null and status in ('running','blocked','awaiting','done') order by id")
+	return s.many("select " + columns + " from tasks where kind = 'durable' and window is not null and status in ('running','blocked','awaiting','stopped','done') order by id")
 }
 
 // CountRunning counts running tasks of a kind.
@@ -442,56 +444,77 @@ func (s *Store) CountRunning(kind string) int {
 // StatusFields are optional columns written with a status change ("" keeps the old value).
 type StatusFields struct{ Result, Error, Progress string }
 
-// SetStatus moves a task and stamps started_at/finished_at.
-// Lifecycle is every status move a task may make. done and failed are final; stopped
-// is a durable task interrupted with its window open, so a message starts it again.
-var Lifecycle = fsm.Machine{
-	Table: "tasks", Column: "status",
-	Moves: map[string][]string{
-		Queued:   {Queued, Running, Blocked, Awaiting, Done, Failed, Stopped},
-		Running:  {Queued, Running, Blocked, Awaiting, Done, Failed, Stopped},
-		Blocked:  {Blocked, Running, Awaiting, Done, Failed, Stopped},
-		Awaiting: {Awaiting, Running, Blocked, Done, Failed, Stopped},
-		Stopped:  {Running, Done, Failed},
+// Lifecycles are every status move a task may make, per kind. done and failed are final
+// for both. A quick job runs once, so stopped ends it too. A durable task that is stopped
+// was interrupted with its window open (or cancelled before it got one): a message picks
+// it up again, and closing it finishes it. Only a durable task falls back to queued, when
+// its host drops partway through starting.
+var Lifecycles = map[string]fsm.Machine{
+	Ephemeral: {
+		Table: "tasks", Column: "status",
+		Moves: map[string][]string{
+			Queued:  {Running, Failed, Stopped},
+			Running: {Blocked, Done, Failed, Stopped},
+			Blocked: {Running, Done, Failed, Stopped},
+		},
+	},
+	Durable: {
+		Table: "tasks", Column: "status",
+		Moves: map[string][]string{
+			Queued:   {Running, Done, Failed, Stopped},
+			Running:  {Queued, Blocked, Awaiting, Done, Failed, Stopped},
+			Blocked:  {Running, Awaiting, Done, Failed, Stopped},
+			Awaiting: {Running, Blocked, Done, Failed, Stopped},
+			Stopped:  {Running, Done, Failed},
+		},
 	},
 }
 
-// SetStatus moves the task to status, if its lifecycle allows the move from where it
-// is now; false (and an event saying so) when it doesn't, so a late update can't undo
-// a stop or revive a finished task.
+// SetStatus moves the task to status if its lifecycle allows the move from where it is
+// now. False (and an event saying so) when it doesn't, so a late update can't undo a stop
+// or revive a finished task.
 func (s *Store) SetStatus(id int64, status string, f StatusFields) bool {
-	from := Lifecycle.From(status)
-	if len(from) == 0 {
-		return false
-	}
-	stamp := ""
-	switch status {
-	case Running:
-		stamp = ", started_at = coalesce(started_at, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
-	case Done, Failed, Stopped:
-		stamp = ", finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')"
-	}
-	args := []any{status, db.NullString(f.Result), db.NullString(f.Error), db.NullString(f.Progress), id}
-	for _, st := range from {
-		args = append(args, st)
-	}
-	r, err := s.db.Exec("update tasks set status = ?, result = coalesce(?, result), error = coalesce(?, error), progress = coalesce(?, progress)"+stamp+
-		" where id = ? and status in (?"+strings.Repeat(", ?", len(from)-1)+")", args...)
-	if err != nil {
-		return false
-	}
-	if n, _ := r.RowsAffected(); n == 0 {
-		if cur := s.Get(id); cur != nil {
-			s.Event(id, "status", fmt.Sprintf("kept %s; %s isn't allowed from it", cur.Status, status))
+	return s.Move(id, status, f)
+}
+
+// Move is SetStatus that also requires the task to be in one of from (any state when from
+// is empty). It is one compare-and-set on the status the task was read in, so of two
+// callers racing for the same move only one wins.
+func (s *Store) Move(id int64, to string, f StatusFields, from ...string) bool {
+	for range 3 {
+		var cur, kind string
+		if err := s.db.QueryRow("select status, kind from tasks where id = ?", id).Scan(&cur, &kind); err != nil {
+			return false
 		}
-		return false
+		if (len(from) > 0 && !slices.Contains(from, cur)) || !Lifecycles[kind].Can(cur, to) {
+			if cur != to {
+				s.Event(id, "status", fmt.Sprintf("kept %s; %s isn't allowed from it", cur, to))
+			}
+			return false
+		}
+		stamp := ""
+		switch to {
+		case Running:
+			stamp = ", started_at = coalesce(started_at, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+		case Done, Failed, Stopped:
+			stamp = ", finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')"
+		}
+		r, err := s.db.Exec("update tasks set status = ?, result = coalesce(?, result), error = coalesce(?, error), progress = coalesce(?, progress)"+stamp+
+			" where id = ? and status = ?", to, db.NullString(f.Result), db.NullString(f.Error), db.NullString(f.Progress), id, cur)
+		if err != nil {
+			return false
+		}
+		if n, _ := r.RowsAffected(); n == 0 {
+			continue // moved by someone else between the read and the write; look again
+		}
+		msg := to
+		if f.Error != "" {
+			msg += ": " + f.Error
+		}
+		s.Event(id, "status", msg)
+		return true
 	}
-	msg := status
-	if f.Error != "" {
-		msg += ": " + f.Error
-	}
-	s.Event(id, "status", msg)
-	return true
+	return false
 }
 
 // Progress records the last progress line.

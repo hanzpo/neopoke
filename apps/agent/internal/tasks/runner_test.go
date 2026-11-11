@@ -252,3 +252,33 @@ func TestRunnerShutdownLeavesRunningTasksForTheNextBoot(t *testing.T) {
 		t.Fatal("pump after shutdown started a worker")
 	}
 }
+
+func TestRunnerStopWhileStartingKeepsTheTaskStopped(t *testing.T) {
+	h := setupRunner(t, 3, nil)
+	task, _ := h.store.Create("!r", "find the due date", "", CreateOptions{})
+	h.r.Pump()
+	if msg := h.r.Stop(task.ID); !strings.Contains(msg, "before its worker started") && !strings.Contains(msg, "stopping") {
+		t.Fatalf("stop = %q", msg)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if got := h.store.Get(task.ID); got.Status != Stopped || Str(got.Result) != "" {
+		t.Fatalf("task = %s %q", got.Status, Str(got.Result))
+	}
+	if f, _ := h.counts(); f != 0 {
+		t.Fatal("a stopped task reported as finished")
+	}
+	if h.r.worker(task.ID) != nil {
+		t.Fatal("worker left running")
+	}
+}
+
+func TestRunnerQueuedStopWins(t *testing.T) {
+	h := setupRunner(t, 3, nil)
+	task, _ := h.store.Create("!r", "g", "", CreateOptions{})
+	h.r.Stop(task.ID)
+	h.r.Pump()
+	time.Sleep(200 * time.Millisecond)
+	if got := h.store.Get(task.ID); got.Status != Stopped {
+		t.Fatalf("status %s", got.Status)
+	}
+}

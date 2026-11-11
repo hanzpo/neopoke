@@ -411,6 +411,7 @@ func TestBoardTaskRoutes(t *testing.T) {
 	if res, _ := c.do("GET", "/api/tasks/999", auth, nil); res.StatusCode != 404 {
 		t.Fatal("missing")
 	}
+	store.SetStatus(id, tasks.Running, tasks.StatusFields{})
 	store.SetStatus(id, tasks.Done, tasks.StatusFields{})
 	_, body = c.do("POST", "/api/tasks/hide-finished", auth, map[string]string{"kind": "ephemeral"})
 	if string(body) != `{"hidden":1}` {

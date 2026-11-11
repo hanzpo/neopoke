@@ -56,6 +56,7 @@ func TestFailOrphans(t *testing.T) {
 	b, _ := s.Create("!r", "b", "", CreateOptions{})
 	c, _ := s.Create("!r", "c", "", CreateOptions{})
 	s.SetStatus(a.ID, Running, StatusFields{})
+	s.SetStatus(b.ID, Running, StatusFields{})
 	s.SetStatus(b.ID, Blocked, StatusFields{})
 	if s.FailOrphans("daemon restarted") != 2 || s.Get(a.ID).Status != Failed || Str(s.Get(b.ID).Error) != "daemon restarted" || s.Get(c.ID).Status != Queued {
 		t.Fatal("orphans")
@@ -85,6 +86,7 @@ func TestHiding(t *testing.T) {
 	live, _ := s.Create("!r", "running", "", CreateOptions{})
 	s.SetStatus(live.ID, Running, StatusFields{})
 	done, _ := s.Create("!r", "done", "", CreateOptions{})
+	s.SetStatus(done.ID, Running, StatusFields{})
 	s.SetStatus(done.ID, Done, StatusFields{})
 	failed, _ := s.Create("!r", "failed", "", CreateOptions{Kind: Durable})
 	s.SetStatus(failed.ID, Failed, StatusFields{})
@@ -152,7 +154,10 @@ func TestDurableDefaultsAndJSON(t *testing.T) {
 }
 
 func TestLifecycleKeepsFinalStatuses(t *testing.T) {
-	if err := Lifecycle.Check(Done, Failed); err != nil {
+	if err := Lifecycles[Durable].Check(Done, Failed); err != nil {
+		t.Fatal(err)
+	}
+	if err := Lifecycles[Ephemeral].Check(Done, Failed, Stopped); err != nil {
 		t.Fatal(err)
 	}
 	s := newStore(t)
@@ -169,5 +174,29 @@ func TestLifecycleKeepsFinalStatuses(t *testing.T) {
 	}
 	if got := s.Get(task.ID); got.Status != Done || Str(got.Result) == "late" {
 		t.Fatalf("status %s result %q", got.Status, Str(got.Result))
+	}
+}
+
+func TestQuickJobStopIsFinal(t *testing.T) {
+	s := newStore(t)
+	task, _ := s.Create("!r", "g", "", CreateOptions{})
+	if !s.SetStatus(task.ID, Stopped, StatusFields{}) {
+		t.Fatal("a queued job should stop")
+	}
+	if s.Move(task.ID, Running, StatusFields{}, Queued) || s.SetStatus(task.ID, Running, StatusFields{}) || s.SetStatus(task.ID, Failed, StatusFields{}) {
+		t.Fatal("a stopped quick job started or failed again")
+	}
+}
+
+func TestMoveIsCompareAndSet(t *testing.T) {
+	s := newStore(t)
+	task, _ := s.Create("!r", "g", "", CreateOptions{})
+	s.SetStatus(task.ID, Running, StatusFields{})
+	s.SetStatus(task.ID, Blocked, StatusFields{})
+	if !s.Move(task.ID, Running, StatusFields{}, Blocked) {
+		t.Fatal("first resume refused")
+	}
+	if s.Move(task.ID, Running, StatusFields{}, Blocked) {
+		t.Fatal("a second resume of the same answer went through")
 	}
 }

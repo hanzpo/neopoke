@@ -51,6 +51,7 @@ func TestKeysReachTheBlockAndUnblock(t *testing.T) {
 	if msg, _ := h.d.Keys(task.ID, 0, []string{"C-c"}); msg != "task #1 has not started yet" {
 		t.Fatalf("msg = %q", msg)
 	}
+	h.store.SetStatus(task.ID, Running, StatusFields{})
 	h.store.SetStatus(task.ID, Blocked, StatusFields{})
 	if _, err := h.d.Keys(task.ID, 0, nil); err == nil {
 		t.Fatal("no keys accepted")

@@ -337,6 +337,13 @@ function JobPane({
   const [notes, setNotes] = useState(job.notes);
   const [account, setAccount] = useState<JobAccount | null>(null);
   const [copied, setCopied] = useState(false);
+  const [tabGone, setTabGone] = useState(false);
+  const takeOver = () =>
+    api.browserTabs().then(
+      (tabs) => (tabs.some((t) => t.id === job.tab) ? onTakeOver(job.tab) : setTabGone(true)),
+      () => onTakeOver(job.tab),
+    );
+  useEffect(() => setTabGone(false), [job.tab]);
   useEffect(() => {
     api.job(job.id).then((r) => setHistory(r.history), () => {});
   }, [api, job.id, job.stage]);
@@ -389,8 +396,8 @@ function JobPane({
             </button>
           )}
           {job.stage === "filling" && <span className="job-filling">Filling in the server's browser…</span>}
-          {job.tab && (job.stage === "review" || job.stage === "fill_failed" || job.stage === "filling") && (
-            <button className="btn btn-secondary" onClick={() => onTakeOver(job.tab)}>
+          {job.tab && !tabGone && (job.stage === "review" || job.stage === "fill_failed" || job.stage === "filling") && (
+            <button className="btn btn-secondary" onClick={() => void takeOver()}>
               <Globe size={14} />
               Take over
             </button>
@@ -411,6 +418,7 @@ function JobPane({
             ))}
         </div>
 
+        {tabGone && <div className="callout job-error">Its tab was closed. Fill it again to reopen it.</div>}
         {job.fill_error && <div className="callout job-error">{job.fill_error}</div>}
 
         {report && (
@@ -564,7 +572,6 @@ function ProfileForm({ api }: { api: Api }) {
       ))}
       <section className="profile-section">
         <h2>Where you can work</h2>
-        <p className="profile-hint">Countries you're authorized to work in. Anywhere else, forms are told you'd need sponsorship.</p>
         {p.workAuth.map((w, i) => (
           <div key={i} className="profile-row">
             <ProfileInput value={w.country} placeholder="Country" onSave={(v) => save({ ...p, workAuth: p.workAuth.map((x, j) => (j === i ? { ...x, country: v } : x)) })} />
@@ -586,7 +593,6 @@ function ProfileForm({ api }: { api: Api }) {
       </section>
       <section className="profile-section">
         <h2>Saved answers</h2>
-        <p className="profile-hint">Answers to questions forms keep asking. The filler uses the closest match.</p>
         {p.customAnswers.map((a, i) => (
           <div key={i} className="profile-answer">
             <ProfileInput value={a.question} placeholder="Question" onSave={(v) => save({ ...p, customAnswers: p.customAnswers.map((x, j) => (j === i ? { ...x, question: v } : x)) })} />

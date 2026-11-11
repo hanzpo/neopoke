@@ -82,7 +82,7 @@ export function BrowsersView({
           {current ? (
             <Viewer key={current.id} api={api} tab={current} onChanged={tabs.refresh} onClosed={() => (setOpen(null), tabs.refresh())} />
           ) : (
-            <div className="browser-empty">{tabs.data && !list.length ? "Open a tab, or start a task that browses" : ""}</div>
+            <div className="browser-empty" />
           )}
         </div>
       )}

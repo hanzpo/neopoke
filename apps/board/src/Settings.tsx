@@ -83,7 +83,6 @@ export function SettingsDialog({ api, onClose, onChanged }: { api: Api; onClose:
               <div className="setting">
                 <div className="setting-text">
                   <div className="setting-label">Claude login</div>
-                  <div className="setting-desc">Sign Claude Code in again on the server when its login lapses</div>
                 </div>
                 <div className="setting-control">
                   <ClaudeLogin api={api} />
@@ -93,8 +92,9 @@ export function SettingsDialog({ api, onClose, onChanged }: { api: Api; onClose:
             {shown.map((s) => (
               <div key={s.key} className="setting">
                 <div className="setting-text">
-                  <div className="setting-label">{s.label || s.key}</div>
-                  <div className="setting-desc">{s.description}</div>
+                  <div className="setting-label" title={s.description}>
+                    {s.label || s.key}
+                  </div>
                   {errors[s.key] && <div className="form-error">{errors[s.key]}</div>}
                 </div>
                 <div className="setting-control">
@@ -217,7 +217,6 @@ function Appearance() {
       <div className="setting">
         <div className="setting-text">
           <div className="setting-label">Sidebar</div>
-          <div className="setting-desc">{"⌘\\ hides and shows it"}</div>
         </div>
         <div className="setting-control">
           <button role="switch" aria-checked={p.sidebar} aria-label="Sidebar" className={`switch ${p.sidebar ? "on" : ""}`} onClick={() => setPrefs({ sidebar: !p.sidebar })} />
@@ -226,7 +225,6 @@ function Appearance() {
       <div className="setting">
         <div className="setting-text">
           <div className="setting-label">Pane widths</div>
-          <div className="setting-desc">Drag a pane's edge to resize it; double-click the edge to reset it</div>
         </div>
         <div className="setting-control">
           <button className="btn btn-secondary" disabled={!Object.keys(p.widths).length} onClick={() => setPrefs({ widths: {} })}>

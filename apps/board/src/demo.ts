@@ -1,6 +1,6 @@
 // Development only (`vite` with ?demo): a fake API with sample tasks, so the board can
 // be looked at without signing in or reaching the tailnet. Never bundled in production.
-import type { Api, BrowserTab, Job, JobMove, JobProfile, CycleDay, CycleSummary, TabInput, TabMessage, LiveLogin, Logins, Setting, SiteLogin, Task, TranscriptEntry } from "./api.ts";
+import type { Api, BrowserTab, LiveIn, Job, JobMove, JobProfile, CycleDay, CycleSummary, TabInput, TabMessage, LiveLogin, Logins, Setting, SiteLogin, Task, TranscriptEntry } from "./api.ts";
 
 const now = Date.now();
 const iso = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
@@ -485,6 +485,8 @@ let demoTabs: BrowserTab[] = [
   { id: "t2", url: "https://learn.uwaterloo.ca/d2l/home", title: "Homepage - University of Waterloo", type: "page" },
 ];
 export const demoInputs: TabInput[] = [];
+const demoLive: Record<string, unknown>[] = [];
+(globalThis as { demoLive?: Record<string, unknown>[] }).demoLive = demoLive;
 (globalThis as { demoInputs?: TabInput[] }).demoInputs = demoInputs;
 /** A stand-in screenshot of a page: its title and a form. */
 function demoFrame(title: string) {
@@ -610,6 +612,24 @@ export function demoClient(): Api {
     saveJobProfile: async (p: JobProfile) => {
       demoProfile = { ...p, files: Object.fromEntries(Object.entries(p.files).map(([k, f]) => [k, { name: f.name, type: f.type, size: f.data ? f.data.length : f.size }])) };
       return { profile: structuredClone(demoProfile) };
+    },
+    liveTab: (id: string) => {
+      let on: (m: LiveIn) => void = () => {};
+      const t = demoTabs.find((x) => x.id === id);
+      return {
+        send: (m: Record<string, unknown>) => {
+          demoLive.push(m);
+          if (m.t === "view") on({ t: "frame", data: demoFrame(t?.title ?? ""), w: Number(m.w), h: Number(m.h) });
+          else if (t) t.holder = { by: "hanz", since: new Date().toISOString() };
+          if (m.t === "copy") on({ t: "copied", text: "selected text" });
+        },
+        close: () => {},
+        onMessage: (fn: (m: LiveIn) => void) => {
+          on = fn;
+          setTimeout(() => fn({ t: "nav", url: t?.url ?? "", title: t?.title ?? "", back: true, forward: false }));
+        },
+        onState: (fn: (open: boolean) => void) => setTimeout(() => fn(true)),
+      };
     },
     browserTabs: async () => demoTabs.map((t) => ({ ...t })),
     openTab: async (url: string) => {

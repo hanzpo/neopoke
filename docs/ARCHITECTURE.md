@@ -178,9 +178,9 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   its status line (`apps/agent/scripts/claude-statusline.sh`), Codex's from the token
   counts in its transcript.
 
-### The board (`apps/board`, `apps/agent/internal/daemon/board.go`)
+### Elrond, the board (`apps/board`, `apps/agent/internal/daemon/board.go`)
 
-A React app at agents.hanzpo.com (Cloudflare static assets; deployed by the `board`
+A React app called Elrond at agents.hanzpo.com (Cloudflare static assets; deployed by the `board`
 workflow, or `pnpm --filter @neopoke/board deploy`). It talks straight to the daemon,
 never through Cloudflare: the daemon serves the board API on loopback :7340 and
 `tailscale serve` publishes it to the tailnet only, at `https://neopoke.<tailnet>.ts.net`.

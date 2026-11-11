@@ -3963,3 +3963,154 @@ a.row {
     display: none;
   }
 }
+
+/* chats */
+.view-chats {
+  overflow: hidden;
+}
+.chats {
+  display: grid;
+  grid-template-columns: var(--w-chat-list, 280px) minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+.chats-list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+}
+.chats-top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px;
+}
+.chats-search {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--bg-2);
+  color: var(--text-3);
+}
+.chats-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  outline: none;
+  font-size: 13px;
+}
+.chats-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 8px 16px;
+}
+.chats-day {
+  padding: 14px 8px 4px;
+  color: var(--text-4);
+  font-size: 12px;
+  font-weight: var(--medium);
+}
+.chats-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-2);
+  text-align: left;
+}
+.chats-item:hover {
+  background: var(--hover);
+}
+.chats-item.on {
+  background: var(--active);
+  color: var(--text-1);
+}
+.chats-item-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chats-item-meta {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-4);
+  font-size: 12px;
+}
+.chats-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.chats-main .issue {
+  flex: 1;
+  min-height: 0;
+}
+.issue.embedded .issue-back {
+  display: none;
+}
+.new-chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 24px;
+}
+.new-chat {
+  position: relative;
+}
+.new-chat-back {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: none;
+}
+@media (max-width: 860px) {
+  .new-chat-back {
+    display: inline-flex;
+  }
+}
+.new-chat h2 {
+  margin: 0;
+  color: var(--text-1);
+  font-size: 22px;
+  font-weight: var(--semibold);
+  letter-spacing: -0.015em;
+}
+.new-chat-box {
+  width: min(680px, 100%);
+}
+@media (max-width: 860px) {
+  .chats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .chats.has-chat .chats-list,
+  .chats:not(.has-chat) .chats-main {
+    display: none;
+  }
+  .issue.embedded .issue-back {
+    display: inline-flex;
+  }
+}
+
+.chats-item:focus-visible {
+  outline: 1px solid var(--line-3);
+  outline-offset: -1px;
+}

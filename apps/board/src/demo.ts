@@ -424,7 +424,7 @@ const demoSettings: Setting[] = [
 
 export function demoClient(): Api {
   return {
-    tasks: async () => tasks,
+    tasks: async () => [...tasks],
     task: async (id) => ({
       ...tasks.find((t) => t.id === id)!,
       events: [
@@ -459,7 +459,11 @@ export function demoClient(): Api {
             ]
           : [],
     screen: async (_id, pane) => ({ screen: pane === 0 ? screen : pane === 1 ? "ubuntu@neopoke:~/work/neopoke$ " : "" }),
-    create: async (b) => ({ ...tasks[2]!, id: 99, goal: b.goal }),
+    create: async (b) => {
+      const t: Task = { ...tasks[2]!, id: Math.max(...tasks.map((x) => x.id)) + 1, goal: b.goal, title: null, status: "queued", kind: (b.kind as Task["kind"]) ?? "durable", created_at: new Date().toISOString(), started_at: null, finished_at: null, result: null, pr: null, hidden: 0 };
+      tasks.unshift(t);
+      return t;
+    },
     agents: async () => {
       const on = demoSettings.find((x) => x.key === "durable.agents")!.value as string[];
       const def = demoSettings.find((x) => x.key === "durable.agent")!.value as string;

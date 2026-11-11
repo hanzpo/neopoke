@@ -94,8 +94,6 @@ struct ProfileEditor: View {
                     ForEach(profileFields.filter { $0.section == s }, id: \.key) { f in field(f, p) }
                 }
                 head("Where you can work")
-                Text("Countries you're authorized to work in. Anywhere else, forms are told you'd need sponsorship.")
-                    .font(.inter(14)).foregroundStyle(Color.text3).plainRow(bottom: 6, horizontal: 20)
                 ForEach(Array(p.workAuth.enumerated()), id: \.offset) { i, w in
                     HStack(spacing: 8) {
                         CommitField(value: w.country, prompt: "Country") { v in save { $0.workAuth[i].country = v } }
@@ -113,8 +111,6 @@ struct ProfileEditor: View {
                 }
                 add("Add country") { self.p?.workAuth.append(.init(country: "", sponsorship: "No")) }
                 head("Saved answers")
-                Text("Answers to questions forms keep asking. The filler uses the closest match.")
-                    .font(.inter(14)).foregroundStyle(Color.text3).plainRow(bottom: 6, horizontal: 20)
                 ForEach(Array(p.customAnswers.enumerated()), id: \.offset) { i, a in
                     HStack(alignment: .top, spacing: 8) {
                         VStack(spacing: 6) {

@@ -53,7 +53,7 @@ struct CycleView: View {
                     if let data {
                         stats(data)
                         calendar(data).padding(.top, 24)
-                        history(data).padding(.top, 28)
+                        if !data.periods.isEmpty { history(data).padding(.top, 28) }
                     }
                 }
                 .padding(.horizontal, 20)
@@ -112,7 +112,7 @@ struct CycleView: View {
             }
             GridRow {
                 stat("Fertile window", next.map { "\(shortDay($0.fertileStart)) – \(shortDay($0.fertileEnd))" } ?? "–", next.map { "Ovulation \(shortDay($0.ovulation))" })
-                stat("Average cycle", "\(d.avgCycle) days", d.estimated ? "From settings until two cycles are logged" : "Period \(d.avgPeriod) days · varies \(d.spread) days")
+                stat("Average cycle", "\(d.avgCycle) days", d.estimated ? "Estimate" : "Period \(d.avgPeriod) days · varies \(d.spread) days")
             }
         }
     }
@@ -170,9 +170,6 @@ struct CycleView: View {
     private func history(_ d: CycleSummary) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             SectionHead(title: "History", count: d.periods.count)
-            if d.periods.isEmpty {
-                Text("Log the days of a period and they show up here").font(.inter(15)).foregroundStyle(Color.text3).padding(.vertical, 8)
-            }
             ForEach(d.periods.reversed(), id: \.start) { p in
                 HStack(spacing: 12) {
                     Text(shortDay(p.start) + (p.end == p.start ? "" : " – \(shortDay(p.end))")).font(.inter(16)).foregroundStyle(Color.text1)

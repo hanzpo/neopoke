@@ -9,11 +9,11 @@ import "github.com/hanzpo/neopoke/apps/agent/internal/jev"
 // KindQuestions asks which kind of agent should run a new task.
 var KindQuestions = jev.Questions{
 	"kind": jev.Choice(
-		"`goal` is a job the assistant is about to hand to a background agent. Which kind of agent should run it? "+
-			"`message` is what Hanz said that led to it; if he names the kind (durable, long, Claude, Codex, OpenCode, or quick, small), that decides it.",
+		"`goal` is a job the assistant is about to hand to a background agent. Which kind should run it? "+
+			"`message` is what Hanz said that led to it. Anything that reads or writes code is durable, however small or quick it sounds.",
 		map[string]string{
-			Ephemeral: "Short and simple: look something up, find a due date, read a page or an email, summarise, run a few commands. A cheap model finishes it in minutes.",
-			Durable:   "Hard or long: write or change code in a repository, debug something subtle, a multi-step project, careful reasoning, anything Hanz may want to watch or take over.",
+			Ephemeral: "No code: search the web, read a page or an email, pull something from his calendar, make a calendar event, find a due date, summarise.",
+			Durable:   "Touches code: read, review, audit, write, change, debug or run anything in a repository or project, however small.",
 		},
 	),
 }

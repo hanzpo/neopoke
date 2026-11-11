@@ -17,8 +17,7 @@ const MODES: { id: AgentsMode; name: string; icon: ReactNode }[] = [
   { id: "chats", name: "Chats", icon: <ChatsCircle size={14} /> },
 ];
 
-/** Every task in one of three views: the board of agents by state, a list of everything
- *  including quick jobs, or a canvas to arrange agents on. */
+/** The coding agents as a board by state, a list, a canvas, or chats. */
 export function AgentsView(p: {
   api: Api;
   mode: AgentsMode;
@@ -42,14 +41,19 @@ export function AgentsView(p: {
   chat: number | null;
   onChat: (id: number | null) => void;
 }) {
-  const durable = p.tasks.filter((t) => t.kind === "durable");
   return (
     <>
       <header className="view-head">
         <h1 className="view-title">Agents</h1>
         <div className="tabs" role="tablist" aria-label="View">
           {MODES.map((m) => (
-            <button key={m.id} role="tab" aria-selected={p.mode === m.id} className={p.mode === m.id ? "on" : ""} onClick={() => p.onMode(m.id)}>
+            <button
+              key={m.id}
+              role="tab"
+              aria-selected={p.mode === m.id}
+              className={p.mode === m.id ? "on" : ""}
+              onClick={() => p.onMode(m.id)}
+            >
               {m.icon}
               <span className="tab-label">{m.name}</span>
             </button>
@@ -70,13 +74,26 @@ export function AgentsView(p: {
       </header>
       <div className={`view-body view-${p.mode}`} key={p.mode}>
         {p.mode === "board" ? (
-          <BoardView api={p.api} onChanged={p.onChanged} tasks={durable} loaded={p.loaded} failed={p.failed} filtered={p.filtered} onOpen={p.onOpen} onNew={p.onNew} usage={p.usage} names={p.names} main={p.main} hidden={p.hidden} />
+          <BoardView
+            api={p.api}
+            onChanged={p.onChanged}
+            tasks={p.tasks}
+            loaded={p.loaded}
+            failed={p.failed}
+            filtered={p.filtered}
+            onOpen={p.onOpen}
+            onNew={p.onNew}
+            usage={p.usage}
+            names={p.names}
+            main={p.main}
+            hidden={p.hidden}
+          />
         ) : p.mode === "chats" ? (
-          <ChatsView api={p.api} tasks={durable} open={p.chat} onOpen={p.onChat} onChanged={p.onChanged} />
+          <ChatsView api={p.api} tasks={p.tasks} open={p.chat} onOpen={p.onChat} onChanged={p.onChanged} />
         ) : p.mode === "list" ? (
           <ListView tasks={p.tasks} loaded={p.loaded} filtered={p.filtered} onOpen={p.onOpen} hidden={p.hidden} />
         ) : (
-          <CanvasView api={p.api} tasks={durable} lines={p.lines} onOpen={p.onOpen} hidden={p.hidden} onChanged={p.onChanged} />
+          <CanvasView api={p.api} tasks={p.tasks} lines={p.lines} onOpen={p.onOpen} hidden={p.hidden} onChanged={p.onChanged} />
         )}
       </div>
     </>

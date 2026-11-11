@@ -109,7 +109,7 @@ export function TaskPanel({ api, task, onClose, onChanged, embedded }: { api: Ap
         {!embedded && (
           <>
             <button className="crumb hide-sm" onClick={onClose}>
-              {durable ? "Board" : "Quick jobs"}
+              {durable ? "Agents" : "Quick jobs"}
             </button>
             <CaretRight size={10} className="crumb-sep hide-sm" />
           </>

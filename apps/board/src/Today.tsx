@@ -1,12 +1,11 @@
 import { Archive, CheckCircle, Copy, EnvelopeSimple, GraduationCap, Plus, Robot, X } from "@phosphor-icons/react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import type { Api, Today, Todo, TodoEdit } from "./api.ts";
+import { useState, type ReactNode } from "react";
+import type { Api } from "./api.ts";
 import type { View } from "./Shell.tsx";
 import { parseDue } from "./dates.ts";
-import { AddRow, ToastBar, TodoRow } from "./Tasks.tsx";
-import { ago, IconButton, Menu, MenuItem, StatusIcon, STATUS_WORD, Resizer } from "./ui.tsx";
-
-const target = (t: Todo) => (t.id ? `^${t.id}` : String(t.line));
+import { useHotkey, useResource } from "./hooks.ts";
+import { AddRow, TodoRow, useTodoActions, type TodoAct } from "./Tasks.tsx";
+import { ago, ErrorBanner, IconButton, Menu, MenuItem, StatusIcon, STATUS_WORD, Resizer, toast } from "./ui.tsx";
 
 /** The day at a glance: agents waiting on Hanz, what's due, the calendar, mail that needs him. */
 export function TodayView({
@@ -26,61 +25,27 @@ export function TodayView({
   onNewTask: () => void;
   extra: ReactNode;
 }) {
-  const [data, setData] = useState<Today | null>(null);
-  const [headings, setHeadings] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
+  const today = useResource(() => api.today(), { key: "today", every: 30_000, on: live });
+  const headings = useResource(() => api.todos().then((d) => d.headings), { key: "todo-headings", on: live }).data ?? [];
+  const data = today.data;
   const [adding, setAdding] = useState(false);
-  const load = useCallback(() => {
-    api.today().then(
-      (d) => (setData(d), setError(null)),
-      (e: Error) => setError(e.message),
-    );
-    api.todos().then(
-      (d) => setHeadings(d.headings),
-      () => {},
-    );
-  }, [api]);
-  useEffect(load, [load, live]);
-  useEffect(() => {
-    const t = setInterval(() => !document.hidden && load(), 30_000);
-    return () => clearInterval(t);
-  }, [load]);
+  const act: TodoAct = (call, change) => today.act(call, change && ((d) => ({ ...d, todos: change(d.todos) })));
+  const { edit, run, failed } = useTodoActions(api, act);
 
-  const edit = (t: Todo, e: TodoEdit, optimistic?: Partial<Todo>) => {
-    if (e.delete) setData((d) => d && { ...d, todos: d.todos.filter((x) => x.line !== t.line) });
-    else if (optimistic) setData((d) => d && { ...d, todos: d.todos.map((x) => (x.line === t.line ? { ...x, ...optimistic } : x)) });
-    api.editTodo(target(t), e).then(load, (err: Error) => (setError(err.message), load()));
-    if (e.tick) setToast({ text: "Done", undo: () => void api.editTodo(target(t), { untick: true }).then(load) });
-  };
-  const archive = (id: string) => {
-    setData((d) => d && { ...d, inbox: d.inbox.filter((m) => m.id !== id) });
-    api.archiveMail(id).then(
-      (r) => setToast({ text: r.archived ? "Archived" : "Removed from Home" }),
-      (err: Error) => (setError(err.message), load()),
-    );
-  };
+  const archive = (id: string) =>
+    void today
+      .act(
+        () => api.archiveMail(id),
+        (d) => ({ ...d, inbox: d.inbox.filter((m) => m.id !== id) }),
+      )
+      .then((r) => toast({ text: r.archived ? "Archived" : "Removed from Home" }), failed);
   const add = (raw: string) => {
     setAdding(false);
     const { text, due } = parseDue(raw);
     if (!text) return;
-    api.addTodo(text, headings[0], due ? { due } : undefined).then(load, (err: Error) => setError(err.message));
+    void act(() => api.addTodo(text, headings[0], due ? { due } : undefined)).catch(failed);
   };
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement;
-      if (e.key !== "n" || e.metaKey || e.ctrlKey || e.altKey || el.closest("input, textarea, [contenteditable]")) return;
-      e.preventDefault();
-      setAdding(true);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-  const run = (t: Todo) =>
-    api.runTodo(target(t)).then(
-      () => (load(), onTasksChanged()),
-      (err: Error) => setError(err.message),
-    );
+  useHotkey("n", () => setAdding(true));
 
   const date = new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
   const hello = `${greeting(new Date().getHours())}${data?.name ? `, ${data.name}` : ""}`;
@@ -111,8 +76,8 @@ export function TodayView({
         {extra}
       </header>
       <div className="view-body view-today">
-        {error && <div className="banner">{error}</div>}
-        {!data && !error && <div className="today-grid skeleton" />}
+        <ErrorBanner error={today.error} />
+        {!data && !today.error && <div className="today-grid skeleton" />}
         <div className="hello">
           <h2>{hello}</h2>
           <p>{date}</p>
@@ -157,7 +122,7 @@ export function TodayView({
                 </div>
                 {adding && <AddRow onDone={add} />}
                 {data.todos.map((t) => (
-                  <TodoRow key={`${t.line}-${t.text}`} t={t} headings={headings} onEdit={(e, o) => edit(t, e, o)} onRun={() => void run(t)} onOpenTask={onOpenTask} />
+                  <TodoRow key={`${t.line}-${t.text}`} t={t} headings={headings} onEdit={(e, o) => edit(t, e, o)} onRun={() => run(t, onTasksChanged)} onOpenTask={onOpenTask} />
                 ))}
                 {!data.todos.length && !adding && <p className="list-empty">Nothing due</p>}
               </section>
@@ -227,7 +192,6 @@ export function TodayView({
           </div>
         )}
       </div>
-      <ToastBar toast={toast} onClose={() => setToast(null)} />
     </>
   );
 }

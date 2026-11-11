@@ -13,7 +13,8 @@ import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import type { Api, Channel, ChatTurn } from "./api.ts";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
 import mark from "./logo-mark.svg";
-import { ChatInput, IconButton, Md, StickyScroll, usePoll, Who, Resizer } from "./ui.tsx";
+import { ChatInput, IconButton, Md, StickyScroll, Who, Resizer } from "./ui.tsx";
+import { usePending, useResource } from "./hooks.ts";
 
 const ICONS: Record<string, (size: number) => ReactNode> = {
   main: () => <img src={mark} alt="" className="channel-mark" />,
@@ -73,7 +74,7 @@ function initialChannel(): string {
  *  conversation with neo. A list beside the conversation on a desktop; on a phone, the list
  *  first and a tap into one. */
 export function Chat({ api, extra }: { api: Api; extra?: ReactNode }) {
-  const { data: channels, error, refresh } = usePoll(() => api.channels(), 5000, "channels");
+  const { data: channels, error, refresh } = useResource(() => api.channels(), { key: "channels", every: 5000 });
   const [kind, setKind] = useState(initialChannel);
   // Phones show one pane at a time; a channel named in the URL opens straight into it.
   const [open, setOpen] = useState(() => new URLSearchParams(location.search).has("channel"));
@@ -89,7 +90,7 @@ export function Chat({ api, extra }: { api: Api; extra?: ReactNode }) {
   }, [kind]);
 
   // An older daemon without channels: just the one conversation, as before.
-  if (error && error !== "auth" && !channels)
+  if (error?.kind === "failed" && !channels)
     return (
       <section className="inbox solo open">
         <Conversation api={api} name="neo" kind="main" />
@@ -210,8 +211,7 @@ function Conversation({
   onMute?: () => void;
   onBack?: () => void;
 }) {
-  const { data, error, refresh } = usePoll(() => api.chat(room), 2500, `chat-${room ?? "main"}`);
-  const [pending, setPending] = useState<{ text: string; after: number; pictures: Picture[] }[]>([]);
+  const { data, error, refresh } = useResource(() => api.chat(room), { key: `chat-${room ?? "main"}`, every: 2500 });
   const pics = usePictures();
   const [viewing, setViewing] = useState<string | null>(null);
   const closeViewer = useCallback(() => setViewing(null), []);
@@ -242,7 +242,11 @@ function Conversation({
   const lastId = turns.at(-1)?.id ?? 0;
   const mine = turns.findLast((t) => t.role === "user")?.id ?? 0;
   // A sent message shows at once and drops out once the daemon has recorded it.
-  const shown = pending.filter((p) => mine <= p.after);
+  const { shown, send } = usePending<{ text: string; after: number; pictures: Picture[] }, ChatTurn>(
+    `chat-${room ?? "main"}`,
+    turns,
+    (t, p) => t.role === "user" && t.id > p.after,
+  );
   const busy = !!data?.busy || shown.length > 0;
   const main = kind === "main";
   const lines: Line[] = [
@@ -278,7 +282,7 @@ function Conversation({
         <div className="thread">
           {!data && !error && <p className="quiet">Loading…</p>}
           {older.loading && <p className="quiet">Loading earlier messages…</p>}
-          {error && error !== "auth" && <p className="quiet">{error}</p>}
+          {error?.kind === "failed" && <p className="quiet">{error.message}</p>}
           {data && !data.room && !turns.length && !shown.length && (
             <p className="quiet">Message neo in Matrix once first; the board joins that conversation.</p>
           )}
@@ -327,12 +331,11 @@ function Conversation({
           leading={pics.button}
           onSend={async (text) => {
             const sending = pics.take();
-            const entry = { text, after: mine, pictures: sending };
-            setPending((p) => [...p, entry]);
-            await api.say(text, room, sending.length ? sending.map((x) => x.data) : undefined).catch((e: Error) => {
-              setPending((p) => p.filter((x) => x !== entry));
-              pics.restore(sending, `Not sent: ${e.message}`);
-            });
+            await send(
+              { text, after: mine, pictures: sending },
+              () => api.say(text, room, sending.length ? sending.map((x) => x.data) : undefined),
+              (e) => pics.restore(sending, `Not sent: ${e}`),
+            );
             refresh();
           }}
         />

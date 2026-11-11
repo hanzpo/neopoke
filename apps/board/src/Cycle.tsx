@@ -1,7 +1,8 @@
 import { CaretLeft, CaretRight, Plus, X } from "@phosphor-icons/react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Api, CycleDay, CycleSummary } from "./api.ts";
-import { IconButton } from "./ui.tsx";
+import { toLoadError, useResource } from "./hooks.ts";
+import { ErrorBanner, IconButton, useDismiss } from "./ui.tsx";
 
 const FLOWS: { id: CycleDay["flow"]; label: string }[] = [
   { id: "none", label: "None" },
@@ -32,7 +33,8 @@ const inRange = (d: string, a: string, b: string) => d >= a && d <= b;
 
 /** A period tracker: log days, see the cycle and what's coming. Nothing is sent anywhere. */
 export function CycleView({ api, extra }: { api: Api; extra: ReactNode }) {
-  const [data, setData] = useState<CycleSummary | null>(null);
+  const cycle = useResource(() => api.cycle(), { key: "cycle" });
+  const data = cycle.data;
   const [error, setError] = useState<string | null>(null);
   const [month, setMonth] = useState(() => {
     const d = new Date();
@@ -40,8 +42,6 @@ export function CycleView({ api, extra }: { api: Api; extra: ReactNode }) {
   });
   const [editing, setEditing] = useState<{ day: string; anchor: DOMRect } | null>(null);
   const [name, setName] = useState("");
-  const load = useCallback(() => api.cycle().then(setData, (e: Error) => setError(e.message)), [api]);
-  useEffect(() => void load(), [load]);
   useEffect(() => {
     api.settings().then(
       (l) => setName(String(l.find((s) => s.key === "cycle.name")?.value ?? "")),
@@ -51,8 +51,13 @@ export function CycleView({ api, extra }: { api: Api; extra: ReactNode }) {
 
   const logged = useMemo(() => new Map((data?.days ?? []).map((d) => [d.day, d])), [data]);
   const save = (d: CycleDay) => {
-    setData((s) => s && { ...s, days: [...s.days.filter((x) => x.day !== d.day), d].sort((a, b) => a.day.localeCompare(b.day)) });
-    api.logCycle(d).then(setData, (e: Error) => (setError(e.message), load()));
+    setError(null);
+    cycle
+      .act(
+        () => api.logCycle(d),
+        (s) => ({ ...s, days: [...s.days.filter((x) => x.day !== d.day), d].sort((a, b) => a.day.localeCompare(b.day)) }),
+      )
+      .catch((e: unknown) => setError(`Not saved: ${toLoadError(e).message}`));
   };
 
   const today = data?.today ?? iso(new Date());
@@ -73,7 +78,7 @@ export function CycleView({ api, extra }: { api: Api; extra: ReactNode }) {
         {extra}
       </header>
       <div className="view-body view-cycle">
-        {error && <div className="banner">{error}</div>}
+        <ErrorBanner error={error ?? cycle.error} />
         {data && (
           <div className="cycle">
             <div className="cycle-stats">
@@ -291,16 +296,7 @@ function DayEditor({
       origin: `${below ? "top" : "bottom"} ${anchor.left - left < w / 2 ? "left" : "right"}`,
     });
   }, [anchor]);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && onClose();
-    addEventListener("keydown", k);
-    setTimeout(() => addEventListener("pointerdown", down));
-    return () => {
-      removeEventListener("keydown", k);
-      removeEventListener("pointerdown", down);
-    };
-  }, [onClose]);
+  useDismiss(ref, onClose, true);
   const set = (next: CycleDay) => {
     setD(next);
     onChange(next);

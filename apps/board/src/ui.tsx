@@ -1,11 +1,12 @@
-// Shared pieces: buttons, status glyphs, menus, a chat input (enter sends, shift+enter
-// breaks a line), markdown, and polling.
-import { ArrowUp, Check, Keyboard, Square } from "@phosphor-icons/react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
+// Shared pieces: buttons, status glyphs, menus, toasts, a chat input (enter sends,
+// shift+enter breaks a line) and markdown.
+import { ArrowUp, Check, Keyboard, Square, X } from "@phosphor-icons/react";
+import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import { setPrefs } from "./prefs.ts";
 import remarkGfm from "remark-gfm";
-import { AuthError, UnreachableError, type Status } from "./api.ts";
+import type { Status } from "./api.ts";
+import { useEscape, type LoadError } from "./hooks.ts";
 
 export function Button({
   variant = "secondary",
@@ -193,6 +194,9 @@ export function ChatInput(props: {
     setV("");
     try {
       await (raw && props.onSendRaw ? props.onSendRaw(text) : props.onSend(text));
+    } catch {
+      // Not sent: put the words back unless something new was typed meanwhile.
+      setV((now) => now || text);
     } finally {
       setBusy(false);
       ref.current?.focus();
@@ -254,46 +258,6 @@ export function ChatInput(props: {
       </div>
     </div>
   );
-}
-
-/** Poll `fn` every `ms` while the page is visible. Keeps the last good data across
- *  refreshes, ignores responses that arrive out of order, and resets when `key` changes. */
-export function usePoll<T>(fn: () => Promise<T>, ms: number, key: string): { data: T | null; error: string | null; refresh: () => void } {
-  const [state, setState] = useState<{ key: string; data: T | null; error: string | null }>({ key, data: null, error: null });
-  const fnRef = useRef(fn);
-  fnRef.current = fn;
-  const seq = useRef(0);
-  // A dropped request or two is normal, so "can't reach neo" waits for three misses in a row.
-  const misses = useRef(0);
-  const refresh = useCallback(() => {
-    const mine = ++seq.current;
-    fnRef.current().then(
-      (data) => {
-        if (mine !== seq.current) return;
-        misses.current = 0;
-        setState({ key, data, error: null });
-      },
-      (e: Error) => {
-        if (mine !== seq.current) return;
-        if (e instanceof UnreachableError && ++misses.current < 3) return;
-        setState((s) => ({ ...s, key, error: e instanceof AuthError ? "auth" : e.message }));
-      },
-    );
-  }, [key]);
-  useEffect(() => {
-    refresh();
-    const t = setInterval(() => !document.hidden && refresh(), ms);
-    const vis = () => !document.hidden && refresh();
-    document.addEventListener("visibilitychange", vis);
-    return () => {
-      clearInterval(t);
-      document.removeEventListener("visibilitychange", vis);
-      seq.current++;
-      misses.current = 0;
-    };
-  }, [refresh, ms]);
-  const fresh = state.key === key;
-  return { data: fresh ? state.data : null, error: fresh ? state.error : null, refresh };
 }
 
 /** Scroll container that sticks to the bottom unless the reader has scrolled up. `onTop`
@@ -361,6 +325,61 @@ export function usePresence<T>(value: T | null | undefined | false, ms = 180): {
   return { value: value || kept, leaving: !value && !!kept };
 }
 
+/** Close a popover on a click outside `ref` or on Escape. */
+export function useDismiss(ref: React.RefObject<HTMLElement | null>, close: () => void, open: boolean) {
+  const fn = useRef(close);
+  fn.current = close;
+  useEscape(close, open);
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && fn.current();
+    addEventListener("pointerdown", down);
+    return () => removeEventListener("pointerdown", down);
+  }, [open, ref]);
+}
+
+/** A text field that ends once: Enter or leaving the field commits the trimmed text,
+ *  Escape cancels. Keys typed in it stay in it. */
+export function InlineEdit({
+  value = "",
+  onCommit,
+  onCancel,
+  ...rest
+}: { value?: string; onCommit: (v: string) => void; onCancel: () => void } & Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "defaultValue" | "onBlur" | "onKeyDown">) {
+  const ended = useRef(false);
+  const end = (commit: boolean, v: string) => {
+    if (ended.current) return;
+    ended.current = true;
+    if (commit) onCommit(v.trim());
+    else onCancel();
+  };
+  return (
+    <input
+      autoFocus
+      {...rest}
+      defaultValue={value}
+      onBlur={(e) => end(true, e.currentTarget.value)}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === "Enter") (e.preventDefault(), end(true, e.currentTarget.value));
+        if (e.key === "Escape") (e.preventDefault(), end(false, value));
+      }}
+    />
+  );
+}
+
+/** A failed load, as a banner. Signing out and "can't reach neo" are the shell's to show. */
+export function ErrorBanner({ error }: { error: LoadError | string | null | undefined }) {
+  if (!error) return null;
+  if (typeof error !== "string" && error.kind !== "failed") return null;
+  return (
+    <div className="banner" role="alert">
+      {typeof error === "string" ? error : error.message}
+    </div>
+  );
+}
+
 /** A button that opens a popover list. Closes on a pick, a click outside, or Escape. */
 export function Menu(p: {
   button: (open: boolean, toggle: () => void) => ReactNode;
@@ -370,21 +389,7 @@ export function Menu(p: {
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      setOpen(false);
-    };
-    addEventListener("pointerdown", down);
-    addEventListener("keydown", key, true);
-    return () => {
-      removeEventListener("pointerdown", down);
-      removeEventListener("keydown", key, true);
-    };
-  }, [open]);
+  useDismiss(ref, () => setOpen(false), open);
   return (
     <span className="menu-wrap" ref={ref}>
       {p.button(open, () => setOpen(!open))}
@@ -443,3 +448,93 @@ export function Resizer({ name, edge, min, max }: { name: string; edge: "left" |
 /** The panes' widths as CSS variables, e.g. --w-notes. */
 export const widthVars = (widths: Record<string, number>) =>
   Object.fromEntries(Object.entries(widths).map(([k, v]) => [`--w-${k}`, `${v}px`])) as React.CSSProperties;
+
+export type Toast = { text: string; undo?: () => void };
+
+export function ToastBar({ toast, onClose }: { toast: Toast | null; onClose: () => void }) {
+  if (!toast) return null;
+  if (!toastIds.has(toast)) toastIds.set(toast, ++toastSeq);
+  return <ToastItem key={toastIds.get(toast)} toast={toast} onClose={onClose} />;
+}
+const toastIds = new WeakMap<Toast, number>();
+let toastSeq = 0;
+
+/** Sonner's rules: 4s on screen, the clock stops while hovered or while the tab is
+ *  hidden, a close button, and a flick down dismisses it. */
+function ToastItem({ toast, onClose }: { toast: Toast; onClose: () => void }) {
+  const [paused, setPaused] = useState(false);
+  const [hidden, setHidden] = useState(document.hidden);
+  const [dy, setDy] = useState(0);
+  const left = useRef(4000);
+  useEffect(() => {
+    const v = () => setHidden(document.hidden);
+    document.addEventListener("visibilitychange", v);
+    return () => document.removeEventListener("visibilitychange", v);
+  }, []);
+  useEffect(() => {
+    if (paused || hidden) return;
+    const start = Date.now();
+    const t = setTimeout(onClose, left.current);
+    return () => {
+      clearTimeout(t);
+      left.current -= Date.now() - start;
+    };
+  }, [paused, hidden, onClose]);
+  const drag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    const y0 = e.clientY;
+    const t0 = Date.now();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const move = (m: PointerEvent) => setDy(Math.max(0, m.clientY - y0));
+    const up = (u: PointerEvent) => {
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      const d = u.clientY - y0;
+      if (d > 40 || d / Math.max(1, Date.now() - t0) > 0.11) onClose();
+      else setDy(0);
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+  };
+  return (
+    <div
+      className="toast"
+      role="status"
+      style={dy ? { transform: `translateY(${dy}px)`, transition: "none" } : undefined}
+      onPointerEnter={() => setPaused(true)}
+      onPointerLeave={() => setPaused(false)}
+      onPointerDown={drag}
+    >
+      <span>{toast.text}</span>
+      {toast.undo && (
+        <button
+          className="toast-undo"
+          onClick={() => {
+            toast.undo?.();
+            onClose();
+          }}
+        >
+          Undo
+        </button>
+      )}
+      <IconButton label="Dismiss" className="small toast-close" onClick={onClose}>
+        <X size={12} />
+      </IconButton>
+    </div>
+  );
+}
+
+let show: ((t: Toast | null) => void) | null = null;
+
+/** Show a toast from anywhere; the shell's Toaster draws it. A new one replaces the last. */
+export const toast = (t: Toast | string) => show?.(typeof t === "string" ? { text: t } : t);
+
+/** Where toasts appear. Mounted once, by the shell. */
+export function Toaster() {
+  const [t, setT] = useState<Toast | null>(null);
+  useEffect(() => {
+    show = setT;
+    return () => void (show = null);
+  }, []);
+  return <ToastBar toast={t} onClose={() => setT(null)} />;
+}

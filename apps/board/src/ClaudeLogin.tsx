@@ -1,25 +1,20 @@
 import { Copy, SignIn } from "@phosphor-icons/react";
 import { useState } from "react";
 import type { Api, Host } from "./api.ts";
+import { useAction } from "./hooks.ts";
 
 /** Hands over the terminal command that signs Claude Code in again where the task runs;
  *  Hanz runs it on his Mac and signs in himself. */
 export function ClaudeLogin({ api, host, onDone, compact }: { api: Api; host?: Host | null; onDone?: () => void; compact?: boolean }) {
   const [command, setCommand] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const open = () => {
-    setBusy(true);
-    setError(null);
-    api.openLogin(host ?? "ec2").then(
-      (r) => {
-        setCommand(r.command);
-        void navigator.clipboard.writeText(r.command).then(() => setCopied(true), () => {});
-      },
-      (e: Error) => setError(e.message),
-    ).finally(() => setBusy(false));
-  };
+  const login = useAction(async () => {
+    const r = await api.openLogin(host ?? "ec2");
+    setCommand(r.command);
+    void navigator.clipboard.writeText(r.command).then(() => setCopied(true), () => {});
+  });
+  const { busy, error } = login;
+  const open = () => void login.run();
   return (
     <div className={`login-flow ${compact ? "compact" : ""}`}>
       {!command ? (

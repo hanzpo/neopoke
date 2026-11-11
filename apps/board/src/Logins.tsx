@@ -1,6 +1,7 @@
 import { ArrowClockwise, Browser, DeviceMobile, SignIn, Warning } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Api, LiveLogin, LoginPhase, Logins, SiteLogin, Status } from "./api.ts";
+import { useAction } from "./hooks.ts";
 import { ago, Button, StatusIcon } from "./ui.tsx";
 
 const PHASE: Record<LoginPhase, { word: string; status: Status }> = {
@@ -35,30 +36,21 @@ export function LoginsView({ api, data, error, refresh }: { api: Api; data: Logi
 
 function Passcode({ api, site, live, onSent }: { api: Api; site: SiteLogin; live: LiveLogin | null; onSent: () => void }) {
   const [code, setCode] = useState("");
-  const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const enter = useAction(async (digits: string) => {
+    await api.enterCode(digits);
+    setSent(true);
+    setCode("");
+    onSent();
+  });
+  const { busy, error: err } = enter;
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => field.current?.focus(), []);
   const digits = code.replace(/[\s-]/g, "");
   const valid = /^\d{4,10}$/.test(digits);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!valid || busy) return;
-    setBusy(true);
-    setErr(null);
-    api.enterCode(digits).then(
-      () => {
-        setBusy(false);
-        setSent(true);
-        setCode("");
-        onSent();
-      },
-      (e: Error) => {
-        setBusy(false);
-        setErr(e.message);
-      },
-    );
+    if (valid) void enter.run(digits);
   };
   // Duo showing its code box again after a code went in means it turned that one down.
   const again = sent && live?.site === site.site && live.phase === "code";
@@ -171,22 +163,15 @@ function SiteList({ api, sites, onChanged }: { api: Api; sites: SiteLogin[]; onC
 }
 
 function SiteRow({ api, site, onChanged }: { api: Api; site: SiteLogin; onChanged: () => void }) {
-  const [busy, setBusy] = useState<"login" | "check" | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const run = (what: "login" | "check") => {
-    setBusy(what);
-    setErr(null);
-    (what === "login" ? api.startLogin(site.site) : api.checkLogin(site.site)).then(
-      () => {
-        setBusy(null);
-        onChanged();
-      },
-      (e: Error) => {
-        setBusy(null);
-        setErr(e.message);
-      },
-    );
-  };
+  const [what, setWhat] = useState<"login" | "check">("login");
+  const action = useAction(async (w: "login" | "check") => {
+    setWhat(w);
+    await (w === "login" ? api.startLogin(site.site) : api.checkLogin(site.site));
+    onChanged();
+  });
+  const busy = action.busy ? what : null;
+  const err = action.error;
+  const run = (w: "login" | "check") => void action.run(w);
   const state = sessionState(site);
   return (
     <div className="site">

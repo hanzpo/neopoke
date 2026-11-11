@@ -2,7 +2,8 @@ import { CaretDown, Check, X } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Api, Setting } from "./api.ts";
-import { IconButton, Menu, MenuItem } from "./ui.tsx";
+import { toLoadError, useEscape, useResource } from "./hooks.ts";
+import { ErrorBanner, IconButton, Menu, MenuItem } from "./ui.tsx";
 import { ClaudeLogin } from "./ClaudeLogin.tsx";
 import { setPrefs, usePrefs, type Prefs } from "./prefs.ts";
 
@@ -25,27 +26,20 @@ const SECTIONS: { name: string; has: (k: string) => boolean }[] = [
 
 /** Every daemon setting, grouped, each saved as soon as it changes. */
 export function SettingsDialog({ api, onClose, onChanged }: { api: Api; onClose: () => void; onChanged: () => void }) {
-  const [list, setList] = useState<Setting[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const settings = useResource(() => api.settings(), { key: "settings" });
+  const list = settings.data;
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [section, setSection] = useState(SECTIONS[0].name);
-  useEffect(() => {
-    api.settings().then(setList, (e: Error) => setError(e.message));
-  }, [api]);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && !(e.target as HTMLElement).closest?.(".menu") && onClose();
-    addEventListener("keydown", k);
-    return () => removeEventListener("keydown", k);
-  }, [onClose]);
+  useEscape(onClose);
 
   const done = (key: string, p: Promise<{ value: unknown }>, reset = false) =>
     p.then(
       (r) => {
         setErrors(({ [key]: _, ...rest }) => rest);
-        setList((l) => l?.map((s) => (s.key === key ? { ...s, value: r.value, overridden: !reset } : s)) ?? l);
+        settings.mutate((l) => l.map((s) => (s.key === key ? { ...s, value: r.value, overridden: !reset } : s)));
         if (key.startsWith("durable.agent")) onChanged();
       },
-      (e: Error) => setErrors((x) => ({ ...x, [key]: e.message })),
+      (e: unknown) => setErrors((x) => ({ ...x, [key]: toLoadError(e).message })),
     );
   const save = (s: Setting, value: unknown) => done(s.key, api.setSetting(s.key, value));
   const reset = (s: Setting) => done(s.key, api.resetSetting(s.key), true);
@@ -77,7 +71,7 @@ export function SettingsDialog({ api, onClose, onChanged }: { api: Api; onClose:
               <X size={15} />
             </IconButton>
           </header>
-          {error && <div className="banner">{error}</div>}
+          <ErrorBanner error={settings.error} />
           <div className="settings-list">
             {section === "Appearance" && <Appearance />}
             {section === "Agents" && (

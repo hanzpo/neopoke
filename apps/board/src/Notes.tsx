@@ -3,7 +3,8 @@ import type { EditorView } from "@codemirror/view";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Api, Hit, Note, NoteFile } from "./api.ts";
 import { Editor, replaceText } from "./Editor.tsx";
-import { IconButton, Menu, MenuItem, Resizer } from "./ui.tsx";
+import { toLoadError, useHotkey, useResource, useSearch, useStored } from "./hooks.ts";
+import { ErrorBanner, IconButton, InlineEdit, Menu, MenuItem, Resizer } from "./ui.tsx";
 
 type Tree = { name: string; path: string; notes: Note[]; folders: Tree[] };
 
@@ -44,34 +45,19 @@ export function NotesView({
   live: number;
   extra: ReactNode;
 }) {
-  const [notes, setNotes] = useState<Note[] | null>(null);
+  const list = useResource(() => api.notes(), { key: "notes", on: live });
+  const notes = list.data;
+  const load = list.refresh;
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
-  const [hits, setHits] = useState<Hit[] | null>(null);
-  const [openFolders, setOpenFolders] = useState<Set<string>>(() => {
-    try {
-      return new Set(JSON.parse(localStorage.getItem(OPEN) ?? "[]"));
-    } catch {
-      return new Set();
-    }
+  const hits = useSearch((q) => api.searchNotes(q), q, [] as Hit[]);
+  const [folders, setFolders] = useStored<string[]>(OPEN, [], Array.isArray);
+  const openFolders = useMemo(() => new Set(folders), [folders]);
+  const setOpenFolders = (f: (s: Set<string>) => Set<string>) => setFolders((list) => {
+    const before = new Set(list);
+    const after = f(before);
+    return after === before ? list : [...after];
   });
-  useEffect(() => {
-    try {
-      localStorage.setItem(OPEN, JSON.stringify([...openFolders]));
-    } catch {}
-  }, [openFolders]);
-  const load = useCallback(() => {
-    api.notes().then(
-      (n) => (setNotes(n), setError(null)),
-      (e: Error) => setError(e.message),
-    );
-  }, [api]);
-  useEffect(load, [load, live]);
-  useEffect(() => {
-    if (!q.trim()) return setHits(null);
-    const t = setTimeout(() => void api.searchNotes(q).then(setHits, () => setHits([])), 150);
-    return () => clearTimeout(t);
-  }, [api, q]);
   useEffect(() => {
     if (!path) return;
     const parts = path.split("/").slice(0, -1);
@@ -148,7 +134,7 @@ export function NotesView({
           )}
         </label>
         <div className="tree">
-          {error && <p className="list-empty">{error}</p>}
+          {(error ?? (list.error?.kind === "failed" ? list.error.message : null)) && <p className="list-empty">{error ?? list.error?.message}</p>}
           {hits
             ? hits.map((h) => (
                 <button key={`${h.path}:${h.line}`} className={`tree-row hit ${h.path === path ? "on" : ""}`} onClick={() => onOpen(h.path)}>
@@ -200,7 +186,7 @@ function NotePane({
   const base = useRef({ text: "", version: "" });
   const pending = useRef<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const saving = useRef(false);
+  const saving = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     api.note(path).then(
@@ -213,42 +199,47 @@ function NotePane({
     api.backlinks(path).then(setLinks, () => setLinks([]));
   }, [api, path]);
 
-  const flush = useCallback(async () => {
-    if (saving.current || pending.current === null) return;
-    saving.current = true;
+  // One save at a time. flush resolves once nothing typed before the call is left unsaved,
+  // so a rename or close after it can't race a save to the old path.
+  const flush = useCallback(async (): Promise<void> => {
+    while (saving.current) await saving.current;
+    if (pending.current === null) return;
     const text = pending.current;
     pending.current = null;
     setState("saving");
-    try {
-      const s = await api.saveNote(path, base.current.text, base.current.version, text);
-      base.current = { text: s.text, version: s.version };
-      if (s.text !== text && view.current && pending.current === null) replaceText(view.current, s.text);
-      setState(pending.current !== null ? "unsaved" : s.merged ? "merged" : "saved");
-    } catch (e) {
-      pending.current ??= text;
-      setState("error");
-      setError((e as Error).message);
-    } finally {
-      saving.current = false;
-      if (pending.current !== null) timer.current = setTimeout(() => void flush(), 600);
+    const done = (async () => {
+      try {
+        const s = await api.saveNote(path, base.current.text, base.current.version, text);
+        base.current = { text: s.text, version: s.version };
+        if (s.text !== text && view.current && pending.current === null) replaceText(view.current, s.text);
+        setState(pending.current !== null ? "unsaved" : s.merged ? "merged" : "saved");
+        setError(null);
+      } catch (e) {
+        pending.current ??= text;
+        setState("error");
+        setError(toLoadError(e).message);
+      }
+    })();
+    saving.current = done;
+    await done;
+    saving.current = null;
+    if (pending.current !== null) {
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => void flush(), 600);
     }
   }, [api, path]);
 
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        clearTimeout(timer.current);
-        void flush();
-      }
-    };
-    addEventListener("keydown", k);
-    return () => {
-      removeEventListener("keydown", k);
+  useHotkey("mod+s", () => {
+    clearTimeout(timer.current);
+    void flush();
+  });
+  useEffect(
+    () => () => {
       clearTimeout(timer.current);
       void flush();
-    };
-  }, [flush]);
+    },
+    [flush],
+  );
 
   useEffect(() => {
     if (!file || live === 0 || pending.current !== null || saving.current) return;
@@ -275,12 +266,13 @@ function NotePane({
     const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "";
     const next = `${dir}${name}.md`;
     if (next === path) return;
-    void flush().then(() =>
+    void flush().then(() => {
+      if (pending.current !== null) return setError("The note isn't saved, so it wasn't renamed.");
       api.moveNote(path, next).then(
         () => (onChanged(), onOpen(next)),
-        (e: Error) => setError(e.message),
-      ),
-    );
+        (e: unknown) => setError(toLoadError(e).message),
+      );
+    });
   };
   const remove = () => {
     if (!confirm(`Delete ${path}? nsync keeps its history.`)) return;
@@ -309,16 +301,7 @@ function NotePane({
             </span>
           ))}
           {renaming ? (
-            <input
-              className="crumb-input"
-              autoFocus
-              defaultValue={crumbs.at(-1)}
-              onBlur={(e) => rename(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-                if (e.key === "Escape") setRenaming(false);
-              }}
-            />
+            <InlineEdit className="crumb-input" value={crumbs.at(-1)} onCommit={rename} onCancel={() => setRenaming(false)} />
           ) : (
             <span className="crumb-name" onDoubleClick={() => setRenaming(true)}>
               {crumbs.at(-1)}
@@ -345,7 +328,7 @@ function NotePane({
       </header>
       <div className="note-scroll">
         <div className="doc">
-          {error && <div className="banner">{error}</div>}
+          <ErrorBanner error={error} />
           {file && (
             <Editor
               text={file.text}

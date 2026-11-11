@@ -1,8 +1,9 @@
 import { ArrowsIn, ArrowsOut, Globe, Plus } from "@phosphor-icons/react";
-import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { API, type Api, type Logins } from "./api.ts";
 import { LoginsView } from "./Logins.tsx";
-import { IconButton, Resizer, usePoll } from "./ui.tsx";
+import { IconButton, Resizer } from "./ui.tsx";
+import { useResource } from "./hooks.ts";
 
 type Mode = "tabs" | "logins";
 
@@ -22,7 +23,7 @@ export function BrowsersView({
   extra: ReactNode;
 }) {
   const [mode, setMode] = useState<Mode>("tabs");
-  const tabs = usePoll(() => api.browserTabs(), 3000, "browser-tabs");
+  const tabs = useResource(() => api.browserTabs(), { key: "browser-tabs", every: 3000 });
   const [open, setOpen] = useState<string | null>(() => new URLSearchParams(location.search).get("tab"));
   const list = tabs.data ?? [];
   // A link or button that opens a new tab: follow it, as a browser would.
@@ -83,7 +84,7 @@ export function BrowsersView({
         <div className="view-body browsers">
           <div className="browser-list">
             <Resizer name="tabs" edge="right" min={200} max={420} />
-            {tabs.error && <p className="list-empty">{tabs.error}</p>}
+            {tabs.error?.kind === "failed" && <p className="list-empty">{tabs.error.message}</p>}
             {!tabs.error && tabs.data && !yours.length && <p className="list-empty">No tabs</p>}
             {[...yours, ...(showBackground ? background : [])].map((t) => (
               <button

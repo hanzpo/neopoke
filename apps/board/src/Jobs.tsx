@@ -2,8 +2,8 @@ import { ArrowSquareOut, CaretDown, CaretUp, Check, Copy, Globe, MagnifyingGlass
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Api, FillReport, Job, JobAccount, JobMove, JobProfile } from "./api.ts";
 import { PROFILE_FIELDS } from "./jobfields.ts";
-import { ToastBar, type Toast } from "./Tasks.tsx";
-import { ago, IconButton, Menu, MenuItem, Resizer, usePoll } from "./ui.tsx";
+import { ago, IconButton, Menu, MenuItem, Resizer, toast } from "./ui.tsx";
+import { toLoadError, useAction, useEscape, useHotkey, useResource, useSaver } from "./hooks.ts";
 
 export const STAGE: Record<string, string> = {
   new: "New",
@@ -35,24 +35,22 @@ const FILTERS: { id: string; label: string; stages: string[] }[] = [
 type Sort = { by: "company" | "title" | "location" | "found" | "stage"; desc: boolean };
 
 const found = (j: Job) => j.posted_at ?? j.found_at;
+type JobList = Awaited<ReturnType<Api["jobs"]>>;
+
 const canFill = (j: Job, moves: Record<string, string[]>) => (moves[j.stage] ?? []).includes("filling");
 
 /** Every job the watcher found or Hanz added, as a table to work through, with the
  *  selected one beside it. */
 export function JobsView({ api, onTakeOver, extra }: { api: Api; onTakeOver: (tab: string) => void; extra: ReactNode }) {
   const [tab, setTab] = useState<"jobs" | "profile">("jobs");
-  const poll = usePoll(() => api.jobs(), 5000, "jobs");
-  const [jobs, setJobs] = useState<Job[] | null>(null);
-  useEffect(() => {
-    if (poll.data) setJobs(poll.data.jobs);
-  }, [poll.data]);
+  const poll = useResource(() => api.jobs(), { key: "jobs", every: 5000 });
+  const jobs = poll.data?.jobs ?? null;
   const moves = poll.data?.moves ?? {};
   const [filter, setFilter] = useState("todo");
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<Sort>({ by: "found", desc: true });
   const [open, setOpen] = useState<number | null>(() => Number(new URLSearchParams(location.search).get("job")) || null);
   const [picked, setPicked] = useState<Set<number>>(new Set());
-  const [toast, setToast] = useState<Toast | null>(null);
 
   const all = jobs ?? [];
   const counts = useMemo(() => Object.fromEntries(FILTERS.map((f) => [f.id, f.stages.length ? all.filter((j) => f.stages.includes(j.stage)).length : all.length])), [all]);
@@ -72,54 +70,42 @@ export function JobsView({ api, onTakeOver, extra }: { api: Api; onTakeOver: (ta
     history.replaceState(history.state, "", u);
   }, [open]);
 
-  const patch = (j: Job) => setJobs((l) => l?.map((x) => (x.id === j.id ? j : x)) ?? l);
-  const failed = (e: Error) => setToast({ text: e.message });
+  const replace = (j: Job) => (d: JobList) => ({ ...d, jobs: d.jobs.map((x) => (x.id === j.id ? j : x)) });
+  const patch = (j: Job) => poll.mutate(replace(j));
+  const failed = (e: unknown) => toast({ text: toLoadError(e).message });
   const move = (j: Job, stage: string) => {
     const before = j.stage;
-    patch({ ...j, stage });
-    api.moveJob(j.id, stage).then(
-      (r) => {
-        patch(r.job);
-        setToast({ text: `${j.company}: ${STAGE[stage]}`, undo: (moves[stage] ?? []).includes(before) ? () => void api.moveJob(j.id, before).then((x) => patch(x.job), failed) : undefined });
-      },
-      (e: Error) => (patch(j), failed(e)),
+    poll.act(() => api.moveJob(j.id, stage), replace({ ...j, stage })).then(
+      () =>
+        toast({
+          text: `${j.company}: ${STAGE[stage]}`,
+          undo: (moves[stage] ?? []).includes(before) ? () => void poll.act(() => api.moveJob(j.id, before)).catch(failed) : undefined,
+        }),
+      failed,
     );
   };
-  const fill = (j: Job) => {
-    patch({ ...j, stage: "filling" });
-    api.fillJob(j.id).then((r) => patch(r.job), (e: Error) => (patch(j), failed(e)));
-  };
-  const star = (j: Job) => {
-    patch({ ...j, starred: !j.starred });
-    api.editJob(j.id, { starred: !j.starred }).then((r) => patch(r.job), failed);
-  };
+  const fill = (j: Job) => void poll.act(() => api.fillJob(j.id), replace({ ...j, stage: "filling" })).catch(failed);
+  const star = (j: Job) => void poll.act(() => api.editJob(j.id, { starred: !j.starred }), replace({ ...j, starred: !j.starred })).catch(failed);
   const bulk = (what: "fill" | "skip") => {
     const list = all.filter((j) => picked.has(j.id) && (what === "fill" ? canFill(j, moves) : (moves[j.stage] ?? []).includes("skipped")));
     list.forEach((j) => (what === "fill" ? fill(j) : move(j, "skipped")));
     setPicked(new Set());
-    setToast({ text: `${what === "fill" ? "Filling" : "Skipped"} ${list.length} job${list.length === 1 ? "" : "s"}` });
+    toast({ text: `${what === "fill" ? "Filling" : "Skipped"} ${list.length} job${list.length === 1 ? "" : "s"}` });
   };
 
   const table = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (tab !== "jobs") return;
-    const k = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (t.closest("input, textarea, [contenteditable], .modal, .menu") || e.metaKey || e.ctrlKey || e.altKey) return;
-      const i = shown.findIndex((j) => j.id === open);
-      const j = current;
-      if (e.key === "j" || e.key === "ArrowDown") setOpen(shown[Math.min(shown.length - 1, i + 1)]?.id ?? null);
-      else if (e.key === "k" || e.key === "ArrowUp") setOpen(shown[Math.max(0, i - 1)]?.id ?? null);
-      else if (e.key === "f" && j && canFill(j, moves)) fill(j);
-      else if (e.key === "s" && j && (moves[j.stage] ?? []).includes("skipped")) move(j, "skipped");
-      else if (e.key === "a" && j && (moves[j.stage] ?? []).includes("applied")) move(j, "applied");
-      else if (e.key === "Escape") setOpen(null);
-      else return;
-      e.preventDefault();
-    };
-    addEventListener("keydown", k);
-    return () => removeEventListener("keydown", k);
-  });
+  const step = (by: number) => {
+    const i = shown.findIndex((j) => j.id === open);
+    setOpen(shown[Math.max(0, Math.min(shown.length - 1, i + by))]?.id ?? null);
+  };
+  const can = (j: Job | null, stage: string): j is Job => !!j && (moves[j.stage] ?? []).includes(stage);
+  const onList = tab === "jobs";
+  useHotkey(["j", "ArrowDown"], () => step(1), onList);
+  useHotkey(["k", "ArrowUp"], () => step(-1), onList);
+  useHotkey("f", () => can(current, "filling") && fill(current), onList);
+  useHotkey("s", () => can(current, "skipped") && move(current, "skipped"), onList);
+  useHotkey("a", () => can(current, "applied") && move(current, "applied"), onList);
+  useEscape(() => setOpen(null), onList && !!current, { page: true });
   useEffect(() => {
     table.current?.querySelector(".job-row.on")?.scrollIntoView({ block: "nearest" });
   }, [open]);
@@ -159,10 +145,10 @@ export function JobsView({ api, onTakeOver, extra }: { api: Api; onTakeOver: (ta
                 api={api}
                 onAdded={(j, made) => {
                   close();
-                  setJobs((l) => (l && made ? [j, ...l] : l));
+                  if (made) poll.mutate((d) => ({ ...d, jobs: [j, ...d.jobs] }));
                   setFilter("todo");
                   setOpen(j.id);
-                  setToast({ text: made ? `Added ${j.company}` : `${j.company} is already here` });
+                  toast({ text: made ? `Added ${j.company}` : `${j.company} is already here` });
                 }}
               />
             )}
@@ -225,7 +211,7 @@ export function JobsView({ api, onTakeOver, extra }: { api: Api; onTakeOver: (ta
                 {head("found", "Posted")}
               </div>
               {!jobs && !poll.error && <div className="jobs-skeleton" />}
-              {poll.error && <p className="list-empty">{poll.error}</p>}
+              {poll.error?.kind === "failed" && <p className="list-empty">{poll.error.message}</p>}
               {jobs && !shown.length && <p className="list-empty">{q ? "No jobs match" : "Nothing here"}</p>}
               {shown.map((j) => (
                 <div key={j.id} role="row" className={`job-row ${j.id === open ? "on" : ""} ${j.stage === "skipped" ? "dim" : ""}`} onClick={() => setOpen(j.id)}>
@@ -261,12 +247,12 @@ export function JobsView({ api, onTakeOver, extra }: { api: Api; onTakeOver: (ta
               onMove={(s) => move(current, s)}
               onFill={() => fill(current)}
               onPatch={patch}
+              onFail={failed}
               onTakeOver={onTakeOver}
             />
           )}
         </div>
       )}
-      <ToastBar toast={toast} onClose={() => setToast(null)} />
     </>
   );
 }
@@ -292,15 +278,17 @@ function StagePill({ job, moves, onMove, onFill }: { job: Job; moves: Record<str
 function AddJob({ api, onAdded }: { api: Api; onAdded: (j: Job, made: boolean) => void }) {
   const [url, setUrl] = useState("");
   const [title, setTitle] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const add = useAction(async () => {
+    const r = await api.addJob({ url, title });
+    onAdded(r.job, r.new);
+  });
+  const { error, busy } = add;
   return (
     <form
       className="add-job"
       onSubmit={(e) => {
         e.preventDefault();
-        setBusy(true);
-        api.addJob({ url, title }).then((r) => onAdded(r.job, r.new), (err: Error) => setError(err.message)).finally(() => setBusy(false));
+        void add.run();
       }}
     >
       <input autoFocus className="setting-input" placeholder="Link to the posting" value={url} onChange={(e) => setUrl(e.target.value)} />
@@ -322,6 +310,7 @@ function JobPane({
   onMove,
   onFill,
   onPatch,
+  onFail,
   onTakeOver,
 }: {
   api: Api;
@@ -331,6 +320,7 @@ function JobPane({
   onMove: (s: string) => void;
   onFill: () => void;
   onPatch: (j: Job) => void;
+  onFail: (e: unknown) => void;
   onTakeOver: (tab: string) => void;
 }) {
   const [history, setHistory] = useState<JobMove[]>([]);
@@ -361,8 +351,8 @@ function JobPane({
   }, [job.fill_report]);
   const next = moves[job.stage] ?? [];
   const saveNotes = useCallback(() => {
-    if (notes !== job.notes) api.editJob(job.id, { notes }).then((r) => onPatch(r.job), () => {});
-  }, [api, job.id, job.notes, notes, onPatch]);
+    if (notes !== job.notes) api.editJob(job.id, { notes }).then((r) => onPatch(r.job), onFail);
+  }, [api, job.id, job.notes, notes, onPatch, onFail]);
   const attention = report?.rows.filter((r) => r.status === "uncertain" || r.status === "failed" || (r.status === "skip" && r.required && r.reason !== "already filled")) ?? [];
   return (
     <aside className="job-pane">
@@ -505,15 +495,17 @@ function ProfileForm({ api }: { api: Api }) {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   useEffect(() => {
-    api.jobProfile().then((r) => (setP(r.profile), setAccounts(r.accounts)), (e: Error) => setError(e.message));
+    api.jobProfile().then((r) => (setP(r.profile), setAccounts(r.accounts)), (e: unknown) => setError(toLoadError(e).message));
   }, [api]);
+  const send = useSaver(
+    (next: JobProfile) => api.saveJobProfile(next).then((r) => r.profile),
+    (saved) => (setP(saved), setSaved(true), setError(null)),
+    setError,
+  );
   const save = (next: JobProfile) => {
     setP(next);
     setSaved(false);
-    api.saveJobProfile(next).then(
-      (r) => (setP(r.profile), setSaved(true), setError(null)),
-      (e: Error) => setError(e.message),
-    );
+    send(next);
   };
   if (!p) return <div className="page">{error && <div className="banner">{error}</div>}</div>;
   const sections = [...new Set(PROFILE_FIELDS.map((f) => f.section))];

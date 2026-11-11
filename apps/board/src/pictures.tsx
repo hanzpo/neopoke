@@ -2,6 +2,7 @@ import { ImageSquare, Paperclip, X } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Api } from "./api.ts";
+import { useEscape } from "./hooks.ts";
 import { IconButton } from "./ui.tsx";
 
 export const MAX_PICTURES = 4;
@@ -92,12 +93,8 @@ export function ChatPicture({ api, id, onOpen }: { api: Api; id: string; onOpen:
 
 export function Lightbox({ url, onClose }: { url: string; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    addEventListener("keydown", key);
-    ref.current?.focus();
-    return () => removeEventListener("keydown", key);
-  }, [onClose]);
+  useEscape(onClose);
+  useEffect(() => ref.current?.focus(), []);
   // At the page root, so no transformed panel around the caller can trap the overlay.
   return createPortal(
     <div className="lightbox" role="dialog" aria-modal="true" aria-label="Picture" tabIndex={-1} ref={ref} onClick={onClose}>

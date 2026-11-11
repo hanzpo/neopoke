@@ -195,6 +195,39 @@ export type Setting = {
   choices?: string[];
 };
 
+/** A job in the tracker. */
+export type Job = {
+  id: number;
+  url: string;
+  company: string;
+  title: string;
+  location: string;
+  ats: string;
+  source: string;
+  posted_at: string | null;
+  found_at: string;
+  stage: string;
+  stage_at: string;
+  applied_at: string | null;
+  notes: string;
+  starred: boolean;
+  tab: string;
+  fill_report: string;
+  fill_error: string;
+};
+export type FillRow = { label: string; required: boolean; status: string; key: string; value: string; confidence: number | null; reason: string };
+export type FillReport = { at: string; url: string; classifier: string; steps: string[]; rows: FillRow[]; filled: number; check: number; needs: number };
+export type JobMove = { from: string; to: string; note: string; at: string };
+export type JobFile = { name: string; type: string; size?: number; data?: string };
+export type JobProfile = {
+  profile: Record<string, string>;
+  customAnswers: { question: string; answer: string }[];
+  workAuth: { country: string; sponsorship: string }[];
+  files: Record<string, JobFile>;
+  settings: Record<string, unknown>;
+};
+export type JobAccount = { host: string; email: string; password: string; created_at: string };
+
 /** A tab in the box's Chrome, and whoever is working in it. */
 export type BrowserTab = { id: string; url: string; title: string; type: string; holder?: { by: string; label?: string; since: string } };
 export type TabInput =
@@ -306,6 +339,14 @@ export function client(token: string) {
     canvas: () => call<Layout>("GET", "/api/canvas"),
     saveCanvas: (l: Layout) => call<Layout>("POST", "/api/canvas", l),
     today: () => call<Today>("GET", "/api/today"),
+    jobs: () => call<{ jobs: Job[]; stages: string[]; moves: Record<string, string[]> }>("GET", "/api/jobs"),
+    job: (id: number) => call<{ job: Job; history: JobMove[] }>("GET", `/api/jobs/${id}`),
+    addJob: (b: { url: string; company?: string; title?: string; location?: string }) => call<{ job: Job; new: boolean }>("POST", "/api/jobs", b),
+    editJob: (id: number, e: Partial<Pick<Job, "company" | "title" | "location" | "notes" | "starred">>) => call<{ job: Job }>("POST", `/api/jobs/${id}`, e),
+    moveJob: (id: number, stage: string, note = "") => call<{ job: Job }>("POST", `/api/jobs/${id}/stage`, { stage, note }),
+    fillJob: (id: number) => call<{ job: Job }>("POST", `/api/jobs/${id}/fill`),
+    jobProfile: () => call<{ profile: JobProfile; accounts: JobAccount[] }>("GET", "/api/jobs/profile"),
+    saveJobProfile: (p: JobProfile) => call<{ profile: JobProfile }>("POST", "/api/jobs/profile", p),
     browserTabs: () => call<BrowserTab[]>("GET", "/api/browser/tabs"),
     openTab: (url: string) => call<BrowserTab>("POST", "/api/browser/tabs", { url }),
     closeTab: (id: string) => call<{ ok: boolean }>("POST", `/api/browser/tabs/${encodeURIComponent(id)}/close`),

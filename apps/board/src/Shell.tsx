@@ -1,4 +1,5 @@
 import {
+  Briefcase,
   CaretDown,
   House,
   SidebarSimple,
@@ -22,6 +23,7 @@ import type { Auth } from "./auth.ts";
 import { AgentsView, type AgentsMode } from "./Agents.tsx";
 import { Chat } from "./Chat.tsx";
 import { CycleView } from "./Cycle.tsx";
+import { JobsView } from "./Jobs.tsx";
 import { useLive, useMergedTasks } from "./live.ts";
 import { BrowsersView } from "./Browsers.tsx";
 import mark from "./logo-mark.svg";
@@ -36,18 +38,19 @@ import { setPrefs, usePrefs } from "./prefs.ts";
 import { SettingsDialog } from "./Settings.tsx";
 import { UsageCard } from "./UsageCard.tsx";
 
-export type View = "home" | "agents" | "todos" | "notes" | "chat" | "cycle" | "browsers";
-const VIEWS: View[] = ["home", "agents", "todos", "notes", "chat", "cycle", "browsers"];
+export type View = "home" | "agents" | "todos" | "notes" | "chat" | "jobs" | "cycle" | "browsers";
+const VIEWS: View[] = ["home", "agents", "todos", "notes", "chat", "jobs", "cycle", "browsers"];
 /** In the sidebar itself; the rest sit under More. */
-const MAIN: View[] = ["home", "agents", "todos", "notes", "chat"];
+const MAIN: View[] = ["home", "agents", "todos", "notes", "chat", "jobs"];
 const EXTRA: View[] = VIEWS.filter((v) => !MAIN.includes(v));
-export const TITLES: Record<View, string> = { home: "Home", agents: "Agents", todos: "To-dos", notes: "Notes", chat: "Chat", cycle: "Cycle", browsers: "Browsers" };
+export const TITLES: Record<View, string> = { home: "Home", agents: "Agents", todos: "To-dos", notes: "Notes", chat: "Chat", jobs: "Jobs", cycle: "Cycle", browsers: "Browsers" };
 export const ICONS: Record<View, (size: number, on?: boolean) => ReactNode> = {
   home: (s, on) => <House size={s} weight={on ? "fill" : "regular"} />,
   agents: (s, on) => <Robot size={s} weight={on ? "fill" : "regular"} />,
   todos: (s, on) => <CheckCircle size={s} weight={on ? "fill" : "regular"} />,
   notes: (s, on) => <FileText size={s} weight={on ? "fill" : "regular"} />,
   chat: (s, on) => <ChatsCircle size={s} weight={on ? "fill" : "regular"} />,
+  jobs: (s, on) => <Briefcase size={s} weight={on ? "fill" : "regular"} />,
   cycle: (s, on) => <Drop size={s} weight={on ? "fill" : "regular"} />,
   browsers: (s, on) => <Globe size={s} weight={on ? "fill" : "regular"} />,
 };
@@ -77,6 +80,8 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   const tasks = useMergedTasks(polled, live.patches);
   const { data: usage } = usePoll(() => api.usage(), 60_000, "usage");
   const { data: agents, refresh: refreshAgents } = usePoll(() => api.agents(), 600_000, "agents");
+  const { data: jobList } = usePoll(() => api.jobs(), 60_000, "jobs-count");
+  const reviewing = jobList?.jobs.filter((j) => j.stage === "review").length ?? 0;
   const [settings, setSettings] = useState(false);
   const prefs = usePrefs();
   const names = Object.fromEntries((agents ?? []).map((a) => [a.id, a.name]));
@@ -135,6 +140,8 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
     else u.searchParams.delete("note");
     // The chat keeps its channel in the URL itself; it means nothing anywhere else.
     if (view !== "chat") u.searchParams.delete("channel");
+    if (view !== "jobs") u.searchParams.delete("job");
+    if (view !== "browsers") u.searchParams.delete("tab");
     history.replaceState(history.state, "", u);
   }, [open, view, mode, note, chat]);
   // Opening a task is a history entry, so the browser's back button and the phone's
@@ -241,6 +248,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   const badges: Partial<Record<View, { n?: number; warn?: boolean }>> = {
     agents: { n: waiting || undefined, warn: true },
     browsers: { n: codeWanted || undefined, warn: true },
+    jobs: { n: reviewing || undefined },
   };
   const signOut = () => {
     auth?.signOut();
@@ -369,6 +377,17 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           <TaskPanel api={api} task={current} onClose={closeTask} onChanged={refresh} />
         ) : view === "chat" ? (
           <Chat api={api} extra={more} />
+        ) : view === "jobs" ? (
+          <JobsView
+            api={api}
+            extra={more}
+            onTakeOver={(tab) => {
+              const u = new URL(location.href);
+              u.searchParams.set("tab", tab);
+              history.replaceState(history.state, "", u);
+              go("browsers");
+            }}
+          />
         ) : view === "cycle" ? (
           <CycleView api={api} extra={more} />
         ) : view === "notes" ? (

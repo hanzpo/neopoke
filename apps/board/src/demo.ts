@@ -1,6 +1,6 @@
 // Development only (`vite` with ?demo): a fake API with sample tasks, so the board can
 // be looked at without signing in or reaching the tailnet. Never bundled in production.
-import type { Api, BrowserTab, CycleDay, CycleSummary, TabInput, TabMessage, LiveLogin, Logins, Setting, SiteLogin, Task, TranscriptEntry } from "./api.ts";
+import type { Api, BrowserTab, Job, JobMove, JobProfile, CycleDay, CycleSummary, TabInput, TabMessage, LiveLogin, Logins, Setting, SiteLogin, Task, TranscriptEntry } from "./api.ts";
 
 const now = Date.now();
 const iso = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
@@ -430,6 +430,56 @@ function demoCycle(): CycleSummary {
   };
 }
 
+const JOB_MOVES: Record<string, string[]> = {
+  new: ["saved", "filling", "applied", "skipped"],
+  saved: ["new", "filling", "applied", "skipped"],
+  filling: ["review", "fill_failed"],
+  fill_failed: ["filling", "saved", "applied", "skipped"],
+  review: ["filling", "saved", "applied", "skipped"],
+  applied: ["assessment", "interviewing", "offer", "rejected", "withdrawn"],
+  assessment: ["interviewing", "offer", "rejected", "withdrawn"],
+  interviewing: ["offer", "rejected", "withdrawn"],
+  offer: ["accepted", "declined"],
+  skipped: ["new", "saved"],
+};
+function demoJob(id: number, company: string, title: string, location: string, stage: string, hoursAgo: number, url?: string): Job {
+  const at = new Date(Date.now() - hoursAgo * 3600_000).toISOString();
+  const ats = /lever/.test(url ?? "") ? "lever" : /ashby/.test(url ?? "") ? "ashby" : /workday/.test(url ?? "") ? "workday" : "greenhouse";
+  return { id, url: url ?? `https://job-boards.greenhouse.io/${company.toLowerCase().replace(/\W/g, "")}/jobs/${id}`, company, title, location, ats, source: "simplify", posted_at: at, found_at: at, stage, stage_at: at, applied_at: stage === "applied" || stage === "interviewing" ? at : null, notes: "", starred: false, tab: "", fill_report: "", fill_error: "" };
+}
+const demoReport = {
+  at: new Date().toISOString(), url: "https://jobs.lever.co/stripe/123/apply", classifier: "jev", steps: ["opened the form", "found 14 fields"], filled: 11, check: 1, needs: 2,
+  rows: [
+    { label: "Full name", required: true, status: "filled", key: "Full name", value: "Hanz Po", confidence: 0.99, reason: "" },
+    { label: "Email", required: true, status: "filled", key: "Email", value: "hanz@example.com", confidence: 0.99, reason: "" },
+    { label: "Resume/CV", required: true, status: "filled", key: "Resume", value: "resume.pdf", confidence: 1, reason: "" },
+    { label: "Expected graduation", required: true, status: "uncertain", key: "Graduation date", value: "April 2029", confidence: 0.62, reason: "" },
+    { label: "Why Stripe?", required: true, status: "skip", key: "", value: "", confidence: null, reason: "unrecognized field" },
+    { label: "Anything else we should know?", required: true, status: "skip", key: "", value: "", confidence: null, reason: "unrecognized field" },
+  ],
+};
+let demoJobs: Job[] = [
+  { ...demoJob(12, "Stripe", "Software Engineer Intern, Summer 2027", "Toronto, ON", "review", 3, "https://jobs.lever.co/stripe/123"), tab: "t1", fill_report: JSON.stringify(demoReport), starred: true },
+  demoJob(11, "Jane Street", "Software Engineer Intern", "New York, NY", "new", 1),
+  demoJob(10, "Ramp", "Software Engineer Intern", "New York, NY", "new", 5, "https://jobs.ashbyhq.com/ramp/abc"),
+  demoJob(9, "Nvidia", "Performance Engineering Intern", "Santa Clara, CA", "saved", 20, "https://nvidia.wd5.myworkdayjobs.com/External/job/1"),
+  { ...demoJob(8, "Figma", "Software Engineer Intern", "San Francisco, CA", "fill_failed", 30), fill_error: "Workday sent a verification email; verify it, then fill again" },
+  demoJob(7, "Databricks", "Software Engineering Intern", "San Francisco, CA", "applied", 70),
+  demoJob(6, "Shopify", "Dev Degree Intern", "Toronto, ON", "interviewing", 200),
+  demoJob(5, "Meta", "Production Engineering Intern", "Menlo Park, CA", "rejected", 400),
+  demoJob(4, "Palantir", "Software Engineer Intern", "New York, NY", "skipped", 90, "https://jobs.lever.co/palantir/1"),
+];
+const jobHistory: Record<number, JobMove[]> = {
+  12: [{ from: "new", to: "filling", note: "", at: new Date(Date.now() - 3600_000).toISOString() }, { from: "filling", to: "review", note: "filled 11, 1 to check, 2 need you", at: new Date(Date.now() - 3500_000).toISOString() }],
+};
+let demoProfile: JobProfile = {
+  profile: { first_name: "Hanz", last_name: "Po", email: "hanz@example.com", school: "University of Waterloo", degree: "Bachelor of Computer Science", major: "Computer Science", graduation_year: "2029" },
+  customAnswers: [{ question: "How did you hear about us?", answer: "LinkedIn" }],
+  workAuth: [{ country: "Canada", sponsorship: "No" }],
+  files: { resume: { name: "resume.pdf", type: "application/pdf", size: 98213 } },
+  settings: {},
+};
+
 let demoTabs: BrowserTab[] = [
   { id: "t1", url: "https://jobs.lever.co/stripe/123/apply", title: "Stripe - Software Engineer Intern, Summer 2027", type: "page", holder: { by: "job:12", label: "Filling in Stripe", since: new Date().toISOString() } },
   { id: "t2", url: "https://learn.uwaterloo.ca/d2l/home", title: "Homepage - University of Waterloo", type: "page" },
@@ -525,6 +575,42 @@ export function demoClient(): Api {
       return on.map((id) => ({ id, name: names[id], default: id === (on.includes(def) ? def : on[0]) }));
     },
     settings: async () => demoSettings.map((x) => ({ ...x })),
+    jobs: async () => ({ jobs: demoJobs.map((j) => ({ ...j })), stages: Object.keys(JOB_MOVES), moves: JOB_MOVES }),
+    job: async (id: number) => ({ job: { ...demoJobs.find((j) => j.id === id)! }, history: jobHistory[id] ?? [] }),
+    addJob: async (b: { url: string; title?: string }) => {
+      const had = demoJobs.find((j) => j.url === b.url);
+      if (had) return { job: had, new: false };
+      const host = new URL(b.url).pathname.split("/")[1] || new URL(b.url).hostname;
+      const j = demoJob(Math.max(...demoJobs.map((x) => x.id)) + 1, host[0].toUpperCase() + host.slice(1), b.title || "Untitled role", "", "saved", 0, b.url);
+      j.source = "manual";
+      demoJobs.unshift(j);
+      return { job: j, new: true };
+    },
+    editJob: async (id: number, e: Partial<Job>) => ({ job: Object.assign(demoJobs.find((j) => j.id === id)!, e) }),
+    moveJob: async (id: number, stage: string) => {
+      const j = demoJobs.find((x) => x.id === id)!;
+      if (!(JOB_MOVES[j.stage] ?? []).includes(stage)) throw new Error(`can't go from ${j.stage} to ${stage}`);
+      (jobHistory[id] ??= []).push({ from: j.stage, to: stage, note: "", at: new Date().toISOString() });
+      j.stage = stage;
+      if (stage === "applied") j.applied_at = new Date().toISOString();
+      return { job: { ...j } };
+    },
+    fillJob: async (id: number) => {
+      const j = demoJobs.find((x) => x.id === id)!;
+      if (!(JOB_MOVES[j.stage] ?? []).includes("filling")) throw new Error(`can't go from ${j.stage} to filling`);
+      j.stage = "filling";
+      setTimeout(() => {
+        j.stage = "review";
+        j.tab = "t1";
+        j.fill_report = JSON.stringify(demoReport);
+      }, 1200);
+      return { job: { ...j } };
+    },
+    jobProfile: async () => ({ profile: structuredClone(demoProfile), accounts: [{ host: "nvidia.wd5.myworkdayjobs.com", email: "hanz@example.com", password: "Xq7!kP2m#Rt9wLz4", created_at: new Date().toISOString() }] }),
+    saveJobProfile: async (p: JobProfile) => {
+      demoProfile = { ...p, files: Object.fromEntries(Object.entries(p.files).map(([k, f]) => [k, { name: f.name, type: f.type, size: f.data ? f.data.length : f.size }])) };
+      return { profile: structuredClone(demoProfile) };
+    },
     browserTabs: async () => demoTabs.map((t) => ({ ...t })),
     openTab: async (url: string) => {
       const t = { id: `t${demoTabs.length + 1}`, url: url || "about:blank", title: url || "New tab", type: "page", holder: { by: "hanz", since: new Date().toISOString() } };

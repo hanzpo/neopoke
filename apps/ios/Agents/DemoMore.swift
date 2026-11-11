@@ -295,26 +295,45 @@ extension Demo {
     ]
     nonisolated(unsafe) static var inputs: [[String: Any]] = []
 
-    static func tabFrame(_ id: String) -> TabMessage? {
-        let title = tabs.first { $0["id"] as? String == id }?["title"] as? String ?? ""
-        let data = frame(title, fields: ["First name", "Last name", "Email", "Phone", "Resume"])
-        return TabMessage(type: "frame", data: data.base64EncodedString(), w: 1120, h: 780, url: nil)
+    /// The fake live socket: a frame sized to the viewer for each view, input logged.
+    @MainActor static func liveInput(_ id: String, _ text: String, reply: (TabMessage) -> Void) {
+        guard let m = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return }
+        let t = tabs.first { $0["id"] as? String == id }
+        print("[demo live] \(m.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))")
+        switch m["t"] as? String {
+        case "view":
+            let w = m["w"] as? Double ?? 390, h = m["h"] as? Double ?? 600
+            let data = frame(t?["title"] as? String ?? "", fields: ["First name", "Last name", "Email", "Phone", "Resume"], size: CGSize(width: w, height: h))
+            reply(TabMessage(t: "nav", url: t?["url"] as? String, title: t?["title"] as? String, back: true, forward: false))
+            reply(TabMessage(t: "frame", data: data.base64EncodedString(), w: w, h: h))
+            if UserDefaults.standard.bool(forKey: "demoDialog") {
+                reply(TabMessage(t: "dialog", type: "prompt", message: "Name for the saved search", default: "Toronto internships"))
+            }
+        case "mouse", "key", "text":
+            if let i = tabs.firstIndex(where: { $0["id"] as? String == id }) { tabs[i]["holder"] = ["by": "hanz"] }
+            inputs.append(m)
+        case "copy":
+            reply(TabMessage(t: "copied", text: "hanz@example.com"))
+        default:
+            break
+        }
     }
 
     /// A stand-in screenshot of a page: its title and a form.
-    static func frame(_ title: String, fields: [String]) -> Data {
-        let size = CGSize(width: 1120, height: 780)
+    static func frame(_ title: String, fields: [String], size: CGSize = CGSize(width: 1120, height: 780)) -> Data {
+        let k = size.width / 1120
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let img = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
             UIColor.white.setFill()
             ctx.fill(CGRect(origin: .zero, size: size))
-            (title as NSString).draw(at: CGPoint(x: 48, y: 44), withAttributes: [.font: UIFont.systemFont(ofSize: 28, weight: .semibold), .foregroundColor: UIColor(white: 0.07, alpha: 1)])
+            let m: CGFloat = k < 0.6 ? 20 : 48
+            (title as NSString).draw(in: CGRect(x: m, y: 32, width: size.width - 2 * m, height: 80), withAttributes: [.font: UIFont.systemFont(ofSize: k < 0.6 ? 22 : 28, weight: .semibold), .foregroundColor: UIColor(white: 0.07, alpha: 1)])
             for (i, l) in fields.enumerated() {
-                let y = CGFloat(130 + i * 90)
-                (l as NSString).draw(at: CGPoint(x: 48, y: y), withAttributes: [.font: UIFont.systemFont(ofSize: 16), .foregroundColor: UIColor(white: 0.33, alpha: 1)])
+                let y = CGFloat(130 + i * 84)
+                (l as NSString).draw(at: CGPoint(x: m, y: y), withAttributes: [.font: UIFont.systemFont(ofSize: 15), .foregroundColor: UIColor(white: 0.33, alpha: 1)])
                 UIColor(white: 0.8, alpha: 1).setStroke()
-                UIBezierPath(rect: CGRect(x: 48, y: y + 26, width: 520, height: 40)).stroke()
+                UIBezierPath(roundedRect: CGRect(x: m, y: y + 24, width: min(520, size.width - 2 * m), height: 40), cornerRadius: 6).stroke()
             }
         }
         return img.jpegData(compressionQuality: 0.8) ?? Data()

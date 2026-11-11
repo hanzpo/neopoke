@@ -195,13 +195,28 @@ struct BrowserTab: Codable, Identifiable, Hashable {
     var host: String { URL(string: url)?.host() ?? url }
 }
 
-/// What a tab's live stream pushes.
+/// What a tab's live socket pushes.
 struct TabMessage: Decodable {
-    let type: String
-    let data: String?
-    let w: Double?
-    let h: Double?
-    let url: String?
+    var t: String
+    /// a dialog's kind: alert, confirm, prompt or beforeunload
+    var type: String?
+    var data: String?
+    var w: Double?
+    var h: Double?
+    var url: String?
+    var title: String?
+    var back: Bool?
+    var forward: Bool?
+    var on: Bool?
+    var message: String?
+    var `default`: String?
+    var multiple: Bool?
+    var text: String?
+    var error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case t, type, data, w, h, url, title, back, forward, on, message, `default`, multiple, text, error
+    }
 }
 
 /// A site neo logs itself into and what it knows about it.
@@ -325,26 +340,5 @@ extension API {
         if code == 404 { return nil }
         guard (200..<300).contains(code) else { throw APIError.server("Error \(code)") }
         return data
-    }
-
-    /// A tab's frames and navigations until the task is cancelled.
-    func watchTab(_ id: String, _ on: @escaping @MainActor (TabMessage) -> Void) async throws {
-        #if DEBUG
-        if Demo.on {
-            if let m = Demo.tabFrame(id) { await on(m) }
-            while true { try await Task.sleep(for: .seconds(3600)) }
-        }
-        #endif
-        var req = URLRequest(url: URL(string: "api/browser/tabs/\(Self.escape(id))/live", relativeTo: Config.api)!)
-        req.timeoutInterval = 60
-        req.cachePolicy = .reloadIgnoringLocalCacheData
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (bytes, res) = try await URLSession.shared.bytes(for: req)
-        let code = (res as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 401 { throw APIError.signedOut }
-        guard (200..<300).contains(code) else { throw APIError.server("Error \(code)") }
-        for try await line in bytes.lines where line.hasPrefix("data: ") {
-            if let m = try? JSONDecoder().decode(TabMessage.self, from: Data(line.dropFirst(6).utf8)) { await on(m) }
-        }
     }
 }

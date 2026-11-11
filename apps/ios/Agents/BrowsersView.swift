@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The box's Chrome: every tab agents have open, live, any of which Hanz can take over;
 /// and the sites neo logs itself into.
@@ -103,18 +104,102 @@ struct BrowsersView: View {
     }
 }
 
-/// One tab, live: its screen as frames come in; taps, drags and typing go back to it.
+/// One tab's live socket: frames and page events in, input out.
+@MainActor
+final class LiveTab {
+    private var task: URLSessionWebSocketTask?
+    #if DEBUG
+    private var demo: ((String) -> Void)?
+    #endif
+
+    /// Reads messages until the socket closes; throws when it drops.
+    func run(id: String, token: String, opened: () -> Void, on: @escaping (TabMessage) -> Void) async throws {
+        #if DEBUG
+        if Demo.on {
+            demo = { text in Demo.liveInput(id, text, reply: on) }
+            opened()
+            while true { try await Task.sleep(for: .seconds(3600)) }
+        }
+        #endif
+        var c = URLComponents(url: URL(string: "api/browser/tabs/\(API.escape(id))/ws", relativeTo: Config.api)!.absoluteURL, resolvingAgainstBaseURL: false)!
+        c.scheme = c.scheme == "http" ? "ws" : "wss"
+        let t = URLSession.shared.webSocketTask(with: c.url!, protocols: ["bearer", token])
+        t.maximumMessageSize = 16 << 20
+        task = t
+        t.resume()
+        defer { t.cancel(with: .goingAway, reason: nil) }
+        var first = true
+        while !Task.isCancelled {
+            let m = try await t.receive()
+            if first {
+                first = false
+                opened()
+            }
+            let data: Data? = switch m {
+            case .string(let s): Data(s.utf8)
+            case .data(let d): d
+            @unknown default: nil
+            }
+            if let data, let msg = try? JSONDecoder().decode(TabMessage.self, from: data) { on(msg) }
+        }
+    }
+
+    /// Sends once the socket is up; the server reports when the page isn't reachable.
+    func send(_ m: [String: Any]) {
+        guard let d = try? JSONSerialization.data(withJSONObject: m), let s = String(data: d, encoding: .utf8) else { return }
+        #if DEBUG
+        if let demo { return demo(s) }
+        #endif
+        task?.send(.string(s)) { _ in }
+    }
+
+    func close() { task?.cancel(with: .goingAway, reason: nil) }
+}
+
+/// Calls `tick` once per display frame while running, to coalesce scrolls.
+final class FramePump: NSObject {
+    private var link: CADisplayLink?
+    var tick: () -> Void = {}
+
+    func start() {
+        guard link == nil else { return }
+        let l = CADisplayLink(target: self, selector: #selector(fire))
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+    }
+
+    @objc private func fire() { tick() }
+}
+
+private let keyCodes = ["Backspace": 8, "Tab": 9, "Enter": 13, "Escape": 27, "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40]
+
+/// One tab, live over a WebSocket: its screen as frames come in; taps, drags and typing go back.
 struct TabViewer: View {
     let id: String
     let tab: BrowserTab?
     let changed: () async -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.displayScale) private var scale
+    @State private var live = LiveTab()
+    @State private var pump = FramePump()
     @State private var frame: (image: UIImage, w: Double, h: Double)?
     @State private var url = ""
-    @State private var editingURL = false
+    @State private var canBack = false
+    @State private var canForward = false
+    @State private var loading = false
+    @State private var connected = false
+    @State private var everConnected = false
     @State private var gone = false
     @State private var error: String?
+    @State private var dialog: TabMessage?
+    @State private var answer = ""
+    @State private var wantsFiles: Bool?
     @State private var typing: Bool = {
         #if DEBUG
         // Simulator testing: `-tabKeyboard YES` brings up the typing bar.
@@ -124,10 +209,11 @@ struct TabViewer: View {
         #endif
     }()
     @State private var buffer = " "
-    @State private var size: CGSize = .zero
-    @State private var lastScroll = Date.distantPast
-    @State private var dragged: CGSize = .zero
+    @State private var viewport: CGSize = .zero
+    @State private var shown: CGSize = .zero
     @State private var scrolling = false
+    @State private var dragged: CGSize = .zero
+    @State private var wheel: (x: Double, y: Double, dx: Double, dy: Double)?
     @FocusState private var urlFocused: Bool
     @FocusState private var keysFocused: Bool
 
@@ -147,51 +233,68 @@ struct TabViewer: View {
                 }
             }
             bar
-            if let tab, let h = tab.holder {
-                HStack(spacing: 10) {
-                    Text(tab.mine ? "You have this tab" : "\(h.label ?? "An agent is using this tab"). Tap to take over.")
-                        .font(.inter(14)).foregroundStyle(Color.text3).lineLimit(2)
-                    Spacer(minLength: 0)
-                    if tab.mine {
-                        Button("Hand back") { handBack() }.buttonStyle(.plain).font(.inter(14, .medium)).foregroundStyle(Color.text1)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 8)
-            }
-            if let error { Text(error).font(.inter(13)).foregroundStyle(Color.tRed).padding(.horizontal, 20).padding(.bottom, 6) }
+            status
             surface
             if typing { keys }
         }
         .background { Color.bg.ignoresSafeArea() }
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { url = tab?.url ?? "" }
-        .onChange(of: tab?.url) { if !urlFocused, let u = tab?.url { url = u } }
         .onChange(of: typing) { keysFocused = typing }
-        .task(id: id) { await watch() }
+        .task(id: viewport) {
+            try? await Task.sleep(for: .milliseconds(150))
+            if !Task.isCancelled { sendView() }
+        }
+        .task(id: id) { await connect() }
+        .onDisappear {
+            pump.stop()
+            live.close()
+        }
+        .alert(dialog?.message ?? "", isPresented: Binding(get: { dialog != nil }, set: { if !$0 { dialog = nil } })) {
+            if dialog?.type == "prompt" { TextField("", text: $answer) }
+            Button("OK") { live.send(["t": "dialog", "accept": true, "text": answer]) }
+            if dialog?.type != "alert" {
+                Button("Cancel", role: .cancel) { live.send(["t": "dialog", "accept": false]) }
+            }
+        }
+        .fileImporter(isPresented: Binding(get: { wantsFiles != nil }, set: { if !$0 { wantsFiles = nil } }),
+                      allowedContentTypes: [.item], allowsMultipleSelection: wantsFiles == true) { result in
+            guard case .success(let urls) = result, !urls.isEmpty else { return }
+            let files: [[String: Any]] = urls.compactMap { u in
+                let scoped = u.startAccessingSecurityScopedResource()
+                defer { if scoped { u.stopAccessingSecurityScopedResource() } }
+                guard let d = try? Data(contentsOf: u) else { return nil }
+                return ["name": u.lastPathComponent, "data": d.base64EncodedString()]
+            }
+            live.send(["t": "files", "files": files])
+        }
         #if DEBUG
         .task {
-            // Simulator testing: `-demoTap 0.25,0.5` taps that point of the picture, as fractions.
-            guard let t = UserDefaults.standard.string(forKey: "demoTap") else { return }
-            let xy = t.split(separator: ",").compactMap { Double($0) }
+            // Simulator testing: `-demoTap 0.25,0.5` taps that point of the picture, as fractions;
+            // `-demoScroll YES` drags up the page for a moment.
             try? await Task.sleep(for: .seconds(1.5))
-            guard xy.count == 2, let f = frame else { return }
-            click(map(CGPoint(x: xy[0] * size.width, y: xy[1] * size.height), f))
+            if let t = UserDefaults.standard.string(forKey: "demoTap") {
+                let xy = t.split(separator: ",").compactMap { Double($0) }
+                if xy.count == 2, let f = frame { click(map(CGPoint(x: xy[0] * shown.width, y: xy[1] * shown.height), f)) }
+            }
+            if UserDefaults.standard.bool(forKey: "demoScroll"), let f = frame {
+                for i in 1...10 {
+                    scroll(to: CGSize(width: 0, height: -Double(i) * 12), at: CGPoint(x: shown.width / 2, y: shown.height / 2), f)
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+                endScroll()
+            }
         }
         #endif
     }
 
-    private func click(_ p: CGPoint) {
-        if typing { keysFocused = true }
-        send(["kind": "down", "x": p.x, "y": p.y, "button": "left", "clicks": 1])
-        send(["kind": "up", "x": p.x, "y": p.y, "button": "left", "clicks": 1])
-    }
-
     private var bar: some View {
         HStack(spacing: 4) {
-            HeadAction(icon: "chevron.left", label: "Back") { send(["kind": "back"]) }
-            HeadAction(icon: "chevron.right", label: "Forward") { send(["kind": "forward"]) }
-            HeadAction(icon: "arrow.clockwise", label: "Reload") { send(["kind": "reload"]) }
+            HeadAction(icon: "chevron.left", label: "Back") { live.send(["t": "back"]) }
+                .disabled(!canBack).opacity(canBack ? 1 : 0.35)
+            HeadAction(icon: "chevron.right", label: "Forward") { live.send(["t": "forward"]) }
+                .disabled(!canForward).opacity(canForward ? 1 : 0.35)
+            HeadAction(icon: loading ? "xmark" : "arrow.clockwise", label: loading ? "Stop" : "Reload") { live.send(["t": loading ? "stop" : "reload"]) }
             TextField("", text: $url, prompt: Text("Search or enter address").foregroundStyle(Color.text4))
                 .font(.inter(15)).foregroundStyle(Color.text1)
                 .keyboardType(.URL)
@@ -202,7 +305,7 @@ struct TabViewer: View {
                 .onSubmit {
                     var u = url.trimmingCharacters(in: .whitespaces)
                     if !u.contains("://") && !u.isEmpty { u = "https://" + u }
-                    send(["kind": "navigate", "url": u])
+                    live.send(["t": "nav", "url": u])
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 36)
@@ -213,56 +316,102 @@ struct TabViewer: View {
         .padding(.bottom, 10)
     }
 
-    @ViewBuilder private var surface: some View {
-        if gone {
-            Text("This tab was closed").font(.inter(15)).foregroundStyle(Color.text3).frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let f = frame {
-            GeometryReader { g in
-                Image(uiImage: f.image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-                    .gesture(pointer(f))
-                    .frame(width: g.size.width, height: g.size.height, alignment: .top)
+    @ViewBuilder private var status: some View {
+        if let tab, let h = tab.holder {
+            HStack(spacing: 10) {
+                Text(tab.mine ? "You have this tab" : "\(h.label ?? "An agent is using this tab"). Tap to take over.")
+                    .font(.inter(14)).foregroundStyle(Color.text3).lineLimit(2)
+                Spacer(minLength: 0)
+                if tab.mine {
+                    Button("Hand back") { handBack() }.buttonStyle(.plain).font(.inter(14, .medium)).foregroundStyle(Color.text1)
+                }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .padding(.horizontal, 8)
-        } else {
-            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.bg2)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.horizontal, 8)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 8)
         }
+        if everConnected && !connected && !gone {
+            Text("Reconnecting…").font(.inter(13)).foregroundStyle(Color.text4).padding(.horizontal, 20).padding(.bottom, 6)
+        }
+        if let error { Text(error).font(.inter(13)).foregroundStyle(Color.tRed).padding(.horizontal, 20).padding(.bottom, 6) }
     }
 
-    /// A tap clicks where it lands; a drag scrolls the page under it.
+    private var surface: some View {
+        GeometryReader { g in
+            Group {
+                if gone {
+                    Text("This tab was closed").font(.inter(15)).foregroundStyle(Color.text3)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let f = frame {
+                    Image(uiImage: f.image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .onGeometryChange(for: CGSize.self) { $0.size } action: { shown = $0 }
+                        .gesture(pointer(f))
+                        .frame(width: g.size.width, height: g.size.height, alignment: .top)
+                } else {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.bg2)
+                }
+            }
+            .onAppear { viewport = g.size }
+            .onChange(of: g.size) { viewport = g.size }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .padding(.horizontal, 8)
+    }
+
+    /// A tap clicks where it lands; a drag scrolls the page under it, one wheel event per frame.
     private func pointer(_ f: (image: UIImage, w: Double, h: Double)) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { v in
-                let moved = hypot(v.translation.width, v.translation.height)
-                if !scrolling && moved < 8 { return }
-                scrolling = true
-                guard Date().timeIntervalSince(lastScroll) > 0.04 else { return }
-                lastScroll = Date()
-                let scale = f.w / max(size.width, 1)
-                let dx = -(v.translation.width - dragged.width) * scale
-                let dy = -(v.translation.height - dragged.height) * scale
-                dragged = v.translation
-                let p = map(v.location, f)
-                send(["kind": "wheel", "x": p.x, "y": p.y, "dx": dx, "dy": dy])
+                if !scrolling && hypot(v.translation.width, v.translation.height) < 8 { return }
+                scroll(to: v.translation, at: v.location, f)
             }
             .onEnded { v in
-                defer {
-                    scrolling = false
-                    dragged = .zero
-                }
-                guard !scrolling else { return }
+                if scrolling { return endScroll() }
                 click(map(v.location, f))
             }
     }
 
+    private func scroll(to translation: CGSize, at location: CGPoint, _ f: (image: UIImage, w: Double, h: Double)) {
+        if !scrolling {
+            scrolling = true
+            pump.tick = { flushWheel() }
+            pump.start()
+        }
+        let sx = f.w / max(shown.width, 1), sy = f.h / max(shown.height, 1)
+        let p = map(location, f)
+        var w = wheel ?? (p.x, p.y, 0, 0)
+        w.dx -= (translation.width - dragged.width) * sx
+        w.dy -= (translation.height - dragged.height) * sy
+        w.x = p.x
+        w.y = p.y
+        wheel = w
+        dragged = translation
+    }
+
+    private func flushWheel() {
+        guard let w = wheel, w.dx != 0 || w.dy != 0 else { return }
+        live.send(["t": "mouse", "type": "wheel", "x": w.x, "y": w.y, "dx": w.dx, "dy": w.dy])
+        wheel = (w.x, w.y, 0, 0)
+    }
+
+    private func endScroll() {
+        flushWheel()
+        pump.stop()
+        scrolling = false
+        dragged = .zero
+        wheel = nil
+    }
+
+    private func click(_ p: CGPoint) {
+        if typing { keysFocused = true }
+        live.send(["t": "mouse", "type": "down", "x": p.x, "y": p.y, "button": "left", "clicks": 1])
+        live.send(["t": "mouse", "type": "up", "x": p.x, "y": p.y, "button": "left", "clicks": 1])
+    }
+
     /// A point on the picture as page CSS pixels.
     private func map(_ p: CGPoint, _ f: (image: UIImage, w: Double, h: Double)) -> CGPoint {
-        CGPoint(x: p.x / max(size.width, 1) * f.w, y: p.y / max(size.height, 1) * f.h)
+        CGPoint(x: p.x / max(shown.width, 1) * f.w, y: p.y / max(shown.height, 1) * f.h)
     }
 
     private var keys: some View {
@@ -314,25 +463,22 @@ struct TabViewer: View {
         if new.count < old.count {
             for _ in 0..<(old.count - new.count) { key("Backspace") }
         } else if new.hasPrefix(old) {
-            send(["kind": "text", "text": String(new.dropFirst(old.count))])
+            live.send(["t": "text", "text": String(new.dropFirst(old.count))])
         } else {
-            send(["kind": "text", "text": new.trimmingCharacters(in: .whitespaces)])
+            live.send(["t": "text", "text": new.trimmingCharacters(in: .whitespaces)])
         }
         buffer = " "
     }
 
-    private func key(_ k: String) { send(["kind": "key", "key": k, "code": k]) }
+    private func key(_ k: String) {
+        let code = keyCodes[k] ?? 0
+        live.send(["t": "key", "type": "down", "key": k, "code": k, "keyCode": code, "text": k == "Enter" ? "\r" : ""])
+        live.send(["t": "key", "type": "up", "key": k, "code": k, "keyCode": code, "text": ""])
+    }
 
-    private func send(_ input: [String: Any]) {
-        Task {
-            do {
-                try await model.api?.tabInput(id, input)
-                error = nil
-                if tab?.mine != true { await changed() }
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
+    private func sendView() {
+        guard connected, viewport.width > 0, viewport.height > 0 else { return }
+        live.send(["t": "view", "w": Int(viewport.width), "h": Int(viewport.height), "dpr": min(2, scale)])
     }
 
     private func handBack() {
@@ -350,27 +496,46 @@ struct TabViewer: View {
         }
     }
 
-    private func watch() async {
-        var wait = 0.5
-        while !Task.isCancelled, let api = model.api {
-            do {
-                try await api.watchTab(id) { m in
-                    wait = 0.5
-                    switch m.type {
-                    case "frame":
-                        if let d = m.data.flatMap({ Data(base64Encoded: $0) }), let img = UIImage(data: d) {
-                            frame = (img, m.w ?? Double(img.size.width), m.h ?? Double(img.size.height))
-                        }
-                    case "nav": if let u = m.url, !urlFocused { url = u }
-                    case "gone": gone = true
-                    default: break
-                    }
-                }
-            } catch {
-                if Task.isCancelled { return }
-                self.error = error.localizedDescription
+    private func receive(_ m: TabMessage) {
+        switch m.t {
+        case "frame":
+            if let d = m.data.flatMap({ Data(base64Encoded: $0) }), let img = UIImage(data: d) {
+                frame = (img, m.w ?? Double(img.size.width), m.h ?? Double(img.size.height))
             }
-            if gone { return }
+        case "nav":
+            if let u = m.url, !urlFocused { url = u }
+            canBack = m.back ?? false
+            canForward = m.forward ?? false
+        case "loading": loading = m.on ?? false
+        case "dialog":
+            answer = m.default ?? ""
+            dialog = m
+        case "files": wantsFiles = m.multiple ?? false
+        case "copied":
+            if let t = m.text {
+                UIPasteboard.general.string = t
+                model.show("Copied")
+            }
+        case "error": error = m.error
+        case "gone": gone = true
+        default: break
+        }
+    }
+
+    private func connect() async {
+        var wait = 0.5
+        while !Task.isCancelled && !gone, let token = model.token {
+            do {
+                try await live.run(id: id, token: token, opened: {
+                    connected = true
+                    everConnected = true
+                    error = nil
+                    wait = 0.5
+                    sendView()
+                }, on: receive)
+            } catch {}
+            connected = false
+            if Task.isCancelled || gone { return }
             try? await Task.sleep(for: .seconds(wait))
             wait = min(wait * 2, 8)
         }

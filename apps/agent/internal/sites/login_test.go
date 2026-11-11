@@ -368,3 +368,28 @@ func TestCodeWithNoLoginWaiting(t *testing.T) {
 		t.Fatal(msg)
 	}
 }
+
+func TestAutoLoginsSharingAFailedAttemptTellHanzOnce(t *testing.T) {
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var notes []string
+	l, dir := newLogin(t, func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		w.WriteHeader(500)
+		_, _ = w.Write([]byte(`{"ok":false,"error":"timed out"}`))
+	}, func(s string) error { mu.Lock(); notes = append(notes, s); mu.Unlock(); return nil })
+	writeCreds(t, dir, "uwaterloo")
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Add(1)
+		go func() { defer wg.Done(); _, _ = l.AutoLogin(context.Background(), "uwaterloo") }()
+	}
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(notes) != 1 {
+		t.Fatalf("notices = %q", notes)
+	}
+}

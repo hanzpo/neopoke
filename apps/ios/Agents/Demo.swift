@@ -34,7 +34,9 @@ enum Demo {
         let route = path.split(separator: "?").first.map(String.init) ?? path
         let parts = route.split(separator: "/").map(String.init)
         let body: Any
-        if ["todos", "notes", "today", "inbox"].contains(parts.dropFirst().first ?? "") {
+        if let b = more(method, parts, req) {
+            body = b
+        } else if ["todos", "notes", "today", "inbox"].contains(parts.dropFirst().first ?? "") {
             body = life(method, parts, path, req)
         } else if method == "POST" {
             switch parts.last {
@@ -159,6 +161,8 @@ enum Demo {
                 return (!due.isEmpty && due <= soon) || (t["heading"] as? [String])?.last == headings[0]
             }
             return [
+                "name": "Hanz",
+                "can_archive": UserDefaults.standard.bool(forKey: "canArchive"),
                 "waiting": tasks.filter { ["blocked", "awaiting"].contains($0["status"] as? String ?? "") },
                 "todos": todos.map(todoTask),
                 "events": [
@@ -388,6 +392,14 @@ enum Demo {
                 "created_at": ago(4400), "started_at": ago(4399), "finished_at": ago(4380),
             ],
             [
+                "id": 54, "kind": "durable", "status": "blocked", "hidden": 0, "host": "ec2", "agent": "claude", "agent_name": "Claude",
+                "title": "Add a dark mode toggle to the board",
+                "goal": "Add a theme setting to the board: system, dark or light.",
+                "cwd": "/home/ubuntu/projects/neopoke", "window": "task-54",
+                "progress": "waiting on Hanz: Claude is logged out on the server. Sign it in again, then tell it to carry on.",
+                "created_at": ago(40), "started_at": ago(39), "attach": "ssh neopoke -t tmux attach -t task-54",
+            ],
+            [
                 "id": 52, "kind": "ephemeral", "status": "blocked", "hidden": 0,
                 "title": "Book a table for Friday",
                 "goal": "Book a table for four on Friday evening.",
@@ -513,7 +525,7 @@ enum Demo {
                  "text": "Three things:\n\n**9:30 AM** ECON 371 lecture\n**1:00 PM** Dentist, Dr. Lam\n**6:00 PM** Dinner with Maya\n\nThe dentist overlaps with your `CPSC 320` office hours."],
                 ["id": 3, "role": "user", "text": "How is the calendar fix going?", "ts": ago(5)],
                 ["id": 4, "role": "assistant", "ts": ago(4),
-                 "text": "Claude finished it and opened [pull request #212](https://agents.hanzpo.com/?task=47). Checks are passing."],
+                 "text": "Claude finished it and opened [pull request #212](https://home.hanzpo.com/?task=47). Checks are passing."],
                 ["id": 5, "role": "user", "text": "And move the dentist to next week", "ts": ago(1)],
             ],
         ]

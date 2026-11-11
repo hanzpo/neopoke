@@ -53,7 +53,9 @@ struct TaskDetailView: View {
                     .padding(.bottom, 10)
                 // A blocked agent task's question is its last message, already in view; only a
                 // quick job's question isn't in the conversation.
-                if t.status == .blocked, !t.durable, tab == "Chat", let q = t.question {
+                if t.loggedOut {
+                    loggedOut(t).padding(.horizontal, 16).padding(.bottom, 8)
+                } else if t.status == .blocked, !t.durable, tab == "Chat", let q = t.question {
                     question(q).padding(.horizontal, 16).padding(.bottom, 8)
                 }
                 Group {
@@ -135,6 +137,24 @@ struct TaskDetailView: View {
             let err = await model.run { msg = try await body($0) }
             toast = err ?? msg
         }
+    }
+
+    /// The agent's Claude login lapsed; sign it in again and tell it to carry on.
+    private func loggedOut(_ t: AgentTask) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 8) {
+                StatusIcon(status: .blocked, size: 15).padding(.top, 2)
+                Text("\(t.agentLabel) is logged out on \(t.host == "cloud" ? "the cloud user" : "the server").")
+                    .font(.inter(15)).foregroundStyle(Color.text1)
+            }
+            ClaudeLogin(host: t.host ?? "ec2") {
+                act { try await $0.message(t.id, "You're logged in again. Carry on where you left off.") }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.bg1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.line2))
     }
 
     private func question(_ q: String) -> some View {
@@ -702,9 +722,9 @@ struct Composer: View {
                 } label: {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(empty ? Color.text4 : Color.bg1)
+                        .foregroundStyle(empty ? Color.text4 : Color.onSend)
                         .frame(width: 28, height: 28)
-                        .background(empty ? Color.white.opacity(0.08) : Color.sendFill, in: Circle())
+                        .background(empty ? Color.ink(0.08) : Color.sendFill, in: Circle())
                 }
                 .buttonStyle(.plain)
                 .disabled(empty)

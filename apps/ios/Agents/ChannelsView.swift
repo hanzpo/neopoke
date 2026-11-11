@@ -148,7 +148,7 @@ struct ChannelAvatar: View {
             }
         }
         .frame(width: size, height: size)
-        .background(Color.white.opacity(0.06), in: Circle())
+        .background(Color.ink(0.06), in: Circle())
         .accessibilityHidden(true)
     }
 

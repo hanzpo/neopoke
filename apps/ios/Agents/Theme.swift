@@ -6,33 +6,56 @@ extension Color {
         self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
     }
 
-    static let bg = Color(hex: 0x090A0B)
-    static let bg1 = Color(hex: 0x0F1011)
-    static let bg2 = Color(hex: 0x141516)
-    static let bg3 = Color(hex: 0x191A1B)
-    static let pop = Color(hex: 0x1B1C1E)
-    static let termBg = Color(hex: 0x08090A)
-    static let hover = Color.white.opacity(0.03)
-    static let active = Color.white.opacity(0.07)
+    /// A token with a dark and a light value, the web's `:root` and `:root[data-theme="light"]`.
+    init(dark: UIColor, light: UIColor) {
+        self.init(uiColor: UIColor { $0.userInterfaceStyle == .light ? light : dark })
+    }
 
-    static let line = Color.white.opacity(0.05)
-    static let line2 = Color.white.opacity(0.08)
-    static let line3 = Color.white.opacity(0.12)
+    init(dark: UInt32, light: UInt32) {
+        self.init(dark: UIColor(hex: dark), light: UIColor(hex: light))
+    }
 
-    static let text1 = Color(hex: 0xF7F8F8)
-    static let text2 = Color(hex: 0xD0D6E0)
-    static let text3 = Color(hex: 0x8A8F98)
-    static let text4 = Color(hex: 0x62666D)
+    /// White on dark, black on light, at `alpha`.
+    static func ink(_ alpha: CGFloat) -> Color {
+        Color(dark: UIColor(white: 1, alpha: alpha), light: UIColor(white: 0, alpha: alpha))
+    }
+
+    static let bg = Color(dark: 0x090A0B, light: 0xF4F5F5)
+    static let bg1 = Color(dark: 0x0F1011, light: 0xFBFBFB)
+    static let bg2 = Color(dark: 0x141516, light: 0xF4F5F5)
+    static let bg3 = Color(dark: 0x191A1B, light: 0xFFFFFF)
+    static let pop = Color(dark: 0x1B1C1E, light: 0xFFFFFF)
+    static let termBg = Color(dark: 0x08090A, light: 0xFBFBFB)
+    static let hover = Color(dark: UIColor(white: 1, alpha: 0.03), light: UIColor(white: 0, alpha: 0.035))
+    static let active = Color(dark: UIColor(white: 1, alpha: 0.07), light: UIColor(white: 0, alpha: 0.055))
+
+    static let line = Color(dark: UIColor(white: 1, alpha: 0.05), light: UIColor(white: 0, alpha: 0.06))
+    static let line2 = Color(dark: UIColor(white: 1, alpha: 0.08), light: UIColor(white: 0, alpha: 0.09))
+    static let line3 = Color(dark: UIColor(white: 1, alpha: 0.12), light: UIColor(white: 0, alpha: 0.14))
+
+    static let text1 = Color(dark: 0xF7F8F8, light: 0x1B1C1E)
+    static let text2 = Color(dark: 0xD0D6E0, light: 0x3C4149)
+    static let text3 = Color(dark: 0x8A8F98, light: 0x6B6F76)
+    static let text4 = Color(dark: 0x62666D, light: 0x8A8F98)
 
     static let tRed = Color(hex: 0xEB5757)
     static let tOrange = Color(hex: 0xFC7840)
     static let tYellow = Color(hex: 0xF2C94C)
     static let tGreen = Color(hex: 0x27A644)
     static let tBlue = Color(hex: 0x4EA7FC)
+    static let tTeal = Color(hex: 0x00B8CC)
     static let tIndigo = Color(hex: 0x5E6AD2)
-    static let accent = Color(hex: 0x7170FF)
-    static let link = Color(hex: 0x828FFF)
-    static let sendFill = Color(hex: 0xE5E5E6)
+    static let accent = Color(dark: 0x7170FF, light: 0x5E6AD2)
+    static let link = Color(dark: 0x828FFF, light: 0x5E6AD2)
+    /// The filled primary button: near white on dark, near black on light.
+    static let sendFill = Color(dark: 0xE5E5E6, light: 0x1B1C1E)
+    static let onSend = Color(dark: 0x08090A, light: 0xFFFFFF)
+}
+
+extension UIColor {
+    convenience init(hex: UInt32) {
+        self.init(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+    }
 }
 
 enum InterWeight: CGFloat {
@@ -491,19 +514,77 @@ extension View {
             .background(Color.bg)
     }
 
+    /// Shows `text` in the app's toast, then clears it.
     func toast(_ text: Binding<String?>) -> some View {
-        overlay(alignment: .top) {
-            if let t = text.wrappedValue {
-                Text(t).font(.inter(13, .medium)).foregroundStyle(Color.text1)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(Color.pop, in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.line3))
-                    .padding(.top, 4)
-                    .task { try? await Task.sleep(for: .seconds(3)); text.wrappedValue = nil }
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
+        modifier(ForwardToast(text: text))
+    }
+}
+
+struct ForwardToast: ViewModifier {
+    @Binding var text: String?
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content.onChange(of: text) {
+            guard let t = text else { return }
+            model.show(t)
+            text = nil
         }
-        .animation(.snappy, value: text.wrappedValue)
+    }
+}
+
+/// A command to copy, in mono, copied on tap.
+struct CopyCommand: View {
+    let command: String
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = command
+            copied = true
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Text(command).font(.mono(12)).foregroundStyle(Color.text1).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(copied ? Color.tGreen : Color.text3)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .padding(12)
+            .background(Color.bg2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.line2))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(copied ? "Copied" : "Copy command")
+        .sensoryFeedback(.success, trigger: copied) { _, new in new }
+    }
+}
+
+/// A plain Linear button: filled for the main action, outlined for the rest.
+struct LinearButton: View {
+    let title: String
+    var icon: String?
+    var primary = false
+    var busy = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                if let icon { Image(systemName: icon).font(.system(size: 13, weight: .semibold)) }
+                Text(title).font(.inter(15, .medium)).lineLimit(1)
+            }
+            .foregroundStyle(primary ? Color.onSend : Color.text1)
+            .padding(.horizontal, 14)
+            .frame(height: 40)
+            .background(primary ? Color.sendFill : Color.pop, in: Capsule())
+            .overlay(Capsule().strokeBorder(primary ? Color.clear : Color.line2))
+            .opacity(busy ? 0.5 : 1)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
     }
 }
 

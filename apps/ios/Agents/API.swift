@@ -1,6 +1,6 @@
 import Foundation
 
-/// The daemon's board API, reached over the tailnet. Same endpoints as agents.hanzpo.com;
+/// The daemon's board API, reached over the tailnet. Same endpoints as home.hanzpo.com;
 /// the app signs in with a paired device token instead of a Google ID token.
 enum Config {
     static let api: URL = {
@@ -10,7 +10,7 @@ enum Config {
         #endif
         return URL(string: "https://neopoke.taila023d5.ts.net")!
     }()
-    static let board = URL(string: "https://agents.hanzpo.com")!
+    static let board = URL(string: "https://home.hanzpo.com")!
 }
 
 enum Status: String, Codable, CaseIterable {
@@ -71,6 +71,8 @@ struct AgentTask: Codable, Identifiable, Hashable {
     }
     var place: Host { Host.all.first { $0.id == (host ?? "ec2") } ?? Host.all[0] }
     /// What a blocked task is asking, without the "waiting on Hanz:" prefix.
+    /// The agent's Claude Code login lapsed and it is waiting to be signed in again.
+    var loggedOut: Bool { status == .blocked && (progress ?? "").contains(" is logged out on ") }
     var question: String? { progress.map { $0.replacingOccurrences(of: "waiting on Hanz: ", with: "") } }
 }
 
@@ -272,6 +274,9 @@ struct Today: Codable {
     var inbox: [Mail]
     var todos: [Todo]
     let waiting: [AgentTask]
+    let name: String?
+    /// Gmail granted the modify permission, so mail can be archived, not only removed from Home
+    let canArchive: Bool?
 }
 
 /// A note in Hanz's vault.
@@ -336,9 +341,17 @@ struct API {
         return d
     }()
 
-    private func call<T: Decodable>(_ method: String, _ path: String, _ body: [String: Any?]? = nil, timeout: TimeInterval = 20) async throws -> T {
+    private static let plainDecoder = JSONDecoder()
+
+    /// `plain` keeps snake_case keys as they are, for replies with free-form dictionaries.
+    func call<T: Decodable>(_ method: String, _ path: String, _ body: [String: Any?]? = nil, plain: Bool = false, timeout: TimeInterval = 20) async throws -> T {
+        let decoder = plain ? Self.plainDecoder : Self.decoder
         #if DEBUG
-        if Demo.on { return try Self.decoder.decode(T.self, from: Demo.response(method, path, body?.compactMapValues { $0 } ?? [:])) }
+        if Demo.on {
+            let data = Demo.response(method, path, body?.compactMapValues { $0 } ?? [:])
+            if let e = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String { throw APIError.server(e) }
+            return try decoder.decode(T.self, from: data)
+        }
         #endif
         var req = URLRequest(url: URL(string: path, relativeTo: Config.api)!)
         req.httpMethod = method
@@ -357,7 +370,7 @@ struct API {
             if code == 409 { throw APIError.stale(msg ?? "Error 409") }
             throw APIError.server(msg ?? "Error \(code)")
         }
-        return try Self.decoder.decode(T.self, from: data)
+        return try decoder.decode(T.self, from: data)
     }
 
     func tasks() async throws -> [AgentTask] { try await call("GET", "api/tasks") }
@@ -399,7 +412,7 @@ struct API {
     }
 
     /// Matrix room ids ("!abc:hanzpo.com") as one path segment or query value.
-    private static func escape(_ s: String) -> String {
+    static func escape(_ s: String) -> String {
         s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? s
     }
 

@@ -89,7 +89,7 @@ struct NewTaskView: View {
                         }
                         .padding(.horizontal, 12)
                         .frame(height: 36)
-                        .background(Color.white.opacity(0.06), in: Capsule())
+                        .background(Color.ink(0.06), in: Capsule())
                         .overlay(Capsule().strokeBorder(Color.line))
                     }
                 }
@@ -115,7 +115,7 @@ struct NewTaskView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 36)
-        .background(Color.white.opacity(0.06), in: Capsule())
+        .background(Color.ink(0.06), in: Capsule())
         .overlay(Capsule().strokeBorder(Color.line))
         .contentShape(Capsule())
     }

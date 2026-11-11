@@ -1,9 +1,18 @@
 import SwiftUI
 
-/// The day at a glance: agents waiting on Hanz, what's due, the calendar, deadlines and mail.
+/// Home: a greeting, then the day at a glance: agents waiting on Hanz, what's due, the
+/// calendar, deadlines and mail.
 struct TodayView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
+    @State private var archiveHelp: Bool = {
+        #if DEBUG
+        // Simulator testing: `-sheet archive` opens the Allow archiving sheet.
+        return UserDefaults.standard.string(forKey: "sheet") == "archive"
+        #else
+        return false
+        #endif
+    }()
 
     var body: some View {
         @Bindable var model = model
@@ -11,9 +20,15 @@ struct TodayView: View {
         let headings = model.todos?.headings ?? []
         NavigationStack(path: $model.todayPath) {
             VStack(spacing: 0) {
-                ScreenHeader(title: "Today") { EmptyView() }
+                ScreenHeader(title: "Home") { EmptyView() }
                 ScrollViewReader { proxy in
                 List {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(greeting(data?.name)).font(.inter(20, .semibold)).tracking(-0.3).foregroundStyle(Color.text1)
+                        Text(Date().formatted(.dateTime.weekday(.wide).month(.wide).day())).font(.inter(15)).foregroundStyle(Color.text3)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .plainRow(top: 2, bottom: 10, horizontal: 20)
                     if let e = model.todoError {
                         Text(e).font(.inter(14)).foregroundStyle(Color.tRed).plainRow(bottom: 8, horizontal: 20)
                     }
@@ -32,7 +47,7 @@ struct TodayView: View {
                         }
                         if !data.todos.isEmpty {
                             SectionHead(title: "To do", count: data.todos.filter { !$0.done }.count) {
-                                Button("All tasks") { model.tab = "tasks" }
+                                Button("All tasks") { model.tab = "todos" }
                                     .buttonStyle(.plain)
                                     .font(.inter(13, .medium))
                                     .foregroundStyle(Color.text3)
@@ -56,7 +71,15 @@ struct TodayView: View {
                             }
                         }
                         if !data.inbox.isEmpty {
-                            SectionHead(title: "Inbox", count: data.inbox.count)
+                            let can = data.canArchive == true
+                            SectionHead(title: "Inbox", count: data.inbox.count) {
+                                if !can {
+                                    Button("Allow archiving") { archiveHelp = true }
+                                        .buttonStyle(.plain)
+                                        .font(.inter(13, .medium))
+                                        .foregroundStyle(Color.text3)
+                                }
+                            }
                                 .plainRow(top: 14, bottom: 2, horizontal: 20)
                                 .id("inbox")
                             ForEach(data.inbox, id: \.id) { m in
@@ -66,17 +89,17 @@ struct TodayView: View {
                                     }
                                     .buttonStyle(.plain)
                                     Button { model.archiveMail(m.id) } label: {
-                                        Image(systemName: "archivebox").font(.system(size: 14, weight: .medium)).foregroundStyle(Color.text3)
+                                        Image(systemName: can ? "archivebox" : "xmark").font(.system(size: 14, weight: .medium)).foregroundStyle(Color.text3)
                                             .frame(width: 32, height: 42)
                                             .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
-                                    .accessibilityLabel("Archive")
+                                    .accessibilityLabel(can ? "Archive" : "Remove from Home")
                                     .padding(.trailing, -6)
                                 }
                                 .plainRow(top: 8, bottom: 8, horizontal: 20)
                                 .swipeActions(edge: .trailing) {
-                                    Button("Archive", systemImage: "archivebox") { model.archiveMail(m.id) }.tint(.tIndigo)
+                                    Button(can ? "Archive" : "Remove", systemImage: can ? "archivebox" : "xmark") { model.archiveMail(m.id) }.tint(.tIndigo)
                                 }
                             }
                         }
@@ -98,6 +121,7 @@ struct TodayView: View {
             .background(Color.bg)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Int.self) { TaskDetailView(id: $0) }
+            .sheet(isPresented: $archiveHelp) { ArchiveHelp().presentationDetents([.height(290)]) }
             .task(id: model.todosEpoch) { await model.loadToday() }
             #if DEBUG
             .task {
@@ -114,6 +138,13 @@ struct TodayView: View {
                 }
             }
         }
+    }
+
+    private func greeting(_ name: String?) -> String {
+        let h = Calendar.current.component(.hour, from: Date())
+        let g = h >= 5 && h < 12 ? "Good morning" : h >= 12 && h < 17 ? "Good afternoon" : h >= 17 && h < 22 ? "Good evening" : "Good night"
+        guard let name, !name.isEmpty else { return g }
+        return "\(g), \(name)"
     }
 
     /// The live copies of waiting tasks, so a task that moved on drops off at once.
@@ -215,5 +246,26 @@ struct LifeRow: View {
             }
         }
         .contentShape(Rectangle())
+    }
+}
+
+/// Archiving needs Gmail's modify permission, granted once from the laptop.
+struct ArchiveHelp: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SheetHeader(title: "Allow archiving", close: { dismiss() }) { EmptyView() }
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Archiving needs Gmail's modify permission. Run this on the laptop and approve it in the browser. Until then, the button only removes mail from Home.")
+                    .font(.inter(15)).lineSpacing(3).foregroundStyle(Color.text2)
+                CopyCommand(command: "cd ~/projects/neopoke/apps/agent && go run ./cmd/neopoke google-consent")
+            }
+            .padding(.horizontal, 20)
+            Spacer(minLength: 0)
+        }
+        .background(Color.bg1)
+        .presentationBackground(Color.bg1)
+        .presentationDragIndicator(.hidden)
     }
 }

@@ -62,10 +62,10 @@ function initialView(params: URLSearchParams): View {
 
 function initialMode(params: URLSearchParams): AgentsMode {
   const m = params.get("mode") ?? (params.get("view") === "quick" ? "list" : null);
-  if (m === "board" || m === "list" || m === "canvas") return m;
+  if (m === "board" || m === "list" || m === "canvas" || m === "chats") return m;
   try {
     const saved = localStorage.getItem("agents-mode");
-    if (saved === "board" || saved === "list" || saved === "canvas") return saved;
+    if (saved === "board" || saved === "list" || saved === "canvas" || saved === "chats") return saved;
   } catch {}
   return "board";
 }
@@ -108,6 +108,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
     } catch {}
   }, [showHidden]);
   const [open, setOpen] = useState<number | null>(Number(params.get("task")) || null);
+  const [chat, setChat] = useState<number | null>(Number(params.get("chat")) || null);
   const [query, setQuery] = useState("");
   const [filtering, setFiltering] = useState(false);
   const [host, setHost] = useState<HostFilter>("all");
@@ -128,12 +129,14 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
     else u.searchParams.delete("view");
     if (view === "agents" && mode !== "board") u.searchParams.set("mode", mode);
     else u.searchParams.delete("mode");
+    if (view === "agents" && mode === "chats" && chat) u.searchParams.set("chat", String(chat));
+    else u.searchParams.delete("chat");
     if (view === "notes" && note) u.searchParams.set("note", note);
     else u.searchParams.delete("note");
     // The chat keeps its channel in the URL itself; it means nothing anywhere else.
     if (view !== "chat") u.searchParams.delete("channel");
     history.replaceState(history.state, "", u);
-  }, [open, view, mode, note]);
+  }, [open, view, mode, note, chat]);
   // Opening a task is a history entry, so the browser's back button and the phone's
   // swipe-back close it instead of leaving the page.
   const openTask = (id: number | null) => {
@@ -395,6 +398,8 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             main={agents?.find((a) => a.default)?.id}
             filter={filter}
             extra={more}
+            chat={chat}
+            onChat={setChat}
           />
         ) : (
           <BrowsersView api={api} logins={logins.data} loginsError={logins.error} refreshLogins={logins.refresh} extra={more} />

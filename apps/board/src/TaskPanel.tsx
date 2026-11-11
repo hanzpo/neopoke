@@ -26,7 +26,7 @@ type Tab = "conversation" | "terminal" | "activity";
 const INFO = "neo-panel-info";
 
 /** One task as a page: its conversation, terminal and activity, with its properties beside them. */
-export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: Task; onClose: () => void; onChanged: () => void }) {
+export function TaskPanel({ api, task, onClose, onChanged, embedded }: { api: Api; task: Task; onClose: () => void; onChanged: () => void; embedded?: boolean }) {
   const durable = task.kind === "durable";
   const [tab, setTab] = useState<Tab>("conversation");
   const [note, setNote] = useState<string | null>(null);
@@ -58,11 +58,11 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
     const k = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName);
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !embedded) onClose();
     };
     addEventListener("keydown", k);
     return () => removeEventListener("keydown", k);
-  }, [onClose]);
+  }, [onClose, embedded]);
 
   const act = async (p: Promise<{ message: string }>) => {
     try {
@@ -102,15 +102,19 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
   );
 
   return (
-    <section className="issue" aria-label={`Task ${task.id}`}>
+    <section className={`issue ${embedded ? "embedded" : ""}`} aria-label={`Task ${task.id}`}>
       <header className="view-head issue-head">
-        <IconButton label="Back (Esc)" className="issue-back" onClick={onClose}>
+        <IconButton label={embedded ? "Chats" : "Back (Esc)"} className="issue-back" onClick={onClose}>
           <CaretLeft size={16} />
         </IconButton>
-        <button className="crumb hide-sm" onClick={onClose}>
-          {durable ? "Board" : "Quick jobs"}
-        </button>
-        <CaretRight size={10} className="crumb-sep hide-sm" />
+        {!embedded && (
+          <>
+            <button className="crumb hide-sm" onClick={onClose}>
+              {durable ? "Board" : "Quick jobs"}
+            </button>
+            <CaretRight size={10} className="crumb-sep hide-sm" />
+          </>
+        )}
         <StatusIcon status={task.status} />
         <span className="issue-key">#{task.id}</span>
         <span className="issue-head-title" title={task.goal}>

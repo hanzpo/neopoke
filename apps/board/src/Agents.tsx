@@ -1,18 +1,20 @@
-import { Kanban, ListBullets, Selection } from "@phosphor-icons/react";
+import { ChatsCircle, Kanban, ListBullets, Selection } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import type { Api, Host, Task, Usage } from "./api.ts";
 import { BoardView } from "./Board.tsx";
 import { CanvasView } from "./Canvas.tsx";
 import { HOSTS } from "./hosts.tsx";
 import { ListView } from "./List.tsx";
+import { ChatsView } from "./Chats.tsx";
 import type { HiddenControls } from "./ui.tsx";
 
-export type AgentsMode = "board" | "list" | "canvas";
+export type AgentsMode = "board" | "list" | "canvas" | "chats";
 
 const MODES: { id: AgentsMode; name: string; icon: ReactNode }[] = [
   { id: "board", name: "Board", icon: <Kanban size={14} /> },
   { id: "list", name: "List", icon: <ListBullets size={14} /> },
   { id: "canvas", name: "Canvas", icon: <Selection size={14} /> },
+  { id: "chats", name: "Chats", icon: <ChatsCircle size={14} /> },
 ];
 
 /** Every task in one of three views: the board of agents by state, a list of everything
@@ -37,6 +39,8 @@ export function AgentsView(p: {
   main?: string;
   filter: ReactNode;
   extra: ReactNode;
+  chat: number | null;
+  onChat: (id: number | null) => void;
 }) {
   const durable = p.tasks.filter((t) => t.kind === "durable");
   return (
@@ -51,7 +55,7 @@ export function AgentsView(p: {
             </button>
           ))}
         </div>
-        {p.mode !== "list" && (
+        {p.mode !== "list" && p.mode !== "chats" && (
           <div className="tabs host-filter hide-sm" role="group" aria-label="Host">
             {[{ id: "all" as const, name: "All hosts" }, ...HOSTS].map((h) => (
               <button key={h.id} className={p.host === h.id ? "on" : ""} onClick={() => p.onHost(h.id)}>
@@ -61,12 +65,14 @@ export function AgentsView(p: {
           </div>
         )}
         <span className="grow" />
-        {p.filter}
+        {p.mode !== "chats" && p.filter}
         {p.extra}
       </header>
       <div className={`view-body view-${p.mode}`} key={p.mode}>
         {p.mode === "board" ? (
           <BoardView api={p.api} onChanged={p.onChanged} tasks={durable} loaded={p.loaded} failed={p.failed} filtered={p.filtered} onOpen={p.onOpen} onNew={p.onNew} usage={p.usage} names={p.names} main={p.main} hidden={p.hidden} />
+        ) : p.mode === "chats" ? (
+          <ChatsView api={p.api} tasks={durable} open={p.chat} onOpen={p.onChat} onChanged={p.onChanged} />
         ) : p.mode === "list" ? (
           <ListView tasks={p.tasks} loaded={p.loaded} filtered={p.filtered} onOpen={p.onOpen} hidden={p.hidden} />
         ) : (

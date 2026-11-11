@@ -122,9 +122,10 @@ func (r *Runner) Pump() {
 		if next == nil {
 			break
 		}
-		// Marked running here, before the next count, so the cap holds.
-		r.store.SetStatus(next.ID, Running, StatusFields{})
-		go r.run(next)
+		// Claimed here, before the next count, so the cap holds. A stop that got in first wins.
+		if r.store.Move(next.ID, Running, StatusFields{}, Queued) {
+			go r.run(next)
+		}
 	}
 }
 
@@ -163,14 +164,26 @@ func (r *Runner) run(task *Task) {
 		OnEntry:  func(e pirpc.Entry) { r.store.AppendLog(id, e.Role, e.Kind, e.Text) },
 	})
 	if err != nil {
-		r.store.SetStatus(id, Failed, StatusFields{Error: err.Error()})
-		r.finished(id)
+		if r.store.Move(id, Failed, StatusFields{Error: err.Error()}, Running) {
+			r.finished(id)
+		}
 		r.Pump()
 		return
 	}
+	// Stop takes the same lock, so it either sees this worker or has already stopped the
+	// task, and then the worker is closed before it gets a prompt.
 	r.mu.Lock()
-	r.workers[id] = worker
+	cur := r.store.Get(id)
+	live := cur != nil && cur.Status == Running && !r.shut.Load()
+	if live {
+		r.workers[id] = worker
+	}
 	r.mu.Unlock()
+	if !live {
+		worker.Close()
+		r.Pump()
+		return
+	}
 	first := task.Goal
 	if Str(task.Context) != "" {
 		first = task.Goal + "\n\n" + Str(task.Context)
@@ -189,10 +202,10 @@ func (r *Runner) failed(id int64, err error) {
 	if r.shut.Load() {
 		return
 	}
-	if cur := r.store.Get(id); cur != nil && cur.Status == Stopped {
-		return // abort path already handled
+	// A stop aborts the turn, which errors here; the stop already ended the task.
+	if !r.store.Move(id, Failed, StatusFields{Error: err.Error()}, Running) {
+		return
 	}
-	r.store.SetStatus(id, Failed, StatusFields{Error: err.Error()})
 	r.drop(id)
 	r.finished(id)
 	r.Pump()
@@ -203,13 +216,11 @@ func (r *Runner) settle(id int64, reply string) {
 	if r.shut.Load() {
 		return
 	}
-	cur := r.store.Get(id)
-	if cur == nil || cur.Status == Stopped {
-		return
-	}
 	if m := blockedRe.FindStringSubmatch(reply); m != nil {
 		q := jsTrim(m[1])
-		r.store.SetStatus(id, Blocked, StatusFields{Progress: "waiting on: " + SliceUTF16(q, 200)})
+		if !r.store.Move(id, Blocked, StatusFields{Progress: "waiting on: " + SliceUTF16(q, 200)}, Running) {
+			return // stopped meanwhile
+		}
 		if r.opts.OnBlocked != nil {
 			if t := r.store.Get(id); t != nil {
 				r.opts.OnBlocked(t, q)
@@ -217,7 +228,9 @@ func (r *Runner) settle(id int64, reply string) {
 		}
 		return // worker stays alive for the answer
 	}
-	r.store.SetStatus(id, Done, StatusFields{Result: reply})
+	if !r.store.Move(id, Done, StatusFields{Result: reply}, Running) {
+		return
+	}
 	r.drop(id)
 	r.finished(id)
 	r.Pump()
@@ -228,6 +241,9 @@ func (r *Runner) settle(id int64, reply string) {
 func (r *Runner) Message(id int64, text string, pictures []Picture) string {
 	task := r.store.Get(id)
 	worker := r.worker(id)
+	if task != nil && worker == nil && task.Status == Running {
+		return fmt.Sprintf("task #%d is still starting; send it again in a moment", id)
+	}
 	if task == nil || worker == nil {
 		return fmt.Sprintf("task #%d has no live worker", id)
 	}
@@ -239,19 +255,18 @@ func (r *Runner) Message(id int64, text string, pictures []Picture) string {
 	r.store.Event(id, "steer", text)
 	r.store.AppendLog(id, "user", "text", text)
 	if task.Status == Blocked {
-		r.store.SetStatus(id, Running, StatusFields{})
-		go func() {
-			reply, err := worker.Prompt(text, r.turnTimeout(), images)
-			if err != nil {
-				r.store.SetStatus(id, Failed, StatusFields{Error: err.Error()})
-				r.drop(id)
-				r.finished(id)
-				r.Pump()
-				return
-			}
-			r.settle(id, reply)
-		}()
-		return fmt.Sprintf("resumed task #%d", id)
+		// Two answers arriving together resume it once; the second steers the running turn.
+		if r.store.Move(id, Running, StatusFields{}, Blocked) {
+			go func() {
+				reply, err := worker.Prompt(text, r.turnTimeout(), images)
+				if err != nil {
+					r.failed(id, err)
+					return
+				}
+				r.settle(id, reply)
+			}()
+			return fmt.Sprintf("resumed task #%d", id)
+		}
 	}
 	if worker.Steer(text, images) {
 		return fmt.Sprintf("steered task #%d", id)
@@ -277,15 +292,22 @@ func (r *Runner) Stop(id int64) string {
 	if task == nil {
 		return fmt.Sprintf("no task #%d", id)
 	}
-	worker := r.worker(id)
-	if task.Status == Queued {
-		r.store.SetStatus(id, Stopped, StatusFields{})
+	if task.Status == Queued && r.store.Move(id, Stopped, StatusFields{}, Queued) {
 		return fmt.Sprintf("task #%d removed from queue", id)
 	}
-	if worker == nil {
-		return fmt.Sprintf("task #%d is not running (%s)", id, task.Status)
+	r.mu.Lock()
+	worker := r.workers[id]
+	stopped := r.store.Move(id, Stopped, StatusFields{}, Running, Blocked)
+	r.mu.Unlock()
+	if !stopped {
+		if cur := r.store.Get(id); cur != nil {
+			return fmt.Sprintf("task #%d is not running (%s)", id, cur.Status)
+		}
+		return fmt.Sprintf("no task #%d", id)
 	}
-	r.store.SetStatus(id, Stopped, StatusFields{})
+	if worker == nil {
+		return fmt.Sprintf("stopped task #%d before its worker started", id) // run closes it
+	}
 	worker.Abort()
 	grace := r.opts.StopGrace
 	if grace == 0 {

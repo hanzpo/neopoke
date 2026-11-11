@@ -17,6 +17,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -237,6 +238,12 @@ func (d *DurableTasks) isSettling(id int64) bool {
 	return d.settling[id] != nil
 }
 
+func (d *DurableTasks) isStarting(id int64) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.starting[id]
+}
+
 func (d *DurableTasks) agentCount(id int64) int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -417,8 +424,26 @@ func (d *DurableTasks) start(t *Task) {
 	}
 	a := AgentOf(t)
 	token := randomHex(16)
+	none := ""
+	// Stopped or closed while the host was slow to answer: drop the window unused.
+	abandon := func() {
+		_ = rx.CloseWindow(windowID)
+		d.d.Store.SetDurable(t.ID, DurableFields{Window: &none, HookToken: &none})
+	}
 	d.d.Store.SetDurable(t.ID, DurableFields{Window: &windowID, HookToken: &token, Cwd: &cwd})
-	d.d.Store.SetStatus(t.ID, Running, StatusFields{Progress: fmt.Sprintf("Starting %s in %s on %s", a.Name(), cwd, host)})
+	if !d.d.Store.Move(t.ID, Running, StatusFields{Progress: fmt.Sprintf("Starting %s in %s on %s", a.Name(), cwd, host)}, Queued) {
+		abandon()
+		return
+	}
+	// Stop and Message wait out a start (see starting), but say so; check before each step
+	// that can't be taken back.
+	cancelled := errors.New("stopped while starting")
+	still := func() error {
+		if cur := d.d.Store.Get(t.ID); cur == nil || cur.Status != Running {
+			return cancelled
+		}
+		return nil
+	}
 	err = func() error {
 		blocks, err := rx.Blocks(windowID)
 		if err != nil {
@@ -443,6 +468,9 @@ func (d *DurableTasks) start(t *Task) {
 		if err := d.run(rx, shellBlock, cd); err != nil {
 			return err
 		}
+		if err := still(); err != nil {
+			return err
+		}
 		if err := d.run(rx, agentBlock, cd+" && "+a.Command(launch)); err != nil {
 			return err
 		}
@@ -453,23 +481,27 @@ func (d *DurableTasks) start(t *Task) {
 		if err != nil {
 			return err
 		}
+		if err := still(); err != nil {
+			return err
+		}
 		if err := d.paste(rx, agentBlock, text); err != nil {
 			return err
 		}
 		d.d.Store.Progress(t.ID, working(t))
 		return nil
 	}()
+	if err != nil && (errors.Is(err, cancelled) || still() != nil) {
+		abandon()
+		return
+	}
 	if err != nil && TransientHostError(err.Error()) {
 		// The link dropped partway through: throw the half-built window away and start
 		// again from scratch on the next tick, as if the host had never answered.
-		_ = rx.CloseWindow(windowID)
-		none := ""
-		d.d.Store.SetDurable(t.ID, DurableFields{Window: &none, HookToken: &none})
-		d.d.Store.SetStatus(t.ID, Queued, StatusFields{Progress: waitingNote(host, err)})
+		abandon()
+		d.d.Store.Move(t.ID, Queued, StatusFields{Progress: waitingNote(host, err)}, Running)
 		return
 	}
-	if err != nil {
-		d.d.Store.SetStatus(t.ID, Failed, StatusFields{Error: fmt.Sprintf("could not start %s: %s", a.Name(), err.Error())})
+	if err != nil && d.d.Store.Move(t.ID, Failed, StatusFields{Error: fmt.Sprintf("could not start %s: %s", a.Name(), err.Error())}, Running) {
 		d.finished(t.ID)
 	}
 }
@@ -614,8 +646,8 @@ func (d *DurableTasks) Hook(id int64, token string, body HookBody) bool {
 		return true
 	}
 	if ev == "UserPromptSubmit" {
-		// Also revives a stopped or finished task when Hanz types into the window himself, and
-		// fires when the agent resumes on its own after background work finishes.
+		// Also revives a stopped task when Hanz types into the window himself, and fires when
+		// the agent resumes on its own after background work finishes. Done stays done.
 		if t.Status != Running {
 			d.d.Store.SetStatus(id, Running, StatusFields{Progress: working(t)})
 		}
@@ -761,7 +793,7 @@ func (d *DurableTasks) Message(id int64, text string, pictures []Picture) (strin
 	if t == nil || Str(t.Window) == "" {
 		return fmt.Sprintf("task #%d has no live window", id), nil
 	}
-	if t.Status == Queued {
+	if t.Status == Queued || d.isStarting(id) {
 		return fmt.Sprintf("task #%d has not started yet", id), nil
 	}
 	host := hostOf(t)
@@ -867,9 +899,13 @@ func (d *DurableTasks) Stop(id int64) (string, error) {
 	if t == nil {
 		return fmt.Sprintf("no task #%d", id), nil
 	}
-	if t.Status == Queued {
-		d.d.Store.SetStatus(id, Stopped, StatusFields{})
+	if t.Status == Queued && d.d.Store.Move(id, Stopped, StatusFields{}, Queued) {
 		return fmt.Sprintf("task #%d removed from queue", id), nil
+	}
+	if d.isStarting(id) {
+		// Its agent isn't up to take keys yet; start sees this and drops the window.
+		d.d.Store.Move(id, Stopped, StatusFields{Progress: "Stopped before it started"}, Queued, Running)
+		return fmt.Sprintf("stopped task #%d before it started", id), nil
 	}
 	if Str(t.Window) != "" {
 		block, err := d.blockOf(t, 0)
@@ -903,7 +939,7 @@ func (d *DurableTasks) Close(id int64) string {
 	none := ""
 	d.d.Store.SetDurable(id, DurableFields{Window: &none})
 	switch t.Status {
-	case Queued, Running, Blocked, Awaiting:
+	case Queued, Running, Blocked, Awaiting, Stopped:
 		d.d.Store.SetStatus(id, Done, StatusFields{Progress: "closed"})
 	}
 	return fmt.Sprintf("closed task #%d", id)
@@ -939,8 +975,9 @@ func (d *DurableTasks) Adopt() {
 			}
 			none := ""
 			d.d.Store.SetDurable(t.ID, DurableFields{Window: &none})
-			// A task that was only waiting for instructions has nothing left to lose.
-			if t.Status == Awaiting {
+			// A task that was only waiting for instructions, or was interrupted and left,
+			// has nothing left to lose.
+			if t.Status == Awaiting || t.Status == Stopped {
 				d.d.Store.SetStatus(t.ID, Done, StatusFields{Progress: "window gone"})
 			} else if t.Status != Done {
 				d.d.Store.SetStatus(t.ID, Failed, StatusFields{Error: "its Rex window is gone"})

@@ -54,7 +54,7 @@ func (h *Hanzpo) key(ctx context.Context, kid string) (*ecdsa.PublicKey, error) 
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, h.JWKSURL, nil)
 	res, err := h.HTTP.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, errFetch{err}
 	}
 	defer res.Body.Close()
 	var set struct {
@@ -63,7 +63,7 @@ func (h *Hanzpo) key(ctx context.Context, kid string) (*ecdsa.PublicKey, error) 
 		} `json:"keys"`
 	}
 	if err := json.NewDecoder(res.Body).Decode(&set); err != nil {
-		return nil, err
+		return nil, errFetch{err}
 	}
 	keys := map[string]*ecdsa.PublicKey{}
 	for _, k := range set.Keys {
@@ -98,7 +98,30 @@ func IsHanzpo(token string) bool {
 	return json.Unmarshal(b, &h) == nil && h.Alg == "ES256"
 }
 
+// errFetch is a failure to reach auth.hanzpo.com's keys, as opposed to a bad token.
+type errFetch struct{ error }
+
+// Verify is who signed the token in, nil for a token that isn't valid here, and an
+// error only when the keys can't be fetched.
 func (h *Hanzpo) Verify(ctx context.Context, token string) (*Identity, error) {
+	id, err := h.check(ctx, token)
+	var fe errFetch
+	if errors.As(err, &fe) {
+		return nil, fe.error
+	}
+	if err != nil {
+		return nil, nil
+	}
+	return id, nil
+}
+
+// Why is why a token is turned down, for tests and logs.
+func (h *Hanzpo) Why(ctx context.Context, token string) error {
+	_, err := h.check(ctx, token)
+	return err
+}
+
+func (h *Hanzpo) check(ctx context.Context, token string) (*Identity, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return nil, errors.New("malformed token")

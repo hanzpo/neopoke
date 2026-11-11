@@ -52,7 +52,7 @@ export const ICONS: Record<View, (size: number, on?: boolean) => ReactNode> = {
   browsers: (s, on) => <Globe size={s} weight={on ? "fill" : "regular"} />,
 };
 const TABBAR: View[] = ["home", "agents", "todos", "chat"];
-export const PRODUCT = "Ariel";
+export const PRODUCT = "Agents";
 type HostFilter = "all" | Host;
 
 function initialView(params: URLSearchParams): View {

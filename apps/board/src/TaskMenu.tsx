@@ -1,11 +1,12 @@
 import { ArrowSquareOut, CheckCircle, Copy, DotsThree, Eye, EyeSlash, GitPullRequest, Stop } from "@phosphor-icons/react";
 import type { Api, Task } from "./api.ts";
-import { IconButton, isFinished, Menu, MenuItem } from "./ui.tsx";
+import { toLoadError } from "./hooks.ts";
+import { IconButton, isFinished, Menu, MenuItem, toast } from "./ui.tsx";
 
 /** What you'd do to a task without opening it, from its card. */
 export function TaskMenu({ api, t, onOpen, onChanged, className = "" }: { api: Api; t: Task; onOpen: () => void; onChanged: () => void; className?: string }) {
   const live = t.status === "running" || t.status === "queued";
-  const run = (p: Promise<unknown>) => void p.then(onChanged, onChanged);
+  const run = (p: Promise<unknown>) => void p.then(onChanged, (e: unknown) => (toast(toLoadError(e).message), onChanged()));
   return (
     <Menu
       align="end"

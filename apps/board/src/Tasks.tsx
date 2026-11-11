@@ -29,10 +29,11 @@ import {
   Trash,
   X,
 } from "@phosphor-icons/react";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import type { Api, Todo, TodoEdit, Todos } from "./api.ts";
+import { useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import type { Api, Todo, TodoEdit } from "./api.ts";
 import { iso, nextWeek, parseDue, shortDate } from "./dates.ts";
-import { IconButton, Menu, MenuItem, STATUS_WORD, StatusIcon } from "./ui.tsx";
+import { toLoadError, useResource, useStored } from "./hooks.ts";
+import { ErrorBanner, IconButton, InlineEdit, Menu, MenuItem, STATUS_WORD, StatusIcon, toast } from "./ui.tsx";
 
 export { shortDate };
 
@@ -46,20 +47,6 @@ const SORTS: { id: Sort; name: string }[] = [
   { id: "due", name: "Due date" },
   { id: "name", name: "Name" },
 ];
-
-function stored<T>(name: string, fallback: T): T {
-  try {
-    const v = localStorage.getItem(name);
-    return v ? (JSON.parse(v) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-function store(name: string, v: unknown) {
-  try {
-    localStorage.setItem(name, JSON.stringify(v));
-  } catch {}
-}
 
 type Node = { t: Todo; children: Todo[] };
 
@@ -86,126 +73,36 @@ function sorted(nodes: Node[], sort: Sort) {
   );
 }
 
-export type Toast = { text: string; undo?: () => void };
+
+/** Runs a call against the to-dos a page shows, with an optional change to show at once. */
+export type TodoAct = (call: () => Promise<unknown>, change?: (items: Todo[]) => Todo[]) => Promise<unknown>;
 
 /** Edits shared by Tasks and Today: optimistic changes, and undo for ticks and deletes. */
-export function useTodoActions(
-  api: Api,
-  load: () => void,
-  setData: (f: (d: Todos | null) => Todos | null) => void,
-  onError: (e: string) => void,
-) {
-  const [toast, setToast] = useState<Toast | null>(null);
-  const patch = useCallback(
-    (t: Todo, change: Partial<Todo> | null) =>
-      setData(
-        (d) =>
-          d && {
-            ...d,
-            items:
-              change === null
-                ? d.items.filter((x) => x.line !== t.line)
-                : d.items.map((x) => (x.line === t.line ? { ...x, ...change } : x)),
-          },
-      ),
-    [setData],
-  );
-  const fail = (e: Error) => (onError(e.message), load());
-  const edit = async (t: Todo, e: TodoEdit, optimistic?: Partial<Todo>) => {
+export function useTodoActions(api: Api, act: TodoAct) {
+  const failed = (e: unknown) => toast({ text: toLoadError(e).message });
+  const patch = (t: Todo, change: Partial<Todo>) => (items: Todo[]) => items.map((x) => (x.line === t.line ? { ...x, ...change } : x));
+  const edit = (t: Todo, e: TodoEdit, optimistic?: Partial<Todo>) => {
     if (e.delete) {
-      patch(t, null);
-      const before = await api.note("to do.md").catch(() => null);
-      return api.editTodo(target(t), e).then(async () => {
-        load();
+      void act(async () => {
+        const before = await api.note("to do.md").catch(() => null);
+        await api.editTodo(target(t), e);
         const after = await api.note("to do.md").catch(() => null);
-        setToast({
+        toast({
           text: "Deleted",
-          undo: before && after ? () => void api.saveNote("to do.md", after.text, after.version, before.text).then(load, fail) : undefined,
+          undo: before && after ? () => void act(() => api.saveNote("to do.md", after.text, after.version, before.text)).catch(failed) : undefined,
         });
-      }, fail);
+      }, (items) => items.filter((x) => x.line !== t.line)).catch(failed);
+      return;
     }
-    if (optimistic) patch(t, optimistic);
-    api.editTodo(target(t), e).then(load, fail);
-    if (e.tick) setToast({ text: "Done", undo: () => void api.editTodo(target(t), { untick: true }).then(load, fail) });
+    void act(() => api.editTodo(target(t), e), optimistic && patch(t, optimistic)).catch(failed);
+    if (e.tick) toast({ text: "Done", undo: () => void act(() => api.editTodo(target(t), { untick: true })).catch(failed) });
   };
-  const run = (t: Todo, after?: () => void) => {
-    patch(t, { task: { id: 0, status: "queued", kind: "ephemeral", title: null, progress: null } });
-    api.runTodo(target(t)).then(() => (load(), after?.()), fail);
-  };
-  return { edit, run, toast, setToast };
-}
-
-export function ToastBar({ toast, onClose }: { toast: Toast | null; onClose: () => void }) {
-  if (!toast) return null;
-  if (!toastIds.has(toast)) toastIds.set(toast, ++toastSeq);
-  return <ToastItem key={toastIds.get(toast)} toast={toast} onClose={onClose} />;
-}
-const toastIds = new WeakMap<Toast, number>();
-let toastSeq = 0;
-
-/** Sonner's rules: 4s on screen, the clock stops while hovered or while the tab is
- *  hidden, a close button, and a flick down dismisses it. */
-function ToastItem({ toast, onClose }: { toast: Toast; onClose: () => void }) {
-  const [paused, setPaused] = useState(false);
-  const [hidden, setHidden] = useState(document.hidden);
-  const [dy, setDy] = useState(0);
-  const left = useRef(4000);
-  useEffect(() => {
-    const v = () => setHidden(document.hidden);
-    document.addEventListener("visibilitychange", v);
-    return () => document.removeEventListener("visibilitychange", v);
-  }, []);
-  useEffect(() => {
-    if (paused || hidden) return;
-    const start = Date.now();
-    const t = setTimeout(onClose, left.current);
-    return () => {
-      clearTimeout(t);
-      left.current -= Date.now() - start;
-    };
-  }, [paused, hidden, onClose]);
-  const drag = (e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest("button")) return;
-    const y0 = e.clientY;
-    const t0 = Date.now();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const move = (m: PointerEvent) => setDy(Math.max(0, m.clientY - y0));
-    const up = (u: PointerEvent) => {
-      removeEventListener("pointermove", move);
-      removeEventListener("pointerup", up);
-      const d = u.clientY - y0;
-      if (d > 40 || d / Math.max(1, Date.now() - t0) > 0.11) onClose();
-      else setDy(0);
-    };
-    addEventListener("pointermove", move);
-    addEventListener("pointerup", up);
-  };
-  return (
-    <div
-      className="toast"
-      role="status"
-      style={dy ? { transform: `translateY(${dy}px)`, transition: "none" } : undefined}
-      onPointerEnter={() => setPaused(true)}
-      onPointerLeave={() => setPaused(false)}
-      onPointerDown={drag}
-    >
-      <span>{toast.text}</span>
-      {toast.undo && (
-        <button
-          className="toast-undo"
-          onClick={() => {
-            toast.undo?.();
-            onClose();
-          }}
-        >
-          Undo
-        </button>
-      )}
-      <IconButton label="Dismiss" className="small toast-close" onClick={onClose}>
-        <X size={12} />
-      </IconButton>
-    </div>
-  );
+  const run = (t: Todo, after?: () => void) =>
+    void act(() => api.runTodo(target(t)), patch(t, { task: { id: 0, status: "queued", kind: "ephemeral", title: null, progress: null } })).then(
+      () => after?.(),
+      failed,
+    );
+  return { edit, run, failed };
 }
 
 /** to do.md as lists you can make, rename, reorder and collapse, with to-dos you drag
@@ -223,32 +120,19 @@ export function TasksView({
   onTasksChanged: () => void;
   extra: ReactNode;
 }) {
-  const [data, setData] = useState<Todos | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const todos = useResource(() => api.todos(), { key: "todos", every: 20_000, on: live });
+  const data = todos.data;
   const [showDone, setShowDone] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
   const [naming, setNaming] = useState<string | null>(null);
   const [newList, setNewList] = useState(false);
-  const [collapsed, setCollapsed] = useState<string[]>(() => stored("todo-collapsed", []));
-  const [sorts, setSorts] = useState<Record<string, Sort>>(() => stored("todo-sorts", {}));
+  const [collapsed, setCollapsed] = useStored<string[]>("todo-collapsed", [], Array.isArray);
+  const [sorts, setSorts] = useStored<Record<string, Sort>>("todo-sorts", {});
   const [dragging, setDragging] = useState<Todo | null>(null);
   const [over, setOver] = useState<string | null>(null);
-  useEffect(() => store("todo-collapsed", collapsed), [collapsed]);
-  useEffect(() => store("todo-sorts", sorts), [sorts]);
 
-  const load = useCallback(() => {
-    api.todos().then(
-      (d) => (setData(d), setError(null)),
-      (e: Error) => setError(e.message),
-    );
-  }, [api]);
-  useEffect(load, [load, live]);
-  useEffect(() => {
-    const t = setInterval(() => !document.hidden && load(), 20_000);
-    return () => clearInterval(t);
-  }, [load]);
-  const { edit, run, toast, setToast } = useTodoActions(api, load, setData, setError);
-  const failed = (e: Error) => (setError(e.message), load());
+  const act: TodoAct = (call, change) => todos.act(call, change && ((d) => ({ ...d, items: change(d.items) })));
+  const { edit, run, failed } = useTodoActions(api, act);
 
   const items = useMemo(() => (data?.items ?? []).filter((t) => showDone || !t.done || t.indent > 0), [data, showDone]);
   const nodes = useMemo(() => tree(items), [items]);
@@ -266,9 +150,9 @@ export function TasksView({
     setAdding(null);
     const { text, due } = parseDue(raw);
     if (!text) return;
-    api.addTodo(text, list || undefined, due ? { due } : undefined).then(load, failed);
+    void act(() => api.addTodo(text, list || undefined, due ? { due } : undefined)).catch(failed);
   };
-  const listOp = (b: Parameters<Api["lists"]>[0]) => api.lists(b).then(load, failed);
+  const listOp = (b: Parameters<Api["lists"]>[0]) => void act(() => api.lists(b)).catch(failed);
 
   const onDragStart = (e: DragStartEvent) => setDragging(byKey.get(String(e.active.id)) ?? null);
   const onDragEnd = (e: DragEndEvent) => {
@@ -295,15 +179,17 @@ export function TasksView({
       }
     }
     if (section(moving) === list && !before && (sorts[list] ?? "manual") !== "manual") return;
-    setData((d) => {
-      if (!d) return d;
-      const rest = d.items.filter((x) => x.line !== moving.line);
-      const moved = { ...moving, heading: [...moving.heading.slice(0, -1), list] };
-      const at = before ? rest.findIndex((x) => target(x) === before) : rest.findLastIndex((x) => section(x) === list) + 1;
-      rest.splice(at < 0 ? rest.length : at, 0, moved);
-      return { ...d, items: rest };
-    });
-    api.moveTodo(target(moving), { list, before: before || undefined, version: data?.version }).then(load, failed);
+    const version = data?.version;
+    void act(
+      () => api.moveTodo(target(moving), { list, before: before || undefined, version }),
+      (items) => {
+        const rest = items.filter((x) => x.line !== moving.line);
+        const moved = { ...moving, heading: [...moving.heading.slice(0, -1), list] };
+        const at = before ? rest.findIndex((x) => target(x) === before) : rest.findLastIndex((x) => section(x) === list) + 1;
+        rest.splice(at < 0 ? rest.length : at, 0, moved);
+        return rest;
+      },
+    ).catch(failed);
   };
 
   const focusRow = (from: HTMLElement, step: number) => {
@@ -337,15 +223,8 @@ export function TasksView({
         {extra}
       </header>
       <div className="view-body view-tasks">
-        {error && (
-          <div className="banner">
-            {error}
-            <IconButton label="Dismiss" className="small" onClick={() => setError(null)}>
-              <X size={12} />
-            </IconButton>
-          </div>
-        )}
-        {!data && !error && (
+        <ErrorBanner error={todos.error} />
+        {!data && !todos.error && (
           <div className="list">
             <div className="group-head skeleton" />
           </div>
@@ -378,19 +257,14 @@ export function TasksView({
                         {shut ? <CaretRight size={12} weight="bold" /> : <CaretDown size={12} weight="bold" />}
                       </IconButton>
                       {naming === h ? (
-                        <input
+                        <InlineEdit
                           className="list-name-input"
-                          autoFocus
-                          defaultValue={h}
-                          onBlur={(e) => {
+                          value={h}
+                          onCommit={(to) => {
                             setNaming(null);
-                            const to = e.currentTarget.value.trim();
-                            if (to && to !== h) void listOp({ op: "rename", name: h, to });
+                            if (to && to !== h) listOp({ op: "rename", name: h, to });
                           }}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") e.currentTarget.blur();
-                            if (e.key === "Escape") setNaming(null);
-                          }}
+                          onCancel={() => setNaming(null)}
                         />
                       ) : (
                         <span className="group-title" onDoubleClick={() => real && setNaming(h)}>
@@ -445,14 +319,14 @@ export function TasksView({
                                   <MenuItem
                                     icon={<ArrowUp size={14} />}
                                     label="Move up"
-                                    onClick={() => (void listOp({ op: "move", name: h, before: lists[li - 1] }), close())}
+                                    onClick={() => (listOp({ op: "move", name: h, before: lists[li - 1] }), close())}
                                   />
                                 )}
                                 {li < headings.length - 1 && (
                                   <MenuItem
                                     icon={<ArrowDown size={14} />}
                                     label="Move down"
-                                    onClick={() => (void listOp({ op: "move", name: h, before: headings[li + 2] ?? "" }), close())}
+                                    onClick={() => (listOp({ op: "move", name: h, before: headings[li + 2] ?? "" }), close())}
                                   />
                                 )}
                                 <MenuItem
@@ -462,7 +336,7 @@ export function TasksView({
                                     close();
                                     const n = (data.items ?? []).filter((t) => section(t) === h).length;
                                     if (!n || confirm(`Delete “${h}” and its ${n} to-do${n === 1 ? "" : "s"}? nsync keeps its history.`))
-                                      void listOp({ op: "delete", name: h });
+                                      listOp({ op: "delete", name: h });
                                   }}
                                 />
                               </>
@@ -495,19 +369,14 @@ export function TasksView({
               {newList ? (
                 <div className="group-head list-head">
                   <span className="list-caret-space" />
-                  <input
+                  <InlineEdit
                     className="list-name-input"
-                    autoFocus
                     placeholder="List name"
-                    onBlur={(e) => {
+                    onCommit={(name) => {
                       setNewList(false);
-                      const name = e.currentTarget.value.trim();
-                      if (name) void listOp({ op: "add", name });
+                      if (name) listOp({ op: "add", name });
                     }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") e.currentTarget.blur();
-                      if (e.key === "Escape") ((e.currentTarget.value = ""), e.currentTarget.blur());
-                    }}
+                    onCancel={() => setNewList(false)}
                   />
                 </div>
               ) : (
@@ -521,7 +390,6 @@ export function TasksView({
           </DndContext>
         )}
       </div>
-      <ToastBar toast={toast} onClose={() => setToast(null)} />
     </>
   );
 }
@@ -574,8 +442,15 @@ function SortableTodo(p: {
   );
 }
 
+/** A new to-do being typed. Enter or leaving it adds it; Escape drops it. `onDone` runs once. */
 export function AddRow({ onDone }: { onDone: (text: string) => void }) {
   const [v, setV] = useState("");
+  const ended = useRef(false);
+  const end = (text: string) => {
+    if (ended.current) return;
+    ended.current = true;
+    onDone(text);
+  };
   const due = parseDue(v).due;
   return (
     <div className="row todo-row adding">
@@ -587,10 +462,11 @@ export function AddRow({ onDone }: { onDone: (text: string) => void }) {
         placeholder="New to-do, e.g. essay fri"
         onChange={(e) => setV(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter") onDone(v);
-          if (e.key === "Escape") onDone("");
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === "Enter") (e.preventDefault(), end(v));
+          if (e.key === "Escape") (e.preventDefault(), end(""));
         }}
-        onBlur={() => onDone(v)}
+        onBlur={() => end(v)}
       />
       {due && (
         <span className="pill">
@@ -624,7 +500,7 @@ function DueMenu({
             autoFocus
             defaultValue={due}
             onChange={(e) => e.currentTarget.value && (onPick(e.currentTarget.value), setPicking(false), close())}
-            onKeyDown={(e) => e.key === "Escape" && setPicking(false)}
+            onKeyDown={(e) => e.key === "Escape" && (e.preventDefault(), setPicking(false))}
           />
         ) : (
           <>
@@ -733,22 +609,16 @@ export function TodoRow({
         {t.done && <Check size={10} weight="bold" />}
       </button>
       {editing ? (
-        <input
+        <InlineEdit
           className="todo-input"
-          autoFocus
-          defaultValue={t.text}
+          value={t.text}
           onPointerDown={(e) => e.stopPropagation()}
-          onKeyDown={(e) => {
-            e.stopPropagation();
-            if (e.key === "Enter") e.currentTarget.blur();
-            if (e.key === "Escape") ((e.currentTarget.value = t.text), e.currentTarget.blur());
-          }}
-          onBlur={(e) => {
+          onCommit={(v) => {
             setEditing(false);
             row.current?.focus();
-            const v = e.currentTarget.value.trim();
             if (v && v !== t.text) onEdit({ text: v }, { text: v });
           }}
+          onCancel={() => (setEditing(false), row.current?.focus())}
         />
       ) : (
         <span className="row-title todo-text" onClick={() => setEditing(true)}>

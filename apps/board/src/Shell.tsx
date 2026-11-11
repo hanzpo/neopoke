@@ -33,7 +33,8 @@ import { TaskPanel } from "./TaskPanel.tsx";
 import { TasksView } from "./Tasks.tsx";
 import { ListView } from "./List.tsx";
 import { TodayView } from "./Today.tsx";
-import { IconButton, Menu, MenuItem, Resizer, usePoll, usePresence, widthVars, type HiddenControls } from "./ui.tsx";
+import { IconButton, Menu, MenuItem, Resizer, toast, Toaster, usePresence, widthVars, type HiddenControls } from "./ui.tsx";
+import { toLoadError, useHotkey, useResource, useStored } from "./hooks.ts";
 import { setPrefs, usePrefs } from "./prefs.ts";
 import { SettingsDialog } from "./Settings.tsx";
 import { UsageCard } from "./UsageCard.tsx";
@@ -85,11 +86,11 @@ function initialMode(params: URLSearchParams): AgentsMode {
 /** The signed-in app: sidebar (or the phone tab bar), the current view or an open task, the new-task dialog and ⌘K. */
 export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpired: () => void }) {
   const live = useLive(api);
-  const { data: polled, error, refresh } = usePoll(() => api.tasks(), live.connected ? 30_000 : 3000, "tasks");
+  const { data: polled, error, refresh } = useResource(() => api.tasks(), { key: "tasks", every: live.connected ? 30_000 : 3000 });
   const tasks = useMergedTasks(polled, live.patches);
-  const { data: usage } = usePoll(() => api.usage(), 60_000, "usage");
-  const { data: agents, refresh: refreshAgents } = usePoll(() => api.agents(), 600_000, "agents");
-  const { data: jobList } = usePoll(() => api.jobs(), 60_000, "jobs-count");
+  const { data: usage } = useResource(() => api.usage(), { key: "usage", every: 60_000 });
+  const { data: agents, refresh: refreshAgents } = useResource(() => api.agents(), { key: "agents", every: 600_000 });
+  const { data: jobList } = useResource(() => api.jobs(), { key: "jobs-count", every: 60_000 });
   const reviewing = jobList?.jobs.filter((j) => j.stage === "review").length ?? 0;
   const [settings, setSettings] = useState(false);
   const prefs = usePrefs();
@@ -105,22 +106,11 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   const [note, setNote] = useState<string | null>(() => params.get("note"));
   // Polled everywhere so the tab can say when Duo is waiting on a passcode; fast while a login runs.
   const [loginsFast, setLoginsFast] = useState(false);
-  const logins = usePoll(() => api.logins(), loginsFast ? 1000 : view === "browsers" ? 4000 : 10_000, "logins");
+  const logins = useResource(() => api.logins(), { key: "logins", every: loginsFast ? 1000 : view === "browsers" ? 4000 : 10_000 });
   const loginRunning = !!logins.data?.live?.running || !!logins.data?.sites.some((s) => s.running);
   useEffect(() => setLoginsFast(loginRunning), [loginRunning]);
   const codeWanted = logins.data?.sites.filter((s) => s.waitingForCode).length ?? 0;
-  const [showHidden, setShowHidden] = useState(() => {
-    try {
-      return localStorage.getItem("agents-show-hidden") === "1";
-    } catch {
-      return false;
-    }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem("agents-show-hidden", showHidden ? "1" : "0");
-    } catch {}
-  }, [showHidden]);
+  const [showHidden, setShowHidden] = useStored("agents-shows-hidden", false);
   const [open, setOpen] = useState<number | null>(Number(params.get("task")) || null);
   const [chat, setChat] = useState<number | null>(Number(params.get("chat")) || null);
   const [query, setQuery] = useState("");
@@ -133,7 +123,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
     if (live.epoch > 1) refresh();
   }, [live.epoch, refresh]);
   useEffect(() => {
-    if (error === "auth" || logins.error === "auth" || live.expired) onExpired();
+    if (error?.kind === "auth" || logins.error?.kind === "auth" || live.expired) onExpired();
   }, [error, logins.error, live.expired, onExpired]);
   useEffect(() => {
     const u = new URL(location.href);
@@ -207,32 +197,11 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
       removeEventListener("focusout", off);
     };
   }, []);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
-        e.preventDefault();
-        setSettings(true);
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
-        e.preventDefault();
-        setPrefs((p) => ({ sidebar: !p.sidebar }));
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setPalette((p) => !p);
-        return;
-      }
-      const t = e.target;
-      const typing = t instanceof HTMLElement && (/^(TEXTAREA|INPUT|SELECT)$/.test(t.tagName) || t.isContentEditable);
-      if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "c") (e.preventDefault(), setCreating(""));
-      if (e.key === "/") (e.preventDefault(), setView("agents"), setFiltering(true));
-    };
-    addEventListener("keydown", k);
-    return () => removeEventListener("keydown", k);
-  }, []);
+  useHotkey("mod+,", () => setSettings(true));
+  useHotkey("mod+\\", () => setPrefs((p) => ({ sidebar: !p.sidebar })));
+  useHotkey("mod+k", () => setPalette((p) => !p));
+  useHotkey("c", () => setCreating(""));
+  useHotkey("/", () => (setView("agents"), setFiltering(true)));
 
   const q = query.trim().toLowerCase();
   const matches = (t: Task) =>
@@ -245,12 +214,12 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
     showHidden,
     toggle: () => setShowHidden(!showHidden),
     count: all.filter((t) => t.hidden && t.kind === "durable").length,
-    hideAll: () => void api.hideFinished("durable").then(refresh, () => {}),
+    hideAll: () => void api.hideFinished("durable").then(refresh, (e: unknown) => toast(toLoadError(e).message)),
   };
   const quickHidden: HiddenControls = {
     ...hiddenControls,
     count: all.filter((t) => t.hidden && t.kind === "ephemeral").length,
-    hideAll: () => void api.hideFinished("ephemeral").then(refresh, () => {}),
+    hideAll: () => void api.hideFinished("ephemeral").then(refresh, (e: unknown) => toast(toLoadError(e).message)),
   };
   const waiting = all.filter((t) => t.status === "blocked").length;
   const waitingAgents = all.filter((t) => t.status === "blocked" && t.kind === "durable").length;
@@ -410,9 +379,13 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             <SidebarSimple size={15} />
           </IconButton>
         )}
-        {problem && problem !== "auth" && <div className="banner">{problem}</div>}
+        {problem && problem.kind !== "auth" && (
+          <div className="banner" role="alert">
+            {problem.message}
+          </div>
+        )}
         {current ? (
-          <TaskPanel api={api} task={current} onClose={closeTask} onChanged={refresh} />
+          <TaskPanel key={current.id} api={api} task={current} onClose={closeTask} onChanged={refresh} />
         ) : view === "chat" ? (
           <Chat api={api} extra={more} />
         ) : view === "jobs" ? (
@@ -483,9 +456,10 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             onChat={setChat}
           />
         ) : (
-          <BrowsersView api={api} logins={logins.data} loginsError={logins.error} refreshLogins={logins.refresh} extra={more} />
+          <BrowsersView api={api} logins={logins.data} loginsError={logins.error?.message ?? null} refreshLogins={logins.refresh} extra={more} />
         )}
       </main>
+      <Toaster />
 
       <nav className="tabbar" aria-label="Sections">
         <div className="tabbar-tabs">

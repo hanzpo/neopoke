@@ -5,7 +5,8 @@ import { HostIcon, hostName } from "./hosts.tsx";
 import { PRChip } from "./pr.tsx";
 import { HOSTS } from "./hosts.tsx";
 import { TaskMenu } from "./TaskMenu.tsx";
-import { ago, IconButton, isFinished, Menu, MenuItem, STATUS_WORD, StatusIcon, type HiddenControls } from "./ui.tsx";
+import { toLoadError, useSaver, useStored } from "./hooks.ts";
+import { ago, ErrorBanner, IconButton, InlineEdit, isFinished, Menu, MenuItem, STATUS_WORD, StatusIcon, type HiddenControls } from "./ui.tsx";
 
 const CARD_W = 280;
 const CARD_H = 132;
@@ -34,50 +35,33 @@ export function CanvasView({
   hidden: HiddenControls;
   onChanged: () => void;
 }) {
-  const [showFinished, setShowFinished] = useState(() => {
-    try {
-      return localStorage.getItem("canvas-finished") !== "0";
-    } catch {
-      return true;
-    }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem("canvas-finished", showFinished ? "1" : "0");
-    } catch {}
-  }, [showFinished]);
+  const [showFinished, setShowFinished] = useStored("canvas-shows-finished", true);
   const tasks = useMemo(() => all.filter((t) => showFinished || !isFinished(t.status)), [all, showFinished]);
   const finished = all.filter((t) => isFinished(t.status) && !t.hidden).length;
   const [layout, setLayout] = useState<Layout | null>(null);
-  const [view, setView] = useState(() => readView());
+  const [view, setView] = useStored("canvas-view", { x: 0, y: 0, z: 1 }, isView);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [naming, setNaming] = useState<string | null>(null);
   const surface = useRef<HTMLDivElement>(null);
   const save = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  useEffect(() => {
-    let live = true;
-    api.canvas().then(
-      (l) => live && setLayout(l),
-      () => live && setLayout({ cards: {}, groups: [] }),
-    );
-    return () => {
-      live = false;
-    };
+  const [error, setError] = useState<string | null>(null);
+  // A layout that failed to load stays unloaded: placing cards on an empty one would save
+  // over the real layout.
+  const load = useCallback(() => {
+    setError(null);
+    return api.canvas().then(setLayout, (e: unknown) => setError(toLoadError(e).message));
   }, [api]);
-  useEffect(() => {
-    try {
-      localStorage.setItem("canvas-view", JSON.stringify(view));
-    } catch {}
-  }, [view]);
+  useEffect(() => void load(), [load]);
+  const send = useSaver(api.saveCanvas, () => setError(null), (e) => setError(`The layout isn't saved: ${e}`));
 
   const commit = useCallback(
     (next: Layout) => {
       setLayout(next);
       clearTimeout(save.current);
-      save.current = setTimeout(() => void api.saveCanvas(next).catch(() => {}), 400);
+      save.current = setTimeout(() => send(next), 400);
     },
-    [api],
+    [send],
   );
 
   const placed = layout?.cards ?? {};
@@ -164,7 +148,19 @@ export function CanvasView({
     setView({ z, x: (r.width - (maxX - minX) * z) / 2 - minX * z, y: (r.height - (maxY - minY) * z) / 2 - minY * z });
   };
 
-  if (!layout) return <div className="canvas skeleton" />;
+  if (!layout)
+    return error ? (
+      <div className="canvas">
+        <div className="banner" role="alert">
+          {error}
+          <button className="btn btn-secondary small" onClick={() => void load()}>
+            Try again
+          </button>
+        </div>
+      </div>
+    ) : (
+      <div className="canvas skeleton" />
+    );
 
   return (
     <div
@@ -177,6 +173,7 @@ export function CanvasView({
       onPointerCancel={onUp}
       style={{ backgroundPosition: `${view.x}px ${view.y}px`, backgroundSize: `${24 * view.z}px ${24 * view.z}px` }}
     >
+      <ErrorBanner error={error} />
       <div className="canvas-world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.z})` }}>
         {layout.groups.map((g) => (
           <section key={g.id} className="frame" style={{ left: g.x, top: g.y, width: g.w, height: g.h }}>
@@ -191,16 +188,15 @@ export function CanvasView({
               onDoubleClick={() => setNaming(g.id)}
             >
               {naming === g.id ? (
-                <input
+                <InlineEdit
                   className="frame-name-input"
-                  autoFocus
-                  defaultValue={g.name}
+                  value={g.name}
                   onPointerDown={(e) => e.stopPropagation()}
-                  onBlur={(e) => {
+                  onCommit={(name) => {
                     setNaming(null);
-                    commit({ ...layout, groups: layout.groups.map((x) => (x.id === g.id ? { ...x, name: e.currentTarget.value.trim() || x.name } : x)) });
+                    if (name && name !== g.name) commit({ ...layout, groups: layout.groups.map((x) => (x.id === g.id ? { ...x, name } : x)) });
                   }}
-                  onKeyDown={(e) => (e.key === "Enter" || e.key === "Escape") && e.currentTarget.blur()}
+                  onCancel={() => setNaming(null)}
                 />
               ) : (
                 <span className="frame-name">{g.name}</span>
@@ -389,10 +385,7 @@ const contains = (g: Group, p: { x: number; y: number }) => p.x >= g.x && p.y >=
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const snap = (n: number) => Math.round(n / 4) * 4;
 
-function readView() {
-  try {
-    const v = JSON.parse(localStorage.getItem("canvas-view") ?? "");
-    if (typeof v.x === "number" && typeof v.y === "number" && typeof v.z === "number") return v as { x: number; y: number; z: number };
-  } catch {}
-  return { x: 0, y: 0, z: 1 };
+function isView(v: unknown): boolean {
+  const o = v as { x?: unknown; y?: unknown; z?: unknown } | null;
+  return !!o && typeof o.x === "number" && typeof o.y === "number" && typeof o.z === "number";
 }

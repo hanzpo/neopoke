@@ -18,7 +18,8 @@ import { HostIcon, hostName } from "./hosts.tsx";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
 import { GAP, stamp } from "./Chat.tsx";
 import { PRButton, PRDetails } from "./pr.tsx";
-import { Button, ChatInput, duration, IconButton, Initial, Lozenge, Md, STATUS_WORD, StatusIcon, StickyScroll, usePoll, usePresence, Who, Resizer } from "./ui.tsx";
+import { Button, ChatInput, duration, IconButton, Initial, Lozenge, Md, STATUS_WORD, StatusIcon, StickyScroll, toast, Who, Resizer } from "./ui.tsx";
+import { toLoadError, useAction, useEscape, usePending, useResource, useStored } from "./hooks.ts";
 
 type Tab = "conversation" | "terminal" | "activity";
 
@@ -28,49 +29,21 @@ const INFO = "neo-panel-info";
 export function TaskPanel({ api, task, onClose, onChanged, embedded }: { api: Api; task: Task; onClose: () => void; onChanged: () => void; embedded?: boolean }) {
   const durable = task.kind === "durable";
   const [tab, setTab] = useState<Tab>("conversation");
-  const [note, setNote] = useState<string | null>(null);
-  const toast = usePresence(note, 160);
+  const setNote = (text: string) => toast({ text });
   const [goalOpen, setGoalOpen] = useState(false);
-  const [info, setInfo] = useState(() => {
-    try {
-      return localStorage.getItem(INFO) !== "0";
-    } catch {
-      return true;
-    }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem(INFO, info ? "1" : "0");
-    } catch {}
-  }, [info]);
-  useEffect(() => {
-    setTab("conversation");
-    setNote(null);
-    setGoalOpen(false);
-  }, [task.id, durable]);
-  useEffect(() => {
-    if (!note) return;
-    const t = setTimeout(() => setNote(null), 4000);
-    return () => clearTimeout(t);
-  }, [note]);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => {
-      const typing = e.target instanceof HTMLElement && (/^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable);
-      if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "Escape" && !embedded) onClose();
-    };
-    addEventListener("keydown", k);
-    return () => removeEventListener("keydown", k);
-  }, [onClose, embedded]);
+  const [info, setInfo] = useStored(INFO, true);
+  useEscape(onClose, !embedded, { page: true });
 
-  const act = async (p: Promise<{ message: string }>) => {
+  // Stop, close and the rest: one at a time, so a double click sends one request.
+  const action = useAction(async (call: () => Promise<{ message: string }>) => {
     try {
-      setNote((await p).message);
+      setNote((await call()).message);
       onChanged();
     } catch (e) {
-      setNote((e as Error).message);
+      setNote(toLoadError(e).message);
     }
-  };
+  });
+  const act = (call: () => Promise<{ message: string }>) => void action.run(call);
   const copy = (text: string, what: string) => void navigator.clipboard.writeText(text).then(() => setNote(`Copied ${what}.`));
   const live = task.status === "running" || task.status === "blocked" || task.status === "queued";
   const tabs: { key: Tab; label: string }[] = durable
@@ -130,7 +103,7 @@ export function TaskPanel({ api, task, onClose, onChanged, embedded }: { api: Ap
           {/* While it works, the composer's stop button interrupts; the bar's is for the other tabs.
               A blocked agent is only waiting on an answer, so there is nothing to interrupt. */}
           {live && !(tab === "conversation" && task.status === "running") && !(durable && task.status === "blocked") && (
-            <Button onClick={() => void act(api.stop(task.id))}>
+            <Button onClick={() => act(() => api.stop(task.id))}>
               <Stop size={14} />
               <span className="btn-label">{task.status === "queued" ? "Cancel" : durable ? "Interrupt" : "Stop"}</span>
             </Button>
@@ -138,7 +111,7 @@ export function TaskPanel({ api, task, onClose, onChanged, embedded }: { api: Ap
           {(task.status === "done" || task.status === "failed" || task.status === "stopped") && (
             <Button
               onClick={() =>
-                void act(
+                act(() =>
                   api.hide(task.id, !task.hidden).then((r) => ({
                     message: r.ok
                       ? task.hidden
@@ -157,7 +130,7 @@ export function TaskPanel({ api, task, onClose, onChanged, embedded }: { api: Ap
           {durable && task.window && (
             <Button
               variant={task.status === "awaiting" ? "primary" : "secondary"}
-              onClick={() => confirm(`Mark task #${task.id} done and close its window?`) && void act(api.close(task.id))}
+              onClick={() => confirm(`Mark task #${task.id} done and close its window?`) && act(() => api.close(task.id))}
             >
               <CheckCircle size={14} />
               <span className="btn-label">{task.status === "done" ? "Close window" : "Mark done"}</span>
@@ -173,11 +146,6 @@ export function TaskPanel({ api, task, onClose, onChanged, embedded }: { api: Ap
           </IconButton>
         </div>
       </header>
-      {toast.value && (
-        <div className={`toast ${toast.leaving ? "leaving" : ""}`} role="status">
-          {toast.value}
-        </div>
-      )}
 
       <div className={`issue-grid ${info ? "" : "no-info"}`}>
         <div className="issue-main">
@@ -196,7 +164,7 @@ export function TaskPanel({ api, task, onClose, onChanged, embedded }: { api: Ap
             </button>
           )}
           {tab === "conversation" && (
-            <Conversation api={api} task={task} intro={intro} onChanged={onChanged} onStop={() => void act(api.stop(task.id))} />
+            <Conversation api={api} task={task} intro={intro} onChanged={onChanged} onStop={() => act(() => api.stop(task.id))} />
           )}
           {tab === "terminal" && <Terminal api={api} task={task} onNote={setNote} onChanged={onChanged} />}
           {tab === "activity" && <Activity api={api} task={task} />}
@@ -284,24 +252,22 @@ function Conversation({
   onChanged: () => void;
   onStop: () => void;
 }) {
-  const { data, error } = usePoll(() => api.transcript(task.id), 2500, `t${task.id}`);
-  const [pending, setPending] = useState<{ text: string; at: number; pictures: Picture[] }[]>([]);
+  const { data, error } = useResource(() => api.transcript(task.id), { key: `t${task.id}`, every: 2500 });
   const pics = usePictures();
   const [viewing, setViewing] = useState<string | null>(null);
   const closeViewer = useCallback(() => setViewing(null), []);
   // A sent message shows at once, and drops out when the transcript has it. Matched by text
   // and time, not by counting: the transcript is only the last 200 entries.
-  const shown = pending.filter((p) => !data?.some((e) => landed(e, p)));
+  const { shown, send } = usePending(`task-${task.id}`, data, landed);
   const blocks = useMemo(() => toBlocks(data ?? []), [data]);
   const working = task.status === "running";
   const durable = task.kind === "durable";
   // The transcript only has finished messages; the reply being written comes off the agent's screen.
   const streaming = durable && working;
-  const { data: draftData } = usePoll(
-    () => (streaming ? api.draft(task.id) : Promise.resolve({ text: "" })),
-    1000,
-    `d${task.id}-${streaming}`,
-  );
+  const { data: draftData } = useResource(() => (streaming ? api.draft(task.id) : Promise.resolve({ text: "" })), {
+    key: `d${task.id}-${streaming}`,
+    every: streaming ? 1000 : 0,
+  });
   const draft = streaming ? unfinished(draftData?.text ?? "", data ?? []) : "";
   const who = durable ? agentName(task) : "Worker";
   // Durable tasks take messages while their window is open; quick jobs only while running or blocked.
@@ -313,7 +279,7 @@ function Conversation({
         <div className="thread">
           {intro}
           {!data && !error && <p className="quiet">Loading…</p>}
-          {error && error !== "auth" && <p className="quiet">{error}</p>}
+          {error?.kind === "failed" && <p className="quiet">{error.message}</p>}
           {blocks.map((b, i) => {
             if (b.kind === "compact") return <Compacted key={i} e={b.e} />;
             const top = b.kind === "say" ? stampAt(b.e.ts, prevTs(blocks, i)) : null;
@@ -369,12 +335,11 @@ function Conversation({
             }
             onSend={async (text) => {
               const sending = pics.take();
-              const entry = { text, at: Date.now(), pictures: sending };
-              setPending((p) => [...p, entry]);
-              await api.message(task.id, text, sending.length ? sending.map((x) => x.data) : undefined).catch((e: Error) => {
-                setPending((p) => p.filter((x) => x !== entry));
-                pics.restore(sending, `Not sent: ${e.message}`);
-              });
+              await send(
+                { text, at: Date.now(), pictures: sending },
+                () => api.message(task.id, text, sending.length ? sending.map((x) => x.data) : undefined),
+                (e) => pics.restore(sending, `Not sent: ${e}`),
+              );
               onChanged();
             }}
           />
@@ -391,7 +356,7 @@ const plain = (s: string) => s.replace(/\s+/g, " ").trim();
 const letters = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /** Whether a transcript entry is the message sent at p.at (a minute's grace for clock skew). */
-function landed(e: TranscriptEntry, p: { text: string; at: number }) {
+function landed(e: TranscriptEntry, p: { text: string; at: number; pictures: Picture[] }) {
   if (e.role !== "user" || e.kind !== "text" || !e.ts || Date.parse(e.ts) < p.at - 60_000) return false;
   return p.text.trim() ? plain(e.text) === plain(p.text) : !!e.images?.length;
 }
@@ -654,7 +619,7 @@ function TermView({ api, task, pane }: { api: Api; task: number; pane: number })
 const EVENT_WORD: Record<string, string> = { status: "Status", progress: "Progress", steer: "You / neo", message: "Note" };
 
 function Activity({ api, task }: { api: Api; task: Task }) {
-  const { data } = usePoll(() => api.task(task.id), 3000, `a${task.id}`);
+  const { data } = useResource(() => api.task(task.id), { key: `a${task.id}`, every: 3000 });
   const events = data?.events ?? [];
   return (
     <div className="convo">

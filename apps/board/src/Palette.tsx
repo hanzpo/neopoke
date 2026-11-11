@@ -2,6 +2,7 @@ import { CheckCircle, FileText, MagnifyingGlass, NotePencil, Plus } from "@phosp
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Api, Hit, Task } from "./api.ts";
 import { ICONS, TITLES, type View } from "./Shell.tsx";
+import { useEscape, useSearch } from "./hooks.ts";
 import { StatusIcon } from "./ui.tsx";
 
 type Item = { key: string; icon: ReactNode; label: string; hint?: string; run: () => void };
@@ -26,15 +27,11 @@ export function Palette({
 }) {
   const [q, setQ] = useState("");
   const [at, setAt] = useState(0);
-  const [hits, setHits] = useState<Hit[]>([]);
+  const hits = (useSearch((q) => api.searchNotes(q), q, [] as Hit[], 120) ?? []).slice(0, 8);
   const [note, setNote] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
+  useEscape(onClose);
 
-  useEffect(() => {
-    if (!q.trim()) return setHits([]);
-    const t = setTimeout(() => void api.searchNotes(q).then((h) => setHits(h.slice(0, 8)), () => setHits([])), 120);
-    return () => clearTimeout(t);
-  }, [api, q]);
 
   const items = useMemo<Item[]>(() => {
     const s = q.trim().toLowerCase();
@@ -87,7 +84,6 @@ export function Palette({
             placeholder="Search tasks and notes, or type a task or to-do"
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Escape") onClose();
               if (e.key === "ArrowDown") (e.preventDefault(), setAt((a) => Math.min(items.length - 1, a + 1)));
               if (e.key === "ArrowUp") (e.preventDefault(), setAt((a) => Math.max(0, a - 1)));
               if (e.key === "Enter") (e.preventDefault(), items[at]?.run());

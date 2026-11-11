@@ -2,6 +2,7 @@ import { CaretLeft, MagnifyingGlass, NotePencil } from "@phosphor-icons/react";
 import { useMemo, useState } from "react";
 import type { Api, Task } from "./api.ts";
 import { TaskPanel } from "./TaskPanel.tsx";
+import { toLoadError } from "./hooks.ts";
 import { ago, ChatInput, IconButton, isFinished, Resizer, StatusIcon } from "./ui.tsx";
 
 const day = (iso: string | null) => {
@@ -88,10 +89,13 @@ function NewChat({ api, onCreated, onBack }: { api: Api; onCreated: (t: Task) =>
           autoFocus
           placeholder="Describe the outcome and what done looks like"
           onSend={(goal) =>
-            api.create({ goal, kind: "durable" }).then(onCreated, (e: Error) => {
-              setError(e.message);
-              throw e;
-            })
+            api.create({ goal, kind: "durable" }).then(
+              (t) => (setError(null), onCreated(t)),
+              (e: unknown) => {
+                setError(toLoadError(e).message);
+                throw e;
+              },
+            )
           }
         />
         {error && <div className="form-error">{error}</div>}

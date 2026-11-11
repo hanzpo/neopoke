@@ -1,9 +1,10 @@
 import { CaretRight, FolderSimple, Robot, X } from "@phosphor-icons/react";
 import { HOSTS, HostIcon, hostName } from "./hosts.tsx";
-import { useEffect, useState, type FormEvent } from "react";
-import type { Agent, Api, Host, Task } from "./api.ts";
+import { useState, type FormEvent } from "react";
+import type { Api, Host, Task } from "./api.ts";
 import mark from "./logo-mark.svg";
 import { imageFiles, usePictures } from "./pictures.tsx";
+import { useAction, useEscape, useResource } from "./hooks.ts";
 import { Button, IconButton, Menu, MenuItem } from "./ui.tsx";
 
 export function NewTask({
@@ -24,45 +25,28 @@ export function NewTask({
   const [goal, setGoal] = useState(initialGoal);
   const [host, setHost] = useState<Host>("ec2");
   const [cwd, setCwd] = useState("");
-  const [agents, setAgents] = useState<Agent[]>([]);
-  const [agent, setAgent] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const agents = useResource(() => api.agents(), { key: "agents" }).data ?? [];
+  const [picked, setAgent] = useState<string | null>(null);
+  const agent = picked ?? agents.find((x) => x.default)?.id ?? null;
   const pics = usePictures();
-  const submit = async (e?: FormEvent) => {
+  const create = useAction(async () =>
+    onCreated(
+      await api.create({
+        goal: goal.trim(),
+        kind: "durable",
+        host,
+        cwd: cwd.trim() || undefined,
+        agent: agent ?? undefined,
+        images: pics.pictures.length ? pics.pictures.map((p) => p.data) : undefined,
+      }),
+    ),
+  );
+  const { busy, error: err } = create;
+  const submit = (e?: FormEvent) => {
     e?.preventDefault();
-    if (!goal.trim() || busy) return;
-    setBusy(true);
-    try {
-      onCreated(
-        await api.create({
-          goal: goal.trim(),
-          kind: "durable",
-          host,
-          cwd: cwd.trim() || undefined,
-          agent: agent ?? undefined,
-          images: pics.pictures.length ? pics.pictures.map((p) => p.data) : undefined,
-        }),
-      );
-    } catch (e2) {
-      setErr((e2 as Error).message);
-      setBusy(false);
-    }
+    if (goal.trim()) void create.run();
   };
-  useEffect(() => {
-    api.agents().then(
-      (list) => {
-        setAgents(list);
-        setAgent((a) => a ?? list.find((x) => x.default)?.id ?? null);
-      },
-      () => {},
-    );
-  }, [api]);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    addEventListener("keydown", k);
-    return () => removeEventListener("keydown", k);
-  }, [onClose]);
+  useEscape(onClose);
   return (
     <>
       <div className={`scrim ${leaving ? "leaving" : ""}`} onClick={onClose} />

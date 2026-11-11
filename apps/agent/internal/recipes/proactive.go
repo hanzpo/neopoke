@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -188,9 +189,16 @@ func (p *proactive) triage(j jev.Evaluator) error {
 		return err
 	}
 	list := arr(res)
+	interrupt := p.settings.Bool("email.urgent_interrupt")
 	if len(list) == 0 {
-		p.env.logf("triage: nothing new")
-		return nil
+		owed := []string{}
+		if interrupt {
+			owed = p.owedInterrupts(owed)
+		}
+		if len(owed) == 0 {
+			p.env.logf("triage: nothing new")
+			return nil
+		}
 	}
 	urgent := ProcessTriageMessages(list, TriageMessageDeps{
 		IsSeen: func(id string) bool {
@@ -237,6 +245,9 @@ func (p *proactive) triage(j jev.Evaluator) error {
 		},
 		LogFailure: func(ref, diag string) { p.env.errorf("triage: scoring failed %s error=%s", ref, diag) },
 	})
+	if interrupt {
+		urgent = p.owedInterrupts(urgent)
+	}
 	added, calErr := p.calendarFromMail()
 	if len(urgent) == 0 && len(added) == 0 {
 		return calErr
@@ -274,6 +285,29 @@ func (p *proactive) triage(j jev.Evaluator) error {
 		}
 	}
 	return calErr
+}
+
+// owedInterrupts adds to urgent the recent messages that called for a ping but never got
+// one: a message is stored as seen before the ping goes out, so a post that failed (or a
+// restart in between) would otherwise drop it until the morning brief.
+func (p *proactive) owedInterrupts(urgent []string) []string {
+	rows, err := p.db.Query(`select message_id, coalesce(from_addr,''), coalesce(subject,''), coalesce(snippet,''), coalesce(needs_action,0), coalesce(urgency,0), coalesce(stakes,0), coalesce(injection,0)
+		from email_triage where interrupted_at is null and briefed_at is null and seen_at > ? order by seen_at`, isoString(p.env.Now().Add(-6*time.Hour)))
+	if err != nil {
+		return urgent
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m InboxMessage
+		var sc TriageScore
+		if rows.Scan(&m.ID, &m.From, &m.Subject, &m.Snippet, &sc.Needs, &sc.Urgency, &sc.Stakes, &sc.Injection) != nil {
+			continue
+		}
+		if ShouldInterrupt(m, sc) && !slices.Contains(urgent, m.ID) {
+			urgent = append(urgent, m.ID)
+		}
+	}
+	return urgent
 }
 
 // nullStr is a nullable column as a template literal shows it.
@@ -413,7 +447,8 @@ func (p *proactive) brief() error {
 		return err
 	}
 	return db.RetryBusy(func() error {
-		_, err := p.db.Exec("update email_triage set briefed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') where briefed_at is null")
+		// Mail that arrived while the brief was being written wasn't in it.
+		_, err := p.db.Exec("update email_triage set briefed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') where briefed_at is null and seen_at <= ?", isoString(now))
 		return err
 	})
 }

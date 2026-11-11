@@ -244,3 +244,37 @@ func TestPostMatrixFallsBackToMatrix(t *testing.T) {
 		t.Fatal(te.errs.String())
 	}
 }
+
+func TestTriageSendsAnUrgentPingThatFailedLastTime(t *testing.T) {
+	te := newTestEnv(t, func(r seen) (int, string, map[string]string) {
+		if r.Path == "/email/search" {
+			return 200, `[]`, nil
+		}
+		return 404, "", nil
+	})
+	te.set(t, "inbox.room", "!inbox")
+	te.Jev = &fakeJev{configured: true}
+	if err := runProactive(te.Env, []string{"triage"}); err != nil { // creates the tables
+		t.Fatal(err)
+	}
+	te.daemon.reset()
+	// Scored and stored last run, but the post failed, so interrupted_at is empty.
+	if _, err := te.DB.Exec(`insert into email_triage (message_id, from_addr, subject, snippet, needs_action, urgency, injection, stakes, seen_at) values ('u1', 'Prof <p@x>', 'Exam moved to today', 'Room changed', 0.9, 3, 0.0, 0.2, ?)`, isoString(time.Now().Add(-10*time.Minute))); err != nil {
+		t.Fatal(err)
+	}
+	if err := runProactive(te.Env, []string{"triage"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := te.notices(); len(n) != 1 || !strings.Contains(n[0]["text"].(string), "Exam moved to today") {
+		t.Fatalf("%v", n)
+	}
+	if te.str(t, "select interrupted_at from email_triage where message_id='u1'") == "" {
+		t.Fatal("not marked as pinged")
+	}
+	if err := runProactive(te.Env, []string{"triage"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := te.notices(); len(n) != 1 {
+		t.Fatalf("pinged twice: %v", n)
+	}
+}

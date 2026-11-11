@@ -747,9 +747,6 @@ func (s *swejobs) collect(cat *Catalogue) ([]sourceResult, []string, error) {
 			wait, span = maintenanceAlertMinutes*time.Minute, "12 hours"
 		}
 		if f.alerted == 0 && now.Sub(first) >= wait {
-			if _, err := s.db.Exec("update swejobs_sources set alerted = 1 where source = ?", sp.name); err != nil {
-				return err
-			}
 			room, err := s.errorsRoom()
 			if err != nil {
 				return err
@@ -767,7 +764,12 @@ func (s *swejobs) collect(cat *Catalogue) ([]sourceResult, []string, error) {
 			}); err != nil {
 				fmt.Fprintf(os.Stderr, "swejobs: reporting %s: %v\n", sp.name, err)
 			}
-			return s.env.postMatrix(room, fmt.Sprintf("swejobs: %s has failed for %s (%s). Its postings are not being watched until it recovers.", sp.name, span, msg), false, swejobsActor)
+			// Marked only once it has gone out, so a failed post is tried again next run.
+			if err := s.env.postMatrix(room, fmt.Sprintf("swejobs: %s has failed for %s (%s). Its postings are not being watched until it recovers.", sp.name, span, msg), false, swejobsActor); err != nil {
+				return err
+			}
+			_, err = s.db.Exec("update swejobs_sources set alerted = 1 where source = ?", sp.name)
+			return err
 		}
 		return nil
 	}

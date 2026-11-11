@@ -58,6 +58,9 @@ type Options struct {
 	OnDelta  func(delta string)
 	OnTool   func(name string)
 	OnEntry  func(Entry)
+	// StopWait is how long a timed-out turn may take to stop before the next prompt is
+	// sent anyway. Default 10s.
+	StopWait time.Duration
 }
 
 type pending struct {
@@ -75,6 +78,8 @@ type pending struct {
 	// modelErr: the latest model call failed (bad key, quota, outage). A later call that
 	// succeeds clears it; if it is still set when the turn settles, the turn fails.
 	modelErr string
+	// aborted: Abort was called on this turn, so it ends with the text it has.
+	aborted bool
 }
 
 // endReplies closes the answer stream. Called once, by whoever takes x off the Pi.
@@ -99,14 +104,16 @@ type result struct {
 
 // Pi is one running pi process.
 type Pi struct {
-	opts     Options
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
-	mu       sync.Mutex
-	queue    []*pending
-	current  *pending
-	closed   bool
-	aborting bool
+	opts    Options
+	cmd     *exec.Cmd
+	stdin   io.WriteCloser
+	mu      sync.Mutex
+	queue   []*pending
+	current *pending
+	closed  bool
+	// stopping: a turn timed out and pi was told to abort it. Until pi settles, its events
+	// belong to that turn, so the next prompt waits.
+	stopping bool
 	exited   chan struct{}
 	// steers are messages steered into the current prompt that pi has not delivered yet.
 	steers []*steered
@@ -273,7 +280,14 @@ func exitCode(c int) string {
 func (p *Pi) onEvent(ev map[string]any, line string) {
 	p.mu.Lock()
 	cur := p.current
+	settledOld := cur == nil && p.stopping && ev["type"] == "agent_settled"
+	if settledOld {
+		p.stopping = false
+	}
 	p.mu.Unlock()
+	if settledOld {
+		p.pump()
+	}
 	if cur == nil {
 		return
 	}
@@ -529,8 +543,7 @@ func (p *Pi) finish(err error) {
 	switch {
 	case err != nil:
 		r.err = err
-	case p.aborting:
-		p.aborting = false
+	case cur.aborted:
 		r.reply = cur.text
 		if r.reply == "" {
 			r.reply = "(stopped)"
@@ -568,7 +581,7 @@ func modelError(s string) error {
 
 func (p *Pi) pump() {
 	p.mu.Lock()
-	if p.current != nil || p.closed || len(p.queue) == 0 {
+	if p.current != nil || p.closed || p.stopping || len(p.queue) == 0 {
 		p.mu.Unlock()
 		return
 	}
@@ -578,10 +591,27 @@ func (p *Pi) pump() {
 	next.timer = time.AfterFunc(next.timeout, func() {
 		p.mu.Lock()
 		still := p.current == next
-		p.mu.Unlock()
 		if still {
-			p.finish(errors.New("pi prompt timed out"))
+			p.stopping = true
 		}
+		p.mu.Unlock()
+		if !still {
+			return
+		}
+		// pi is still working on it: stop it, and hold the next prompt until it has, or its
+		// late answer would be taken for the next prompt's.
+		p.send(map[string]any{"type": "abort"})
+		wait := p.opts.StopWait
+		if wait == 0 {
+			wait = 10 * time.Second
+		}
+		time.AfterFunc(wait, func() {
+			p.mu.Lock()
+			p.stopping = false
+			p.mu.Unlock()
+			p.pump()
+		})
+		p.finish(errors.New("pi prompt timed out"))
 	})
 	p.mu.Unlock()
 	msg := map[string]any{"type": "prompt", "message": next.message}
@@ -686,7 +716,7 @@ func (p *Pi) Abort() bool {
 	p.mu.Lock()
 	ok := !p.closed && p.current != nil
 	if ok {
-		p.aborting = true
+		p.current.aborted = true
 	}
 	p.mu.Unlock()
 	if !ok {

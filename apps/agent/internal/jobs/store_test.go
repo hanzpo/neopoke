@@ -79,11 +79,11 @@ func TestUnstickFailsInterruptedFills(t *testing.T) {
 
 func TestATSAndCompany(t *testing.T) {
 	for raw, want := range map[string][2]string{
-		"https://job-boards.greenhouse.io/anthropic/jobs/1":                  {"greenhouse", "Anthropic"},
-		"https://jobs.lever.co/palantir/abc":                                 {"lever", "Palantir"},
-		"https://jobs.ashbyhq.com/ramp/xyz":                                  {"ashby", "Ramp"},
+		"https://job-boards.greenhouse.io/anthropic/jobs/1":                   {"greenhouse", "Anthropic"},
+		"https://jobs.lever.co/palantir/abc":                                  {"lever", "Palantir"},
+		"https://jobs.ashbyhq.com/ramp/xyz":                                   {"ashby", "Ramp"},
 		"https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/1": {"workday", "Nvidia"},
-		"https://careers.shopify.com/role/1":                                 {"", "Shopify"},
+		"https://careers.shopify.com/role/1":                                  {"", "Shopify"},
 	} {
 		u, _ := url.Parse(raw)
 		if a, c := ATSOf(u), CompanyFromURL(u); a != want[0] || c != want[1] {

@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes
 import Markdown from "react-markdown";
 import { setPrefs } from "./prefs.ts";
 import remarkGfm from "remark-gfm";
-import type { Status } from "./api.ts";
+import type { Status, Task } from "./api.ts";
 import { useEscape, type LoadError } from "./hooks.ts";
 
 export function Button({
@@ -87,6 +87,12 @@ export const STATUS_WORD: Record<Status, string> = {
   failed: "Failed",
   stopped: "Stopped",
 };
+
+/** The agent a task runs, by name. */
+export const agentName = (t: Task) => t.agent_name ?? "Claude";
+
+/** A blocked task's question without the "waiting on Hanz:" the daemon puts before it. */
+export const askOf = (t: Task) => (t.status === "blocked" && t.progress ? t.progress.replace(/^waiting on Hanz: /, "") : null);
 
 export function Lozenge({ status }: { status: Status }) {
   return (

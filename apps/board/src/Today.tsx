@@ -2,10 +2,10 @@ import { Archive, CheckCircle, Copy, EnvelopeSimple, GraduationCap, Plus, Robot,
 import { useState, type ReactNode } from "react";
 import type { Api } from "./api.ts";
 import type { View } from "./Shell.tsx";
-import { parseDue } from "./dates.ts";
+import { parseDue, shortTime } from "./dates.ts";
 import { useHotkey, useResource } from "./hooks.ts";
 import { AddRow, TodoRow, useTodoActions, type TodoAct } from "./Tasks.tsx";
-import { ago, ErrorBanner, IconButton, Menu, MenuItem, StatusIcon, STATUS_WORD, Resizer, toast } from "./ui.tsx";
+import { ago, ErrorBanner, IconButton, Menu, MenuItem, StatusIcon, STATUS_WORD, Resizer, toast, askOf } from "./ui.tsx";
 
 /** The day at a glance: agents waiting on Hanz, what's due, the calendar, mail that needs him. */
 export function TodayView({
@@ -99,7 +99,7 @@ export function TodayView({
                       <span className="row-text">
                         <span className="row-title">{t.title ?? t.goal}</span>
                         <span className="row-sub">
-                          {t.status === "blocked" ? (t.progress ?? "").replace(/^waiting on Hanz: /, "") : (t.result ?? STATUS_WORD[t.status])}
+                          {askOf(t) ?? t.result ?? STATUS_WORD[t.status]}
                         </span>
                       </span>
                       <span className="row-meta row-time">{ago(t.finished_at ?? t.started_at ?? t.created_at)}</span>
@@ -140,7 +140,7 @@ export function TodayView({
                     <div className="day-label">{day}</div>
                     {list.map((e) => (
                       <a key={e.id} className="row event-row" href={e.link || undefined} target="_blank" rel="noreferrer">
-                        <span className="event-time">{e.allDay ? "All day" : `${clock(e.start)}`}</span>
+                        <span className="event-time">{e.allDay ? "All day" : `${shortTime(e.start)}`}</span>
                         <span className="row-text">
                           <span className="row-title">{e.summary}</span>
                           {e.location && <span className="row-sub">{e.location}</span>}
@@ -202,7 +202,6 @@ function groupBy<T>(list: T[], key: (t: T) => string): Record<string, T[]> {
   return out;
 }
 
-const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 function dayName(iso: string) {
   const d = new Date(iso);
@@ -215,7 +214,7 @@ function dayName(iso: string) {
 function due(iso: string) {
   const d = new Date(iso);
   const day = dayName(iso);
-  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const time = shortTime(d);
   if (day === "Today" || day === "Tomorrow") return `${day}, ${time}`;
   return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
 }

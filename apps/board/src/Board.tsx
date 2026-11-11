@@ -4,7 +4,7 @@ import { HostIcon, hostName } from "./hosts.tsx";
 import type { Api, Status, Task, Usage } from "./api.ts";
 import { TaskMenu } from "./TaskMenu.tsx";
 import { PRChip } from "./pr.tsx";
-import { IconButton, isFinished, Menu, MenuItem, StatusIcon, type HiddenControls } from "./ui.tsx";
+import { IconButton, isFinished, Menu, MenuItem, StatusIcon, type HiddenControls, agentName, askOf } from "./ui.tsx";
 import { UsageCard } from "./UsageCard.tsx";
 
 const COLUMNS: { key: Status; title: string; match: (s: Status) => boolean }[] = [
@@ -95,8 +95,8 @@ const dot = (name: string) => DOTS[[...name].reduce((n, ch) => (n * 31 + ch.char
 
 function Card({ t, onOpen, menu }: { t: Task; onOpen: () => void; menu: ReactNode }) {
   const where = t.cwd?.replace(/^\/home\/ubuntu\/projects\/?/, "").replace(/^~\/projects\/?/, "") || null;
-  const agent = t.agent_name ?? "Claude";
-  const ask = t.status === "blocked" && t.progress ? t.progress.replace(/^waiting on Hanz: /, "") : null;
+  const agent = agentName(t);
+  const ask = askOf(t);
   return (
     <div
       role="button"

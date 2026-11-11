@@ -18,7 +18,8 @@ import { HostIcon, hostName } from "./hosts.tsx";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
 import { GAP, stamp } from "./Chat.tsx";
 import { PRButton, PRDetails } from "./pr.tsx";
-import { Button, ChatInput, duration, IconButton, Initial, Lozenge, Md, STATUS_WORD, StatusIcon, StickyScroll, toast, Who, Resizer } from "./ui.tsx";
+import { Button, ChatInput, duration, IconButton, Initial, Lozenge, Md, STATUS_WORD, StatusIcon, StickyScroll, toast, Who, Resizer, agentName, askOf } from "./ui.tsx";
+import { shortTime, shortDateTime } from "./dates.ts";
 import { toLoadError, useAction, useEscape, usePending, useResource, useStored } from "./hooks.ts";
 
 type Tab = "conversation" | "terminal" | "activity";
@@ -56,8 +57,7 @@ export function TaskPanel({ api, task, onClose, onChanged, embedded }: { api: Ap
         { key: "conversation", label: "Chat" },
         { key: "activity", label: "Activity" },
       ];
-  const when = (iso: string | null) =>
-    iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+  const when = (iso: string | null) => (iso ? shortDateTime(iso) : "");
   const intro = (
     <div className="issue-intro">
       <h2 className="issue-title">{task.title ?? task.goal}</h2>
@@ -160,7 +160,7 @@ export function TaskPanel({ api, task, onClose, onChanged, embedded }: { api: Ap
           {task.status === "blocked" && task.progress && tab !== "conversation" && !/ is logged out on /.test(task.progress) && (
             <button className="callout" title={`${durable ? agentName(task) : "The worker"} is waiting on you`} onClick={() => setTab("conversation")}>
               <Question size={14} weight="fill" />
-              <span>{task.progress.replace(/^waiting on Hanz: /, "").replace(/\*\*/g, "")}</span>
+              <span>{(askOf(task) ?? task.progress).replace(/\*\*/g, "")}</span>
             </button>
           )}
           {tab === "conversation" && (
@@ -388,7 +388,7 @@ function agentBefore(blocks: Block[], i: number): boolean {
 
 function timeOf(b: Block): string | null {
   const ts = b.kind === "steps" ? b.items[0]?.ts : b.e.ts;
-  return ts ? new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
+  return ts ? shortTime(ts) : null;
 }
 
 /** A stamp above a message that starts a new burst. */
@@ -407,7 +407,7 @@ function Say({ e, api, onOpen }: { e: TranscriptEntry; api: Api; onOpen: (url: s
   return (
     <div
       className={`msg ${you ? "you" : "agent"}`}
-      title={e.ts ? new Date(e.ts).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : undefined}
+      title={e.ts ? shortDateTime(e.ts) : undefined}
     >
       <Pictures api={api} ids={e.images} onOpen={onOpen} />
       {(text || !e.images?.length) && (
@@ -430,7 +430,7 @@ function Compacted({ e }: { e: TranscriptEntry }) {
   return (
     <div className="compacted">
       <button className="compacted-line" onClick={() => setOpen(!open)} aria-expanded={open}>
-        Conversation compacted{e.ts ? ` · ${new Date(e.ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}
+        Conversation compacted{e.ts ? ` · ${shortTime(e.ts)}` : ""}
       </button>
       {open && (
         <div className="compacted-text">
@@ -483,7 +483,6 @@ function Step({ s }: { s: TranscriptEntry }) {
   );
 }
 
-export const agentName = (t: Task) => t.agent_name ?? "Claude";
 
 const panes = (t: Task) =>
   [
@@ -637,7 +636,7 @@ function Activity({ api, task }: { api: Api; task: Task }) {
                 <span className="ev-dot" />
                 <span className="ev-text">
                   <b>{EVENT_WORD[e.kind] ?? e.kind}</b> {e.kind === "status" ? (STATUS_WORD[e.text as Status] ?? e.text) : e.text}
-                  <span className="ev-ts"> · {new Date(e.ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
+                  <span className="ev-ts"> · {shortTime(e.ts)}</span>
                 </span>
               </li>
             ))}

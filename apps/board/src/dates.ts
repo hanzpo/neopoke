@@ -60,3 +60,11 @@ export function shortDate(day: string, now = new Date()) {
   if (days > 1 && days < 7) return d.toLocaleDateString([], { weekday: "short" });
   return d.toLocaleDateString([], { month: "short", day: "numeric" });
 }
+
+type When = string | number | Date;
+
+/** "3:04 PM" */
+export const shortTime = (when: When) => new Date(when).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+/** "Nov 11, 3:04 PM" */
+export const shortDateTime = (when: When) => new Date(when).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });

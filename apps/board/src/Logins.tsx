@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Api, LiveLogin, LoginPhase, Logins, SiteLogin, Status } from "./api.ts";
 import { useAction } from "./hooks.ts";
 import { ago, Button, StatusIcon } from "./ui.tsx";
+import { shortTime } from "./dates.ts";
 
 const PHASE: Record<LoginPhase, { word: string; status: Status }> = {
   starting: { word: "Starting", status: "running" },
@@ -189,7 +190,7 @@ function SiteRow({ api, site, onChanged }: { api: Api; site: SiteLogin; onChange
         {site.last && !site.last.ok && !site.running && <div className="site-sub bad">{site.last.message}</div>}
         {site.pausedUntil && !site.running && (
           <div className="site-sub">
-            Automatic logins paused until {new Date(site.pausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+            Automatic logins paused until {shortTime(site.pausedUntil)}
           </div>
         )}
         {!site.credentials && (

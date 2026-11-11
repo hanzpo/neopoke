@@ -268,3 +268,35 @@ func TestPausedDuringDeployAndOpenFailureTellsHanz(t *testing.T) {
 		t.Fatal(f.notices)
 	}
 }
+
+func TestDailyBudgetCountsEveryFixTaskOfAnErrorThatCameBack(t *testing.T) {
+	f := setup(t, func(o *Options) { o.Cooldown = time.Hour })
+	k := Report{Key: "k", Summary: "k is broken", Detail: "d"}
+	f.s.Report(k)
+	f.finish(1, f.now)
+	f.now = f.now.Add(2 * time.Hour)
+	f.s.Report(k)
+	f.finish(2, f.now)
+	f.now = f.now.Add(2 * time.Hour)
+	f.s.Report(Report{Key: "z", Summary: "z is broken", Detail: "d"})
+	if o, _, _ := f.counts(); o != 2 {
+		t.Fatalf("opened %d fix tasks with a daily cap of 2", o)
+	}
+}
+
+func TestAnErrorHeldForTheCooldownOpensOnceItEnds(t *testing.T) {
+	f := setup(t, func(o *Options) { o.Cooldown = time.Hour })
+	k := Report{Key: "k", Summary: "k is broken", Detail: "d"}
+	f.s.Report(k)
+	f.finish(1, f.now)
+	f.now = f.now.Add(10 * time.Minute)
+	f.s.Report(k)
+	if o, _, _ := f.counts(); o != 1 {
+		t.Fatalf("opened %d inside the cooldown", o)
+	}
+	f.now = f.now.Add(2 * time.Hour)
+	f.s.Pump()
+	if o, _, _ := f.counts(); o != 2 {
+		t.Fatalf("opened %d after the cooldown", o)
+	}
+}

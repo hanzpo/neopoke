@@ -178,6 +178,8 @@ final class AppModel {
     var notesEpoch = 0
     var lastRefresh = Date.distantPast
     private var streamRetry = 0
+    /// fetches in a row that could not reach neo
+    private var misses = 0
     private let presenter = AuthPresenter()
     private var authSession: ASWebAuthenticationSession?
 
@@ -229,11 +231,12 @@ final class AppModel {
             withTransaction(t) { tasks = fetched }
             LastSeen.save(fetched, "tasks")
             error = nil
+            misses = 0
             loaded = true
         } catch APIError.signedOut {
             signOut()
         } catch {
-            self.error = error.localizedDescription
+            self.error = shown(error) ?? self.error
         }
         usage = try? await api.usage()
     }
@@ -241,6 +244,13 @@ final class AppModel {
     func loadAgents() async {
         guard agents.isEmpty, let api, let a = try? await api.agents() else { return }
         agents = a
+    }
+
+    /// A phone drops the odd request, so "can't reach neo" waits for three misses in a row.
+    private func shown(_ error: Error) -> String? {
+        guard let e = error as? APIError, case .unreachable = e else { return error.localizedDescription }
+        misses += 1
+        return misses >= 3 ? error.localizedDescription : nil
     }
 
     func agentName(_ id: String) -> String {
@@ -330,8 +340,9 @@ final class AppModel {
             todos = t
             LastSeen.save(t, "todos")
             todoError = nil
+            misses = 0
         } catch {
-            todoError = error.localizedDescription
+            todoError = shown(error) ?? todoError
         }
     }
 
@@ -342,8 +353,9 @@ final class AppModel {
             today = t
             LastSeen.save(t, "today")
             todoError = nil
+            misses = 0
         } catch {
-            todoError = error.localizedDescription
+            todoError = shown(error) ?? todoError
         }
         if todos == nil { await loadTodos() }
     }

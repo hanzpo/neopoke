@@ -178,8 +178,10 @@ final class AppModel {
     var notesEpoch = 0
     var lastRefresh = Date.distantPast
     private var streamRetry = 0
-    /// fetches in a row that could not reach neo
-    private var misses = 0
+    /// each feed counts its own misses, so one feed recovering can't hide another's outage
+    private var tasksHealth = FetchHealth()
+    private var todosHealth = FetchHealth()
+    private var todayHealth = FetchHealth()
     private let presenter = AuthPresenter()
     private var authSession: ASWebAuthenticationSession?
 
@@ -217,6 +219,9 @@ final class AppModel {
         usage = nil
         agents = []
         loaded = false
+        tasksHealth = FetchHealth()
+        todosHealth = FetchHealth()
+        todayHealth = FetchHealth()
         LastSeen.clear()
     }
 
@@ -231,12 +236,12 @@ final class AppModel {
             withTransaction(t) { tasks = fetched }
             LastSeen.save(fetched, "tasks")
             error = nil
-            misses = 0
+            tasksHealth.ok()
             loaded = true
         } catch APIError.signedOut {
             signOut()
         } catch {
-            self.error = shown(error) ?? self.error
+            self.error = tasksHealth.failed(error) ?? self.error
         }
         usage = try? await api.usage()
     }
@@ -244,13 +249,6 @@ final class AppModel {
     func loadAgents() async {
         guard agents.isEmpty, let api, let a = try? await api.agents() else { return }
         agents = a
-    }
-
-    /// A phone drops the odd request, so "can't reach neo" waits for three misses in a row.
-    private func shown(_ error: Error) -> String? {
-        guard let e = error as? APIError, case .unreachable = e else { return error.localizedDescription }
-        misses += 1
-        return misses >= 3 ? error.localizedDescription : nil
     }
 
     func agentName(_ id: String) -> String {
@@ -340,9 +338,11 @@ final class AppModel {
             todos = t
             LastSeen.save(t, "todos")
             todoError = nil
-            misses = 0
+            todosHealth.ok()
+        } catch APIError.signedOut {
+            signOut()
         } catch {
-            todoError = shown(error) ?? todoError
+            todoError = todosHealth.failed(error) ?? todoError
         }
     }
 
@@ -353,9 +353,12 @@ final class AppModel {
             today = t
             LastSeen.save(t, "today")
             todoError = nil
-            misses = 0
+            todayHealth.ok()
+        } catch APIError.signedOut {
+            signOut()
+            return
         } catch {
-            todoError = shown(error) ?? todoError
+            todoError = todayHealth.failed(error) ?? todoError
         }
         if todos == nil { await loadTodos() }
     }
@@ -565,5 +568,20 @@ enum LastSeen {
         for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
             UserDefaults.standard.removeObject(forKey: key)
         }
+    }
+}
+
+/// Whether a feed should say neo can't be reached. A phone drops the odd request, so that
+/// waits for three misses in a row; any other error shows at once. One per feed.
+struct FetchHealth {
+    private var misses = 0
+
+    mutating func ok() { misses = 0 }
+
+    /// The text to show for this failure, or nil to stay quiet for now.
+    mutating func failed(_ error: Error) -> String? {
+        guard let e = error as? APIError, case .unreachable = e else { return error.localizedDescription }
+        misses += 1
+        return misses >= 3 ? error.localizedDescription : nil
     }
 }

@@ -38,7 +38,7 @@ struct NotesView: View {
                     .padding(.bottom, 8)
                 List {
                     if let error {
-                        Text(error).font(.inter(14)).foregroundStyle(Color.tRed).plainRow(bottom: 8, horizontal: 20)
+                        ErrorRow(error)
                     }
                     if let hits {
                         ForEach(hits, id: \.self) { h in

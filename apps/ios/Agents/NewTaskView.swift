@@ -43,8 +43,7 @@ struct NewTaskView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             if let error {
-                Text(error).font(.inter(13)).foregroundStyle(Color.tRed)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                FormError(error)
                     .padding(.horizontal, 20).padding(.bottom, 8)
             }
             ScrollView(.horizontal, showsIndicators: false) {

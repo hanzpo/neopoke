@@ -165,7 +165,7 @@ func CdCommand(dir string) string {
 
 // RexHostLabels are the labels of the box's Rex servers among Hanz's Rex hosts
 // (rex hosts add). The Mac's is the app's own server.
-var RexHostLabels = map[string]string{HostEC2: "neopoke", HostCloud: "cloud"}
+var RexHostLabels = map[string]string{HostEC2: "neopoke"}
 
 // AttachCommand is how Hanz opens a task's window in the Rex app on his Mac.
 func AttachCommand(t *Task) string {
@@ -529,8 +529,8 @@ func (d *DurableTasks) waitReady(rx *Rex, block string, a Agent, host string) er
 
 var mediaPathRe = regexp.MustCompile(`chat-media/([0-9a-f-]{36}\.(?:png|jpg|gif|webp))`)
 
-// localize: an agent on the box opens the daemon's pictures where they are (the ubuntu
-// and cloud users share the daemon's group). The Mac can't see them, so each one the text names is
+// localize: an agent on the box opens the daemon's pictures where they are (ubuntu
+// shares the daemon's group). The Mac can't see them, so each one the text names is
 // copied over SSH and its path swapped for the copy's.
 func (d *DurableTasks) localize(host, text string) (string, error) {
 	if host != HostMac || d.d.Picture == nil {

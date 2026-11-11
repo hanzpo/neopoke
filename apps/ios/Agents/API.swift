@@ -527,7 +527,6 @@ struct Host: Identifiable {
 
     static let all = [
         Host(id: "ec2", name: "EC2", icon: "server.rack", root: "/home/ubuntu/projects/…"),
-        Host(id: "cloud", name: "Cloud", icon: "cloud", root: "/home/cloud/projects/…"),
         Host(id: "mac", name: "Mac", icon: "laptopcomputer", root: "~/projects/…"),
     ]
 }

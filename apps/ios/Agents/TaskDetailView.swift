@@ -144,7 +144,7 @@ struct TaskDetailView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 8) {
                 StatusIcon(status: .blocked, size: 15).padding(.top, 2)
-                Text("\(t.agentLabel) is logged out on \(t.host == "cloud" ? "the cloud user" : "the server").")
+                Text("\(t.agentLabel) is logged out on the server.")
                     .font(.inter(15)).foregroundStyle(Color.text1)
             }
             ClaudeLogin(host: t.host ?? "ec2") {

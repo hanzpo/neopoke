@@ -352,9 +352,9 @@ func TestBoardTaskRoutes(t *testing.T) {
 	if inRex["host"] != "mac" || !strings.HasPrefix(fmt.Sprint(inRex["attach"]), "rex do session.select") {
 		t.Fatal(string(rexBody))
 	}
-	_, cloudBody := c.do("POST", "/api/tasks", auth, map[string]string{"goal": "in the cloud", "kind": "durable", "host": "cloud"})
-	if !strings.Contains(string(cloudBody), `"host":"cloud"`) {
-		t.Fatal(string(cloudBody))
+	_, cloudBody := c.do("POST", "/api/tasks", auth, map[string]string{"goal": "from an old client", "kind": "durable", "host": "cloud"})
+	if !strings.Contains(string(cloudBody), `"host":"ec2"`) {
+		t.Fatal("the removed cloud host falls back to ec2", string(cloudBody))
 	}
 	if inRex["agent"] != "claude" || inRex["agent_name"] != "Claude" || created["agent_name"] != nil {
 		t.Fatal("the default agent, and none for a quick job", string(rexBody), string(body))
@@ -503,8 +503,8 @@ func TestOpenClaudeLogin(t *testing.T) {
 	defer srv.Close()
 	c := client{t, srv.URL}
 	auth := map[string]string{"authorization": "Bearer good"}
-	res, body := c.do("POST", "/api/agents/login", auth, map[string]any{"host": "cloud"})
-	if res.StatusCode != 200 || string(body) != `{"command":"rex attach cloud"}` {
+	res, body := c.do("POST", "/api/agents/login", auth, map[string]any{"host": "mac"})
+	if res.StatusCode != 200 || string(body) != `{"command":"rex attach mac"}` {
 		t.Fatalf("%d %s", res.StatusCode, body)
 	}
 	if res, _ := c.do("POST", "/api/agents/login", map[string]string{}, map[string]any{}); res.StatusCode != 401 {

@@ -94,7 +94,7 @@ const DOTS = ["var(--red)", "var(--orange)", "var(--yellow)", "var(--green)", "v
 const dot = (name: string) => DOTS[[...name].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 7) % DOTS.length];
 
 function Card({ t, onOpen, menu }: { t: Task; onOpen: () => void; menu: ReactNode }) {
-  const where = t.cwd?.replace(/^\/home\/(ubuntu|cloud)\/projects\/?/, "").replace(/^~\/projects\/?/, "") || null;
+  const where = t.cwd?.replace(/^\/home\/ubuntu\/projects\/?/, "").replace(/^~\/projects\/?/, "") || null;
   const agent = t.agent_name ?? "Claude";
   const ask = t.status === "blocked" && t.progress ? t.progress.replace(/^waiting on Hanz: /, "") : null;
   return (

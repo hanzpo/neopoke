@@ -185,7 +185,7 @@ export function TaskPanel({ api, task, onClose, onChanged, embedded }: { api: Ap
               latest message. One line; clicking it goes to the chat. */}
           {task.status === "blocked" && / is logged out on /.test(task.progress ?? "") && (
             <div className="callout login-callout">
-              <span>{agentName(task)} is logged out on {task.host === "cloud" ? "the cloud user" : "the server"}.</span>
+              <span>{agentName(task)} is logged out on the server.</span>
               <ClaudeLogin api={api} host={task.host} compact onDone={() => void api.message(task.id, "You're logged in again. Carry on where you left off.").then(onChanged)} />
             </div>
           )}

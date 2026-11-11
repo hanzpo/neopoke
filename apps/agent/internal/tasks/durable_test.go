@@ -735,10 +735,6 @@ func TestFirstPromptAndAttach(t *testing.T) {
 	if got := AttachCommand(&Task{ID: 4}); got != `rex do session.select session_id="$(rex -S neopoke session inspect neopoke-agent --json | jq -r .session_id)"` {
 		t.Fatalf("a queued ec2 task has no window yet: %s", got)
 	}
-	cloud := HostCloud
-	if got := AttachCommand(&Task{ID: 4, Host: &cloud}); !strings.Contains(got, "rex -S cloud session inspect") {
-		t.Fatalf("cloud attach = %s", got)
-	}
 }
 
 func TestTitlesAITitleShortPromptsCleanedOutput(t *testing.T) {

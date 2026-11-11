@@ -622,7 +622,7 @@ export function demoClient(): Api {
       on({ type: "frame", data: demoFrame(t?.title ?? ""), w: 1120, h: 780 });
       await new Promise<void>((r) => signal.addEventListener("abort", () => r()));
     },
-    openLogin: async (host: string) => ({ command: host === "cloud" ? `ssh -t neopoke 'sudo -iu cloud bash -lc "claude /login"'` : `ssh -t neopoke 'bash -lc "claude /login"'` }),
+    openLogin: async (host: string) => ({ command: host === "mac" ? "claude /login" : `ssh -t neopoke 'bash -lc "claude /login"'` }),
     setSetting: async (key: string, value: unknown) => {
       const x = demoSettings.find((s) => s.key === key);
       if (!x) throw new Error("unknown setting");

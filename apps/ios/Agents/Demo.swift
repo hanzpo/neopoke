@@ -362,7 +362,7 @@ enum Demo {
                 "attach": "tmux attach -t task-49",
             ],
             [
-                "id": 50, "kind": "durable", "status": "queued", "hidden": 0, "host": "cloud", "agent": "claude", "agent_name": "Claude",
+                "id": 50, "kind": "durable", "status": "queued", "hidden": 0, "host": "ec2", "agent": "claude", "agent_name": "Claude",
                 "title": "Add a weekly digest of merged pull requests",
                 "goal": "Every Monday, post a digest of last week's merged pull requests to the inbox channel.",
                 "created_at": ago(3),

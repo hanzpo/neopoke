@@ -15,8 +15,6 @@ func LoginCommand(host string) (string, error) {
 	switch host {
 	case "", HostEC2:
 		return `ssh -t neopoke 'bash -lc "claude /login"'`, nil
-	case HostCloud:
-		return `ssh -t neopoke 'sudo -iu cloud bash -lc "claude /login"'`, nil
 	case HostMac:
 		return "claude /login", nil
 	}

@@ -4,7 +4,7 @@ export const API = import.meta.env.VITE_API_URL ?? "https://neopoke.taila023d5.t
 
 export type Status = "queued" | "running" | "blocked" | "awaiting" | "done" | "failed" | "stopped";
 
-export type Host = "ec2" | "cloud" | "mac";
+export type Host = "ec2" | "mac";
 
 export interface Task {
   id: number;

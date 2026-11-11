@@ -23,8 +23,8 @@ import (
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/devices"
 	"github.com/hanzpo/neopoke/apps/agent/internal/googleid"
-	"github.com/hanzpo/neopoke/apps/agent/internal/media"
 	"github.com/hanzpo/neopoke/apps/agent/internal/jobs"
+	"github.com/hanzpo/neopoke/apps/agent/internal/media"
 	"github.com/hanzpo/neopoke/apps/agent/internal/settings"
 	"github.com/hanzpo/neopoke/apps/agent/internal/sites"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"

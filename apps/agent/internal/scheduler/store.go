@@ -12,7 +12,26 @@ import (
 	"strings"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
+	"github.com/hanzpo/neopoke/apps/agent/internal/fsm"
 )
+
+// Run statuses.
+const (
+	RunQueued    = "queued"
+	RunRunning   = "running"
+	RunSucceeded = "succeeded"
+	RunFailed    = "failed"
+)
+
+// Runs is every move a run may make. A script run starts running; an agent run waits
+// queued until its task starts. Both end succeeded or failed, once.
+var Runs = fsm.Machine{
+	Table: "schedule_runs", Column: "status",
+	Moves: map[string][]string{
+		RunQueued:  {RunRunning, RunSucceeded, RunFailed},
+		RunRunning: {RunSucceeded, RunFailed},
+	},
+}
 
 // Job kinds.
 const (
@@ -262,9 +281,19 @@ type FinishFields struct {
 	Error    *string
 }
 
-// Finish closes a run and prunes the job's old runs. Output keeps its last 50000
-// characters, the error its last 4000.
-func (s *Store) Finish(id int64, status string, f FinishFields) {
+// Begin marks a queued agent run running, once its task has started.
+func (s *Store) Begin(id int64) bool {
+	r, err := s.db.Exec("update schedule_runs set status=? where id=? and status=?", RunRunning, id, RunQueued)
+	if err != nil {
+		return false
+	}
+	n, _ := r.RowsAffected()
+	return n == 1
+}
+
+// Finish closes a run that is still open and prunes the job's old runs; false when the
+// run had already ended. Output keeps its last 50000 characters, the error its last 4000.
+func (s *Store) Finish(id int64, status string, f FinishFields) bool {
 	var out, msg any
 	if f.Output != nil {
 		out = tailUTF16(*f.Output, 50000)
@@ -276,14 +305,28 @@ func (s *Store) Finish(id int64, status string, f FinishFields) {
 	if f.ExitCode != nil {
 		code = *f.ExitCode
 	}
-	if _, err := s.db.Exec("update schedule_runs set status=?,finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),exit_code=?,output=?,error=? where id=?", status, code, out, msg, id); err != nil {
+	from := Runs.From(status)
+	if len(from) == 0 {
+		log.Printf("[scheduler] finish: %q isn't a status a run can end in", status)
+		return false
+	}
+	args := []any{status, code, out, msg, id}
+	for _, st := range from {
+		args = append(args, st)
+	}
+	r, err := s.db.Exec("update schedule_runs set status=?,finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),exit_code=?,output=?,error=? where id=? and status in (?"+strings.Repeat(",?", len(from)-1)+")", args...)
+	if err != nil {
 		log.Printf("[scheduler] finish error: %v", err)
-		return
+		return false
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return false
 	}
 	var jobID int64
 	if s.db.QueryRow("select job_id from schedule_runs where id=?", id).Scan(&jobID) == nil {
 		s.Prune(jobID, RunHistoryKept)
 	}
+	return true
 }
 
 // Prune keeps the recent history of a job and drops the rest. Jobs run every few
@@ -310,9 +353,10 @@ func (s *Store) Running() []*Run {
 	return s.runs("select " + runColumns + " from schedule_runs where status in ('running','queued')")
 }
 
-// FailOrphans fails every running or queued run (after a restart).
+// FailOrphans, after a restart, fails every open run with no task: script runs died with
+// the daemon. An agent run is left to follow its task, which may still run.
 func (s *Store) FailOrphans(reason string) int {
-	r, err := s.db.Exec("update schedule_runs set status='failed',error=?,finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') where status in ('running','queued')", reason)
+	r, err := s.db.Exec("update schedule_runs set status='failed',error=?,finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') where status in ('running','queued') and task_id is null", reason)
 	if err != nil {
 		return 0
 	}

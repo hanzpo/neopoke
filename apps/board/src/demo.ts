@@ -1,6 +1,6 @@
 // Development only (`vite` with ?demo): a fake API with sample tasks, so the board can
 // be looked at without signing in or reaching the tailnet. Never bundled in production.
-import type { Api, CycleDay, CycleSummary, LiveLogin, Logins, Setting, SiteLogin, Task, TranscriptEntry } from "./api.ts";
+import type { Api, BrowserTab, CycleDay, CycleSummary, TabInput, TabMessage, LiveLogin, Logins, Setting, SiteLogin, Task, TranscriptEntry } from "./api.ts";
 
 const now = Date.now();
 const iso = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
@@ -430,6 +430,33 @@ function demoCycle(): CycleSummary {
   };
 }
 
+let demoTabs: BrowserTab[] = [
+  { id: "t1", url: "https://jobs.lever.co/stripe/123/apply", title: "Stripe - Software Engineer Intern, Summer 2027", type: "page", holder: { by: "job:12", label: "Filling in Stripe", since: new Date().toISOString() } },
+  { id: "t2", url: "https://learn.uwaterloo.ca/d2l/home", title: "Homepage - University of Waterloo", type: "page" },
+];
+export const demoInputs: TabInput[] = [];
+(globalThis as { demoInputs?: TabInput[] }).demoInputs = demoInputs;
+/** A stand-in screenshot of a page: its title and a form. */
+function demoFrame(title: string) {
+  const c = document.createElement("canvas");
+  c.width = 1120;
+  c.height = 780;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = "#111";
+  g.font = "600 28px -apple-system, sans-serif";
+  g.fillText(title, 48, 72);
+  g.font = "16px -apple-system, sans-serif";
+  ["First name", "Last name", "Email", "Phone", "Resume"].forEach((l, i) => {
+    g.fillStyle = "#555";
+    g.fillText(l, 48, 140 + i * 90);
+    g.strokeStyle = "#ccc";
+    g.strokeRect(48, 152 + i * 90, 520, 40);
+  });
+  return c.toDataURL("image/jpeg", 0.8).split(",")[1];
+}
+
 const demoSettings: Setting[] = [
   { key: "workers.max_concurrent", label: "Workers at once", type: "number", value: 3, default: 3, min: 1, max: 8, overridden: false, description: "How many background workers may run at once" },
   { key: "durable.agents", label: "Agents offered", type: "string[]", value: ["claude", "opencode"], default: ["claude", "opencode"], choices: ["claude", "codex", "opencode"], overridden: false, description: "Coding agents new durable tasks can use; the others stay installed but aren't offered" },
@@ -494,6 +521,29 @@ export function demoClient(): Api {
       return on.map((id) => ({ id, name: names[id], default: id === (on.includes(def) ? def : on[0]) }));
     },
     settings: async () => demoSettings.map((x) => ({ ...x })),
+    browserTabs: async () => demoTabs.map((t) => ({ ...t })),
+    openTab: async (url: string) => {
+      const t = { id: `t${demoTabs.length + 1}`, url: url || "about:blank", title: url || "New tab", type: "page", holder: { by: "hanz", since: new Date().toISOString() } };
+      demoTabs.push(t);
+      return t;
+    },
+    closeTab: async (id: string) => ((demoTabs = demoTabs.filter((t) => t.id !== id)), { ok: true }),
+    releaseTab: async (id: string) => {
+      const t = demoTabs.find((x) => x.id === id);
+      if (t?.holder?.by === "hanz") delete t.holder;
+      return { ok: true };
+    },
+    tabInput: async (id: string, input: TabInput) => {
+      const t = demoTabs.find((x) => x.id === id);
+      if (t) t.holder = { by: "hanz", since: new Date().toISOString() };
+      demoInputs.push(input);
+      return { ok: true };
+    },
+    watchTab: async (id: string, on: (m: TabMessage) => void, signal: AbortSignal) => {
+      const t = demoTabs.find((x) => x.id === id);
+      on({ type: "frame", data: demoFrame(t?.title ?? ""), w: 1120, h: 780 });
+      await new Promise<void>((r) => signal.addEventListener("abort", () => r()));
+    },
     openLogin: async (host: string) => ({ attach: `rex do session.select session_id="$(rex -S ${host === "cloud" ? "cloud" : "neopoke"} session inspect neopoke-agent --json | jq -r .session_id)" window_id=w-login` }),
     cycle: async () => demoCycle(),
     logCycle: async (d: CycleDay) => {

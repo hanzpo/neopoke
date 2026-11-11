@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/artifacts"
+	"github.com/hanzpo/neopoke/apps/agent/internal/cdp"
 	"github.com/hanzpo/neopoke/apps/agent/internal/channels"
 	"github.com/hanzpo/neopoke/apps/agent/internal/cycle"
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
@@ -99,6 +100,7 @@ type Daemon struct {
 	calendar *google.Calendar
 	notes    *vault.Vault
 	cycles   *cycle.Store
+	browsers *Browsers
 	// dismissOnce adds email_triage.dismissed_at the first time Today needs it.
 	dismissOnce sync.Once
 	sites       *sites.Login
@@ -524,6 +526,7 @@ func (d *Daemon) startBoard() error {
 		return err
 	}
 	d.cycles = cycles
+	d.browsers = NewBrowsers(cdp.New(getenv("NEOPOKE_CHROME_URL", "http://127.0.0.1:9222")))
 	d.adoptCycleSettings()
 	canvas, err := NewCanvas(d.sqlDB)
 	if err != nil {
@@ -551,6 +554,7 @@ func (d *Daemon) startBoard() error {
 		Vault:        notes,
 		Canvas:       canvas,
 		Cycle:        d.cycleSummary,
+		Browsers:     d.browsers,
 		LogCycle:     d.cycles.Set,
 		Today:        todaySources{d},
 	}, port)

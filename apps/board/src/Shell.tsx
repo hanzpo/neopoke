@@ -23,7 +23,7 @@ import { AgentsView, type AgentsMode } from "./Agents.tsx";
 import { Chat } from "./Chat.tsx";
 import { CycleView } from "./Cycle.tsx";
 import { useLive, useMergedTasks } from "./live.ts";
-import { LoginsView } from "./Logins.tsx";
+import { BrowsersView } from "./Browsers.tsx";
 import mark from "./logo-mark.svg";
 import { NewTask } from "./NewTask.tsx";
 import { NotesView } from "./Notes.tsx";
@@ -397,16 +397,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             extra={more}
           />
         ) : (
-          <>
-            <header className="view-head">
-              <h1 className="view-title">{TITLES[view]}</h1>
-              <span className="grow" />
-              {more}
-            </header>
-            <div className={`view-body view-${view}`} key={view}>
-              <LoginsView api={api} data={logins.data} error={logins.error} refresh={logins.refresh} />
-            </div>
-          </>
+          <BrowsersView api={api} logins={logins.data} loginsError={logins.error} refreshLogins={logins.refresh} extra={more} />
         )}
       </main>
 

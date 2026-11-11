@@ -107,6 +107,9 @@ func (f *Filler) Start(id int64) (*Job, error) {
 		report, tab, err := f.fill(ctx, j, p)
 		set := map[string]any{"tab": tab}
 		if report != nil {
+			if report.Rows == nil {
+				report.Rows = []FillRow{}
+			}
 			b, _ := json.Marshal(report)
 			set["fill_report"] = string(b)
 		}

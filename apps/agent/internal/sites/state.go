@@ -59,7 +59,7 @@ func (l *Login) state(s Spec) State {
 		started := c.started
 		st.Running = &started
 	}
-	st.WaitingForCode = l.texted == s.Site
+	st.WaitingForCode = l.texted[s.Site]
 	if p, ok := l.paused[s.Site]; ok && l.now().Before(p.until) {
 		until := p.until
 		st.PausedUntil, st.PauseReason = &until, p.reason

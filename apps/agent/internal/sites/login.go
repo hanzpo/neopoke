@@ -120,8 +120,8 @@ type Login struct {
 	paused   map[string]pause
 	last     map[string]Attempt
 	session  map[string]Session
-	// texted is the site whose running login is waiting for the Duo passcode.
-	texted string
+	// texted are the sites whose running login is waiting for the Duo passcode.
+	texted map[string]bool
 }
 
 type pause struct {
@@ -154,6 +154,7 @@ func New(o Options) *Login {
 		paused:        map[string]pause{},
 		last:          map[string]Attempt{},
 		session:       map[string]Session{},
+		texted:        map[string]bool{},
 	}
 	if l.client == nil {
 		l.client = &http.Client{Timeout: time.Duration(loginTimeoutS+30) * time.Second}
@@ -256,6 +257,12 @@ func (l *Login) AutoLogin(ctx context.Context, siteOrHost string) (Result, error
 		l.mu.Unlock()
 		return res, nil
 	}
+	// Callers that shared this attempt all see it fail; the first one pauses the site and
+	// tells Hanz.
+	if p, ok := l.paused[spec.Site]; ok && l.now().Before(p.until) {
+		l.mu.Unlock()
+		return res, nil
+	}
 	until := l.now().Add(l.autoPause)
 	l.paused[spec.Site] = pause{until: until, reason: res.Message}
 	l.mu.Unlock()
@@ -268,6 +275,9 @@ func (l *Login) AutoLogin(ctx context.Context, siteOrHost string) (Result, error
 func (l *Login) attempt(ctx context.Context, spec Spec, asked bool) (Result, bool, error) {
 	l.mu.Lock()
 	c := l.inflight[spec.Site]
+	if c != nil && asked {
+		c.asked = true // Hanz asked for the attempt already running
+	}
 	if c == nil {
 		c = &call{started: l.now(), asked: asked, done: make(chan struct{})}
 		l.inflight[spec.Site] = c
@@ -314,7 +324,7 @@ func (l *Login) run(ctx context.Context, spec Spec) (Result, bool, error) {
 	// Most logins finish in ~5s with no Duo step at all (Duo remembers the device), so stay
 	// quiet unless the flow is still going after a while and no text went out.
 	hint := time.AfterFunc(l.pushHintAfter, func() {
-		if l.waitingFor() != spec.Site {
+		if !l.waitingFor(spec.Site) {
 			_ = l.notify(fmt.Sprintf("🔐 logging into %s as %s. Duo may need you.", spec.firstHost(), username))
 		}
 	})
@@ -357,7 +367,7 @@ func (l *Login) run(ctx context.Context, spec Spec) (Result, bool, error) {
 	elapsed := present(out, "elapsed_s")
 	if resOK && truthy(out["ok"]) {
 		log.Printf("[sites] %s: logged in (%ss)", spec.Site, elapsed)
-		if l.waitingFor() == spec.Site {
+		if l.waitingFor(spec.Site) {
 			_ = l.notify(fmt.Sprintf("🔐 logged into %s.", spec.firstHost()))
 		}
 		return Result{OK: true, Message: fmt.Sprintf("logged into %s (%ss)", spec.firstHost(), elapsed)}, true, nil
@@ -378,7 +388,7 @@ func (l *Login) CodeSent(host string) {
 		return
 	}
 	l.mu.Lock()
-	l.texted = spec.Site
+	l.texted[spec.Site] = true
 	l.mu.Unlock()
 	where := "Send me the code within 4 minutes."
 	if l.codeLink != "" {
@@ -388,19 +398,21 @@ func (l *Login) CodeSent(host string) {
 }
 
 // WaitingForCode is whether a login is waiting for the passcode Duo texted Hanz.
-func (l *Login) WaitingForCode() bool { return l.waitingFor() != "" }
-
-func (l *Login) waitingFor() string {
+func (l *Login) WaitingForCode() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.texted
+	return len(l.texted) > 0
+}
+
+func (l *Login) waitingFor(site string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.texted[site]
 }
 
 func (l *Login) stopWaiting(site string) {
 	l.mu.Lock()
-	if l.texted == site {
-		l.texted = ""
-	}
+	delete(l.texted, site)
 	l.mu.Unlock()
 }
 

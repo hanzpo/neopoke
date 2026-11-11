@@ -186,3 +186,29 @@ func TestSteerOnlyReachesItsOwnTurn(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestTimedOutTurnsAnswerIsNotTheNextOnes(t *testing.T) {
+	p, _ := fake(t, Options{})
+	if _, err := p.Prompt("slow", 50*time.Millisecond, nil); err == nil || err.Error() != "pi prompt timed out" {
+		t.Fatal(err)
+	}
+	if r, err := p.Prompt("next", 5*time.Second, nil); err != nil || r != "echo: next" {
+		t.Fatalf("next turn got %q, %v", r, err)
+	}
+}
+
+func TestAbortDoesNotLeakIntoTheNextTurn(t *testing.T) {
+	p, _ := fake(t, Options{StopWait: 50 * time.Millisecond})
+	done := make(chan error)
+	go func() { _, err := p.Prompt("deaf", 100*time.Millisecond, nil); done <- err }()
+	for !p.Busy() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	p.Abort()
+	if err := <-done; err == nil {
+		t.Fatal("a deaf turn should time out")
+	}
+	if _, err := p.Prompt("badkey", 5*time.Second, nil); err == nil {
+		t.Fatal("an earlier abort hid the next turn's model error")
+	}
+}

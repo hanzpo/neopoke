@@ -403,6 +403,8 @@ func TestHooksNeedTokenStopGoesThroughJev(t *testing.T) {
 	if ask.store.Get(u.ID).Status != Blocked {
 		t.Fatal("not blocked")
 	}
+	// The status changes just before OnBlocked runs.
+	waitFor(func() bool { _, b := ask.counts(); return b > 0 })
 	ask.mu.Lock()
 	q := ask.blocked[0].question
 	ask.mu.Unlock()

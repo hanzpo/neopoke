@@ -12,6 +12,7 @@ def steer(msg):
     # pi queues the steer, then answers the command.
     out({"type": "queue_update", "steering": [msg["message"]], "followUp": []})
     out({"type": "response", "command": "steer", "success": True})
+busy = False  # a prompt is still running (hang); an abort then ends it
 while True:
     msg = read()
     if msg is None:
@@ -20,7 +21,9 @@ while True:
     if t == "exit":
         break
     if t == "abort":
-        out({"type": "agent_settled"})
+        if busy:
+            busy = False
+            out({"type": "agent_settled"})
         continue
     if t == "steer":
         # Arrived while idle: it waits in the queue for the next prompt.
@@ -33,6 +36,16 @@ while True:
     if t == "prompt":
         m = msg["message"]
         if m == "hang":
+            busy = True
+            continue
+        if m == "deaf":
+            # Runs on and never settles, abort or not.
+            continue
+        if m == "slow":
+            # Answers after a while, ignoring an abort that arrives meanwhile.
+            time.sleep(0.3)
+            out({"type": "message_end", "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "echo: slow"}]}})
+            out({"type": "agent_settled"})
             continue
         if m == "die":
             sys.exit(3)

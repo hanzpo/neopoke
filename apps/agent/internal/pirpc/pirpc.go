@@ -527,12 +527,19 @@ func (p *Pi) reconcile() {
 	p.send(msg)
 }
 
-func (p *Pi) finish(err error) {
+func (p *Pi) finish(err error) { p.end(nil, err, false) }
+
+// end finishes turn x (the current one when nil), if it is still the one running, and
+// says whether it did. stop marks pi as still busy with it, so the next prompt waits.
+func (p *Pi) end(x *pending, err error, stop bool) bool {
 	p.mu.Lock()
 	cur := p.current
-	if cur == nil {
+	if cur == nil || (x != nil && cur != x) {
 		p.mu.Unlock()
-		return
+		return false
+	}
+	if stop {
+		p.stopping = true
 	}
 	p.current = nil
 	p.steers = nil
@@ -560,6 +567,7 @@ func (p *Pi) finish(err error) {
 	p.mu.Unlock()
 	cur.done <- r
 	p.pump()
+	return true
 }
 
 // modelError shortens pi's "401: {json}" provider errors to "model call failed (401): message".
@@ -589,17 +597,12 @@ func (p *Pi) pump() {
 	p.queue = p.queue[1:]
 	p.current = next
 	next.timer = time.AfterFunc(next.timeout, func() {
-		p.mu.Lock()
-		still := p.current == next
-		if still {
-			p.stopping = true
-		}
-		p.mu.Unlock()
-		if !still {
+		// pi is still working on it: end the turn here first (so the settle the abort brings
+		// can't be taken for it), then stop pi, and hold the next prompt until it has, or
+		// its late answer would be taken for the next prompt's.
+		if !p.end(next, errors.New("pi prompt timed out"), true) {
 			return
 		}
-		// pi is still working on it: stop it, and hold the next prompt until it has, or its
-		// late answer would be taken for the next prompt's.
 		p.send(map[string]any{"type": "abort"})
 		wait := p.opts.StopWait
 		if wait == 0 {
@@ -611,7 +614,6 @@ func (p *Pi) pump() {
 			p.mu.Unlock()
 			p.pump()
 		})
-		p.finish(errors.New("pi prompt timed out"))
 	})
 	p.mu.Unlock()
 	msg := map[string]any{"type": "prompt", "message": next.message}

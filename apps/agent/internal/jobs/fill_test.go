@@ -152,6 +152,12 @@ func TestFillLive(t *testing.T) {
 		WorkAuth: []WorkAuth{{Country: "Canada", Sponsorship: "No"}},
 		Files:    map[string]File{"resume": {Name: "resume.pdf", Type: "application/pdf", Data: "JVBERi0xLjQK"}},
 	})
+	if path := os.Getenv("RESUME"); path != "" {
+		b, _ := os.ReadFile(path)
+		p, _ := s.Profile()
+		p.Files["resume"] = File{Name: "resume.pdf", Type: "application/pdf", Data: base64.StdEncoding.EncodeToString(b)}
+		s.SaveProfile(p)
+	}
 	j, _, _ := s.Add(live, "", "", "")
 	done := make(chan struct{})
 	f := &Filler{Store: s, Chrome: chrome, Tabs: &fakeTabs{}, Changed: func() { close(done) }, Jev: JevFromEnv(), NoAccounts: true}

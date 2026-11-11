@@ -353,7 +353,8 @@ function JobPane({
   }, [api, job.ats, job.url, job.stage]);
   const report: FillReport | null = useMemo(() => {
     try {
-      return job.fill_report ? (JSON.parse(job.fill_report) as FillReport) : null;
+      const r = job.fill_report ? (JSON.parse(job.fill_report) as FillReport | null) : null;
+      return r && { ...r, rows: r.rows ?? [] };
     } catch {
       return null;
     }

@@ -463,7 +463,7 @@ let demoJobs: Job[] = [
   demoJob(11, "Jane Street", "Software Engineer Intern", "New York, NY", "new", 1),
   demoJob(10, "Ramp", "Software Engineer Intern", "New York, NY", "new", 5, "https://jobs.ashbyhq.com/ramp/abc"),
   demoJob(9, "Nvidia", "Performance Engineering Intern", "Santa Clara, CA", "saved", 20, "https://nvidia.wd5.myworkdayjobs.com/External/job/1"),
-  { ...demoJob(8, "Figma", "Software Engineer Intern", "San Francisco, CA", "fill_failed", 30), fill_error: "Workday sent a verification email; verify it, then fill again" },
+  { ...demoJob(8, "Figma", "Software Engineer Intern", "San Francisco, CA", "fill_failed", 30), fill_error: "Workday sent a verification email; verify it, then fill again", tab: "t-closed" },
   demoJob(7, "Databricks", "Software Engineering Intern", "San Francisco, CA", "applied", 70),
   demoJob(6, "Shopify", "Dev Degree Intern", "Toronto, ON", "interviewing", 200),
   demoJob(5, "Meta", "Production Engineering Intern", "Menlo Park, CA", "rejected", 400),

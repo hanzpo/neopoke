@@ -43,7 +43,10 @@ export function CycleView({ api, extra }: { api: Api; extra: ReactNode }) {
   const load = useCallback(() => api.cycle().then(setData, (e: Error) => setError(e.message)), [api]);
   useEffect(() => void load(), [load]);
   useEffect(() => {
-    api.settings().then((l) => setName(String(l.find((s) => s.key === "cycle.name")?.value ?? "")), () => {});
+    api.settings().then(
+      (l) => setName(String(l.find((s) => s.key === "cycle.name")?.value ?? "")),
+      () => {},
+    );
   }, [api]);
 
   const logged = useMemo(() => new Map((data?.days ?? []).map((d) => [d.day, d])), [data]);
@@ -74,17 +77,25 @@ export function CycleView({ api, extra }: { api: Api; extra: ReactNode }) {
         {data && (
           <div className="cycle">
             <div className="cycle-stats">
-              <Stat label="Cycle day" value={data.cycle_day ? `Day ${data.cycle_day}` : "–"} sub={data.cycle_day ? PHASE[data.phase] : "Nothing logged yet"} />
+              <Stat
+                label="Cycle day"
+                value={data.cycle_day ? `Day ${data.cycle_day}` : "–"}
+                sub={data.cycle_day ? PHASE[data.phase] : "Nothing logged yet"}
+              />
               <Stat
                 label={data.late ? "Period late" : "Next period"}
                 value={next ? (data.late ? `${data.late} day${data.late === 1 ? "" : "s"}` : short(next.period_start)) : "–"}
                 sub={next && !data.late ? inDays(span(today, next.period_start)) : undefined}
               />
-              <Stat label="Fertile window" value={next ? `${short(next.fertile_start)} – ${short(next.fertile_end)}` : "–"} sub={next ? `Ovulation ${short(next.ovulation)}` : undefined} />
+              <Stat
+                label="Fertile window"
+                value={next ? `${short(next.fertile_start)} – ${short(next.fertile_end)}` : "–"}
+                sub={next ? `Ovulation ${short(next.ovulation)}` : undefined}
+              />
               <Stat
                 label="Average cycle"
                 value={`${data.avg_cycle} days`}
-                sub={data.estimated ? "From settings until two cycles are logged" : `Period ${data.avg_period} days · varies ${data.spread} days`}
+                sub={data.estimated ? "Estimate" : `Period ${data.avg_period} days · varies ${data.spread} days`}
               />
             </div>
 
@@ -118,27 +129,37 @@ export function CycleView({ api, extra }: { api: Api; extra: ReactNode }) {
             </div>
             <div className="cycle-months">
               {months.map((m) => (
-                <Month key={m.toISOString()} month={m} data={data} logged={logged} today={today} onPick={(day, anchor) => setEditing({ day, anchor })} />
+                <Month
+                  key={m.toISOString()}
+                  month={m}
+                  data={data}
+                  logged={logged}
+                  today={today}
+                  onPick={(day, anchor) => setEditing({ day, anchor })}
+                />
               ))}
             </div>
 
-            <section className="cycle-history">
-              <div className="group-head">
-                <span className="group-title">History</span>
-                <span className="count">{periods.length}</span>
-              </div>
-              {!periods.length && <p className="list-empty">Log the days of a period and they show up here</p>}
-              {periods.map((p) => (
-                <div key={p.start} className="row cycle-row">
-                  <span className="row-title">
-                    {short(p.start)}
-                    {p.end !== p.start && ` – ${short(p.end)}`}
-                  </span>
-                  <span className="row-meta">{p.days} day{p.days === 1 ? "" : "s"}</span>
-                  <span className="row-meta cycle-len">{p.length ? `${p.length}-day cycle` : "Current"}</span>
+            {periods.length > 0 && (
+              <section className="cycle-history">
+                <div className="group-head">
+                  <span className="group-title">History</span>
+                  <span className="count">{periods.length}</span>
                 </div>
-              ))}
-            </section>
+                {periods.map((p) => (
+                  <div key={p.start} className="row cycle-row">
+                    <span className="row-title">
+                      {short(p.start)}
+                      {p.end !== p.start && ` – ${short(p.end)}`}
+                    </span>
+                    <span className="row-meta">
+                      {p.days} day{p.days === 1 ? "" : "s"}
+                    </span>
+                    <span className="row-meta cycle-len">{p.length ? `${p.length}-day cycle` : "Current"}</span>
+                  </div>
+                ))}
+              </section>
+            )}
           </div>
         )}
       </div>
@@ -183,7 +204,10 @@ function Month({
   const first = new Date(month);
   const lead = (first.getDay() + 6) % 7;
   const count = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
-  const cells: (string | null)[] = [...Array(lead).fill(null), ...Array.from({ length: count }, (_, i) => iso(new Date(month.getFullYear(), month.getMonth(), i + 1)))];
+  const cells: (string | null)[] = [
+    ...Array(lead).fill(null),
+    ...Array.from({ length: count }, (_, i) => iso(new Date(month.getFullYear(), month.getMonth(), i + 1))),
+  ];
   const latest = data.periods.at(-1);
   return (
     <div className="cycle-month">
@@ -199,7 +223,8 @@ function Month({
           const l = logged.get(d);
           const bleed = l && (l.flow === "light" || l.flow === "medium" || l.flow === "heavy");
           const predicted = !bleed && d > today && data.next.some((n) => inRange(d, n.period_start, n.period_end));
-          const ongoing = !bleed && latest && d > latest.end && d <= today && d <= add(latest.start, data.avg_period - 1) && span(latest.end, d) <= 1;
+          const ongoing =
+            !bleed && latest && d > latest.end && d <= today && d <= add(latest.start, data.avg_period - 1) && span(latest.end, d) <= 1;
           const fertile = data.next.some((n) => inRange(d, n.fertile_start, n.fertile_end));
           const ovulation = data.next.some((n) => n.ovulation === d);
           const cls = [
@@ -215,7 +240,12 @@ function Month({
             .filter(Boolean)
             .join(" ");
           return (
-            <button key={d} className={cls} onClick={(e) => onPick(d, e.currentTarget.getBoundingClientRect())} aria-label={parse(d).toDateString()}>
+            <button
+              key={d}
+              className={cls}
+              onClick={(e) => onPick(d, e.currentTarget.getBoundingClientRect())}
+              aria-label={parse(d).toDateString()}
+            >
               <span className="cycle-num">{parse(d).getDate()}</span>
               {(l?.symptoms.length || l?.note) && <span className="cycle-mark" />}
             </button>
@@ -227,11 +257,27 @@ function Month({
 }
 
 /** Edits one day next to where it was picked; every change saves. */
-function DayEditor({ day, choices, anchor, onChange, onClose }: { day: CycleDay; choices: string[]; anchor: DOMRect; onChange: (d: CycleDay) => void; onClose: () => void }) {
+function DayEditor({
+  day,
+  choices,
+  anchor,
+  onChange,
+  onClose,
+}: {
+  day: CycleDay;
+  choices: string[];
+  anchor: DOMRect;
+  onChange: (d: CycleDay) => void;
+  onClose: () => void;
+}) {
   const [d, setD] = useState(day);
   const [note, setNote] = useState(day.note);
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number; origin: string }>({ left: anchor.left, top: anchor.bottom + 6, origin: "top left" });
+  const [pos, setPos] = useState<{ left: number; top: number; origin: string }>({
+    left: anchor.left,
+    top: anchor.bottom + 6,
+    origin: "top left",
+  });
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -239,7 +285,11 @@ function DayEditor({ day, choices, anchor, onChange, onClose }: { day: CycleDay;
     const h = el.offsetHeight;
     const below = anchor.bottom + 6 + h < innerHeight - 8;
     const left = Math.max(8, Math.min(anchor.left, innerWidth - w - 8));
-    setPos({ left, top: below ? anchor.bottom + 6 : Math.max(8, anchor.top - h - 6), origin: `${below ? "top" : "bottom"} ${anchor.left - left < w / 2 ? "left" : "right"}` });
+    setPos({
+      left,
+      top: below ? anchor.bottom + 6 : Math.max(8, anchor.top - h - 6),
+      origin: `${below ? "top" : "bottom"} ${anchor.left - left < w / 2 ? "left" : "right"}`,
+    });
   }, [anchor]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -257,7 +307,13 @@ function DayEditor({ day, choices, anchor, onChange, onClose }: { day: CycleDay;
   };
   const symptoms = [...new Set([...choices, ...d.symptoms])];
   return (
-    <div className="cycle-editor" ref={ref} style={{ left: pos.left, top: pos.top, transformOrigin: pos.origin }} role="dialog" aria-label="Log day">
+    <div
+      className="cycle-editor"
+      ref={ref}
+      style={{ left: pos.left, top: pos.top, transformOrigin: pos.origin }}
+      role="dialog"
+      aria-label="Log day"
+    >
       <div className="cycle-editor-head">
         <span>{parse(d.day).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</span>
         <span className="grow" />
@@ -278,7 +334,12 @@ function DayEditor({ day, choices, anchor, onChange, onClose }: { day: CycleDay;
         {symptoms.map((s) => {
           const on = d.symptoms.includes(s);
           return (
-            <button key={s} className={`pill pill-btn ${on ? "on" : ""}`} aria-pressed={on} onClick={() => set({ ...d, symptoms: on ? d.symptoms.filter((x) => x !== s) : [...d.symptoms, s] })}>
+            <button
+              key={s}
+              className={`pill pill-btn ${on ? "on" : ""}`}
+              aria-pressed={on}
+              onClick={() => set({ ...d, symptoms: on ? d.symptoms.filter((x) => x !== s) : [...d.symptoms, s] })}
+            >
               {s[0].toUpperCase() + s.slice(1)}
             </button>
           );

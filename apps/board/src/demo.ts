@@ -170,7 +170,7 @@ const transcript: TranscriptEntry[] = [
   },
   { ts: iso(13), role: "user", kind: "text", text: "the usage card should look like this", images: ["demo.svg"] },
   { ts: iso(12), role: "assistant", kind: "tool", text: 'Read {"file_path":"apps/agent/src/daemon/board.ts"}' },
-  { ts: iso(12), role: "user", kind: "result", text: "// The agents board's API (agents.hanzpo.com)…" },
+  { ts: iso(12), role: "user", kind: "result", text: "// The agents board's API (home.hanzpo.com)…" },
   { ts: iso(12), role: "assistant", kind: "tool", text: 'Grep {"pattern":"rate_limits","path":"apps"}' },
   { ts: iso(12), role: "user", kind: "result", text: "No matches found" },
   {
@@ -580,7 +580,7 @@ export function demoClient(): Api {
       on({ type: "frame", data: demoFrame(t?.title ?? ""), w: 1120, h: 780 });
       await new Promise<void>((r) => signal.addEventListener("abort", () => r()));
     },
-    openLogin: async (host: string) => ({ attach: `rex do session.select session_id="$(rex -S ${host === "cloud" ? "cloud" : "neopoke"} session inspect neopoke-agent --json | jq -r .session_id)" window_id=w-login` }),
+    openLogin: async (host: string) => ({ command: host === "cloud" ? `ssh -t neopoke 'sudo -iu cloud bash -lc "claude /login"'` : `ssh -t neopoke 'bash -lc "claude /login"'` }),
     setSetting: async (key: string, value: unknown) => {
       const x = demoSettings.find((s) => s.key === key);
       if (!x) throw new Error("unknown setting");

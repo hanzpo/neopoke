@@ -1008,7 +1008,7 @@ func (d *DurableTasks) Tick(now time.Time) {
 		if ok && now.Sub(last) >= time.Minute {
 			if a, can := AgentOf(t).(signedOut); can {
 				if screen, _ := d.Capture(t.ID, 0, 40); a.SignedOut(screen) {
-					d.block(t, a.Name()+" is logged out on "+hostLabel(t)+". Log in from this task, then tell it to carry on.")
+					d.block(t, a.Name()+" is logged out on "+hostLabel(t)+". Sign it in from this task, then tell it to carry on.")
 					continue
 				}
 			}

@@ -217,7 +217,7 @@ func TestDaemonEndToEnd(t *testing.T) {
 	}
 	waitFor(t, "the task relayed with its link", func() bool {
 		for _, b := range hs.bodies() {
-			if strings.Contains(b, "[system] Task #1") && strings.HasSuffix(b, "[Open task →](https://agents.hanzpo.com/?task=1)") {
+			if strings.Contains(b, "[system] Task #1") && strings.HasSuffix(b, "[Open task →](https://home.hanzpo.com/?task=1)") {
 				return true
 			}
 		}

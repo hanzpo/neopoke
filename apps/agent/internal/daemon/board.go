@@ -1,6 +1,6 @@
 package daemon
 
-// The agents board's API (agents.hanzpo.com). Listens on loopback; `tailscale serve`
+// The board's API (home.hanzpo.com). Listens on loopback; `tailscale serve`
 // publishes it to the tailnet only, at https://neopoke.<tailnet>.ts.net. Every /api
 // request carries a Google ID token for an allowed email. It also takes durable-task
 // hook reports from the Mac, which has no loopback path to the daemon.
@@ -33,7 +33,7 @@ import (
 )
 
 // BoardURL is where the board lives, for links back into it from chat.
-var BoardURL = envOr("NEOPOKE_BOARD_URL", "https://agents.hanzpo.com")
+var BoardURL = envOr("NEOPOKE_BOARD_URL", "https://home.hanzpo.com")
 
 func envOr(k, def string) string {
 	if v, ok := os.LookupEnv(k); ok {
@@ -65,7 +65,7 @@ type Durable interface {
 	Capture(id int64, pane, lines int) (string, error)
 	Transcript(id int64, limit int) ([]tasks.TranscriptEntry, error)
 	Draft(id int64) (string, error)
-	// OpenLogin opens a window running Claude Code's login on host; the attach command.
+	// OpenLogin is the terminal command that signs Claude Code in on host.
 	OpenLogin(host string) (string, error)
 }
 
@@ -482,12 +482,12 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 		if err != nil {
 			return err
 		}
-		attach, err := d.Durable.OpenLogin(str(b["host"]))
+		command, err := d.Durable.OpenLogin(str(b["host"]))
 		if err != nil {
-			send(502, map[string]string{"error": err.Error()})
+			send(400, map[string]string{"error": err.Error()})
 			return nil
 		}
-		send(200, map[string]string{"attach": attach})
+		send(200, map[string]string{"command": command})
 		return nil
 	}
 	if p(1) == "jobs" && d.Jobs != nil {

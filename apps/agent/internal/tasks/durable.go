@@ -1001,10 +1001,21 @@ func (d *DurableTasks) Tick(now time.Time) {
 			}
 			continue
 		}
-		if t.Status != Running || !d.jevConfigured() {
+		if t.Status != Running {
 			continue
 		}
 		last, ok := parseTime(since)
+		if ok && now.Sub(last) >= time.Minute {
+			if a, can := AgentOf(t).(signedOut); can {
+				if screen, _ := d.Capture(t.ID, 0, 40); a.SignedOut(screen) {
+					d.block(t, a.Name()+" is logged out on "+hostLabel(t)+". Run `claude` there, then /login, and tell it to carry on.")
+					continue
+				}
+			}
+		}
+		if !d.jevConfigured() {
+			continue
+		}
 		if !ok || now.Sub(last) < quiet {
 			continue
 		}
@@ -1032,6 +1043,19 @@ func (d *DurableTasks) Tick(now time.Time) {
 			d.block(t, AgentOf(t).Name()+" looks stuck at a prompt:\n"+strings.Join(lines, "\n"))
 		}
 	}
+}
+
+// signedOut is an agent that can tell from its screen that its login has lapsed.
+type signedOut interface {
+	Agent
+	SignedOut(screen string) bool
+}
+
+func hostLabel(t *Task) string {
+	if h := Str(t.Host); h != "" && h != HostEC2 {
+		return h
+	}
+	return "the server"
 }
 
 // Keys sends keystrokes to one of the task's blocks (0 the agent, 1 shell, 2 dev): Ctrl-C,

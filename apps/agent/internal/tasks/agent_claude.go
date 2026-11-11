@@ -94,6 +94,12 @@ func (claudeAgent) Title(raw, _ string, _ ReadFile) string  { return AITitle(raw
 func (claudeAgent) Limits(string) *usage.Limits             { return nil }
 func (claudeAgent) LiveReply(screen string) string          { return LiveReply(screen) }
 
+// SignedOut is Claude Code's error when its OAuth login has lapsed and won't refresh.
+func (claudeAgent) SignedOut(screen string) bool {
+	tail := screen[max(0, len(screen)-2000):]
+	return strings.Contains(tail, "Please run /login") || strings.Contains(tail, "OAuth session expired")
+}
+
 func ClaudeStatusLimits(body []byte) *usage.Limits {
 	var line struct {
 		RateLimits map[string]any `json:"rate_limits"`

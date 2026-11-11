@@ -1111,3 +1111,15 @@ func TestLogWithPictures(t *testing.T) {
 		t.Fatalf("out = %+v", out)
 	}
 }
+
+func TestWatchdogBlocksWhenClaudeIsLoggedOut(t *testing.T) {
+	h := setupDurable(t, "finished", []string{"● Login expired · Please run /login\n\n✻ Claude is working…"}, nil)
+	task, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable})
+	w, at := h.rex.open(), db.ISO(time.Now().Add(-2*time.Minute))
+	h.store.SetDurable(task.ID, DurableFields{Window: &w, LastHookAt: &at})
+	h.store.SetStatus(task.ID, Running, StatusFields{Progress: "Claude is working"})
+	h.d.Tick(time.Now())
+	if got := h.store.Get(task.ID); got.Status != Blocked || !strings.Contains(Str(got.Progress), "logged out on the server") {
+		t.Fatalf("status = %s, progress = %q", got.Status, Str(got.Progress))
+	}
+}

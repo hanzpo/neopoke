@@ -221,6 +221,24 @@ export type TabInput =
   | { kind: "back" | "forward" | "reload" };
 export type TabMessage = { type: "frame"; data: string; w: number; h: number } | { type: "nav"; url: string } | { type: "gone" };
 
+/** What a live tab sends: frames, its page state, and what it asks of Hanz. */
+export type LiveIn =
+  | { t: "frame"; data: string; w: number; h: number }
+  | { t: "nav"; url: string; title: string; back: boolean; forward: boolean }
+  | { t: "loading"; on: boolean }
+  | { t: "dialog"; type: string; message: string; default: string }
+  | { t: "files"; multiple: boolean }
+  | { t: "copied"; text: string }
+  | { t: "error"; error: string }
+  | { t: "gone" };
+/** One open connection to a live tab. */
+export type LiveTab = {
+  send: (m: Record<string, unknown>) => void;
+  close: () => void;
+  onMessage: (fn: (m: LiveIn) => void) => void;
+  onState: (fn: (open: boolean) => void) => void;
+};
+
 /** What /api/stream pushes. */
 export type Pushed =
   | { type: "hello" | "ping" | "notes" }
@@ -331,6 +349,25 @@ export function client(token: string) {
     closeTab: (id: string) => call<{ ok: boolean }>("POST", `/api/browser/tabs/${encodeURIComponent(id)}/close`),
     releaseTab: (id: string) => call<{ ok: boolean }>("POST", `/api/browser/tabs/${encodeURIComponent(id)}/release`),
     tabInput: (id: string, input: TabInput) => call<{ ok: boolean }>("POST", `/api/browser/tabs/${encodeURIComponent(id)}/input`, input),
+    /** A live connection to a tab: frames and page state in, Hanz's input out. */
+    liveTab: (id: string): LiveTab => {
+      const ws = new WebSocket(`${API.replace(/^http/, "ws")}/api/browser/tabs/${encodeURIComponent(id)}/ws`, ["bearer", token]);
+      let onMsg: (m: LiveIn) => void = () => {};
+      let onState: (open: boolean) => void = () => {};
+      ws.onmessage = (e) => {
+        try {
+          onMsg(JSON.parse(String(e.data)) as LiveIn);
+        } catch {}
+      };
+      ws.onopen = () => onState(true);
+      ws.onclose = () => onState(false);
+      return {
+        send: (m) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(m)),
+        close: () => ws.close(),
+        onMessage: (fn) => (onMsg = fn),
+        onState: (fn) => (onState = fn),
+      };
+    },
     /** A tab's frames and navigations until the signal aborts. */
     watchTab: (id: string, on: (m: TabMessage) => void, signal: AbortSignal) => sse(`/api/browser/tabs/${encodeURIComponent(id)}/live`, on, signal),
     /** Calls on for each pushed change until the signal aborts; resolves when the stream ends. */

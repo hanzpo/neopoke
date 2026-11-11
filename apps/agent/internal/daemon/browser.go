@@ -367,6 +367,8 @@ func (b *Browsers) handle(w http.ResponseWriter, r *http.Request, p func(int) st
 			return fail(err)
 		}
 		send(200, map[string]bool{"ok": true})
+	case p(2) == "tabs" && p(4) == "ws" && r.Method == http.MethodGet:
+		return b.serveLive(w, r, id)
 	case p(2) == "tabs" && p(4) == "live" && r.Method == http.MethodGet:
 		ch, leave, err := b.watch(ctx, id)
 		if err != nil {

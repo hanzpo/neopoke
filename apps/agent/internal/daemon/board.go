@@ -357,6 +357,9 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 	bearer := ""
 	if strings.HasPrefix(auth, "Bearer ") {
 		bearer = auth[7:]
+	} else if ps := strings.Split(r.Header.Get("sec-websocket-protocol"), ","); len(ps) == 2 && strings.TrimSpace(ps[0]) == "bearer" {
+		// A browser can't set headers on a WebSocket, so the token rides as a subprotocol.
+		bearer = strings.TrimSpace(ps[1])
 	}
 	var device *devices.Device
 	if strings.HasPrefix(bearer, devices.Prefix) && d.Devices != nil {

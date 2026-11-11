@@ -105,6 +105,15 @@ func New(d *sql.DB, o Options) (*Service, error) {
 		)`); err != nil {
 			return err
 		}
+		// One row per fix task opened. opened_at on an incident is only its latest, so a
+		// count of incidents undercounts an error that was fixed and came back.
+		if _, err := d.Exec(`create table if not exists incident_fixes (
+			task_id integer primary key,
+			key text not null,
+			opened_at text not null
+		)`); err != nil {
+			return err
+		}
 		have := map[string]bool{}
 		rows, err := d.Query("select name from pragma_table_info('incidents')")
 		if err != nil {
@@ -294,7 +303,11 @@ func (s *Service) handle(key string, cur row, now time.Time) {
 	// A fix for this error or its cause ended recently: don't start straight back in.
 	if t := s.lastFix(key, cur.cause); t != nil {
 		if ended := parse(tasks.Str(t.FinishedAt)); now.Sub(ended) < s.o.Cooldown {
-			s.tell(key, cur, now, fmt.Sprintf("⚠️ %s again, %s after fix task #%d ended, so I'm not opening another before %s. If it needs you, say so here.\n\n%s",
+			// It stays queued, so the next Pump after the cooldown opens the task it says.
+			if !cur.queuedAt.Valid {
+				s.db.Exec("update incidents set queued_at = ? where key = ?", db.ISO(now), key)
+			}
+			s.warn(key, cur, now, fmt.Sprintf("⚠️ %s again, %s after fix task #%d ended, so I'm not opening another before %s. If it needs you, say so here.\n\n%s",
 				cur.summary, roundDur(now.Sub(ended)), t.ID, ended.Add(s.o.Cooldown).UTC().Format("Jan 2 15:04 UTC"), tasks.SliceUTF16(cur.detail, 800)))
 			return
 		}
@@ -326,7 +339,7 @@ func (s *Service) handle(key string, cur row, now time.Time) {
 
 	// The day's budget is spent.
 	var opened int
-	s.db.QueryRow("select count(*) from incidents where opened_at > ?", db.ISO(now.Add(-24*time.Hour))).Scan(&opened)
+	s.db.QueryRow("select count(*) from incident_fixes where opened_at > ?", db.ISO(now.Add(-24*time.Hour))).Scan(&opened)
 	if opened >= s.o.DailyCap {
 		log.Printf("[incidents] %s: daily fix budget spent; escalating", key)
 		s.tell(key, cur, now, fmt.Sprintf("⚠️ %s, and I've already opened %d fix tasks today, so this one needs you.\n\n%s", cur.summary, opened, tasks.SliceUTF16(cur.detail, 800)))
@@ -341,13 +354,20 @@ func (s *Service) handle(key string, cur row, now time.Time) {
 	}
 	s.db.Exec("update incidents set task_id = ?, opened_at = ?, nudged_at = ?, queued_at = null, attempts = ?, attempts_since = ? where key = ?",
 		t.ID, db.ISO(now), db.ISO(now), attempts+1, db.ISO(since), key)
+	s.db.Exec("insert or ignore into incident_fixes (task_id, key, opened_at) values (?, ?, ?)", t.ID, key, db.ISO(now))
 	log.Printf("[incidents] %s: opened fix task #%d", key, t.ID)
 	go s.o.Notify(fmt.Sprintf("🔧 %s. I opened task #%d to find the cause and fix it.", cur.summary, t.ID))
 }
 
-// tell gives Hanz what is held back from a task, at most once a day per error.
+// tell gives Hanz an error that won't get a task, at most once a day per error, and
+// takes it out of the queue.
 func (s *Service) tell(key string, cur row, now time.Time, text string) {
 	s.db.Exec("update incidents set queued_at = null where key = ?", key)
+	s.warn(key, cur, now, text)
+}
+
+// warn tells Hanz about an error at most once a day.
+func (s *Service) warn(key string, cur row, now time.Time, text string) {
 	if cur.escalatedAt.Valid && now.Sub(parse(cur.escalatedAt.String)) < 24*time.Hour {
 		return
 	}

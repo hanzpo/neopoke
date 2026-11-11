@@ -96,7 +96,29 @@ def debug(msg):
 # ---- chrome plumbing --------------------------------------------------------------
 
 ORIGIN_TABS = {}  # origin -> (targetId, sessionId): one warm tab per site, so fetches skip navigation
-OUR_TABS = set()  # every targetId this process opened, so the sweeper never touches a tab we do not own
+OUR_TABS = set()  # every targetId the sidecar opened, so the sweeper never touches a tab it doesn't own
+TABS_FILE = Path(os.environ.get("NEOPOKE_SIDECAR_TABS", str(STATE_DIR / "sidecar-tabs.json")))
+_tabs_lock = threading.Lock()
+
+
+def own(target, mine=True):
+    """Record that the sidecar opened (or closed) a tab, on disk too, so after a restart it
+    closes only its own leftovers and never the tabs the daemon keeps for Hanz."""
+    with _tabs_lock:
+        (OUR_TABS.add if mine else OUR_TABS.discard)(target)
+        try:
+            TABS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            TABS_FILE.write_text(json.dumps(sorted(OUR_TABS)))
+        except OSError:
+            pass
+
+
+def owned_before():
+    """The tabs a previous sidecar process opened."""
+    try:
+        return set(json.loads(TABS_FILE.read_text()))
+    except (OSError, ValueError):
+        return set()
 
 
 @contextmanager
@@ -104,7 +126,7 @@ def tab(url="about:blank", background=True):
     """A throwaway CDP tab, always closed. Yields the session id."""
     ensure_daemon()
     target = cdp("Target.createTarget", url=url, background=background)["targetId"]
-    OUR_TABS.add(target)
+    own(target)
     try:
         yield cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
     finally:
@@ -112,7 +134,7 @@ def tab(url="about:blank", background=True):
 
 
 def close_tab(target):
-    OUR_TABS.discard(target)
+    own(target, mine=False)
     try:
         cdp("Target.closeTarget", targetId=target)
     except Exception:  # noqa: BLE001  (already gone)
@@ -130,12 +152,12 @@ def js(session, expr, **kw):
 def sweep_our_tabs(startup=False):
     """Close tabs this process opened and no longer uses.
 
-    At startup nothing should be open yet: this Chrome runs headless for the sidecar
-    alone, so any page left over belongs to a previous process (its warm tabs, or a tab
-    an aborted call abandoned). Those are closed too, keeping one blank tab so Chrome
-    always has a page. Only http(s) and blank pages are touched; chrome:// UI targets
-    are left where they are."""
+    At startup that includes what a previous sidecar process left (its warm tabs, or a
+    tab an aborted call abandoned), from the list it kept on disk. Tabs it didn't open,
+    such as the ones the daemon fills job applications in for Hanz, are left alone.
+    Extra blank tabs go, keeping one so Chrome always has a page."""
     warm = {t for t, _ in ORIGIN_TABS.values()}
+    before = owned_before() if startup else set()
     closed, blanks = 0, []
     for t in cdp("Target.getTargets").get("targetInfos", []):
         tid, url = t["targetId"], t.get("url", "")
@@ -143,7 +165,7 @@ def sweep_our_tabs(startup=False):
             continue
         if url == "about:blank":
             blanks.append(tid)
-        elif tid in OUR_TABS or (startup and url.startswith(("http://", "https://"))):
+        elif tid in OUR_TABS or tid in before:
             close_tab(tid)
             closed += 1
     for tid in blanks[1:]:  # one blank tab stays, so Chrome is never left with none
@@ -227,7 +249,7 @@ def origin_tab(origin, warm_url):
 
     ensure_daemon()
     target = cdp("Target.createTarget", url="about:blank", background=True)["targetId"]
-    OUR_TABS.add(target)
+    own(target)
     session = cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
     cdp("Page.navigate", url=warm_url, session_id=session)
     deadline, seen = time.time() + 20, ""

@@ -155,9 +155,10 @@ func (s *Store) Get(id int64) *Fact {
 	return f
 }
 
-// Supersede points oldID at newID, unless it was already superseded.
+// Supersede points oldID at newID, unless it was already superseded or retired: a fact
+// ends one way.
 func (s *Store) Supersede(oldID, newID int64) error {
-	_, err := s.db.Exec("update facts set superseded_by = ? where id = ? and superseded_by is null", newID, oldID)
+	_, err := s.db.Exec("update facts set superseded_by = ? where id = ? and superseded_by is null and retired_at is null", newID, oldID)
 	return err
 }
 

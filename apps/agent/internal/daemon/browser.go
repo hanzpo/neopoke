@@ -133,6 +133,16 @@ func (b *Browsers) watch(ctx context.Context, id string) (chan []byte, func(), e
 			b.casts[id] = sc
 			b.mu.Unlock()
 			go b.pump(cctx, id, sc)
+			// The screencast only sends a frame when the page paints; a still page
+			// would show nothing, so start from a screenshot.
+			if f, err := still(ctx, conn); err == nil {
+				msg, _ := json.Marshal(f)
+				b.mu.Lock()
+				if sc.last == nil {
+					sc.last = msg
+				}
+				b.mu.Unlock()
+			}
 		}
 	}
 	ch := make(chan []byte, 8)
@@ -412,4 +422,24 @@ func withScheme(u string) string {
 		return u
 	}
 	return "https://" + u
+}
+
+// still is a screenshot of the tab's viewport as a frame.
+func still(ctx context.Context, conn *cdp.Conn) (frameMsg, error) {
+	var m struct {
+		CSS struct {
+			W float64 `json:"clientWidth"`
+			H float64 `json:"clientHeight"`
+		} `json:"cssVisualViewport"`
+	}
+	if err := conn.Call(ctx, "Page.getLayoutMetrics", nil, &m); err != nil {
+		return frameMsg{}, err
+	}
+	var shot struct {
+		Data string `json:"data"`
+	}
+	if err := conn.Call(ctx, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 70}, &shot); err != nil {
+		return frameMsg{}, err
+	}
+	return frameMsg{Type: "frame", Data: shot.Data, W: m.CSS.W, H: m.CSS.H}, nil
 }

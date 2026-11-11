@@ -1,6 +1,6 @@
 // Development only (`vite` with ?demo): a fake API with sample tasks, so the board can
 // be looked at without signing in or reaching the tailnet. Never bundled in production.
-import type { Api, LiveLogin, Logins, Setting, SiteLogin, Task, TranscriptEntry } from "./api.ts";
+import type { Api, CycleDay, CycleSummary, LiveLogin, Logins, Setting, SiteLogin, Task, TranscriptEntry } from "./api.ts";
 
 const now = Date.now();
 const iso = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
@@ -378,6 +378,58 @@ function demoMove(target: string, list?: string, before?: string) {
       notes["to do.md"] = lines.join("\n");
 }
 
+const dayISO = (n: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+let cycleDays: CycleDay[] = [
+  ...[-71, -70, -69, -68].map((n, i) => ({ day: dayISO(n), flow: (["medium", "heavy", "light", "light"] as const)[i], symptoms: i === 0 ? ["cramps"] : [], note: "" })),
+  ...[-43, -42, -41, -40, -39].map((n, i) => ({ day: dayISO(n), flow: (["heavy", "heavy", "medium", "light", "spotting"] as const)[i], symptoms: i < 2 ? ["cramps", "fatigue"] : [], note: "" })),
+  ...[-15, -14, -13, -12].map((n, i) => ({ day: dayISO(n), flow: (["medium", "heavy", "medium", "light"] as const)[i], symptoms: i === 1 ? ["headache"] : [], note: "" })),
+  { day: dayISO(-2), flow: "none", symptoms: ["bloating"], note: "" },
+];
+/** The tracker's arithmetic, as the daemon does it (internal/cycle), for the demo. */
+function demoCycle(): CycleSummary {
+  const parse = (s: string) => new Date(`${s}T00:00:00`).getTime();
+  const between = (a: string, b: string) => Math.round((parse(b) - parse(a)) / 86400_000);
+  const shift = (s: string, n: number) => {
+    const d = new Date(`${s}T00:00:00`);
+    d.setDate(d.getDate() + n);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const periods: CycleSummary["periods"] = [];
+  for (const d of cycleDays.filter((x) => ["light", "medium", "heavy"].includes(x.flow))) {
+    const last = periods.at(-1);
+    if (last && between(last.end, d.day) <= 3) (last.end = d.day), (last.days = between(last.start, d.day) + 1);
+    else periods.push({ start: d.day, end: d.day, days: 1, length: 0 });
+  }
+  periods.forEach((p, i) => (p.length = periods[i + 1] ? between(p.start, periods[i + 1].start) : 0));
+  const lengths = periods.map((p) => p.length).filter((l) => l >= 15);
+  const avg = lengths.length >= 2 ? Math.round(lengths.reduce((a, b) => a + b, 0) / lengths.length) : 28;
+  const avgP = periods.length ? Math.round(periods.reduce((a, p) => a + p.days, 0) / periods.length) : 5;
+  const today = dayISO(0);
+  const last = periods.at(-1);
+  let start = last ? shift(last.start, avg) : "";
+  const late = start && between(start, today) > 0 ? between(start, today) : 0;
+  if (late) start = shift(today, 1);
+  const next = last
+    ? [0, 1, 2].map((i) => {
+        const s = shift(start, i * avg);
+        const ov = shift(s, -14);
+        return { period_start: s, period_end: shift(s, avgP - 1), ovulation: ov, fertile_start: shift(ov, -5), fertile_end: shift(ov, 1) };
+      })
+    : [];
+  const cycleDay = last ? between(last.start, today) + 1 : 0;
+  const dOv = next[0] ? between(next[0].ovulation, today) : 0;
+  const phase = !last ? "" : today <= last.end ? "period" : late ? "late" : dOv < -5 ? "follicular" : dOv <= 1 ? "fertile" : "luteal";
+  return {
+    today, days: cycleDays, periods, cycle_day: cycleDay, phase, avg_cycle: avg, avg_period: avgP,
+    spread: lengths.length >= 2 ? Math.max(...lengths) - Math.min(...lengths) : 0, estimated: lengths.length < 2, next, late,
+    symptom_choices: ["cramps", "headache", "bloating", "tender breasts", "acne", "fatigue", "low mood", "irritable", "cravings", "back pain", "nausea"],
+  };
+}
+
 const demoSettings: Setting[] = [
   { key: "workers.max_concurrent", label: "Workers at once", type: "number", value: 3, default: 3, min: 1, max: 8, overridden: false, description: "How many background workers may run at once" },
   { key: "durable.agents", label: "Agents offered", type: "string[]", value: ["claude", "opencode"], default: ["claude", "opencode"], choices: ["claude", "codex", "opencode"], overridden: false, description: "Coding agents new durable tasks can use; the others stay installed but aren't offered" },
@@ -391,7 +443,8 @@ const demoSettings: Setting[] = [
   { key: "email.urgent_interrupt", label: "Urgent email right away", type: "boolean", value: true, default: true, overridden: false, description: "Post right away when an email needs action now (else it waits for the morning brief)" },
   { key: "d2l.courses", label: "D2L courses", type: "string[]", value: ["CS 240", "STAT 231"], default: [], overridden: true, description: "D2L course name prefixes to monitor, e.g. ECON 371" },
   { key: "swejobs.enabled", label: "Internship alerts", type: "boolean", value: true, default: true, overridden: false, description: "Watch company boards for new SWE/quant internships every minute" },
-  { key: "cycle.enabled", label: "Cycle reminders", type: "boolean", value: false, default: false, overridden: false, description: "Post reminders from Hanz's partner's cycle in the Cycle channel" },
+  { key: "cycle.length", label: "Usual cycle length", type: "number", value: 28, default: 28, min: 21, max: 45, overridden: false, description: "Days from one period to the next, used for predictions until two cycles are logged" },
+  { key: "cycle.name", label: "Whose cycle", type: "string", value: "Sam", default: "", overridden: true, description: "The name the Cycle page shows" },
   { key: "notify.room", label: "Notification room", type: "string", value: "", default: "", overridden: false, description: "Matrix room id where recipes post (defaults to the owner DM)" },
   { key: "sites.logins", label: "Site logins", type: "string[]", value: ["uwaterloo|uwaterloo.ca|…"], default: [], overridden: false, description: "Sites neo can log into itself" },
 ];
@@ -441,6 +494,13 @@ export function demoClient(): Api {
       return on.map((id) => ({ id, name: names[id], default: id === (on.includes(def) ? def : on[0]) }));
     },
     settings: async () => demoSettings.map((x) => ({ ...x })),
+    cycle: async () => demoCycle(),
+    logCycle: async (d: CycleDay) => {
+      cycleDays = cycleDays.filter((x) => x.day !== d.day);
+      if (d.flow !== "none" || d.symptoms.length || d.note) cycleDays.push(d);
+      cycleDays.sort((a, b) => a.day.localeCompare(b.day));
+      return demoCycle();
+    },
     setSetting: async (key: string, value: unknown) => {
       const x = demoSettings.find((s) => s.key === key);
       if (!x) throw new Error("unknown setting");

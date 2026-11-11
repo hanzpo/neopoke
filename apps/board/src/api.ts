@@ -164,6 +164,23 @@ export interface Today {
   can_archive?: boolean;
 }
 
+/** One logged day in the period tracker. */
+export type CycleDay = { day: string; flow: "none" | "spotting" | "light" | "medium" | "heavy"; symptoms: string[]; note: string };
+export type CycleSummary = {
+  today: string;
+  days: CycleDay[];
+  periods: { start: string; end: string; days: number; length: number }[];
+  cycle_day: number;
+  phase: string;
+  avg_cycle: number;
+  avg_period: number;
+  spread: number;
+  estimated: boolean;
+  next: { period_start: string; period_end: string; ovulation: string; fertile_start: string; fertile_end: string }[];
+  late: number;
+  symptom_choices: string[];
+};
+
 /** One daemon setting, as /api/settings lists it. */
 export type Setting = {
   key: string;
@@ -212,6 +229,8 @@ export function client(token: string) {
     create: (b: { goal: string; kind?: string; host?: string; cwd?: string; agent?: string }) => call<Task>("POST", "/api/tasks", b),
     agents: () => call<Agent[]>("GET", "/api/agents"),
     settings: () => call<Setting[]>("GET", "/api/settings"),
+    cycle: () => call<CycleSummary>("GET", "/api/cycle"),
+    logCycle: (d: CycleDay) => call<CycleSummary>("POST", "/api/cycle", d),
     setSetting: (key: string, value: unknown) => call<{ key: string; value: unknown }>("POST", "/api/settings", { key, value }),
     resetSetting: (key: string) => call<{ key: string; value: unknown }>("POST", "/api/settings/reset", { key }),
     /** `images` are base64 strings, at most four */

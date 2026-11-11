@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/hanzpo/neopoke/apps/agent/internal/cycle"
 	"github.com/hanzpo/neopoke/apps/agent/internal/devices"
 	"github.com/hanzpo/neopoke/apps/agent/internal/googleid"
 	"github.com/hanzpo/neopoke/apps/agent/internal/media"
@@ -171,7 +172,10 @@ type BoardDeps struct {
 	// canvas layout; Today the Today page's other sources.
 	Vault  *vault.Vault
 	Canvas *Canvas
-	Today  TodayDeps
+	// Cycle is the period tracker; LogCycle records one day.
+	Cycle    func() (cycle.Summary, error)
+	LogCycle func(cycle.Day) (cycle.Day, error)
+	Today    TodayDeps
 	// Settings are the daemon's tunables, for the board's settings dialog.
 	Settings *settings.Store
 }
@@ -467,6 +471,25 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 			out = append(out, map[string]any{"id": id, "name": tasks.AgentByID(id).Name(), "default": id == def})
 		}
 		send(200, out)
+		return nil
+	}
+	if p(1) == "cycle" && d.Cycle != nil {
+		if r.Method == http.MethodPost {
+			var day cycle.Day
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&day); err != nil {
+				send(400, map[string]string{"error": "bad json"})
+				return nil
+			}
+			if _, err := d.LogCycle(day); err != nil {
+				send(400, map[string]string{"error": err.Error()})
+				return nil
+			}
+		}
+		sum, err := d.Cycle()
+		if err != nil {
+			return err
+		}
+		send(200, sum)
 		return nil
 	}
 	if p(1) == "settings" && d.Settings != nil {

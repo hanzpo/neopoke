@@ -58,6 +58,8 @@ export default function managerTools(pi: ExtensionAPI) {
     "notes_search",
     "note_read",
     "note_write",
+    "cycle",
+    "cycle_log",
   ];
   pi.on("session_start", async () => {
     const have = new Set(pi.getAllTools().map((t) => t.name));
@@ -588,6 +590,35 @@ export default function managerTools(pi: ExtensionAPI) {
       const target = String(p.target).replace(/^line\s+/i, "");
       const d = await api("POST", "/todos/run", { ...p, target });
       return text(`started ${fmt(d.task)}`);
+    },
+  });
+  pi.registerTool({
+    name: "cycle",
+    label: "Cycle",
+    description: "The period tracker Hanz keeps for his partner: today's cycle day and phase, average lengths, recent periods, and the next predicted periods and fertile windows.",
+    promptSnippet: "Check the period tracker",
+    parameters: Type.Object({}),
+    async execute() {
+      const s = await api("GET", "/cycle");
+      return text(JSON.stringify({ ...s, periods: s.periods.slice(-6) }));
+    },
+  });
+  pi.registerTool({
+    name: "cycle_log",
+    label: "Log cycle day",
+    description: "Record one day in the period tracker: flow (none, spotting, light, medium, heavy), symptoms and a note. It replaces that day. Log each day of a period Hanz mentions, e.g. 'her period started yesterday' logs yesterday as medium.",
+    promptSnippet: "Log a day in the period tracker",
+    promptGuidelines: ["When Hanz says a period started or ended, log those days with cycle_log; predictions follow from logged days."],
+    parameters: Type.Object({
+      day: Type.String({ description: "YYYY-MM-DD in Toronto" }),
+      flow: Type.Optional(StringEnum(["none", "spotting", "light", "medium", "heavy"] as const)),
+      symptoms: Type.Optional(Type.Array(Type.String())),
+      note: Type.Optional(Type.String()),
+    }),
+    async execute(_id, p) {
+      const s = await api("POST", "/cycle", { day: p.day, flow: p.flow ?? "none", symptoms: p.symptoms ?? [], note: p.note ?? "" });
+      const n = s.next?.[0];
+      return text(`logged ${p.day}. Cycle day ${s.cycle_day}, ${s.phase}${n ? `; next period ${n.period_start}` : ""}`);
     },
   });
   pi.registerTool({

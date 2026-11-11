@@ -3815,3 +3815,244 @@ a.row {
     display: none;
   }
 }
+
+/* cycle */
+.view-cycle {
+  overflow-y: auto;
+}
+.cycle {
+  max-width: 1040px;
+  padding: 20px 24px 48px;
+}
+.cycle-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+}
+.cycle-stat {
+  padding: 14px 16px;
+}
+.cycle-stat + .cycle-stat {
+  border-left: 1px solid var(--line-2);
+}
+.cycle-stat-label {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.cycle-stat-value {
+  margin-top: 4px;
+  color: var(--text-1);
+  font-size: 18px;
+  font-weight: var(--semibold);
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.cycle-stat-sub {
+  margin-top: 2px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.cycle-cal-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 24px 0 8px;
+}
+.cycle-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.cycle-legend .lg {
+  width: 10px;
+  height: 10px;
+  margin-left: 8px;
+  border-radius: 50%;
+}
+.lg.period {
+  background: var(--red);
+}
+.lg.predicted {
+  border: 1.5px dashed var(--red);
+}
+.lg.fertile {
+  background: rgb(0 184 204 / 0.25);
+}
+.lg.ovulation {
+  border: 1.5px solid var(--teal);
+}
+.cycle-months {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 32px;
+}
+.cycle-month-name {
+  margin: 0 0 8px 4px;
+  color: var(--text-1);
+  font-weight: var(--medium);
+}
+.cycle-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+.cycle-dow {
+  padding: 4px 0;
+  color: var(--text-4);
+  font-size: 11px;
+  text-align: center;
+}
+.cycle-day {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  max-height: 52px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.cycle-day:hover {
+  background: var(--hover);
+}
+.cycle-num {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+}
+.cycle-day.future {
+  color: var(--text-3);
+}
+.cycle-day.fertile {
+  background: rgb(0 184 204 / 0.07);
+}
+.cycle-day.fertile:hover {
+  background: rgb(0 184 204 / 0.16);
+}
+.cycle-day.ovulation .cycle-num {
+  box-shadow: inset 0 0 0 1.5px var(--teal);
+}
+.cycle-day.predicted .cycle-num {
+  border: 1.5px dashed rgb(235 87 87 / 0.7);
+}
+.cycle-day.flow-light .cycle-num {
+  background: rgb(235 87 87 / 0.35);
+  color: var(--text-1);
+}
+.cycle-day.flow-medium .cycle-num {
+  background: rgb(235 87 87 / 0.65);
+  color: #fff;
+}
+.cycle-day.flow-heavy .cycle-num {
+  background: var(--red);
+  color: #fff;
+}
+.cycle-day.flow-spotting .cycle-num {
+  box-shadow: inset 0 0 0 1.5px rgb(235 87 87 / 0.5);
+}
+.cycle-day.today .cycle-num {
+  font-weight: var(--semibold);
+  color: var(--text-1);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.cycle-mark {
+  position: absolute;
+  bottom: 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+.cycle-history {
+  margin-top: 32px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.cycle-row {
+  gap: 16px;
+}
+.cycle-row .row-title {
+  flex: 1;
+}
+.cycle-len {
+  width: 110px;
+  text-align: right;
+}
+.cycle-editor {
+  position: fixed;
+  z-index: 60;
+  width: 340px;
+  padding: 12px;
+  background: var(--pop);
+  border: 1px solid var(--line-3);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px var(--shadow);
+  animation: menu-in 0.15s var(--ease);
+}
+.cycle-editor-head {
+  display: flex;
+  align-items: center;
+  color: var(--text-1);
+  font-weight: var(--medium);
+}
+.cycle-editor-label {
+  margin: 12px 0 6px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.cycle-flows {
+  display: flex;
+  width: 100%;
+}
+.cycle-flows button {
+  flex: 1;
+}
+.cycle-symptoms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cycle-symptoms .pill.on {
+  border-color: var(--line-3);
+  background: var(--active);
+  color: var(--text-1);
+}
+.cycle-note {
+  width: 100%;
+  margin-top: 12px;
+}
+@media (max-width: 860px) {
+  .cycle {
+    padding: 8px 16px 120px;
+  }
+  .cycle-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cycle-stat:nth-child(3) {
+    border-left: 0;
+  }
+  .cycle-stat:nth-child(n + 3) {
+    border-top: 1px solid var(--line-2);
+  }
+  .cycle-months {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cycle-legend {
+    display: none;
+  }
+  .cycle-editor {
+    left: 8px !important;
+    right: 8px;
+    width: auto;
+  }
+}

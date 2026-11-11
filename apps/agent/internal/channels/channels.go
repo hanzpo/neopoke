@@ -29,7 +29,6 @@ var Channels = []Spec{
 	{Kind: "swejobs", Name: "SWE jobs", Setting: "swejobs.room", Topic: "New SWE and quant internship postings"},
 	{Kind: "inbox", Name: "Inbox", Setting: "inbox.room", Topic: "Email that needs you now"},
 	{Kind: "school", Name: "School", Setting: "school.room", Topic: "D2L deadlines and coursework"},
-	{Kind: "cycle", Name: "Cycle", Setting: "cycle.room", Topic: "Her cycle: fertile window, ovulation, period"},
 	{Kind: "errors", Name: "Errors", Setting: "errors.room", Topic: "What broke, and the agents fixing it"},
 }
 

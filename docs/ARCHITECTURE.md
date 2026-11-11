@@ -227,10 +227,9 @@ are debuggable.
   by title. A Simplify listing is news when the bot has not seen it before; its term and
   category tags are not trusted. A board seen for the first time is recorded silently.
 
-- `cycle` runs each morning: posts the day's reminder from Hanz's partner's cycle (fertile
-  window, ovulation, period) in the Cycle channel. Calendar math from `cycle.last_period`
-  and `cycle.length`, ovulation taken as 14 days before the next period; neo updates
-  `cycle.last_period` when Hanz says a period started.
+- The period tracker is in the board (More > Cycle): days logged with flow and symptoms
+  in `cycle_days`; periods, averages and predictions are worked out from them
+  (`internal/cycle`). It sends nothing; neo logs days with `cycle_log`.
 
 Recipes are separate processes, so they reach the daemon through its API
 (`apps/agent/internal/recipes/shared.go`) rather than sharing objects with it.

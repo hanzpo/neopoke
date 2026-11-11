@@ -265,10 +265,10 @@ func TestSettingsAndOfferedAgents(t *testing.T) {
 	}
 	srv := httptest.NewServer(NewBoard(BoardDeps{
 		Store: newTaskStore(t), Runner: &fakeRunner{}, Durable: &fakeDurable{}, Verifier: fakeVerifier{},
-		ChooseKind:   func(context.Context, string, string) string { return tasks.Durable },
-		DefaultRoom:  func() string { return "!r" }, Audit: func(map[string]any) {},
+		ChooseKind:  func(context.Context, string, string) string { return tasks.Durable },
+		DefaultRoom: func() string { return "!r" }, Audit: func(map[string]any) {},
 		DefaultAgent: func() string { return defaultAgent(st) }, Offered: func() []string { return offeredAgents(st) },
-		Settings:     st,
+		Settings: st,
 	}))
 	defer srv.Close()
 	c := client{t, srv.URL}

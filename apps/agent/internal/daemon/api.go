@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanzpo/neopoke/apps/agent/internal/cycle"
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
 	"github.com/hanzpo/neopoke/apps/agent/internal/google"
 	"github.com/hanzpo/neopoke/apps/agent/internal/history"
@@ -31,6 +32,9 @@ import (
 
 // APIDeps are the loopback API's dependencies.
 type APIDeps struct {
+	// Cycle and LogCycle are the period tracker, as on the board.
+	Cycle    func() (cycle.Summary, error)
+	LogCycle func(cycle.Day) (cycle.Day, error)
 	// Token is required on every route except /health and the hooks. Generated per boot.
 	Token string
 	// Audit records mutating calls (who/what/when).
@@ -174,6 +178,26 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 	body := func() (map[string]any, error) { return readBody(r, 0) }
 
 	switch p(0) {
+	case "cycle":
+		if d.Cycle == nil {
+			return errMsg(404, "no cycle tracker")
+		}
+		if r.Method == http.MethodPost {
+			var day cycle.Day
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&day); err != nil {
+				return errMsg(400, "bad json")
+			}
+			if _, err := d.LogCycle(day); err != nil {
+				return errMsg(400, err.Error())
+			}
+		}
+		sum, err := d.Cycle()
+		if err != nil {
+			return err
+		}
+		sum.Days = nil
+		send(200, sum)
+		return nil
 	case "notes", "todos":
 		room := r.Header.Get("x-neopoke-room")
 		va := vaultAPI{vault: d.Vault, store: d.Store, changed: func() {}, create: func(ctx context.Context, b map[string]any) (int, map[string]any, error) {

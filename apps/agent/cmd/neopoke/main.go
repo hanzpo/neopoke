@@ -3,7 +3,7 @@
 //
 //	neopoke daemon                   the Matrix <-> pi bridge (neopoke.service)
 //	neopoke textshim                 OpenAI-compatible text helper (neopoke-textshim.service)
-//	neopoke recipe <name> [args...]  a scheduled recipe: d2l-deadlines, proactive, swejobs, cycle, memory-consolidate
+//	neopoke recipe <name> [args...]  a scheduled recipe: d2l-deadlines, proactive, swejobs, memory-consolidate
 //	neopoke google-consent [flags]   the Google OAuth consent flow (run on the laptop)
 //	neopoke placeholder [--check]    the docker image's health server
 package main
@@ -28,7 +28,7 @@ import (
 // sha is set at build time (-ldflags "-X main.sha=...").
 var sha = "dev"
 
-const usage = "usage: neopoke daemon | textshim | recipe <d2l-deadlines|proactive|swejobs|cycle|memory-consolidate> [args] | google-consent [--no-install] | placeholder [--check]"
+const usage = "usage: neopoke daemon | textshim | recipe <d2l-deadlines|proactive|swejobs|memory-consolidate> [args] | google-consent [--no-install] | placeholder [--check]"
 
 func main() {
 	log.SetFlags(log.LstdFlags)
@@ -90,8 +90,6 @@ func runRecipe(name string, args []string) error {
 		return recipes.RunProactive(args)
 	case "swejobs":
 		return recipes.RunSwejobs(args)
-	case "cycle":
-		return recipes.RunCycle(args)
 	case "memory-consolidate":
 		return recipes.RunMemoryConsolidate(args)
 	}

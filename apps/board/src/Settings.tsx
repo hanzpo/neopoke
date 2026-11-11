@@ -6,7 +6,7 @@ import { IconButton, Menu, MenuItem } from "./ui.tsx";
 import { setPrefs, usePrefs, type Prefs } from "./prefs.ts";
 
 const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode" };
-const ROOMS = ["notify.room", "inbox.room", "school.room", "errors.room", "swejobs.room", "cycle.room"];
+const ROOMS = ["notify.room", "inbox.room", "school.room", "errors.room", "swejobs.room"];
 
 const SECTIONS: { name: string; has: (k: string) => boolean }[] = [
   { name: "Appearance", has: () => false },
@@ -17,7 +17,7 @@ const SECTIONS: { name: string; has: (k: string) => boolean }[] = [
   { name: "Email and calendar", has: (k) => k.startsWith("email.") || k.startsWith("calendar.") || k.startsWith("brief.") },
   { name: "School", has: (k) => k.startsWith("d2l.") || k.startsWith("courses.") || k.startsWith("deadlines.") },
   { name: "Internships", has: (k) => k.startsWith("swejobs.") && !ROOMS.includes(k) },
-  { name: "Cycle", has: (k) => k.startsWith("cycle.") && !ROOMS.includes(k) },
+  { name: "Cycle", has: (k) => k.startsWith("cycle.") },
   { name: "Rooms", has: (k) => ROOMS.includes(k) },
   { name: "Logins", has: (k) => k.startsWith("sites.") },
 ];

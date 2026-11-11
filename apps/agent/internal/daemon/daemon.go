@@ -26,6 +26,7 @@ import (
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/artifacts"
 	"github.com/hanzpo/neopoke/apps/agent/internal/channels"
+	"github.com/hanzpo/neopoke/apps/agent/internal/cycle"
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
 	"github.com/hanzpo/neopoke/apps/agent/internal/devices"
 	"github.com/hanzpo/neopoke/apps/agent/internal/google"
@@ -97,6 +98,7 @@ type Daemon struct {
 	gmail    *google.Gmail
 	calendar *google.Calendar
 	notes    *vault.Vault
+	cycles   *cycle.Store
 	// dismissOnce adds email_triage.dismissed_at the first time Today needs it.
 	dismissOnce sync.Once
 	sites       *sites.Login
@@ -517,6 +519,12 @@ func (d *Daemon) startBoard() error {
 	d.mu.Lock()
 	d.devices = devs
 	d.mu.Unlock()
+	cycles, err := cycle.New(d.sqlDB)
+	if err != nil {
+		return err
+	}
+	d.cycles = cycles
+	d.adoptCycleSettings()
 	canvas, err := NewCanvas(d.sqlDB)
 	if err != nil {
 		return err
@@ -542,6 +550,8 @@ func (d *Daemon) startBoard() error {
 		Origins:      strings.Split(getenv("NEOPOKE_BOARD_ORIGINS", "https://agents.hanzpo.com,http://localhost:5173"), ","),
 		Vault:        notes,
 		Canvas:       canvas,
+		Cycle:        d.cycleSummary,
+		LogCycle:     d.cycles.Set,
 		Today:        todaySources{d},
 	}, port)
 	if err != nil {
@@ -790,6 +800,8 @@ func (d *Daemon) Run() error {
 		Calendar:   d.calendar,
 		Sites:      d.sites,
 		Vault:      d.notes,
+		Cycle:      d.cycleSummary,
+		LogCycle:   d.cycles.Set,
 		Notify:     d.postNotice,
 		Alert:      func(t string) { go d.notifyErrors(t) },
 		Report:     d.incidents.Report,
@@ -825,6 +837,7 @@ func (d *Daemon) Run() error {
 	if err := d.startBoard(); err != nil {
 		return err
 	}
+	retireJob(d.sched.Store, "cycle")
 	if d.notes != nil {
 		if err := ensureMemoryJob(d.sched.Store, mainRoom); err != nil {
 			log.Printf("[memory] schedule: %v", err)
@@ -1613,6 +1626,17 @@ func (d *Daemon) openMemoryNotes(ctx context.Context) {
 		return
 	}
 	log.Printf("[memory] seeded: %+v", res)
+}
+
+// retireJob removes a scheduled job whose script is gone, so it doesn't fail and
+// open an incident every run.
+func retireJob(st *scheduler.Store, name string) {
+	for _, j := range st.List() {
+		if j.Name == name {
+			st.Remove(j.ID)
+			log.Printf("[scheduler] removed retired job %q", name)
+		}
+	}
 }
 
 // ensureMemoryJob adds the nightly memory tidy (4am Toronto) unless a job by that name exists.

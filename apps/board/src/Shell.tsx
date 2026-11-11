@@ -8,6 +8,7 @@ import {
   FileText,
   FunnelSimple,
   GearSix,
+  Drop,
   Globe,
   MagnifyingGlass,
   NotePencil,
@@ -20,6 +21,7 @@ import type { Api, Host, Task } from "./api.ts";
 import type { Auth } from "./auth.ts";
 import { AgentsView, type AgentsMode } from "./Agents.tsx";
 import { Chat } from "./Chat.tsx";
+import { CycleView } from "./Cycle.tsx";
 import { useLive, useMergedTasks } from "./live.ts";
 import { LoginsView } from "./Logins.tsx";
 import mark from "./logo-mark.svg";
@@ -34,18 +36,19 @@ import { setPrefs, usePrefs } from "./prefs.ts";
 import { SettingsDialog } from "./Settings.tsx";
 import { UsageCard } from "./UsageCard.tsx";
 
-export type View = "home" | "agents" | "todos" | "notes" | "chat" | "browsers";
-const VIEWS: View[] = ["home", "agents", "todos", "notes", "chat", "browsers"];
+export type View = "home" | "agents" | "todos" | "notes" | "chat" | "cycle" | "browsers";
+const VIEWS: View[] = ["home", "agents", "todos", "notes", "chat", "cycle", "browsers"];
 /** In the sidebar itself; the rest sit under More. */
 const MAIN: View[] = ["home", "agents", "todos", "notes", "chat"];
 const EXTRA: View[] = VIEWS.filter((v) => !MAIN.includes(v));
-export const TITLES: Record<View, string> = { home: "Home", agents: "Agents", todos: "To-dos", notes: "Notes", chat: "Chat", browsers: "Browsers" };
+export const TITLES: Record<View, string> = { home: "Home", agents: "Agents", todos: "To-dos", notes: "Notes", chat: "Chat", cycle: "Cycle", browsers: "Browsers" };
 export const ICONS: Record<View, (size: number, on?: boolean) => ReactNode> = {
   home: (s, on) => <House size={s} weight={on ? "fill" : "regular"} />,
   agents: (s, on) => <Robot size={s} weight={on ? "fill" : "regular"} />,
   todos: (s, on) => <CheckCircle size={s} weight={on ? "fill" : "regular"} />,
   notes: (s, on) => <FileText size={s} weight={on ? "fill" : "regular"} />,
   chat: (s, on) => <ChatsCircle size={s} weight={on ? "fill" : "regular"} />,
+  cycle: (s, on) => <Drop size={s} weight={on ? "fill" : "regular"} />,
   browsers: (s, on) => <Globe size={s} weight={on ? "fill" : "regular"} />,
 };
 const TABBAR: View[] = ["home", "agents", "todos", "chat"];
@@ -332,7 +335,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
                 <button className={`nav-item ${here ? "on" : ""} ${o ? "open" : ""}`} onClick={toggle} aria-haspopup="menu">
                   {here ? ICONS[view](15) : <DotsThree size={15} weight="bold" />}
                   <span>{here ? TITLES[view] : "More"}</span>
-                  {EXTRA.some((v) => badges[v]?.n) && <span className="nav-badge warn">{EXTRA.reduce((n, v) => n + (badges[v]?.n ?? 0), 0)}</span>}
+                  {!here && EXTRA.some((v) => badges[v]?.n) && <span className="nav-badge warn">{EXTRA.reduce((n, v) => n + (badges[v]?.n ?? 0), 0)}</span>}
                 </button>
               );
             }}
@@ -363,6 +366,8 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           <TaskPanel api={api} task={current} onClose={closeTask} onChanged={refresh} />
         ) : view === "chat" ? (
           <Chat api={api} extra={more} />
+        ) : view === "cycle" ? (
+          <CycleView api={api} extra={more} />
         ) : view === "notes" ? (
           <NotesView api={api} path={note} onOpen={setNote} live={live.notes} extra={more} />
         ) : view === "todos" ? (

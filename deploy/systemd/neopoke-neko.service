@@ -10,7 +10,7 @@ ExecStart=/usr/bin/docker run --rm --name neopoke-neko --network host --shm-size
   --env-file /home/neo/.neopoke/secrets/neko.env \
   -v /opt/neopoke/deploy/neko/policies.json:/etc/opt/chrome/policies/managed/policies.json:ro \
   -v /opt/neopoke/deploy/neko/google-chrome.conf:/etc/neko/supervisord/google-chrome.conf:ro \
-  -v /home/neo/.neopoke/neko-profile:/home/neko/.config/google-chrome \
+  -v /home/neo/.neopoke/neko-profile:/home/neko/profile \
   ghcr.io/m1k1o/neko/google-chrome:latest
 ExecStop=/usr/bin/docker stop -t 10 neopoke-neko
 Restart=always

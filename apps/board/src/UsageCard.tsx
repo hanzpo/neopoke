@@ -8,6 +8,8 @@ const span = (min?: number) => {
   return min % 1440 === 0 ? `${min / 1440} days` : `${Math.round(min / 60)} hours`;
 };
 
+const KNOWN: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode" };
+
 const windows = (l: AgentLimits) =>
   Object.values(l)
     .filter((w): w is Window => typeof w === "object" && w !== null && "used_percentage" in w)
@@ -34,7 +36,7 @@ export function UsageCard({ usage, names = {}, main }: { usage: Usage | null; na
     for (const w of windows(limits)) {
       const resets = w.resets_at * 1000;
       const reset = !!resets && resets < now;
-      rows.push({ label: `${names[id] ?? id} · ${span(w.window_minutes)}`, pct: reset ? null : w.used_percentage, resets, at });
+      rows.push({ label: `${names[id] ?? KNOWN[id] ?? id} · ${span(w.window_minutes)}`, pct: reset ? null : w.used_percentage, resets, at });
     }
   }
   const g = usage?.go;

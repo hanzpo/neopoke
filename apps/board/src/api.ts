@@ -162,6 +162,20 @@ export interface Today {
   waiting: Task[];
 }
 
+/** One daemon setting, as /api/settings lists it. */
+export type Setting = {
+  key: string;
+  value: unknown;
+  default?: unknown;
+  description: string;
+  overridden: boolean;
+  label?: string;
+  type?: "string" | "number" | "boolean" | "string[]";
+  min?: number;
+  max?: number;
+  choices?: string[];
+};
+
 /** What /api/stream pushes. */
 export type Pushed =
   | { type: "hello" | "ping" | "notes" }
@@ -195,6 +209,9 @@ export function client(token: string) {
     screen: (id: number, pane: number) => call<{ screen: string }>("GET", `/api/tasks/${id}/screen?pane=${pane}`),
     create: (b: { goal: string; kind?: string; host?: string; cwd?: string; agent?: string }) => call<Task>("POST", "/api/tasks", b),
     agents: () => call<Agent[]>("GET", "/api/agents"),
+    settings: () => call<Setting[]>("GET", "/api/settings"),
+    setSetting: (key: string, value: unknown) => call<{ key: string; value: unknown }>("POST", "/api/settings", { key, value }),
+    resetSetting: (key: string) => call<{ key: string; value: unknown }>("POST", "/api/settings/reset", { key }),
     /** `images` are base64 strings, at most four */
     message: (id: number, text: string, images?: string[]) => call<{ message: string }>("POST", `/api/tasks/${id}/message`, { text, images }),
     shell: (id: number, command: string) => call<{ message: string }>("POST", `/api/tasks/${id}/shell`, { command }),

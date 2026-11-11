@@ -539,10 +539,13 @@ func (d *Daemon) startBoard() error {
 	notes := d.notes
 	port, _ := strconv.Atoi(getenv("NEOPOKE_BOARD_PORT", "7340"))
 	bound, closeFn, err := StartBoard(BoardDeps{
-		Store:        d.store,
-		Runner:       d.runner,
-		Durable:      d.durable,
-		Verifier:     googleid.New(clientID, emails),
+		Store:   d.store,
+		Runner:  d.runner,
+		Durable: d.durable,
+		Verifier: googleid.Either{
+			Hanzpo: googleid.NewHanzpo(strings.Split(getenv("NEOPOKE_BOARD_HOSTS", "home.hanzpo.com,agents.hanzpo.com"), ","), emails),
+			Google: googleid.New(clientID, emails),
+		},
 		Usage:        d.usage,
 		Devices:      devs,
 		Chat:         &boardChat{d},

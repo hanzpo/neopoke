@@ -1,12 +1,14 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // Static assets only: the data comes from the daemon over the tailnet, never through Cloudflare.
+  // Static assets, plus a Worker for sign-in through auth.hanzpo.com. The data comes from
+  // the daemon over the tailnet, never through Cloudflare.
   "name": "agents-board",
+  "main": "worker/index.ts",
   "compatibility_date": "2026-10-01",
   "workers_dev": false,
   "routes": [
     { "pattern": "home.hanzpo.com", "custom_domain": true },
     { "pattern": "agents.hanzpo.com", "custom_domain": true },
   ],
-  "assets": { "directory": "./dist", "not_found_handling": "single-page-application" },
+  "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/.auth/*"] },
 }

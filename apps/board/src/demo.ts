@@ -1,6 +1,6 @@
 // Development only (`vite` with ?demo): a fake API with sample tasks, so the board can
 // be looked at without signing in or reaching the tailnet. Never bundled in production.
-import type { Api, BrowserTab, LiveIn, Job, JobMove, JobProfile, CycleDay, CycleSummary, TabInput, TabMessage, LiveLogin, Logins, Setting, SiteLogin, Task, TranscriptEntry } from "./api.ts";
+import type { Api, BrowserTab, LiveIn, TermIn, Job, JobMove, JobProfile, CycleDay, CycleSummary, TabInput, TabMessage, LiveLogin, Logins, Setting, SiteLogin, Task, TranscriptEntry } from "./api.ts";
 
 const now = Date.now();
 const iso = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
@@ -613,6 +613,23 @@ export function demoClient(): Api {
     saveJobProfile: async (p: JobProfile) => {
       demoProfile = { ...p, files: Object.fromEntries(Object.entries(p.files).map(([k, f]) => [k, { name: f.name, type: f.type, size: f.data ? f.data.length : f.size }])) };
       return { profile: structuredClone(demoProfile) };
+    },
+    termConn: (_task: number, pane: number) => {
+      let on: (m: TermIn) => void = () => {};
+      let text = (pane === 0 ? screen : pane === 1 ? "ubuntu@neopoke:~/work/neopoke$ " : "").replace(/\n/g, "\r\n");
+      return {
+        send: (m: { t: string; data?: string }) => {
+          if (m.t !== "input" || !m.data) return;
+          text += m.data === "\r" ? "\r\n" : m.data;
+          on({ t: "screen", vt: text });
+        },
+        close: () => {},
+        onMessage: (fn: (m: TermIn) => void) => {
+          on = fn;
+          setTimeout(() => fn({ t: "screen", vt: text }));
+        },
+        onState: (fn: (open: boolean) => void) => setTimeout(() => fn(true)),
+      };
     },
     liveTab: (id: string) => {
       let on: (m: LiveIn) => void = () => {};

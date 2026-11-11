@@ -1103,3 +1103,21 @@ func (d *DurableTasks) Keys(id int64, block int, items []string) (string, error)
 	}
 	return fmt.Sprintf("sent %s to %s in task #%d", Describe(ks), where, id), nil
 }
+
+// Term is a durable task's pane (0 the agent, 1 shell, 2 dev) to show in a terminal
+// emulator: its screen as escape sequences, raw input typed into it, and resizing.
+func (d *DurableTasks) Term(id int64, pane int) (*Rex, string, error) {
+	t := d.d.Store.Get(id)
+	if t == nil || Str(t.Window) == "" {
+		return nil, "", fmt.Errorf("task #%d has no window", id)
+	}
+	rx := d.term(t)
+	block, err := blockAt(rx, *t.Window, pane)
+	if err != nil {
+		return nil, "", err
+	}
+	if block == "" {
+		return nil, "", fmt.Errorf("task #%d has no pane %d", id, pane)
+	}
+	return rx, block, nil
+}

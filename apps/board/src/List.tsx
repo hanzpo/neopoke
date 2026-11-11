@@ -1,7 +1,7 @@
 import { Eye, EyeSlash } from "@phosphor-icons/react";
 import type { Status, Task } from "./api.ts";
 import { HostIcon, hostName } from "./hosts.tsx";
-import { ago, duration, IconButton, isFinished, StatusIcon, type HiddenControls } from "./ui.tsx";
+import { ago, duration, IconButton, isFinished, StatusIcon, type HiddenControls, agentName, askOf } from "./ui.tsx";
 
 const GROUPS: { key: Status; title: string; match: (s: Status) => boolean }[] = [
   { key: "blocked", title: "Needs you", match: (s) => s === "blocked" },
@@ -70,7 +70,7 @@ export function ListView({
                 {t.kind === "durable" && (
                   <span className="row-meta hide-sm row-kind">
                     <HostIcon host={t.host} size={12} />
-                    {t.agent_name ?? "Claude"} on {hostName(t.host)}
+                    {agentName(t)} on {hostName(t.host)}
                   </span>
                 )}
                 <span className="row-meta hide-sm">{duration(t.started_at, t.finished_at)}</span>
@@ -84,4 +84,4 @@ export function ListView({
   );
 }
 
-const latest = (t: Task) => (t.status === "running" || t.status === "blocked" ? (t.progress ?? "") : (t.result ?? t.error ?? "")).replace(/\s+/g, " ");
+const latest = (t: Task) => (askOf(t) ?? (t.status === "running" ? (t.progress ?? "") : (t.result ?? t.error ?? ""))).replace(/\s+/g, " ");

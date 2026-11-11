@@ -14,6 +14,7 @@ import type { Api, Channel, ChatTurn } from "./api.ts";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
 import mark from "./logo-mark.svg";
 import { ChatInput, IconButton, Md, StickyScroll, Who, Resizer } from "./ui.tsx";
+import { shortTime } from "./dates.ts";
 import { usePending, useResource } from "./hooks.ts";
 
 const ICONS: Record<string, (size: number) => ReactNode> = {
@@ -32,14 +33,13 @@ const CHANNEL_KEY = "agents-channel";
 const plain = (text: string) => text.replace(/^\[(recipe:[^\]]+|from the board|system)\]\s*/i, "");
 
 const at = (iso: string) => new Date(iso.endsWith("Z") ? iso : `${iso}Z`);
-const clock = (d: Date) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 const yesterday = (d: Date) => sameDay(d, new Date(Date.now() - 86_400_000));
 
 /** List times: "3:42 PM" today, "Yesterday", a weekday this week, else a date. */
 function short(iso: string): string {
   const d = at(iso);
-  if (sameDay(d, new Date())) return clock(d);
+  if (sameDay(d, new Date())) return shortTime(d);
   if (yesterday(d)) return "Yesterday";
   if (Date.now() - d.getTime() < 6 * 86_400_000) return d.toLocaleDateString([], { weekday: "short" });
   return d.toLocaleDateString([], { month: "short", day: "numeric" });
@@ -57,7 +57,7 @@ export function stamp(d: Date): string {
       : Date.now() - d.getTime() < 6 * 86_400_000
         ? d.toLocaleDateString([], { weekday: "long" })
         : d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
-  return `${day}, ${clock(d)}`;
+  return `${day}, ${shortTime(d)}`;
 }
 
 function initialChannel(): string {
@@ -297,7 +297,7 @@ function Conversation({
                   <Who
                     avatar={l.who === "system" ? <span className={`channel-icon tiny k-${kind}`}>{icon(kind, 11)}</span> : <img src={mark} alt="" />}
                     name={l.who === "system" ? name : "neo"}
-                    time={l.ts ? clock(at(l.ts)) : null}
+                    time={l.ts ? shortTime(at(l.ts)) : null}
                   />
                 )}
                 <div className={`msg ${l.mine ? "you" : "agent"} ${l.pending ? "pending" : ""}`}>

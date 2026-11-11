@@ -6,7 +6,7 @@ import { PRChip } from "./pr.tsx";
 import { HOSTS } from "./hosts.tsx";
 import { TaskMenu } from "./TaskMenu.tsx";
 import { toLoadError, useSaver, useStored } from "./hooks.ts";
-import { ago, ErrorBanner, IconButton, InlineEdit, isFinished, Menu, MenuItem, STATUS_WORD, StatusIcon, type HiddenControls } from "./ui.tsx";
+import { ago, ErrorBanner, IconButton, InlineEdit, isFinished, Menu, MenuItem, STATUS_WORD, StatusIcon, type HiddenControls, agentName, askOf } from "./ui.tsx";
 
 const CARD_W = 280;
 const CARD_H = 132;
@@ -217,7 +217,7 @@ export function CanvasView({
         {tasks.map((t) => {
           const p = placed[String(t.id)];
           if (!p) return null;
-          const line = t.status === "blocked" ? t.progress?.replace(/^waiting on Hanz: /, "") : t.status === "running" ? (lines.get(t.id) ?? t.progress) : t.status === "awaiting" ? t.result : null;
+          const line = t.status === "blocked" ? askOf(t) : t.status === "running" ? (lines.get(t.id) ?? t.progress) : t.status === "awaiting" ? t.result : null;
           return (
             <article
               key={t.id}
@@ -242,7 +242,7 @@ export function CanvasView({
               <div className="card-meta">
                 <span className="pill" title={hostName(t.host)}>
                   <HostIcon host={t.host} size={12} />
-                  {t.agent_name ?? "Claude"}
+                  {agentName(t)}
                 </span>
                 {t.pr && <PRChip pr={t.pr} />}
                 <span className="card-time">{ago(t.finished_at ?? t.started_at ?? t.created_at)}</span>

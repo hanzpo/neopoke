@@ -178,24 +178,39 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   its status line (`apps/agent/scripts/claude-statusline.sh`), Codex's from the token
   counts in its transcript.
 
-### Agents board (`apps/board`, `apps/agent/internal/daemon/board.go`)
+### Ariel, the board (`apps/board`, `apps/agent/internal/daemon/board.go`)
 
-A React app at agents.hanzpo.com (Cloudflare static assets; deployed by the `board`
+A React app called Ariel at agents.hanzpo.com (Cloudflare static assets; deployed by the `board`
 workflow, or `pnpm --filter @neopoke/board deploy`). It talks straight to the daemon,
 never through Cloudflare: the daemon serves the board API on loopback :7340 and
 `tailscale serve` publishes it to the tailnet only, at `https://neopoke.<tailnet>.ts.net`.
 Every `/api` request carries a Google ID token for an email in `NEOPOKE_BOARD_EMAILS`.
-Pages:
-- **Today** (`/api/today`): tasks waiting on Hanz, todos due within three days or under
-  the first heading, the calendar, D2L deadlines and inbox items needing action.
-- **Agents**: every task as a board, a list (quick jobs too) or a canvas of agent cards and
-  named groups Hanz drags around (`/api/canvas`, stored in the `canvas` table).
-- **Tasks**: `to do.md` in his notes vault, via `nsync tasks/edit/add` (`internal/vault`).
+Pages (Cycle, Browsers and Settings sit under More):
+- **Home** (`/api/today`): a greeting, tasks waiting on Hanz, todos due within three days or
+  under the first heading, the calendar, D2L deadlines and inbox items needing action.
+- **Agents**: every task as a board, a list (quick jobs too), a canvas of agent cards and
+  named groups Hanz drags around (`/api/canvas`, stored in the `canvas` table), or chats.
+- **To-dos**: `to do.md` in his notes vault, via `nsync tasks/edit/add` (`internal/vault`).
   "Run with agent" starts a task from a line, links it with a block id and an `agent::`
   field, and the daemon ticks the line when the task is done.
 - **Notes**: the vault's notes in a Markdown editor. Saves send the version they started
   from, and the daemon merges with changes from his other devices through `nsync merge`.
-- **Chat** and **Logins**, and a ⌘K palette over all of it.
+- **Chat** with neo, and a ⌘K palette over all of it.
+- **Jobs** (`/api/jobs`, `internal/jobs`): every posting the `swejobs` recipe passes, imported
+  each minute, plus jobs added by link. A job's `stage` moves only by the `jobs.Pipeline`
+  machine (`internal/fsm`: one conditional update per move, logged in `job_moves`). Fill
+  opens the job in the box's Chrome and runs the Job Form Autofill extension's scanner,
+  classifier and filler (`internal/jobs/autofill`, copied from that repo) with Jev on the
+  daemon's key; on Workday it signs in or makes an account (`job_accounts`). It never
+  submits: the job waits in Review with its tab held for Hanz to take over in Browsers.
+- **Cycle** (`/api/cycle`, `internal/cycle`): a period tracker. Logged days in `cycle_days`
+  are the only stored truth; periods, averages and predictions are worked out from them.
+- **Browsers** (`/api/browser`, `daemon/browser.go`, `internal/cdp`): the box's Chrome tabs,
+  each viewable live (Chrome's screencast over server-sent events) and drivable with Hanz's
+  mouse and keyboard (CDP input). A tab an agent works in is held by it until Hanz touches
+  it. Site logins are a tab of the same page.
+- **Settings**: every setting in the catalogue, with labels, types and choices from
+  `GET /api/settings`; theme and pane widths are kept per device in the browser.
 
 Each task page has the conversation, live terminal blocks (with a key bar, and the screen
 takes typed keys when clicked) and activity. Each agent's and OpenCode Go's usage sits in
@@ -220,7 +235,8 @@ are debuggable.
   reminds before timed events.
 - `swejobs` runs every minute: polls ~200 company job boards (Greenhouse, Lever, Ashby,
   Workday, and career sites such as Uber, TikTok, LinkedIn, Bloomberg and Shopify) plus the
-  Simplify and NUFT lists with ETag conditional requests, and posts
+  Simplify and NUFT lists with ETag conditional requests, and marks `notified` (for the
+  Jobs page, which pushes each new one to the phone)
   each new SWE/quant internship in the US or Canada at a company at the bar (curated list
   in `swejobs-companies.json`, `swejobs.allow`/`swejobs.block`, and Jev for companies it
   has not seen). Security, data science, QA, hardware and business roles are filtered out

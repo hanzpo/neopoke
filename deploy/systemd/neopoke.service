@@ -11,6 +11,8 @@ Environment=HOME=/home/neo
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 Environment=NEOPOKE_HOME=/home/neo/.neopoke
 Environment=NEOPOKE_VAULT=/home/neo/vault
+Environment=NEOPOKE_CHROME_URL=http://127.0.0.1:9223
+Environment=NEOPOKE_NEKO_ENV=/home/neo/.neopoke/secrets/neko.env
 Environment=NEOPOKE_REPO=/opt/neopoke
 Environment=NEOPOKE_OWNERS=@hanz:hanzpo.com
 Environment=NEOPOKE_WORKER_USER=neo-worker

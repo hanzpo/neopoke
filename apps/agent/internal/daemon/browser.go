@@ -403,6 +403,27 @@ func (b *Browsers) handle(w http.ResponseWriter, r *http.Request, p func(int) st
 		b.mu.Unlock()
 		t.WS = ""
 		send(200, browserTab{Tab: t, Yours: true})
+	case p(2) == "neko" && r.Method == http.MethodGet:
+		// Neko is published on the same tailnet host at :8443; the board logs in with this.
+		pw := ""
+		if raw, err := os.ReadFile(os.Getenv("NEOPOKE_NEKO_ENV")); err == nil {
+			for _, line := range strings.Split(string(raw), "\n") {
+				if v, ok := strings.CutPrefix(line, "NEKO_USER_PASSWORD="); ok {
+					pw = strings.TrimSpace(v)
+				}
+			}
+		}
+		if pw == "" {
+			send(404, map[string]string{"error": "Neko isn't set up"})
+			return nil
+		}
+		send(200, map[string]any{"port": 8443, "user": "hanz", "password": pw})
+	case p(2) == "tabs" && p(4) == "activate" && r.Method == http.MethodPost:
+		if err := b.Chrome.Activate(ctx, id); err != nil {
+			return fail(err)
+		}
+		b.Hold(id, "hanz", "")
+		send(200, map[string]bool{"ok": true})
 	case p(2) == "tabs" && p(4) == "close" && r.Method == http.MethodPost:
 		if err := b.Chrome.Close(ctx, id); err != nil {
 			return fail(err)

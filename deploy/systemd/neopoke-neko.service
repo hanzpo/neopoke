@@ -1,0 +1,20 @@
+[Unit]
+Description=neopoke Neko: the Chrome Hanz drives from the board (WebRTC), shared with the job filler over CDP on 9223
+After=docker.service network-online.target tailscaled.service
+Requires=docker.service
+
+[Service]
+# Settings and passwords: /home/neo/.neopoke/secrets/neko.env, written by deploy.sh.
+ExecStartPre=-/usr/bin/docker rm -f neopoke-neko
+ExecStart=/usr/bin/docker run --rm --name neopoke-neko --network host --shm-size=2g \
+  --env-file /home/neo/.neopoke/secrets/neko.env \
+  -v /opt/neopoke/deploy/neko/policies.json:/etc/opt/chrome/policies/managed/policies.json:ro \
+  -v /opt/neopoke/deploy/neko/google-chrome.conf:/etc/neko/supervisord/google-chrome.conf:ro \
+  -v /home/neo/.neopoke/neko-profile:/home/neko/.config/google-chrome \
+  ghcr.io/m1k1o/neko/google-chrome:latest
+ExecStop=/usr/bin/docker stop -t 10 neopoke-neko
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -4646,7 +4646,7 @@ button.stage-pill:not(:disabled):hover {
 .viewer-surface canvas.blank {
   background: var(--bg-2);
 }
-.viewer-surface:focus-visible {
+.viewer-surface.active {
   box-shadow: inset 0 0 0 1px var(--indigo);
 }
 .viewer-url.loading input {
@@ -4711,4 +4711,22 @@ body {
 .viewer,
 .viewer-surface {
   overscroll-behavior: none;
+}
+
+.neko {
+  position: relative;
+}
+.neko-bar {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+.neko-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: #000;
 }

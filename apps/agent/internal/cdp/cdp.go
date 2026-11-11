@@ -110,6 +110,11 @@ func (b *Browser) Open(ctx context.Context, u string) (Tab, error) {
 	return t, nil
 }
 
+// Activate brings a tab to the front of its window.
+func (b *Browser) Activate(ctx context.Context, id string) error {
+	return b.get(ctx, http.MethodGet, "/json/activate/"+url.PathEscape(id), nil)
+}
+
 // Close closes a tab.
 func (b *Browser) Close(ctx context.Context, id string) error {
 	return b.get(ctx, http.MethodGet, "/json/close/"+url.PathEscape(id), nil)

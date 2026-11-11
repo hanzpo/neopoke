@@ -364,6 +364,8 @@ export function client(token: string) {
     jobProfile: () => call<{ profile: JobProfile; accounts: JobAccount[] }>("GET", "/api/jobs/profile"),
     saveJobProfile: (p: JobProfile) => call<{ profile: JobProfile }>("POST", "/api/jobs/profile", p),
     browserTabs: () => call<BrowserTab[]>("GET", "/api/browser/tabs"),
+    nekoLogin: () => call<{ port: number; user: string; password: string }>("GET", "/api/browser/neko"),
+    activateTab: (id: string) => call<{ ok: boolean }>("POST", `/api/browser/tabs/${encodeURIComponent(id)}/activate`),
     openTab: (url: string) => call<BrowserTab>("POST", "/api/browser/tabs", { url }),
     closeTab: (id: string) => call<{ ok: boolean }>("POST", `/api/browser/tabs/${encodeURIComponent(id)}/close`),
     releaseTab: (id: string) => call<{ ok: boolean }>("POST", `/api/browser/tabs/${encodeURIComponent(id)}/release`),

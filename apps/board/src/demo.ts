@@ -633,6 +633,10 @@ export function demoClient(): Api {
       };
     },
     browserTabs: async () => demoTabs.map((t) => ({ ...t })),
+    nekoLogin: async () => {
+      throw new Error("The browser stream only runs against the server");
+    },
+    activateTab: async () => ({ ok: true }),
     openTab: async (url: string) => {
       const t = { id: `t${demoTabs.length + 1}`, url: url || "about:blank", title: url || "New tab", type: "page", holder: { by: "hanz", since: new Date().toISOString() }, yours: true };
       demoTabs.push(t);

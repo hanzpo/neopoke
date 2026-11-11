@@ -589,6 +589,7 @@ function TermView({ api, task, pane }: { api: Api; task: number; pane: number })
         fontSize: 12.5,
         fontFamily: css.getPropertyValue("--mono").trim() || "ui-monospace, Menlo, monospace",
         cursorBlink: false,
+        cursorStyle: "bar",
         scrollback: 20000,
         theme: { background: css.backgroundColor, foreground: css.color, cursor: css.color },
       });
@@ -601,17 +602,14 @@ function TermView({ api, task, pane }: { api: Api; task: number; pane: number })
       conn.onState((open) => {
         if (open) size();
       });
-      let pinned = true;
-      term.onScroll(() => {
-        pinned = term.buffer.active.viewportY >= term.buffer.active.baseY;
-      });
+      const scrollback = () => (term as unknown as { getScrollbackLength: () => number }).getScrollbackLength();
       conn.onMessage((m) => {
         if (m.t === "error") return setError(m.error ?? "");
         if (m.t !== "screen") return;
-        const back = term.buffer.active.baseY - term.buffer.active.viewportY;
-        term.reset();
-        term.write(m.vt ?? "", () => {
-          if (!pinned && back > 0) term.scrollLines(-back);
+        const up = term.viewportY;
+        const before = scrollback();
+        term.write("\x1bc" + (m.vt ?? ""), () => {
+          if (up > 0) term.scrollLines(-(up + scrollback() - before));
         });
       });
       term.onData((data) => conn.send({ t: "input", data }));

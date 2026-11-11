@@ -340,7 +340,7 @@ struct SignInView: View {
             Image("Mark").resizable().scaledToFit()
                 .frame(width: 56, height: 56)
                 .clipShape(.rect(cornerRadius: 13, style: .continuous))
-            Text("Sign in to Home").font(.inter(20, .semibold)).tracking(-0.3).foregroundStyle(Color.text1)
+            Text("Sign in to Neopoke").font(.inter(20, .semibold)).tracking(-0.3).foregroundStyle(Color.text1)
                 .padding(.top, 24)
             Text("Use the Google account neo knows.").font(.inter(15)).foregroundStyle(Color.text3)
                 .padding(.top, 6)

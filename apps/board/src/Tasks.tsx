@@ -526,7 +526,7 @@ function SortableTodo(p: {
   );
 }
 
-function AddRow({ onDone }: { onDone: (text: string) => void }) {
+export function AddRow({ onDone }: { onDone: (text: string) => void }) {
   const [v, setV] = useState("");
   const due = parseDue(v).due;
   return (

@@ -311,7 +311,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
         ) : view === "tasks" ? (
           <TasksView api={api} live={live.todos} onOpenTask={openTask} onTasksChanged={refresh} extra={more} />
         ) : view === "today" ? (
-          <TodayView api={api} live={live.todos} onOpenTask={openTask} onTasksChanged={refresh} onGo={go} extra={more} />
+          <TodayView api={api} live={live.todos} onOpenTask={openTask} onTasksChanged={refresh} onGo={go} onNewTask={() => setCreating("")} extra={more} />
         ) : view === "agents" ? (
           <AgentsView
             api={api}

@@ -51,6 +51,8 @@ func TestEnsureChannels(t *testing.T) {
 	if err := Ensure(store, settings, "!main", create); err != nil || len(made) != 3 {
 		t.Fatal("a second boot creates nothing")
 	}
+		t.Fatal("a retired channel stayed")
+	}
 	if ok, _ := store.SetMuted("!new-1", true); !ok {
 		t.Fatal("mute")
 	}

@@ -148,7 +148,7 @@ func TestFillLive(t *testing.T) {
 	}
 	s := open(t)
 	s.SaveProfile(Profile{
-		Fields:   map[string]string{"first_name": "Test", "last_name": "Applicant", "email": "test@example.com", "phone": "555-0100", "linkedin": "https://linkedin.com/in/test", "github": "https://github.com/test", "country": "Canada", "school": "University of Waterloo", "degree": "Bachelor's", "major": "Computer Science", "graduation_year": "2029", "graduation_month": "April"},
+		Fields:   map[string]string{"first_name": "Test", "last_name": "Applicant", "email": "test@example.com", "phone": "519-555-0100", "city": "Waterloo", "state": "Ontario", "citizenship": "Canada", "linkedin": "https://linkedin.com/in/test", "github": "https://github.com/test", "country": "Canada", "preferred_locations": "Anywhere; New York or the Bay Area preferred", "relocate": "Yes", "onsite": "Yes", "school": "University of Waterloo", "degree": "Bachelor's", "major": "Computer Science", "graduation_year": "2029", "graduation_month": "April"},
 		WorkAuth: []WorkAuth{{Country: "Canada", Sponsorship: "No"}},
 		Files:    map[string]File{"resume": {Name: "resume.pdf", Type: "application/pdf", Data: "JVBERi0xLjQK"}},
 	})
@@ -165,6 +165,16 @@ func TestFillLive(t *testing.T) {
 	}
 	got, _ := s.Get(j.ID)
 	t.Logf("stage %s %s\n%s", got.Stage, got.FillError, got.FillReport)
+	if conn, err := chrome.Attach(ctx, got.Tab); err == nil {
+		var shown []string
+		conn.Eval(ctx, `[...document.querySelectorAll("input, select, textarea, .select__single-value")].filter((e) => e.offsetParent && e.type !== "hidden").map((e) => {
+			const lab = (e.labels && e.labels[0] && e.labels[0].textContent) || e.getAttribute("aria-label") || (document.getElementById(e.getAttribute("aria-labelledby") || "") || {}).textContent || e.className;
+			const v = e.matches(".select__single-value") ? e.textContent : e.type === "file" ? [...e.files].map((f) => f.name).join() : e.value;
+			return String(lab).trim().slice(0, 50) + " = " + String(v).slice(0, 50);
+		})`, &shown)
+		t.Logf("on the page:\n%s", strings.Join(shown, "\n"))
+		conn.Close()
+	}
 	if os.Getenv("SHOT") != "" {
 		conn, _ := chrome.Attach(ctx, got.Tab)
 		var r struct{ Data string }

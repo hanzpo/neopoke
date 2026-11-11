@@ -530,6 +530,8 @@ func (d *Daemon) startBoard() error {
 		return err
 	}
 	d.jobs.Unstick()
+	d.browsers.Jobs = d.jobs.Tabs
+	d.browsers.LoadOpened(filepath.Join(d.cfg.Home, "board-tabs.json"))
 	d.filler = &jobs.Filler{Store: d.jobs, Chrome: d.browsers.Chrome, Tabs: d.browsers, Jev: jobs.JevFromEnv()}
 	go d.importJobs(d.ctx)
 	canvas, err := NewCanvas(d.sqlDB)

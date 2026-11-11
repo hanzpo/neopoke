@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -19,6 +20,12 @@ import (
 // touched it.
 type Browsers struct {
 	Chrome *cdp.Browser
+	// Jobs are the tabs job applications were filled in, by tab ID, with a label; they
+	// count as Hanz's even after a restart forgets who held them.
+	Jobs func() map[string]string
+	// Opened are the tabs Hanz opened from the board, kept in OpenedFile across restarts.
+	OpenedFile string
+	opened     map[string]bool
 
 	mu      sync.Mutex
 	casts   map[string]*screencast
@@ -33,7 +40,33 @@ type Holder struct {
 }
 
 func NewBrowsers(chrome *cdp.Browser) *Browsers {
-	return &Browsers{Chrome: chrome, casts: map[string]*screencast{}, holders: map[string]Holder{}}
+	return &Browsers{Chrome: chrome, casts: map[string]*screencast{}, holders: map[string]Holder{}, opened: map[string]bool{}}
+}
+
+// LoadOpened reads the tabs Hanz opened before a restart.
+func (b *Browsers) LoadOpened(path string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.OpenedFile = path
+	var ids []string
+	if raw, err := os.ReadFile(path); err == nil && json.Unmarshal(raw, &ids) == nil {
+		for _, id := range ids {
+			b.opened[id] = true
+		}
+	}
+}
+
+// saveOpened writes the opened tabs; the caller holds b.mu.
+func (b *Browsers) saveOpened() {
+	if b.OpenedFile == "" {
+		return
+	}
+	ids := make([]string, 0, len(b.opened))
+	for id := range b.opened {
+		ids = append(ids, id)
+	}
+	raw, _ := json.Marshal(ids)
+	os.WriteFile(b.OpenedFile, raw, 0o600)
 }
 
 // Hold marks a tab as an agent's (label says what for), unless Hanz has it.
@@ -66,12 +99,19 @@ func (b *Browsers) HanzHas(tab string) bool {
 type browserTab struct {
 	cdp.Tab
 	Holder *Holder `json:"holder,omitempty"`
+	// Yours is a tab Hanz cares about: one he opened or used, or a job's. The rest are
+	// the agents' background tabs (warm logins, blank pages).
+	Yours bool `json:"yours"`
 }
 
 func (b *Browsers) tabs(ctx context.Context) ([]browserTab, error) {
 	list, err := b.Chrome.Tabs(ctx)
 	if err != nil {
 		return nil, err
+	}
+	var jobs map[string]string
+	if b.Jobs != nil {
+		jobs = b.Jobs()
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -82,13 +122,23 @@ func (b *Browsers) tabs(ctx context.Context) ([]browserTab, error) {
 		bt := browserTab{Tab: t}
 		if h, ok := b.holders[t.ID]; ok {
 			bt.Holder = &h
+		} else if label, ok := jobs[t.ID]; ok {
+			bt.Holder = &Holder{By: "job", Label: label}
 		}
+		_, isJob := jobs[t.ID]
+		bt.Yours = (b.opened[t.ID] || isJob) && t.URL != "about:blank"
 		seen[t.ID] = true
 		out = append(out, bt)
 	}
 	for id := range b.holders {
 		if !seen[id] {
 			delete(b.holders, id)
+		}
+	}
+	for id := range b.opened {
+		if !seen[id] {
+			delete(b.opened, id)
+			b.saveOpened()
 		}
 	}
 	return out, nil
@@ -347,8 +397,12 @@ func (b *Browsers) handle(w http.ResponseWriter, r *http.Request, p func(int) st
 			return fail(err)
 		}
 		b.Hold(t.ID, "hanz", "")
+		b.mu.Lock()
+		b.opened[t.ID] = true
+		b.saveOpened()
+		b.mu.Unlock()
 		t.WS = ""
-		send(200, t)
+		send(200, browserTab{Tab: t, Yours: true})
 	case p(2) == "tabs" && p(4) == "close" && r.Method == http.MethodPost:
 		if err := b.Chrome.Close(ctx, id); err != nil {
 			return fail(err)

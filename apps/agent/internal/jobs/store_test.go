@@ -1,8 +1,11 @@
 package jobs
 
 import (
+	"context"
 	"errors"
 	"net/url"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
@@ -122,4 +125,80 @@ func TestAccountsGetStrongPasswords(t *testing.T) {
 	if none, _ := s.Account("other"); none != nil {
 		t.Fatal("phantom account")
 	}
+}
+
+func TestSyncSheet(t *testing.T) {
+	s := open(t)
+	s.db.Exec(`create table swejobs_postings (key text primary key, ident text, company text, title text, location text, url text, source text, posted_at text, first_seen text, status text)`)
+	s.db.Exec(`insert into swejobs_postings values ('a','a','Datadog','Software Engineer Intern','NYC','https://boards.greenhouse.io/datadog/jobs/1','greenhouse',null,'2026-08-01T00:00:00Z','notified')`)
+	s.Import()
+	rows, err := ParseSheet(strings.NewReader("Company,Role,Date Applied,Status,Notes,Link\n" +
+		"Datadog,Software Engineer Intern,2026-08-25,Applied,,\n" +
+		"Datadog,Software Engineer Intern,2026-09-11,Applied,new york one,\n" +
+		"HRT,Software Engineer Intern,2026-07-21,Rejected,,\n" +
+		"Stripe,SWE Intern,2026-09-01,Interview,,https://jobs.lever.co/stripe/9\n" +
+		"BILL,ML Intern,,Not Applied,,\n" +
+		",,,,,\n"))
+	if err != nil || len(rows) != 5 {
+		t.Fatalf("%v %d", err, len(rows))
+	}
+	res, err := s.SyncSheet(rows)
+	if err != nil || res.Linked != 1 || res.Added != 4 {
+		t.Fatalf("%v %+v", err, res)
+	}
+	list, _ := s.List()
+	stages := map[string][]string{}
+	for _, j := range list {
+		stages[j.Company] = append(stages[j.Company], j.Stage)
+	}
+	if len(stages["Datadog"]) != 2 || stages["Datadog"][0] != Applied || stages["HRT"][0] != Rejected || stages["Stripe"][0] != Interviewing || stages["BILL"][0] != Saved {
+		t.Fatalf("%v", stages)
+	}
+	for _, j := range list {
+		if j.Company == "HRT" && (j.AppliedAt == nil || !strings.HasPrefix(*j.AppliedAt, "2026-07-21")) {
+			t.Fatalf("applied_at %v", j.AppliedAt)
+		}
+	}
+	// Pulling again changes nothing; a status that falls behind the tracker doesn't move it back.
+	if res, _ := s.SyncSheet(rows); res.Added != 0 || res.Linked != 0 || res.Moved != 0 {
+		t.Fatalf("second pull %+v", res)
+	}
+	rows[3].Status = "Applied"
+	if res, _ := s.SyncSheet(rows); res.Moved != 0 {
+		t.Fatal("moved backwards")
+	}
+	rows[3].Status = "Offer"
+	if res, _ := s.SyncSheet(rows); res.Moved != 1 {
+		t.Fatal("didn't move forward")
+	}
+}
+
+func TestCSVURL(t *testing.T) {
+	got, err := CSVURL("https://docs.google.com/spreadsheets/d/1IFKV/edit?gid=1736299113#gid=1736299113")
+	if err != nil || got != "https://docs.google.com/spreadsheets/d/1IFKV/export?format=csv&gid=1736299113" {
+		t.Fatalf("%q %v", got, err)
+	}
+	if _, err := CSVURL("https://example.com/x"); err == nil {
+		t.Fatal("not a sheet")
+	}
+}
+
+// TestSheetLive pulls a real sheet (LIVE_SHEET) into an empty tracker and prints the count per stage.
+func TestSheetLive(t *testing.T) {
+	link := os.Getenv("LIVE_SHEET")
+	if link == "" {
+		t.Skip("set LIVE_SHEET to run")
+	}
+	s := open(t)
+	rows, err := FetchSheet(context.Background(), link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.SyncSheet(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stages string
+	s.db.QueryRow("select group_concat(stage || ':' || n, ' ') from (select stage, count(*) n from jobs group by stage)").Scan(&stages)
+	t.Logf("%d rows, %+v, %s", len(rows), res, stages)
 }

@@ -8,6 +8,7 @@ package channels
 import (
 	"database/sql"
 	"errors"
+	"strings"
 )
 
 // Channel is one row of the channels table.
@@ -134,6 +135,15 @@ func Ensure(store *Store, settings Settings, mainRoom string, createRoom func(na
 				return err
 			}
 		}
+	}
+	// Channels no longer in the list (swejobs moved to its own page) are
+	// dropped, so the chat stops showing them.
+	keep := []any{"main"}
+	for _, c := range Channels {
+		keep = append(keep, c.Kind)
+	}
+	if _, err := store.db.Exec("delete from channels where kind not in (?"+strings.Repeat(", ?", len(keep)-1)+")", keep...); err != nil {
+		return err
 	}
 	for i, c := range Channels {
 		have, err := store.ByKind(c.Kind)

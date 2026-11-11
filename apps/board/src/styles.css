@@ -4676,3 +4676,34 @@ button.stage-pill:not(:disabled):hover {
 .viewer-ask .setting-input {
   width: 220px;
 }
+
+.browser-row.background {
+  color: var(--text-3);
+}
+.browser-more {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 16px;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font-size: 12px;
+  text-align: left;
+}
+.browser-more:hover {
+  color: var(--text-2);
+}
+.browser-more .count {
+  color: var(--text-4);
+}
+.viewer.maximized {
+  position: fixed;
+  z-index: 80;
+  inset: 0;
+  background: var(--bg);
+}
+.viewer-surface canvas {
+  will-change: transform;
+}

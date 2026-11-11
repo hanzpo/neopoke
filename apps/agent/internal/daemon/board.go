@@ -494,7 +494,11 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 		return nil
 	}
 	if p(1) == "jobs" && d.Jobs != nil {
-		return handleJobs(d.Jobs, d.Filler, w, r, p, send)
+		var sheet func() string
+		if d.Settings != nil {
+			sheet = func() string { return d.Settings.String("jobs.sheet") }
+		}
+		return handleJobs(d.Jobs, d.Filler, sheet, w, r, p, send)
 	}
 	if p(1) == "browser" && d.Browsers != nil {
 		return d.Browsers.handle(w, r, p, cors, send)

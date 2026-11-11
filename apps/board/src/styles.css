@@ -3813,3 +3813,25 @@ a.row {
   }
 }
 
+
+/* claude login */
+.login-flow {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.setting-control .login-flow {
+  max-width: 360px;
+}
+.login-steps {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-2);
+  line-height: 1.6;
+}
+.login-callout {
+  display: grid;
+  gap: 10px;
+  align-items: start;
+  cursor: default;
+}

@@ -440,6 +440,7 @@ export function demoClient(): Api {
       return on.map((id) => ({ id, name: names[id], default: id === (on.includes(def) ? def : on[0]) }));
     },
     settings: async () => demoSettings.map((x) => ({ ...x })),
+    openLogin: async (host: string) => ({ attach: `rex do session.select session_id="$(rex -S ${host === "cloud" ? "cloud" : "neopoke"} session inspect neopoke-agent --json | jq -r .session_id)" window_id=w-login` }),
     setSetting: async (key: string, value: unknown) => {
       const x = demoSettings.find((s) => s.key === key);
       if (!x) throw new Error("unknown setting");

@@ -43,6 +43,8 @@ type fakeDurable struct {
 	steered [][]string
 }
 
+func (f *fakeDurable) OpenLogin(host string) (string, error) { return "rex attach " + host, nil }
+
 func (f *fakeDurable) Authorize(id int64, token string) bool { return token == "secret" }
 func (f *fakeDurable) Hook(id int64, token string, _ tasks.HookBody) bool {
 	f.mu.Lock()
@@ -486,5 +488,22 @@ func TestDecodeBase64LikeNode(t *testing.T) {
 		if got := string(decodeBase64(in)); got != want {
 			t.Errorf("%q: %q", in, got)
 		}
+	}
+}
+
+func TestOpenClaudeLogin(t *testing.T) {
+	srv := httptest.NewServer(NewBoard(BoardDeps{
+		Store: newTaskStore(t), Runner: &fakeRunner{}, Durable: &fakeDurable{}, Verifier: fakeVerifier{},
+		DefaultRoom: func() string { return "!r" }, Audit: func(map[string]any) {},
+	}))
+	defer srv.Close()
+	c := client{t, srv.URL}
+	auth := map[string]string{"authorization": "Bearer good"}
+	res, body := c.do("POST", "/api/agents/login", auth, map[string]any{"host": "cloud"})
+	if res.StatusCode != 200 || string(body) != `{"attach":"rex attach cloud"}` {
+		t.Fatalf("%d %s", res.StatusCode, body)
+	}
+	if res, _ := c.do("POST", "/api/agents/login", map[string]string{}, map[string]any{}); res.StatusCode != 401 {
+		t.Fatalf("no token: %d", res.StatusCode)
 	}
 }

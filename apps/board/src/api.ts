@@ -89,6 +89,7 @@ export interface TranscriptEntry {
 }
 
 export class AuthError extends Error {}
+export class UnreachableError extends Error {}
 
 /** A note in Hanz's vault. */
 export interface Note {
@@ -266,7 +267,7 @@ export function client(token: string) {
         body: body ? JSON.stringify(body) : undefined,
       });
     } catch {
-      throw new Error("Can't reach neo. Is this device on Tailscale?");
+      throw new UnreachableError("Can't reach neo. Is this device on Tailscale?");
     }
     if (res.status === 401) throw new AuthError("signed out");
     const data = await res.json().catch(() => ({}));

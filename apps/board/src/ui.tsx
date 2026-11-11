@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonH
 import Markdown from "react-markdown";
 import { setPrefs } from "./prefs.ts";
 import remarkGfm from "remark-gfm";
-import { AuthError, type Status } from "./api.ts";
+import { AuthError, UnreachableError, type Status } from "./api.ts";
 
 export function Button({
   variant = "secondary",
@@ -263,11 +263,21 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, key: string): { dat
   const fnRef = useRef(fn);
   fnRef.current = fn;
   const seq = useRef(0);
+  // A dropped request or two is normal, so "can't reach neo" waits for three misses in a row.
+  const misses = useRef(0);
   const refresh = useCallback(() => {
     const mine = ++seq.current;
     fnRef.current().then(
-      (data) => mine === seq.current && setState({ key, data, error: null }),
-      (e: Error) => mine === seq.current && setState((s) => ({ ...s, key, error: e instanceof AuthError ? "auth" : e.message })),
+      (data) => {
+        if (mine !== seq.current) return;
+        misses.current = 0;
+        setState({ key, data, error: null });
+      },
+      (e: Error) => {
+        if (mine !== seq.current) return;
+        if (e instanceof UnreachableError && ++misses.current < 3) return;
+        setState((s) => ({ ...s, key, error: e instanceof AuthError ? "auth" : e.message }));
+      },
     );
   }, [key]);
   useEffect(() => {
@@ -279,6 +289,7 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, key: string): { dat
       clearInterval(t);
       document.removeEventListener("visibilitychange", vis);
       seq.current++;
+      misses.current = 0;
     };
   }, [refresh, ms]);
   const fresh = state.key === key;

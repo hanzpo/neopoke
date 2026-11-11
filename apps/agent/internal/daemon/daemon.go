@@ -517,6 +517,9 @@ func (d *Daemon) startBoard() error {
 	d.mu.Lock()
 	d.devices = devs
 	d.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	canvas, err := NewCanvas(d.sqlDB)
 	if err != nil {
 		return err
@@ -1613,6 +1616,17 @@ func (d *Daemon) openMemoryNotes(ctx context.Context) {
 		return
 	}
 	log.Printf("[memory] seeded: %+v", res)
+}
+
+// retireJob removes a scheduled job whose script is gone, so it doesn't fail and
+// open an incident every run.
+func retireJob(st *scheduler.Store, name string) {
+	for _, j := range st.List() {
+		if j.Name == name {
+			st.Remove(j.ID)
+			log.Printf("[scheduler] removed retired job %q", name)
+		}
+	}
 }
 
 // ensureMemoryJob adds the nightly memory tidy (4am Toronto) unless a job by that name exists.

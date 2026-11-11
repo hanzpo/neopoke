@@ -332,7 +332,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
                 <button className={`nav-item ${here ? "on" : ""} ${o ? "open" : ""}`} onClick={toggle} aria-haspopup="menu">
                   {here ? ICONS[view](15) : <DotsThree size={15} weight="bold" />}
                   <span>{here ? TITLES[view] : "More"}</span>
-                  {EXTRA.some((v) => badges[v]?.n) && <span className="nav-badge warn">{EXTRA.reduce((n, v) => n + (badges[v]?.n ?? 0), 0)}</span>}
+                  {!here && EXTRA.some((v) => badges[v]?.n) && <span className="nav-badge warn">{EXTRA.reduce((n, v) => n + (badges[v]?.n ?? 0), 0)}</span>}
                 </button>
               );
             }}

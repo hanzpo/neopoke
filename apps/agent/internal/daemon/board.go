@@ -171,7 +171,7 @@ type BoardDeps struct {
 	// canvas layout; Today the Today page's other sources.
 	Vault  *vault.Vault
 	Canvas *Canvas
-	Today  TodayDeps
+	Today    TodayDeps
 	// Settings are the daemon's tunables, for the board's settings dialog.
 	Settings *settings.Store
 }

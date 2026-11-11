@@ -24,6 +24,19 @@ const typing = () => [...document.querySelectorAll("textarea, input[type=text], 
 export function watchForNewBuild() {
   const mine = current();
   if (!mine) return; // dev server: nothing to compare
+  // A lazy chunk (the terminal) from a build that a deploy has since replaced is gone.
+  // Reload into the new build, once per build so a real outage can't loop.
+  window.addEventListener("vite:preloadError", (e) => {
+    const key = "neo-reloaded-for";
+    try {
+      if (sessionStorage.getItem(key) === mine || typing()) return;
+      sessionStorage.setItem(key, mine);
+    } catch {
+      return;
+    }
+    e.preventDefault();
+    location.reload();
+  });
   let stale = false;
   const check = async () => {
     if (stale) return;

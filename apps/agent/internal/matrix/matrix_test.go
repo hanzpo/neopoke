@@ -387,3 +387,66 @@ func TestLoadConfig(t *testing.T) {
 		t.Fatalf("defaults %+v", cfg)
 	}
 }
+
+func TestResumedSyncHandlesMessagesSentWhileDownAndSavesPosition(t *testing.T) {
+	var mu sync.Mutex
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		since := r.URL.Query().Get("since")
+		mu.Lock()
+		queries = append(queries, since)
+		mu.Unlock()
+		switch since {
+		case "gone":
+			w.WriteHeader(400)
+			io.WriteString(w, `{"errcode":"M_UNKNOWN"}`)
+		case "saved":
+			io.WriteString(w, `{"next_batch":"s9","rooms":{"join":{"!z:test":{"timeline":{"events":[
+				{"type":"m.room.message","event_id":"$late","sender":"@hanz:test","content":{"msgtype":"m.text","body":"sent during the deploy"}}]}}}}}`)
+		case "":
+			io.WriteString(w, `{"next_batch":"fresh"}`)
+		default:
+			time.Sleep(20 * time.Millisecond)
+			io.WriteString(w, `{"next_batch":"`+since+`"}`)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(MatrixConfig{Homeserver: srv.URL, UserID: "@neo:test", AccessToken: "t", RetryBaseMs: 1})
+	c.syncBackoff = time.Millisecond
+	c.Resume("saved")
+	saved := make(chan string, 10)
+	c.OnSince(func(s string) { saved <- s })
+	got := make(chan string, 1)
+	c.OnMessage(func(m *RoomMessage) { got <- m.Body })
+	go c.Start(ctx)
+	select {
+	case b := <-got:
+		if b != "sent during the deploy" {
+			t.Fatal(b)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the message sent while down was dropped")
+	}
+	if s := <-saved; s != "s9" {
+		t.Fatalf("saved %q", s)
+	}
+	c.Stop()
+
+	// A position the server no longer takes falls back to a fresh start.
+	c2 := New(MatrixConfig{Homeserver: srv.URL, UserID: "@neo:test", AccessToken: "t", RetryBaseMs: 1})
+	c2.syncBackoff = time.Millisecond
+	c2.Resume("gone")
+	fresh := make(chan string, 10)
+	c2.OnSince(func(s string) { fresh <- s })
+	go c2.Start(ctx)
+	defer c2.Stop()
+	select {
+	case s := <-fresh:
+		if s != "fresh" {
+			t.Fatalf("got %q", s)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stuck on a dead sync position")
+	}
+}

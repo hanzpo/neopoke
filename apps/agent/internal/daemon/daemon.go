@@ -906,8 +906,33 @@ func (d *Daemon) Run() error {
 	}
 	d.orphanNotices = nil
 
+	d.resumeSync()
 	d.mx.Start(d.ctx)
 	return nil
+}
+
+// syncFile keeps the Matrix sync position across restarts.
+const syncFile = "matrix-sync.json"
+
+// resumeSync picks Matrix up where the last run left off, so messages sent during a
+// restart (every deploy) are answered. A position older than an hour is dropped: after
+// a long outage, replaying everything would answer stale messages.
+func (d *Daemon) resumeSync() {
+	path := filepath.Join(d.cfg.Home, syncFile)
+	var saved struct {
+		Since string    `json:"since"`
+		At    time.Time `json:"at"`
+	}
+	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &saved) == nil && time.Since(saved.At) < time.Hour {
+		d.mx.Resume(saved.Since)
+	}
+	d.mx.OnSince(func(since string) {
+		b, _ := json.Marshal(map[string]any{"since": since, "at": time.Now().UTC()})
+		tmp := path + ".tmp"
+		if os.WriteFile(tmp, b, 0o600) == nil {
+			_ = os.Rename(tmp, path)
+		}
+	})
 }
 
 func (d *Daemon) addCloser(f func()) {

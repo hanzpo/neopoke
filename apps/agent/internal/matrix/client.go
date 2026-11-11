@@ -74,6 +74,8 @@ type Client struct {
 
 	mu             sync.Mutex
 	since          *string
+	resumed        bool
+	onSince        func(string)
 	handlers       []MessageHandler
 	inviteHandlers []InviteHandler
 	stopOnce       sync.Once
@@ -417,6 +419,18 @@ const Filter = `{"room":{"timeline":{"limit":20,"types":["m.room.message","m.roo
 // long-polls until Stop or ctx ends. A homeserver that is down must never take the
 // daemon with it: both the first sync and the loop back off and keep trying, and only
 // the first failure and the recovery are logged, so an outage does not fill the log.
+// Resume makes Start carry on from a sync position saved through OnSince, so messages
+// sent while the daemon was restarting are still handled. Call it before Start.
+func (c *Client) Resume(since string) {
+	if since != "" {
+		c.since, c.resumed = &since, true
+	}
+}
+
+// OnSince gets each new sync position once that batch's messages have been handed to
+// the handlers. Call it before Start.
+func (c *Client) OnSince(f func(string)) { c.onSince = f }
+
 func (c *Client) Start(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -447,6 +461,7 @@ func (c *Client) Start(ctx context.Context) {
 		backoff = min(60*time.Second, backoff*2)
 	}
 
+start:
 	for ctx.Err() == nil && c.since == nil {
 		var raw json.RawMessage
 		err := c.api(ctx, "GET", "/_matrix/client/v3/sync", nil, url.Values{"timeout": {"0"}, "filter": {Filter}}, &raw)
@@ -459,6 +474,9 @@ func (c *Client) Start(ctx context.Context) {
 				c.since = s.NextBatch
 				recovered()
 				c.handleInvites(&s)
+				if c.onSince != nil && s.NextBatch != nil {
+					c.onSince(*s.NextBatch)
+				}
 				continue
 			}
 		}
@@ -466,6 +484,7 @@ func (c *Client) Start(ctx context.Context) {
 		wait()
 	}
 
+	misses := 0
 	for ctx.Err() == nil {
 		var raw json.RawMessage
 		err := c.api(ctx, "GET", "/_matrix/client/v3/sync", nil, url.Values{"since": {*c.since}, "timeout": {"30000"}, "filter": {Filter}}, &raw)
@@ -478,15 +497,25 @@ func (c *Client) Start(ctx context.Context) {
 		}
 		if err != nil {
 			failed(err)
+			// A saved position the server won't take any more: start fresh, as before it was saved.
+			if misses++; c.resumed && misses >= 3 {
+				log.Printf("[matrix] the saved sync position failed %d times; starting from now", misses)
+				c.since, c.resumed = nil, false
+				goto start
+			}
 			wait()
 			continue
 		}
 		recovered()
+		misses, c.resumed = 0, false
 		if s.NextBatch != nil {
 			c.since = s.NextBatch
 		}
 		c.handleInvites(&s)
 		c.handleJoined(&s)
+		if c.onSince != nil && s.NextBatch != nil {
+			c.onSince(*s.NextBatch)
+		}
 	}
 }
 

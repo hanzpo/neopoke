@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/artifacts"
+	"github.com/hanzpo/neopoke/apps/agent/internal/cdp"
 	"github.com/hanzpo/neopoke/apps/agent/internal/channels"
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
 	"github.com/hanzpo/neopoke/apps/agent/internal/devices"
@@ -97,6 +98,7 @@ type Daemon struct {
 	gmail    *google.Gmail
 	calendar *google.Calendar
 	notes    *vault.Vault
+	browsers *Browsers
 	// dismissOnce adds email_triage.dismissed_at the first time Today needs it.
 	dismissOnce sync.Once
 	sites       *sites.Login
@@ -520,6 +522,7 @@ func (d *Daemon) startBoard() error {
 	if err != nil {
 		return err
 	}
+	d.browsers = NewBrowsers(cdp.New(getenv("NEOPOKE_CHROME_URL", "http://127.0.0.1:9222")))
 	canvas, err := NewCanvas(d.sqlDB)
 	if err != nil {
 		return err
@@ -545,6 +548,7 @@ func (d *Daemon) startBoard() error {
 		Origins:      strings.Split(getenv("NEOPOKE_BOARD_ORIGINS", "https://agents.hanzpo.com,http://localhost:5173"), ","),
 		Vault:        notes,
 		Canvas:       canvas,
+		Browsers:     d.browsers,
 		Today:        todaySources{d},
 	}, port)
 	if err != nil {

@@ -3835,3 +3835,131 @@ a.row {
   align-items: start;
   cursor: default;
 }
+
+/* browsers */
+.browsers {
+  display: grid;
+  grid-template-columns: var(--w-tabs, 280px) minmax(0, 1fr);
+  min-height: 0;
+  overflow: hidden;
+}
+.browser-list {
+  position: relative;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+}
+.browser-row {
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.browser-row.on {
+  background: var(--active);
+}
+.browser-row .row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pill.holder {
+  flex: none;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pill.holder.you {
+  color: var(--text-1);
+}
+.browser-empty {
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+}
+.viewer {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.viewer-url {
+  flex: 1;
+  min-width: 0;
+}
+.viewer-url input {
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.viewer-url input:focus {
+  outline: none;
+  border-color: var(--line-3);
+  color: var(--text-1);
+}
+.viewer-note {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.viewer-surface {
+  flex: 1;
+  display: grid;
+  place-items: start center;
+  min-height: 0;
+  padding: 16px;
+  overflow: auto;
+  outline: none;
+}
+.viewer-surface img {
+  display: block;
+  width: 100%;
+  max-width: 1280px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  cursor: default;
+  user-select: none;
+  touch-action: none;
+}
+.viewer-surface:focus-visible img {
+  border-color: var(--indigo);
+}
+.viewer-loading {
+  width: 100%;
+  max-width: 1280px;
+  aspect-ratio: 1120 / 780;
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+@media (max-width: 860px) {
+  .browsers {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .browser-list {
+    max-height: 30vh;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .viewer-surface {
+    padding: 8px 8px 120px;
+  }
+  .viewer-note {
+    display: none;
+  }
+}

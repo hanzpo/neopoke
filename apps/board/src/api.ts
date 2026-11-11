@@ -178,6 +178,18 @@ export type Setting = {
   choices?: string[];
 };
 
+/** A tab in the box's Chrome, and whoever is working in it. */
+export type BrowserTab = { id: string; url: string; title: string; type: string; holder?: { by: string; label?: string; since: string } };
+export type TabInput =
+  | { kind: "down" | "up"; x: number; y: number; button?: string; clicks?: number; modifiers?: number }
+  | { kind: "move"; x: number; y: number; modifiers?: number }
+  | { kind: "wheel"; x: number; y: number; dx: number; dy: number }
+  | { kind: "key"; key: string; code: string; modifiers?: number }
+  | { kind: "text"; text: string }
+  | { kind: "navigate"; url: string }
+  | { kind: "back" | "forward" | "reload" };
+export type TabMessage = { type: "frame"; data: string; w: number; h: number } | { type: "nav"; url: string } | { type: "gone" };
+
 /** What /api/stream pushes. */
 export type Pushed =
   | { type: "hello" | "ping" | "notes" }
@@ -275,9 +287,19 @@ export function client(token: string) {
     canvas: () => call<Layout>("GET", "/api/canvas"),
     saveCanvas: (l: Layout) => call<Layout>("POST", "/api/canvas", l),
     today: () => call<Today>("GET", "/api/today"),
+    browserTabs: () => call<BrowserTab[]>("GET", "/api/browser/tabs"),
+    openTab: (url: string) => call<BrowserTab>("POST", "/api/browser/tabs", { url }),
+    closeTab: (id: string) => call<{ ok: boolean }>("POST", `/api/browser/tabs/${encodeURIComponent(id)}/close`),
+    releaseTab: (id: string) => call<{ ok: boolean }>("POST", `/api/browser/tabs/${encodeURIComponent(id)}/release`),
+    tabInput: (id: string, input: TabInput) => call<{ ok: boolean }>("POST", `/api/browser/tabs/${encodeURIComponent(id)}/input`, input),
+    /** A tab's frames and navigations until the signal aborts. */
+    watchTab: (id: string, on: (m: TabMessage) => void, signal: AbortSignal) => sse(`/api/browser/tabs/${encodeURIComponent(id)}/live`, on, signal),
     /** Calls on for each pushed change until the signal aborts; resolves when the stream ends. */
-    stream: async (on: (p: Pushed) => void, signal: AbortSignal) => {
-      const res = await fetch(`${API}/api/stream`, { headers: { authorization: `Bearer ${token}` }, signal, cache: "no-store" });
+    stream: (on: (p: Pushed) => void, signal: AbortSignal) => sse("/api/stream", on, signal),
+  };
+  async function sse<T>(path: string, on: (m: T) => void, signal: AbortSignal) {
+    {
+      const res = await fetch(`${API}${path}`, { headers: { authorization: `Bearer ${token}` }, signal, cache: "no-store" });
       if (res.status === 401) throw new AuthError("signed out");
       if (!res.ok || !res.body) throw new Error(`${res.status}`);
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -293,13 +315,13 @@ export function client(token: string) {
           const data = frame.split("\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6)).join("");
           if (data) {
             try {
-              on(JSON.parse(data) as Pushed);
+              on(JSON.parse(data) as T);
             } catch {}
           }
         }
       }
-    },
-  };
+    }
+  }
 }
 
 export type Api = ReturnType<typeof client>;

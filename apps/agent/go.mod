@@ -3,6 +3,7 @@ module github.com/hanzpo/neopoke/apps/agent
 go 1.27.1
 
 require (
+	github.com/coder/websocket v1.8.14
 	github.com/google/uuid v1.6.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.60.1

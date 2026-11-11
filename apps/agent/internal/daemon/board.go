@@ -173,6 +173,8 @@ type BoardDeps struct {
 	// canvas layout; Today the Today page's other sources.
 	Vault  *vault.Vault
 	Canvas *Canvas
+	// Browsers are the box's Chrome tabs, to watch and take over.
+	Browsers *Browsers
 	Today    TodayDeps
 	// Settings are the daemon's tunables, for the board's settings dialog.
 	Settings *settings.Store
@@ -483,6 +485,9 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 		}
 		send(200, map[string]string{"attach": attach})
 		return nil
+	}
+	if p(1) == "browser" && d.Browsers != nil {
+		return d.Browsers.handle(w, r, p, cors, send)
 	}
 	if p(1) == "settings" && d.Settings != nil {
 		if r.Method == http.MethodGet {

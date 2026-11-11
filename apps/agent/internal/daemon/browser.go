@@ -197,6 +197,11 @@ func (b *Browsers) watch(ctx context.Context, id string) (chan []byte, func(), e
 	}
 	ch := make(chan []byte, 8)
 	b.mu.Lock()
+	if b.casts[id] != sc {
+		// The last viewer left and stopped it after it was looked up: start a new one.
+		b.mu.Unlock()
+		return b.watch(ctx, id)
+	}
 	sc.subs[ch] = struct{}{}
 	last := sc.last
 	b.mu.Unlock()

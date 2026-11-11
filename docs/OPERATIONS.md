@@ -177,3 +177,10 @@ ssh neopoke 'cd /tmp/nsync-src && ~/.cargo/bin/cargo build --release && sudo ins
 
 Without `/usr/local/bin/nsync` or the vault folder the unit doesn't start and the board's
 notes and to-do routes answer 503; everything else keeps working.
+
+## 11. UI changes
+
+Board and iOS work follows `docs/UI.md`: build from the shared blocks (`apps/board/src/hooks.ts`,
+`ui.tsx`, `apps/ios/Agents/Theme.swift`) instead of beside them, model async flows as
+state machines, and before calling UI work done run `pnpm --filter @neopoke/board test` and
+`pnpm --filter @neopoke/board walk`, then read the screenshots it saves.

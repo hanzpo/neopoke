@@ -18,7 +18,7 @@ apps/board/     the board (home.hanzpo.com): today, agents, to-dos, notes, chat,
 packages/jev/   typed client for TypeSafe System One (the classifier)
 packages/router/pi extension that picks a model per turn
 deploy/         provisioning, systemd units, the on-box deploy script
-docs/           architecture, operations, scheduling, Google setup, backlog
+docs/           architecture, operations, UI practice, scheduling, Google setup, backlog
 ```
 
 ## Local

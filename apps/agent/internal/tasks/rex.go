@@ -216,3 +216,63 @@ func (r *Rex) size(block string) {
 	_, _ = r.run([]string{"api", "call", "-s", Session, "com.superlogical.terminal.resize",
 		fmt.Sprintf(`{"block_id":%q,"args":{"columns":%d,"rows":%d}}`, block, blockCols, blockRows)}, "")
 }
+
+// CaptureVT is a block's screen and recent scrollback as escape sequences that redraw it
+// with its colors, modes and cursor, for a terminal emulator to show. Long scrollback is
+// cut to its last vtTail bytes at a line break, keeping the modes set at the start.
+func (r *Rex) CaptureVT(block string) (string, error) {
+	var head struct {
+		Content string `json:"content"`
+		ID      int64  `json:"id"`
+		Total   int    `json:"total"`
+	}
+	if err := r.call(block, "com.superlogical.terminal.format", map[string]any{
+		"format": "vt", "max_bytes": vtTail, "extra_cursor": true, "extra_modes": true,
+		"extra_style": true, "extra_scrolling_region": true,
+	}, &head); err != nil {
+		return "", err
+	}
+	if head.ID == 0 {
+		return head.Content, nil
+	}
+	var tail strings.Builder
+	for off := max(head.Total-vtTail, 0); ; {
+		var part struct {
+			Data string `json:"data"`
+			EOF  bool   `json:"eof"`
+		}
+		if err := r.call(block, "com.superlogical.terminal.blob_read", map[string]any{"id": head.ID, "offset": off, "max_bytes": 983040}, &part); err != nil {
+			return "", err
+		}
+		tail.WriteString(part.Data)
+		off += len(part.Data)
+		if part.EOF || part.Data == "" {
+			break
+		}
+	}
+	rest := tail.String()
+	if i := strings.Index(rest, "\r\n"); i >= 0 {
+		rest = rest[i+2:]
+	}
+	return vtModes.FindString(head.Content) + rest, nil
+}
+
+const vtTail = 256 << 10
+
+var vtModes = regexp.MustCompile(`^(\x1b\[[0-9;?]*[a-zA-Z])*`)
+
+func (r *Rex) call(block, method string, args map[string]any, out any) error {
+	req, _ := json.Marshal(map[string]any{"block_id": block, "args": args})
+	res, err := r.run([]string{"api", "call", "-s", Session, method, string(req)}, "")
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(res), out)
+}
+
+// Resize asks for a block size in columns and rows.
+func (r *Rex) Resize(block string, cols, rows int) error {
+	_, err := r.run([]string{"api", "call", "-s", Session, "com.superlogical.terminal.resize",
+		fmt.Sprintf(`{"block_id":%q,"args":{"columns":%d,"rows":%d}}`, block, cols, rows)}, "")
+	return err
+}

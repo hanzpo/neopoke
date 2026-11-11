@@ -65,6 +65,8 @@ type Durable interface {
 	Capture(id int64, pane, lines int) (string, error)
 	Transcript(id int64, limit int) ([]tasks.TranscriptEntry, error)
 	Draft(id int64) (string, error)
+	// Term is a pane of a task's window as a terminal, and its block.
+	Term(id int64, pane int) (*tasks.Rex, string, error)
 	// OpenLogin is the terminal command that signs Claude Code in on host.
 	OpenLogin(host string) (string, error)
 }
@@ -701,6 +703,14 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 		}
 		send(200, map[string]string{"text": text})
 		return nil
+	}
+	if r.Method == http.MethodGet && action == "term" && durable {
+		rx, block, err := d.Durable.Term(id, paneOf(r))
+		if err != nil {
+			send(409, map[string]string{"error": err.Error()})
+			return nil
+		}
+		return serveTerm(w, r, rx, block)
 	}
 	if r.Method == http.MethodGet && action == "screen" {
 		screen := ""

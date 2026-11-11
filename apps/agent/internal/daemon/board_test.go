@@ -45,6 +45,10 @@ type fakeDurable struct {
 
 func (f *fakeDurable) OpenLogin(host string) (string, error) { return "rex attach " + host, nil }
 
+func (f *fakeDurable) Term(int64, int) (*tasks.Rex, string, error) {
+	return nil, "", errors.New("no window")
+}
+
 func (f *fakeDurable) Authorize(id int64, token string) bool { return token == "secret" }
 func (f *fakeDurable) Hook(id int64, token string, _ tasks.HookBody) bool {
 	f.mu.Lock()

@@ -6,14 +6,13 @@ import {
   Copy,
   Eye,
   EyeSlash,
-  Keyboard,
   Question,
   SidebarSimple,
   Stop,
   Wrench,
 } from "@phosphor-icons/react";
 import { ClaudeLogin } from "./ClaudeLogin.tsx";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Api, Status, Task, TranscriptEntry } from "./api.ts";
 import { HostIcon, hostName } from "./hosts.tsx";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
@@ -56,7 +55,7 @@ export function TaskPanel({ api, task, onClose, onChanged, embedded }: { api: Ap
   }, [note]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      const typing = e.target instanceof HTMLElement && /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName);
+      const typing = e.target instanceof HTMLElement && (/^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable);
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "Escape" && !embedded) onClose();
     };
@@ -528,100 +527,20 @@ const panes = (t: Task) =>
     { n: 2, label: "Dev server", hint: "Start a dev server, e.g. npm run dev…" },
   ] as const;
 
-/** The keys on the terminal's key bar: the ones interactive prompts and agents want. */
-const KEY_BAR: { key: string; label: string; title: string }[] = [
-  { key: "ctrl+c", label: "Ctrl+C", title: "Interrupt (Ctrl+C)" },
-  { key: "escape", label: "Esc", title: "Escape" },
-  { key: "tab", label: "Tab", title: "Tab" },
-  { key: "up", label: "↑", title: "Up" },
-  { key: "down", label: "↓", title: "Down" },
-  { key: "enter", label: "Enter", title: "Enter" },
-];
-
-const NAMED_KEYS: Record<string, string> = {
-  Enter: "enter",
-  Escape: "escape",
-  Tab: "tab",
-  Backspace: "backspace",
-  Delete: "delete",
-  Insert: "insert",
-  ArrowUp: "up",
-  ArrowDown: "down",
-  ArrowLeft: "left",
-  ArrowRight: "right",
-  Home: "home",
-  End: "end",
-  PageUp: "pageup",
-  PageDown: "pagedown",
-  " ": "space",
-};
-
-/** A keyboard event as the daemon's key name or literal text; null when it is the browser's
- *  (Cmd+C to copy, Shift alone, F5 to reload). */
-function keyFor(e: ReactKeyboardEvent): string | null {
-  if (e.metaKey || e.nativeEvent.isComposing) return null;
-  const named = NAMED_KEYS[e.key] ?? (/^F([1-9]|1[0-2])$/.test(e.key) ? e.key.toLowerCase() : null);
-  if (named) {
-    if (e.key.startsWith("F") && !e.ctrlKey && !e.altKey) return null;
-    return `${e.ctrlKey ? "ctrl+" : ""}${e.altKey ? "alt+" : ""}${e.shiftKey && named !== "space" ? "shift+" : ""}${named}`;
-  }
-  if (e.key.length !== 1) return null;
-  if (e.ctrlKey || e.altKey) return `${e.ctrlKey ? "ctrl+" : ""}${e.altKey ? "alt+" : ""}${e.key.toLowerCase()}`;
-  return e.key;
-}
-
 function Terminal({ api, task, onNote, onChanged }: { api: Api; task: Task; onNote: (s: string) => void; onChanged: () => void }) {
   const [pane, setPane] = useState(0);
-  const { data, error, refresh } = usePoll(() => api.screen(task.id, pane), 1500, `s${task.id}-${pane}`);
-  const screen = (data?.screen ?? "").replace(/\s+$/, "");
-  const [typing, setTyping] = useState(false);
-  const termRef = useRef<HTMLDivElement>(null);
   const send = async (text: string) => {
     try {
       const r =
         pane === 0 ? await api.message(task.id, text) : pane === 1 ? await api.shell(task.id, text) : await api.dev(task.id, text || null);
       onNote(r.message);
       onChanged();
-      setTimeout(refresh, 400);
     } catch (e) {
       onNote((e as Error).message);
     }
   };
-  // Keys go out in order, one request per batch: what piles up while a request is in
-  // flight (a quickly typed word) leaves together.
-  const queue = useRef<string[]>([]);
-  const flushing = useRef(false);
-  const press = (...keys: string[]) => {
-    queue.current.push(...keys);
-    if (flushing.current) return;
-    flushing.current = true;
-    void (async () => {
-      try {
-        while (queue.current.length) {
-          const batch = queue.current.splice(0);
-          await api.keys(task.id, pane, batch);
-        }
-        onChanged();
-        setTimeout(refresh, 300);
-      } catch (e) {
-        queue.current = [];
-        onNote((e as Error).message);
-      } finally {
-        flushing.current = false;
-      }
-    })();
-  };
-  const onKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!task.window) return;
-    const k = keyFor(e);
-    if (k === null) return;
-    // Ours, not the panel's (Escape closes it) or the board's (c, /, g).
-    e.preventDefault();
-    e.stopPropagation();
-    press(k);
-  };
   return (
-    <div className="term" ref={termRef}>
+    <div className="term">
       <div className="tabs" role="tablist">
         {panes(task).map((p) => (
           <button key={p.n} role="tab" aria-selected={pane === p.n} className={pane === p.n ? "on" : ""} onClick={() => setPane(p.n)}>
@@ -629,48 +548,92 @@ function Terminal({ api, task, onNote, onChanged }: { api: Api; task: Task; onNo
           </button>
         ))}
       </div>
-      <StickyScroll
-        watch={screen}
-        className={`term-screen ${typing ? "typing" : ""}`}
-        tabIndex={task.window ? 0 : undefined}
-        onKeyDown={onKey}
-        onFocus={() => setTyping(true)}
-        onBlur={() => setTyping(false)}
-        title={task.window ? "Click, then type: keys go straight to this pane" : undefined}
-      >
-        <pre>{error ? error : data ? screen || (pane === 2 ? "No dev server running." : "(blank)") : "…"}</pre>
-      </StickyScroll>
-      {task.window && (
-        <div className="term-keys" role="toolbar" aria-label="Keys">
-          {KEY_BAR.map((k) => (
-            <button key={k.key} type="button" className="key" title={k.title} onClick={() => press(k.key)}>
-              {k.label}
-            </button>
-          ))}
-          <span className="term-keys-hint">{typing ? `Typing into ${pane === 0 ? panes(task)[0].label : panes(task)[pane]!.label.toLowerCase()}` : ""}</span>
-          <IconButton label="Type keys directly" className="small" onClick={() => termRef.current?.querySelector<HTMLElement>(".term-screen")?.focus()}>
-            <Keyboard size={14} />
-          </IconButton>
-        </div>
-      )}
       {task.window ? (
-        <ChatInput
-          key={pane}
-          mono
-          placeholder={panes(task)[pane]!.hint}
-          onSend={send}
-          onSendRaw={(text) => press(text)}
-          trailing={
-            pane === 2 && screen ? (
-              <IconButton label="Stop the dev server" onClick={() => void send("")}>
-                <Stop size={14} />
-              </IconButton>
-            ) : undefined
-          }
-        />
+        <>
+          <TermView key={`${task.id}-${pane}`} api={api} task={task.id} pane={pane} />
+          <ChatInput
+            key={pane}
+            mono
+            placeholder={panes(task)[pane]!.hint}
+            onSend={send}
+            trailing={
+              pane === 2 ? (
+                <IconButton label="Stop the dev server" onClick={() => void send("")}>
+                  <Stop size={14} />
+                </IconButton>
+              ) : undefined
+            }
+          />
+        </>
       ) : (
         <p className="quiet closed">This task's window is closed.</p>
       )}
+    </div>
+  );
+}
+
+function TermView({ api, task, pane }: { api: Api; task: number; pane: number }) {
+  const host = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    let live = true;
+    let cleanup = () => {};
+    void (async () => {
+      const { init, Terminal: Ghostty, FitAddon } = await import("ghostty-web");
+      await init();
+      if (!live) return;
+      const css = getComputedStyle(el.parentElement!);
+      const term = new Ghostty({
+        fontSize: 12.5,
+        fontFamily: css.getPropertyValue("--mono").trim() || "ui-monospace, Menlo, monospace",
+        cursorBlink: false,
+        scrollback: 20000,
+        theme: { background: css.backgroundColor, foreground: css.color, cursor: css.color },
+      });
+      const fit = new FitAddon();
+      term.loadAddon(fit);
+      term.open(el);
+      fit.fit();
+      const conn = api.termConn(task, pane);
+      const size = () => conn.send({ t: "resize", cols: term.cols, rows: term.rows });
+      conn.onState((open) => {
+        if (open) size();
+      });
+      let pinned = true;
+      term.onScroll(() => {
+        pinned = term.buffer.active.viewportY >= term.buffer.active.baseY;
+      });
+      conn.onMessage((m) => {
+        if (m.t === "error") return setError(m.error ?? "");
+        if (m.t !== "screen") return;
+        const back = term.buffer.active.baseY - term.buffer.active.viewportY;
+        term.reset();
+        term.write(m.vt ?? "", () => {
+          if (!pinned && back > 0) term.scrollLines(-back);
+        });
+      });
+      term.onData((data) => conn.send({ t: "input", data }));
+      const resized = term.onResize(size);
+      const ro = new ResizeObserver(() => fit.fit());
+      ro.observe(el);
+      cleanup = () => {
+        ro.disconnect();
+        resized.dispose();
+        conn.close();
+        term.dispose();
+      };
+    })().catch((e: Error) => setError(e.message));
+    return () => {
+      live = false;
+      cleanup();
+    };
+  }, [api, task, pane]);
+  return (
+    <div className="term-view">
+      <div className="term-host" ref={host} />
+      {error && <p className="quiet term-error">{error}</p>}
     </div>
   );
 }

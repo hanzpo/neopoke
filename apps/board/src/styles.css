@@ -1683,53 +1683,25 @@ button.callout:hover {
   min-height: 0;
   padding: 16px 24px;
 }
-.term-screen {
+.term-view {
+  position: relative;
   flex: 1;
   min-height: 0;
-  padding: 12px 14px;
+  padding: 10px 12px;
   background: var(--primary-fg);
+  color: var(--text-1);
   border: 1px solid var(--line-2);
   border-radius: 8px;
 }
-.term-screen {
+.term-host {
+  width: 100%;
+  height: 100%;
   outline: none;
-  cursor: text;
 }
-.term-screen.typing {
-  border-color: var(--indigo);
-}
-.term-keys {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.term-keys .key {
-  height: 24px;
-  min-width: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--line-2);
-  border-radius: 5px;
-  background: rgb(var(--ink) / 0.02);
-  color: var(--text-3);
-  font-size: 12px;
-}
-.term-keys .key:hover {
-  background: var(--active);
-  color: var(--text-1);
-}
-.term-keys-hint {
-  margin-left: auto;
-  color: var(--text-4);
-  font-size: 12px;
-}
-.term-screen pre {
+.term-error {
+  position: absolute;
+  inset: auto 12px 10px;
   margin: 0;
-  color: var(--text-2);
-  font: 12px/1.5 var(--mono);
-  font-feature-settings: normal;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 .events {
   display: grid;
@@ -3339,11 +3311,6 @@ a.row {
   }
   .term {
     padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
-  }
-  .term-keys .key {
-    height: 32px;
-    min-width: 40px;
-    font-size: 14px;
   }
   .toast {
     left: 16px;

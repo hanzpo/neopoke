@@ -232,6 +232,13 @@ export type LiveIn =
   | { t: "error"; error: string }
   | { t: "gone" };
 /** One open connection to a live tab. */
+export type TermIn = { t: "screen" | "error"; vt?: string; error?: string };
+export type TermConn = {
+  send: (m: { t: "input"; data: string } | { t: "resize"; cols: number; rows: number }) => void;
+  close: () => void;
+  onMessage: (fn: (m: TermIn) => void) => void;
+  onState: (fn: (open: boolean) => void) => void;
+};
 export type LiveTab = {
   send: (m: Record<string, unknown>) => void;
   close: () => void;
@@ -352,6 +359,24 @@ export function client(token: string) {
     releaseTab: (id: string) => call<{ ok: boolean }>("POST", `/api/browser/tabs/${encodeURIComponent(id)}/release`),
     tabInput: (id: string, input: TabInput) => call<{ ok: boolean }>("POST", `/api/browser/tabs/${encodeURIComponent(id)}/input`, input),
     /** A live connection to a tab: frames and page state in, Hanz's input out. */
+    termConn: (task: number, pane: number): TermConn => {
+      const ws = new WebSocket(`${API.replace(/^http/, "ws")}/api/tasks/${task}/term?pane=${pane}`, ["bearer", token]);
+      let onMsg: (m: TermIn) => void = () => {};
+      let onState: (open: boolean) => void = () => {};
+      ws.onmessage = (e) => {
+        try {
+          onMsg(JSON.parse(String(e.data)) as TermIn);
+        } catch {}
+      };
+      ws.onopen = () => onState(true);
+      ws.onclose = () => onState(false);
+      return {
+        send: (m) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(m)),
+        close: () => ws.close(),
+        onMessage: (fn) => (onMsg = fn),
+        onState: (fn) => (onState = fn),
+      };
+    },
     liveTab: (id: string): LiveTab => {
       const ws = new WebSocket(`${API.replace(/^http/, "ws")}/api/browser/tabs/${encodeURIComponent(id)}/ws`, ["bearer", token]);
       let onMsg: (m: LiveIn) => void = () => {};

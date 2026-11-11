@@ -55,12 +55,17 @@ func TestHanzpoTokens(t *testing.T) {
 		for k, val := range change {
 			c[k] = val
 		}
-		if _, err := v.Verify(context.Background(), sign(c)); err == nil {
-			t.Errorf("%s accepted", name)
+		if id, err := v.Verify(context.Background(), sign(c)); id != nil || err != nil || v.Why(context.Background(), sign(c)) == nil {
+			t.Errorf("%s: %v %v", name, id, err)
 		}
 	}
 	forged := tok[:strings.LastIndex(tok, ".")] + "." + b64(make([]byte, 64))
-	if _, err := v.Verify(context.Background(), forged); err == nil {
+	if id, _ := v.Verify(context.Background(), forged); id != nil {
 		t.Error("forged signature accepted")
+	}
+	down := NewHanzpo([]string{"home.hanzpo.com"}, []string{"hanz@example.com"})
+	down.JWKSURL = "http://127.0.0.1:1"
+	if _, err := down.Verify(context.Background(), tok); err == nil {
+		t.Error("an unreachable auth server should be an error, not a sign-out")
 	}
 }

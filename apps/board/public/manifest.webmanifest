@@ -1,6 +1,6 @@
 {
-  "name": "Ariel",
-  "short_name": "Ariel",
+  "name": "Agents",
+  "short_name": "Agents",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#090a0b",

@@ -70,7 +70,7 @@ extension Demo {
             return tabs
         case ("POST", "browser/tabs"):
             let url = req["url"] as? String ?? ""
-            let t: [String: Any] = ["id": "t\(tabs.count + 1)", "url": url.isEmpty ? "about:blank" : url, "title": url.isEmpty ? "New tab" : url, "type": "page", "holder": ["by": "hanz"]]
+            let t: [String: Any] = ["id": "t\(tabs.count + 1)", "url": url.isEmpty ? "about:blank" : url, "title": url.isEmpty ? "New tab" : url, "type": "page", "holder": ["by": "hanz"], "yours": true]
             tabs.append(t)
             return t
         case ("GET", "logins"):
@@ -108,16 +108,7 @@ extension Demo {
         if parts.count == 5, parts[1] == "browser", method == "POST" {
             let id = parts[3]
             guard let i = tabs.firstIndex(where: { $0["id"] as? String == id }) else { return ["ok": true] }
-            switch parts[4] {
-            case "close": tabs.remove(at: i)
-            case "release": if (tabs[i]["holder"] as? [String: Any])?["by"] as? String == "hanz" { tabs[i]["holder"] = nil }
-            case "input":
-                tabs[i]["holder"] = ["by": "hanz"]
-                inputs.append(req)
-                print("[demo input] \(req.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))")
-                if req["kind"] as? String == "navigate", let u = req["url"] as? String { tabs[i]["url"] = u }
-            default: break
-            }
+            if parts[4] == "close" { tabs.remove(at: i) }
             return ["ok": true]
         }
         if parts.count == 4, parts[1] == "logins", method == "POST" {
@@ -226,34 +217,10 @@ extension Demo {
     // MARK: Browser
 
     nonisolated(unsafe) private static var tabs: [[String: Any]] = [
-        ["id": "t1", "url": "https://jobs.lever.co/stripe/123/apply", "title": "Stripe - Software Engineer Intern, Summer 2027", "type": "page", "holder": ["by": "job:12", "label": "Filling in Stripe"]],
-        ["id": "t2", "url": "https://learn.uwaterloo.ca/d2l/home", "title": "Homepage - University of Waterloo", "type": "page"],
+        ["id": "t1", "url": "https://jobs.lever.co/stripe/123/apply", "title": "Stripe - Software Engineer Intern, Summer 2027", "type": "page", "holder": ["by": "job:12", "label": "Ready to review: Stripe"], "yours": true],
+        ["id": "t2", "url": "https://learn.uwaterloo.ca/d2l/home", "title": "Homepage - University of Waterloo", "type": "page", "yours": false],
+        ["id": "t3", "url": "https://mail.google.com/mail/u/0/", "title": "Inbox - Gmail", "type": "page", "holder": ["by": "hanz"], "yours": true],
     ]
-    nonisolated(unsafe) static var inputs: [[String: Any]] = []
-
-    /// The fake live socket: a frame sized to the viewer for each view, input logged.
-    @MainActor static func liveInput(_ id: String, _ text: String, reply: (TabMessage) -> Void) {
-        guard let m = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return }
-        let t = tabs.first { $0["id"] as? String == id }
-        print("[demo live] \(m.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))")
-        switch m["t"] as? String {
-        case "view":
-            let w = m["w"] as? Double ?? 390, h = m["h"] as? Double ?? 600
-            let data = frame(t?["title"] as? String ?? "", fields: ["First name", "Last name", "Email", "Phone", "Resume"], size: CGSize(width: w, height: h))
-            reply(TabMessage(t: "nav", url: t?["url"] as? String, title: t?["title"] as? String, back: true, forward: false))
-            reply(TabMessage(t: "frame", data: data.base64EncodedString(), w: w, h: h))
-            if UserDefaults.standard.bool(forKey: "demoDialog") {
-                reply(TabMessage(t: "dialog", type: "prompt", message: "Name for the saved search", default: "Toronto internships"))
-            }
-        case "mouse", "key", "text":
-            if let i = tabs.firstIndex(where: { $0["id"] as? String == id }) { tabs[i]["holder"] = ["by": "hanz"] }
-            inputs.append(m)
-        case "copy":
-            reply(TabMessage(t: "copied", text: "hanz@example.com"))
-        default:
-            break
-        }
-    }
 
     /// A stand-in screenshot of a page: its title and a form.
     static func frame(_ title: String, fields: [String], size: CGSize = CGSize(width: 1120, height: 780)) -> Data {

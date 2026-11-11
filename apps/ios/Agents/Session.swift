@@ -124,12 +124,23 @@ final class AppModel {
         #endif
         return []
     }()
-    var browsersPath: [String] = {
+    /// a tab for Browsers to bring to the front, from a job's Take over
+    var browserTab: String? = {
         #if DEBUG
-        // Simulator testing: `-browserTab t1` opens that tab's viewer.
-        if let t = UserDefaults.standard.string(forKey: "browserTab") { return [t] }
+        // Simulator testing: `-browserTab t1` brings that tab to the front.
+        return UserDefaults.standard.string(forKey: "browserTab")
+        #else
+        return nil
         #endif
-        return []
+    }()
+    /// Neko fills the screen, in landscape
+    var browserFull: Bool = {
+        #if DEBUG
+        // Simulator testing: `-browserFull YES` opens Browsers maximized.
+        return UserDefaults.standard.bool(forKey: "browserFull")
+        #else
+        return false
+        #endif
     }()
     var settingsPath: [String] = {
         #if DEBUG
@@ -146,7 +157,7 @@ final class AppModel {
         case "todos": !tasksPath.isEmpty
         case "notes": !notesPath.isEmpty
         case "jobs": !jobsPath.isEmpty
-        case "browsers": !browsersPath.isEmpty
+        case "browsers": browserFull
         case "settings": !settingsPath.isEmpty
         case "chat": !chatPath.isEmpty
         default: false

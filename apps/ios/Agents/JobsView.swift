@@ -458,7 +458,7 @@ struct JobDetail: View {
                 }
                 if !j.tab.isEmpty && ["review", "fill_failed", "filling"].contains(j.stage) {
                     LinearButton(title: "Take over", icon: "globe") {
-                        model.browsersPath = [j.tab]
+                        model.browserTab = j.tab
                         model.tab = "browsers"
                     }
                 }

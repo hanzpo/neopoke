@@ -10,7 +10,7 @@ settings:
     DEVELOPMENT_TEAM: RJ86S4S435
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "8"
+    CURRENT_PROJECT_VERSION: "9"
 targets:
   Agents:
     type: application
@@ -22,7 +22,7 @@ targets:
         CFBundleDisplayName: Neopoke
         UILaunchScreen:
           UIColorName: AccentColor
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeRight]
         UIAppFonts: [InterVariable.ttf]
         # Only HTTPS, which is exempt: skips App Store Connect's export compliance question.
         ITSAppUsesNonExemptEncryption: false

@@ -20,7 +20,16 @@ import (
 func (d *Daemon) importJobs(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
+	var lastSheet time.Time
 	for {
+		if link := d.settings.String("jobs.sheet"); link != "" && time.Since(lastSheet) >= 15*time.Minute {
+			lastSheet = time.Now()
+			if res, err := pullSheet(ctx, d.jobs, link); err != nil {
+				log.Printf("[jobs] sheet: %v", err)
+			} else if res.Added+res.Linked+res.Moved > 0 {
+				log.Printf("[jobs] sheet: %+v", res)
+			}
+		}
 		got, err := d.jobs.Import()
 		if err != nil {
 			log.Printf("[jobs] import: %v", err)
@@ -38,8 +47,16 @@ func (d *Daemon) importJobs(ctx context.Context) {
 	}
 }
 
+func pullSheet(ctx context.Context, st *jobs.Store, link string) (jobs.SyncResult, error) {
+	rows, err := jobs.FetchSheet(ctx, link)
+	if err != nil {
+		return jobs.SyncResult{}, err
+	}
+	return st.SyncSheet(rows)
+}
+
 // handleJobs serves /api/jobs/...
-func handleJobs(st *jobs.Store, filler *jobs.Filler, w http.ResponseWriter, r *http.Request, p func(int) string, send func(int, any)) error {
+func handleJobs(st *jobs.Store, filler *jobs.Filler, sheet func() string, w http.ResponseWriter, r *http.Request, p func(int) string, send func(int, any)) error {
 	decode := func(v any) bool {
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 12<<20)).Decode(v); err != nil {
 			send(400, map[string]string{"error": "bad json"})
@@ -77,6 +94,19 @@ func handleJobs(st *jobs.Store, filler *jobs.Filler, w http.ResponseWriter, r *h
 			return fail(err)
 		}
 		send(200, map[string]any{"job": j, "new": made})
+	case p(2) == "sheet" && post:
+		link := ""
+		if sheet != nil {
+			link = sheet()
+		}
+		if link == "" {
+			return fail(errors.New("set the applications sheet in Settings first"))
+		}
+		res, err := pullSheet(r.Context(), st, link)
+		if err != nil {
+			return fail(err)
+		}
+		send(200, res)
 	case p(2) == "profile" && !post:
 		prof, err := st.Profile()
 		if err != nil {

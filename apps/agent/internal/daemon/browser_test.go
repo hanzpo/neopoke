@@ -109,6 +109,13 @@ func TestBrowserTakeover(t *testing.T) {
 	if !strings.Contains(string(body), `"by":"hanz"`) {
 		t.Fatalf("tabs %s", body)
 	}
+	var list []browserTab
+	json.Unmarshal(body, &list)
+	for _, x := range list {
+		if x.Yours != (x.ID == tab.ID) {
+			t.Fatalf("%s (%s) yours=%v", x.ID, x.URL, x.Yours)
+		}
+	}
 	if res, _ := c.do("POST", "/api/browser/tabs/"+tab.ID+"/close", auth, nil); res.StatusCode != 200 {
 		t.Fatal("close")
 	}
@@ -323,5 +330,23 @@ func TestBrowserLiveSocket(t *testing.T) {
 	}
 	if !b.HanzHas(tab.ID) {
 		t.Fatal("input didn't mark the tab Hanz's")
+	}
+	send(map[string]any{"t": "nav", "url": "data:text/html,<title>tall</title><div style='height:5000px'>tall</div>"})
+	for {
+		if n := wait("nav"); n["title"] == "tall" {
+			break
+		}
+	}
+	time.Sleep(300 * time.Millisecond)
+	for i := 0; i < 5; i++ {
+		send(map[string]any{"t": "mouse", "type": "wheel", "x": 200, "y": 200, "dx": 0, "dy": 120})
+	}
+	var y float64
+	for i := 0; i < 30 && y == 0; i++ {
+		time.Sleep(100 * time.Millisecond)
+		conn.Eval(ctx, "scrollY", &y)
+	}
+	if y < 100 {
+		t.Fatalf("wheel didn't scroll: scrollY %v", y)
 	}
 }

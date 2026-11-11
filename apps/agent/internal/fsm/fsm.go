@@ -130,3 +130,32 @@ func (m Machine) Check(terminal ...string) error {
 	}
 	return nil
 }
+
+// Path is the shortest run of moves from from to to, avoiding the states in skip, or
+// nil when there's none. The result starts after from and ends with to.
+func (m Machine) Path(from, to string, skip ...string) []string {
+	if from == to {
+		return []string{}
+	}
+	prev := map[string]string{from: ""}
+	queue := []string{from}
+	for len(queue) > 0 {
+		s := queue[0]
+		queue = queue[1:]
+		for _, n := range m.Moves[s] {
+			if _, seen := prev[n]; seen || slices.Contains(skip, n) {
+				continue
+			}
+			prev[n] = s
+			if n == to {
+				var out []string
+				for at := to; at != from; at = prev[at] {
+					out = append([]string{at}, out...)
+				}
+				return out
+			}
+			queue = append(queue, n)
+		}
+	}
+	return nil
+}

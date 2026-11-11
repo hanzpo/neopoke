@@ -69,6 +69,12 @@ export const PROFILE_FIELDS: ProfileField[] = [
     input: "url",
   },
   {
+    key: "preferred_locations",
+    section: "Location",
+    label: "Where you'd like to work",
+    placeholder: "Anywhere; New York or the Bay Area preferred",
+  },
+  {
     key: "address_line1",
     section: "Location",
     label: "Street address",

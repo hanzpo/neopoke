@@ -17,7 +17,7 @@ const SECTIONS: { name: string; has: (k: string) => boolean }[] = [
   { name: "Chat and memory", has: (k) => k.startsWith("thread.") || k.startsWith("memory.") },
   { name: "Email and calendar", has: (k) => k.startsWith("email.") || k.startsWith("calendar.") || k.startsWith("brief.") },
   { name: "School", has: (k) => k.startsWith("d2l.") || k.startsWith("courses.") || k.startsWith("deadlines.") },
-  { name: "Internships", has: (k) => k.startsWith("swejobs.") && !ROOMS.includes(k) },
+  { name: "Jobs", has: (k) => (k.startsWith("swejobs.") || k.startsWith("jobs.")) && !ROOMS.includes(k) },
   { name: "Cycle", has: (k) => k.startsWith("cycle.") },
   { name: "Rooms", has: (k) => ROOMS.includes(k) },
   { name: "Logins", has: (k) => k.startsWith("sites.") },

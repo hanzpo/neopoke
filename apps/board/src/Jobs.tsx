@@ -372,9 +372,11 @@ function JobPane({
           {STAGE[job.stage]}
         </span>
         <span className="grow" />
-        <a className="icon-btn small" href={job.url} target="_blank" rel="noreferrer" aria-label="Open posting" title="Open posting">
-          <ArrowSquareOut size={14} />
-        </a>
+        {/^https?:/.test(job.url) && (
+          <a className="icon-btn small" href={job.url} target="_blank" rel="noreferrer" aria-label="Open posting" title="Open posting">
+            <ArrowSquareOut size={14} />
+          </a>
+        )}
         <IconButton label="Close (Esc)" className="small" onClick={onClose}>
           <X size={14} />
         </IconButton>
@@ -383,7 +385,7 @@ function JobPane({
         <div className="job-company-big">{job.company}</div>
         <h2 className="job-title-big">{job.title}</h2>
         <div className="job-meta">
-          {[job.location, job.ats && job.ats[0].toUpperCase() + job.ats.slice(1), `Posted ${ago(found(job)).toLowerCase()}`, job.source !== "manual" ? `via ${job.source}` : "added by you"]
+          {[job.location, job.ats && job.ats[0].toUpperCase() + job.ats.slice(1), job.applied_at ? `Applied ${new Date(job.applied_at).toLocaleDateString([], { month: "short", day: "numeric" })}` : `Posted ${ago(found(job)).toLowerCase()}`, job.source === "sheet" ? "from your sheet" : job.source !== "manual" ? `via ${job.source}` : "added by you"]
             .filter(Boolean)
             .join(" · ")}
         </div>

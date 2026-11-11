@@ -227,7 +227,7 @@ export type JobProfile = {
 export type JobAccount = { host: string; email: string; password: string; created_at: string };
 
 /** A tab in the box's Chrome, and whoever is working in it. */
-export type BrowserTab = { id: string; url: string; title: string; type: string; holder?: { by: string; label?: string; since: string } };
+export type BrowserTab = { id: string; url: string; title: string; type: string; holder?: { by: string; label?: string; since?: string }; yours?: boolean };
 export type TabInput =
   | { kind: "down" | "up"; x: number; y: number; button?: string; clicks?: number; modifiers?: number }
   | { kind: "move"; x: number; y: number; modifiers?: number }

@@ -1,4 +1,4 @@
-import { ArrowClockwise, ArrowLeft, ArrowRight, Globe, Plus, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowLeft, ArrowRight, ArrowsIn, ArrowsOut, Globe, Plus, X } from "@phosphor-icons/react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import type { Api, BrowserTab, LiveTab, Logins } from "./api.ts";
 import { LoginsView } from "./Logins.tsx";
@@ -35,7 +35,10 @@ export function BrowsersView({
     known.current = ids;
     if (fresh && Date.now() - lastInput.current < 8000) setOpen(fresh.id);
   }, [tabs.data]);
-  const current = list.find((t) => t.id === open) ?? list[0] ?? null;
+  const yours = list.filter((t) => t.yours);
+  const background = list.filter((t) => !t.yours);
+  const [showBackground, setShowBackground] = useState(false);
+  const current = list.find((t) => t.id === open) ?? yours[0] ?? null;
   useEffect(() => {
     const u = new URL(location.href);
     if (current) u.searchParams.set("tab", current.id);
@@ -77,17 +80,23 @@ export function BrowsersView({
           <div className="browser-list">
             <Resizer name="tabs" edge="right" min={200} max={420} />
             {tabs.error && <p className="list-empty">{tabs.error}</p>}
-            {!tabs.error && tabs.data && !list.length && <p className="list-empty">No tabs open</p>}
-            {list.map((t) => (
-              <button key={t.id} className={`row browser-row ${current?.id === t.id ? "on" : ""}`} onClick={() => setOpen(t.id)}>
+            {!tabs.error && tabs.data && !yours.length && <p className="list-empty">No tabs</p>}
+            {[...yours, ...(showBackground ? background : [])].map((t) => (
+              <button key={t.id} className={`row browser-row ${current?.id === t.id ? "on" : ""} ${t.yours ? "" : "background"}`} onClick={() => setOpen(t.id)}>
                 <Globe size={14} className="row-icon" />
                 <span className="row-text">
                   <span className="row-title">{t.title || t.url}</span>
                   <span className="row-sub">{host(t.url)}</span>
                 </span>
-                {t.holder && <span className={`pill holder ${t.holder.by === "hanz" ? "you" : ""}`}>{t.holder.by === "hanz" ? "You" : t.holder.label || "Agent"}</span>}
+                {t.holder && t.holder.by !== "hanz" && <span className="pill holder">{t.holder.label || "Agent"}</span>}
               </button>
             ))}
+            {background.length > 0 && (
+              <button className="browser-more" onClick={() => setShowBackground(!showBackground)}>
+                {showBackground ? "Hide" : "Show"} background tabs
+                <span className="count">{background.length}</span>
+              </button>
+            )}
           </div>
           {current ? (
             <Viewer
@@ -122,6 +131,17 @@ const BUTTON = ["left", "middle", "right"];
  *  they come, and Hanz's pointer, wheel, keys, paste and copy go back in order. */
 function Viewer({ api, tab, onChanged, onClosed, onInput }: { api: Api; tab: BrowserTab; onChanged: () => void; onClosed: () => void; onInput: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const [full, setFull] = useState(false);
+  // Scrolled but not yet repainted by the server: the picture is shifted by this much
+  // right away, and the next frame from the server takes over.
+  const shift = useRef({ x: 0, y: 0 });
+  const nudge = (dx: number, dy: number) => {
+    const c = canvas.current;
+    if (!c) return;
+    shift.current = { x: shift.current.x - dx, y: shift.current.y - dy };
+    c.style.transform = `translate(${shift.current.x}px, ${shift.current.y}px)`;
+  };
   const surface = useRef<HTMLDivElement>(null);
   const live = useRef<LiveTab | null>(null);
   const size = useRef({ w: 0, h: 0 });
@@ -162,6 +182,8 @@ function Viewer({ api, tab, onChanged, onClosed, onInput }: { api: Api; tab: Bro
               if (!c) return;
               if (c.width !== img.width || c.height !== img.height) (c.width = img.width), (c.height = img.height);
               c.getContext("2d")!.drawImage(img, 0, 0);
+              shift.current = { x: 0, y: 0 };
+              c.style.transform = "";
               size.current = { w: m.w, h: m.h };
               setDrawn(true);
             };
@@ -254,6 +276,7 @@ function Viewer({ api, tab, onChanged, onClosed, onInput }: { api: Api; tab: Bro
       touch.current = { x: e.clientX, y: e.clientY, moved: true };
       pending.current.dx += dx;
       pending.current.dy += dy;
+      nudge(dx, dy);
       pending.current.at = at(e);
       later();
       return;
@@ -282,6 +305,7 @@ function Viewer({ api, tab, onChanged, onClosed, onInput }: { api: Api; tab: Bro
       const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
       pending.current.dx += e.deltaX * k;
       pending.current.dy += e.deltaY * k;
+      nudge(e.deltaX * k, e.deltaY * k);
       pending.current.at = at(e);
       later();
     };
@@ -323,7 +347,7 @@ function Viewer({ api, tab, onChanged, onClosed, onInput }: { api: Api; tab: Bro
 
   const mine = tab.holder?.by === "hanz";
   return (
-    <div className="viewer">
+    <div className={`viewer ${full ? "maximized" : ""}`} ref={root}>
       <div className="viewer-bar">
         <IconButton label="Back" className="small" disabled={!nav.back} onClick={() => send({ t: "back" })}>
           <ArrowLeft size={14} />
@@ -352,6 +376,13 @@ function Viewer({ api, tab, onChanged, onClosed, onInput }: { api: Api; tab: Bro
         ) : (
           tab.holder && <span className="viewer-note">{tab.holder.label || "An agent is using this tab"}</span>
         )}
+        <IconButton
+          label={full ? "Restore" : "Maximize"}
+          className="small"
+          onClick={() => setFull(!full)}
+        >
+          {full ? <ArrowsIn size={14} /> : <ArrowsOut size={14} />}
+        </IconButton>
         <IconButton label="Close tab" className="small" onClick={() => void api.closeTab(tab.id).then(onClosed)}>
           <X size={14} />
         </IconButton>

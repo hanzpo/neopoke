@@ -481,8 +481,9 @@ let demoProfile: JobProfile = {
 };
 
 let demoTabs: BrowserTab[] = [
-  { id: "t1", url: "https://jobs.lever.co/stripe/123/apply", title: "Stripe - Software Engineer Intern, Summer 2027", type: "page", holder: { by: "job:12", label: "Filling in Stripe", since: new Date().toISOString() } },
+  { id: "t1", url: "https://jobs.lever.co/stripe/123/apply", title: "Stripe - Software Engineer Intern, Summer 2027", type: "page", holder: { by: "job:12", label: "Ready to review: Stripe", since: new Date().toISOString() }, yours: true },
   { id: "t2", url: "https://learn.uwaterloo.ca/d2l/home", title: "Homepage - University of Waterloo", type: "page" },
+  { id: "t3", url: "about:blank", title: "about:blank", type: "page" },
 ];
 export const demoInputs: TabInput[] = [];
 const demoLive: Record<string, unknown>[] = [];
@@ -633,7 +634,7 @@ export function demoClient(): Api {
     },
     browserTabs: async () => demoTabs.map((t) => ({ ...t })),
     openTab: async (url: string) => {
-      const t = { id: `t${demoTabs.length + 1}`, url: url || "about:blank", title: url || "New tab", type: "page", holder: { by: "hanz", since: new Date().toISOString() } };
+      const t = { id: `t${demoTabs.length + 1}`, url: url || "about:blank", title: url || "New tab", type: "page", holder: { by: "hanz", since: new Date().toISOString() }, yours: true };
       demoTabs.push(t);
       return t;
     },

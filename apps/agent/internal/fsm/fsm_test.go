@@ -69,3 +69,16 @@ func TestCheckFindsStrandedStates(t *testing.T) {
 		t.Fatalf("From = %v", got)
 	}
 }
+
+func TestPath(t *testing.T) {
+	m := Machine{Moves: map[string][]string{"a": {"b", "x"}, "b": {"c"}, "x": {"c"}, "c": {}}}
+	if got := m.Path("a", "c", "x"); len(got) != 2 || got[0] != "b" || got[1] != "c" {
+		t.Fatalf("%v", got)
+	}
+	if m.Path("c", "a") != nil {
+		t.Fatal("backwards path")
+	}
+	if got := m.Path("a", "a"); got == nil || len(got) != 0 {
+		t.Fatal("same state")
+	}
+}

@@ -414,3 +414,23 @@ func CompanyFromURL(u *url.URL) string {
 }
 
 var nowFunc = time.Now
+
+// Tabs are the open tabs of jobs being filled or waiting for review, labelled.
+func (s *Store) Tabs() map[string]string {
+	out := map[string]string{}
+	rows, err := s.db.Query("select tab, company, stage from jobs where tab != '' and stage in (?, ?, ?)", Filling, Review, FillFailed)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var tab, company, stage string
+		rows.Scan(&tab, &company, &stage)
+		if stage == Review {
+			out[tab] = "Ready to review: " + company
+		} else {
+			out[tab] = company
+		}
+	}
+	return out
+}

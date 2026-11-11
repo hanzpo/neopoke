@@ -13,7 +13,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import type { Api, Channel, ChatTurn } from "./api.ts";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
 import mark from "./logo-mark.svg";
-import { ChatInput, IconButton, Md, StickyScroll, usePoll, Who } from "./ui.tsx";
+import { ChatInput, IconButton, Md, StickyScroll, usePoll, Who, Resizer } from "./ui.tsx";
 
 const ICONS: Record<string, (size: number) => ReactNode> = {
   main: () => <img src={mark} alt="" className="channel-mark" />,
@@ -112,6 +112,7 @@ export function Chat({ api, extra }: { api: Api; extra?: ReactNode }) {
   return (
     <section className={`inbox ${open ? "open" : ""}`}>
       <div className="inbox-list">
+        <Resizer name="chats" edge="right" min={240} max={520} />
         <header className="view-head">
           <h1 className="view-title">Chat</h1>
           <span className="grow" />

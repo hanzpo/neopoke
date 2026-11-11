@@ -426,6 +426,8 @@ type TodayDeps interface {
 	Inbox(ctx context.Context, since time.Time) []map[string]any
 	// Archive takes a mail off Today; true when it also left the Gmail inbox.
 	Archive(ctx context.Context, id string) (bool, error)
+	// CanArchive is whether Gmail lets neo archive yet.
+	CanArchive() bool
 }
 
 // today is the Today page: what's due, what's on the calendar, what's waiting on Hanz.
@@ -441,6 +443,10 @@ func (bd *Board) today(ctx context.Context) map[string]any {
 			out["events_error"] = err.Error()
 		}
 		out["inbox"] = nonNilMaps(d.Today.Inbox(ctx, now.Add(-36*time.Hour)))
+		out["can_archive"] = d.Today.CanArchive()
+	}
+	if d.Settings != nil {
+		out["name"] = d.Settings.String("profile.name")
 	}
 	if d.Vault != nil {
 		if list, _, err := d.Vault.Todos(ctx); err == nil {

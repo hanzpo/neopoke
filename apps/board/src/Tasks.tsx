@@ -86,7 +86,7 @@ function sorted(nodes: Node[], sort: Sort) {
   );
 }
 
-type Toast = { text: string; undo?: () => void };
+export type Toast = { text: string; undo?: () => void };
 
 /** Edits shared by Tasks and Today: optimistic changes, and undo for ticks and deletes. */
 export function useTodoActions(
@@ -96,11 +96,6 @@ export function useTodoActions(
   onError: (e: string) => void,
 ) {
   const [toast, setToast] = useState<Toast | null>(null);
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 5000);
-    return () => clearTimeout(t);
-  }, [toast]);
   const patch = useCallback(
     (t: Todo, change: Partial<Todo> | null) =>
       setData(
@@ -142,8 +137,58 @@ export function useTodoActions(
 
 export function ToastBar({ toast, onClose }: { toast: Toast | null; onClose: () => void }) {
   if (!toast) return null;
+  if (!toastIds.has(toast)) toastIds.set(toast, ++toastSeq);
+  return <ToastItem key={toastIds.get(toast)} toast={toast} onClose={onClose} />;
+}
+const toastIds = new WeakMap<Toast, number>();
+let toastSeq = 0;
+
+/** Sonner's rules: 4s on screen, the clock stops while hovered or while the tab is
+ *  hidden, a close button, and a flick down dismisses it. */
+function ToastItem({ toast, onClose }: { toast: Toast; onClose: () => void }) {
+  const [paused, setPaused] = useState(false);
+  const [hidden, setHidden] = useState(document.hidden);
+  const [dy, setDy] = useState(0);
+  const left = useRef(4000);
+  useEffect(() => {
+    const v = () => setHidden(document.hidden);
+    document.addEventListener("visibilitychange", v);
+    return () => document.removeEventListener("visibilitychange", v);
+  }, []);
+  useEffect(() => {
+    if (paused || hidden) return;
+    const start = Date.now();
+    const t = setTimeout(onClose, left.current);
+    return () => {
+      clearTimeout(t);
+      left.current -= Date.now() - start;
+    };
+  }, [paused, hidden, onClose]);
+  const drag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    const y0 = e.clientY;
+    const t0 = Date.now();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const move = (m: PointerEvent) => setDy(Math.max(0, m.clientY - y0));
+    const up = (u: PointerEvent) => {
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      const d = u.clientY - y0;
+      if (d > 40 || d / Math.max(1, Date.now() - t0) > 0.11) onClose();
+      else setDy(0);
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+  };
   return (
-    <div className="toast" role="status">
+    <div
+      className="toast"
+      role="status"
+      style={dy ? { transform: `translateY(${dy}px)`, transition: "none" } : undefined}
+      onPointerEnter={() => setPaused(true)}
+      onPointerLeave={() => setPaused(false)}
+      onPointerDown={drag}
+    >
       <span>{toast.text}</span>
       {toast.undo && (
         <button
@@ -156,6 +201,9 @@ export function ToastBar({ toast, onClose }: { toast: Toast | null; onClose: () 
           Undo
         </button>
       )}
+      <IconButton label="Dismiss" className="small toast-close" onClick={onClose}>
+        <X size={12} />
+      </IconButton>
     </div>
   );
 }
@@ -267,7 +315,7 @@ export function TasksView({
   return (
     <>
       <header className="view-head">
-        <h1 className="view-title">Tasks</h1>
+        <h1 className="view-title">To-dos</h1>
         <div className="tabs" role="tablist">
           <button role="tab" aria-selected={!showDone} className={!showDone ? "on" : ""} onClick={() => setShowDone(false)}>
             Open

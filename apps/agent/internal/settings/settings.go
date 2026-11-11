@@ -35,6 +35,11 @@ func f(v float64) *float64 { return &v }
 
 // Catalogue is every known setting, in display order. Add here when a new tunable appears.
 var Catalogue = []Spec{
+	{Key: "profile.name", Label: "Your name", Type: "string", Default: "Hanz", Description: "What Home calls you"},
+	{Key: "model.gatekeeper", Label: "neo's model", Type: "string", Default: "", Description: "Model neo chats with, as provider/model (blank: models.yaml). New conversations pick it up"},
+	{Key: "model.ephemeral", Label: "Worker model", Type: "string", Default: "", Description: "Model for quick background workers (blank: models.yaml)"},
+	{Key: "model.extract", Label: "Memory model", Type: "string", Default: "", Description: "Model that turns messages into remembered facts (blank: models.yaml)"},
+	{Key: "model.title", Label: "Title model", Type: "string", Default: "", Description: "Model that names task cards (blank: models.yaml)"},
 	{Key: "thread.idle_minutes", Label: "Conversation reset after", Type: "number", Default: 60.0, Min: f(5), Max: f(1440), Description: "Minutes of silence before a conversation resets on its own"},
 	{Key: "workers.max_concurrent", Label: "Workers at once", Type: "number", Default: 3.0, Min: f(1), Max: f(8), Description: "How many background workers may run at once"},
 	{Key: "notify.room", Label: "Notification room", Type: "string", Default: "", Description: "Matrix room id where recipes post (defaults to the owner DM)"},

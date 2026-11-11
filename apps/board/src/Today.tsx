@@ -1,10 +1,10 @@
-import { Archive, CheckCircle, EnvelopeSimple, GraduationCap, Plus, Robot } from "@phosphor-icons/react";
+import { Archive, CheckCircle, Copy, EnvelopeSimple, GraduationCap, Plus, Robot, X } from "@phosphor-icons/react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { Api, Today, Todo, TodoEdit } from "./api.ts";
 import type { View } from "./Shell.tsx";
 import { parseDue } from "./dates.ts";
 import { AddRow, ToastBar, TodoRow } from "./Tasks.tsx";
-import { ago, IconButton, Menu, MenuItem, StatusIcon, STATUS_WORD } from "./ui.tsx";
+import { ago, IconButton, Menu, MenuItem, StatusIcon, STATUS_WORD, Resizer } from "./ui.tsx";
 
 const target = (t: Todo) => (t.id ? `^${t.id}` : String(t.line));
 
@@ -31,11 +31,6 @@ export function TodayView({
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
   const [adding, setAdding] = useState(false);
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 5000);
-    return () => clearTimeout(t);
-  }, [toast]);
   const load = useCallback(() => {
     api.today().then(
       (d) => (setData(d), setError(null)),
@@ -61,7 +56,7 @@ export function TodayView({
   const archive = (id: string) => {
     setData((d) => d && { ...d, inbox: d.inbox.filter((m) => m.id !== id) });
     api.archiveMail(id).then(
-      (r) => setToast({ text: r.archived ? "Archived" : "Removed from Today. Gmail needs permission to archive." }),
+      (r) => setToast({ text: r.archived ? "Archived" : "Removed from Home" }),
       (err: Error) => (setError(err.message), load()),
     );
   };
@@ -88,14 +83,14 @@ export function TodayView({
     );
 
   const date = new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+  const hello = `${greeting(new Date().getHours())}${data?.name ? `, ${data.name}` : ""}`;
   const events = (data?.events ?? []).filter((e) => Date.parse(e.end) > Date.now());
   const days = groupBy(events, (e) => dayName(e.start));
 
   return (
     <>
       <header className="view-head">
-        <h1 className="view-title">Today</h1>
-        <span className="view-sub">{date}</span>
+        <h1 className="view-title">Home</h1>
         <span className="grow" />
         <Menu
           align="end"
@@ -118,6 +113,10 @@ export function TodayView({
       <div className="view-body view-today">
         {error && <div className="banner">{error}</div>}
         {!data && !error && <div className="today-grid skeleton" />}
+        <div className="hello">
+          <h2>{hello}</h2>
+          <p>{date}</p>
+        </div>
         {data && (
           <div className="today-grid">
             <div className="list">
@@ -148,7 +147,7 @@ export function TodayView({
                   <span className="group-title">To do</span>
                   <span className="count">{data.todos.filter((t) => !t.done).length}</span>
                   <span className="column-actions">
-                    <button className="btn btn-subtle small" onClick={() => onGo("tasks")}>
+                    <button className="btn btn-subtle small" onClick={() => onGo("todos")}>
                       All tasks
                     </button>
                     <IconButton label="Add to-do (N)" className="small" onClick={() => setAdding(true)}>
@@ -164,6 +163,7 @@ export function TodayView({
               </section>
             </div>
             <div className="list today-side">
+              <Resizer name="home-side" edge="left" min={280} max={560} />
               <section>
                 <div className="group-head">
                   <span className="group-title">Calendar</span>
@@ -207,6 +207,7 @@ export function TodayView({
                   <div className="group-head">
                     <span className="group-title">Inbox</span>
                     <span className="count">{data.inbox.length}</span>
+                    {!data.can_archive && <ArchiveAccess />}
                   </div>
                   {data.inbox.map((m) => (
                     <div key={m.id} className="row mail-row">
@@ -215,8 +216,8 @@ export function TodayView({
                         <span className="row-title">{m.subject || "(no subject)"}</span>
                         <span className="row-sub">{m.from.replace(/<.*>/, "").trim() || m.from}</span>
                       </a>
-                      <IconButton label="Archive" className="small mail-archive" onClick={() => archive(m.id)}>
-                        <Archive size={14} />
+                      <IconButton label={data.can_archive ? "Archive" : "Remove from Home"} className="small mail-archive" onClick={() => archive(m.id)}>
+                        {data.can_archive ? <Archive size={14} /> : <X size={14} />}
                       </IconButton>
                     </div>
                   ))}
@@ -253,4 +254,36 @@ function due(iso: string) {
   const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   if (day === "Today" || day === "Tomorrow") return `${day}, ${time}`;
   return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+}
+
+const greeting = (h: number) => (h >= 5 && h < 12 ? "Good morning" : h >= 12 && h < 17 ? "Good afternoon" : h >= 17 && h < 22 ? "Good evening" : "Good night");
+
+const CONSENT = "cd ~/projects/neopoke/apps/agent && go run ./cmd/neopoke google-consent";
+
+/** Archiving needs Gmail's modify permission, granted once from the laptop. */
+function ArchiveAccess() {
+  const [copied, setCopied] = useState(false);
+  return (
+    <span className="column-actions">
+      <Menu
+        align="end"
+        button={(_o, toggle) => (
+          <button className="btn btn-subtle small" onClick={toggle}>
+            Allow archiving
+          </button>
+        )}
+      >
+        {() => (
+          <div className="menu-note">
+            <p>Archiving needs Gmail's modify permission. Run this on the laptop and approve it in the browser. Until then, the button only removes mail from Home.</p>
+            <button className="code-copy" onClick={() => void navigator.clipboard.writeText(CONSENT).then(() => setCopied(true))}>
+              <code>{CONSENT}</code>
+              <Copy size={13} />
+              {copied && <span className="copied">Copied</span>}
+            </button>
+          </div>
+        )}
+      </Menu>
+    </span>
+  );
 }

@@ -18,7 +18,7 @@ import { HostIcon, hostName } from "./hosts.tsx";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
 import { GAP, stamp } from "./Chat.tsx";
 import { PRButton, PRDetails } from "./pr.tsx";
-import { Button, ChatInput, duration, IconButton, Initial, Lozenge, Md, STATUS_WORD, StatusIcon, StickyScroll, usePoll, usePresence, Who } from "./ui.tsx";
+import { Button, ChatInput, duration, IconButton, Initial, Lozenge, Md, STATUS_WORD, StatusIcon, StickyScroll, usePoll, usePresence, Who, Resizer } from "./ui.tsx";
 
 type Tab = "conversation" | "terminal" | "activity";
 
@@ -193,6 +193,7 @@ export function TaskPanel({ api, task, onClose, onChanged }: { api: Api; task: T
         </div>
 
         <aside className="props">
+          <Resizer name="props" edge="left" min={220} max={420} />
           <Prop label="Status">
             <Lozenge status={task.status} />
           </Prop>

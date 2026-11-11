@@ -199,6 +199,8 @@ func (f *fakeToday) Events(context.Context, time.Time, time.Time) ([]map[string]
 func (f *fakeToday) Inbox(context.Context, time.Time) []map[string]any {
 	return []map[string]any{{"id": "m1", "subject": "Offer"}}
 }
+func (f *fakeToday) CanArchive() bool { return true }
+
 func (f *fakeToday) Archive(_ context.Context, id string) (bool, error) {
 	if id != "m1" {
 		return false, sql.ErrNoRows

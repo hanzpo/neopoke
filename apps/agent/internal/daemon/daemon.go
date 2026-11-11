@@ -165,7 +165,10 @@ func New(cfg *matrix.Config) (*Daemon, error) {
 	if d.store, err = tasks.NewStore(sqlDB); err != nil {
 		return nil, err
 	}
-	if d.settings, err = settings.New(sqlDB); err != nil {
+	if d.settings, err = settings.New(sqlDB); err == nil {
+		settingsStore.Store(d.settings)
+	}
+	if err != nil {
 		return nil, err
 	}
 	d.pusher = push.NewPusher(senderOrNil(push.Load(cfg.Home)), func() push.Devices {
@@ -385,7 +388,16 @@ func senderOrNil(a *push.Apns) push.Sender {
 	return a
 }
 
+// settingsStore lets modelFor, which has no daemon, read the model settings.
+var settingsStore atomic.Pointer[settings.Store]
+
+// modelFor is the model for a role: the model.<role> setting when set, else models.yaml.
 func modelFor(role string) string {
+	if st := settingsStore.Load(); st != nil {
+		if m := strings.TrimSpace(st.String("model." + role)); m != "" {
+			return m
+		}
+	}
 	m, err := models.For(role)
 	if err != nil {
 		log.Printf("[neopoke] models.yaml: %v", err)

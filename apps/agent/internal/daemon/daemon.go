@@ -659,7 +659,8 @@ func (d *Daemon) titleTasks() {
 	}
 	defer d.titling.Unlock()
 	for _, t := range d.store.Untitled(10) {
-		if short := tasks.PromptAsTitle(t.Goal); short != "" {
+		goal, _ := media.SplitPictures(t.Goal)
+		if short := tasks.PromptAsTitle(goal); short != "" {
 			d.store.SetTitle(t.ID, short, true)
 			continue
 		}
@@ -669,13 +670,19 @@ func (d *Daemon) titleTasks() {
 				continue
 			}
 		}
-		if title := tasks.GenerateTitle("", t.Goal, modelFor("title"), 0); title != "" {
+		if title := tasks.GenerateTitle("", goal, modelFor("title"), 0); title != "" {
 			d.store.SetTitle(t.ID, title, true)
 		}
 	}
 	// A long prompt also gets a one-line summary, the panel's subtitle.
 	for _, t := range d.store.Unsummarized(10) {
-		if s := tasks.GenerateSummary("", t.Goal, modelFor("title"), 0); s != "" {
+		goal, _ := media.SplitPictures(t.Goal)
+		if len(goal) <= tasks.SummaryOver {
+			// Only its picture markers made it long; an empty summary stops the retries.
+			d.store.SetSummary(t.ID, "")
+			continue
+		}
+		if s := tasks.GenerateSummary("", goal, modelFor("title"), 0); s != "" {
 			d.store.SetSummary(t.ID, s)
 		}
 	}

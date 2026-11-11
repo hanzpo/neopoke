@@ -1949,6 +1949,12 @@ button.callout:hover {
   letter-spacing: -0.011em;
   resize: none;
 }
+.modal-pics {
+  padding: 0 16px 12px;
+}
+.modal.dragging {
+  border-style: dashed;
+}
 .modal-props {
   display: flex;
   flex-wrap: wrap;
@@ -2169,7 +2175,7 @@ button.callout:hover {
   border-radius: inherit;
   object-fit: cover;
 }
-.composer .pic-remove {
+.pic-remove {
   position: absolute;
   top: -6px;
   right: -6px;
@@ -2178,7 +2184,7 @@ button.callout:hover {
   background: var(--text-1);
   color: var(--bg);
 }
-.composer .pic-remove:hover {
+.pic-remove:hover {
   background: #fff;
   color: var(--bg);
 }

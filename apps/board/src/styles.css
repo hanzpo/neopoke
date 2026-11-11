@@ -1693,10 +1693,14 @@ button.callout:hover {
   border: 1px solid var(--line-2);
   border-radius: 8px;
 }
+.term-host,
+.term-host * {
+  outline: none;
+  caret-color: transparent;
+}
 .term-host {
   width: 100%;
   height: 100%;
-  outline: none;
 }
 .term-error {
   position: absolute;

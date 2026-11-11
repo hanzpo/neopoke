@@ -3,7 +3,7 @@ import type { EditorView } from "@codemirror/view";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Api, Hit, Note, NoteFile } from "./api.ts";
 import { Editor, replaceText } from "./Editor.tsx";
-import { IconButton, Menu, MenuItem } from "./ui.tsx";
+import { IconButton, Menu, MenuItem, Resizer } from "./ui.tsx";
 
 type Tree = { name: string; path: string; notes: Note[]; folders: Tree[] };
 
@@ -129,6 +129,7 @@ export function NotesView({
   return (
     <section className={`notes ${path ? "open" : ""}`}>
       <div className="notes-list">
+        <Resizer name="notes" edge="right" min={200} max={480} />
         <header className="view-head">
           <h1 className="view-title">Notes</h1>
           <span className="grow" />

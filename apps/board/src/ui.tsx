@@ -3,6 +3,7 @@
 import { ArrowUp, Check, Keyboard, Square } from "@phosphor-icons/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
 import Markdown from "react-markdown";
+import { setPrefs } from "./prefs.ts";
 import remarkGfm from "remark-gfm";
 import { AuthError, type Status } from "./api.ts";
 
@@ -22,7 +23,7 @@ export function IconButton({ label, children, className = "", ...rest }: ButtonH
   );
 }
 
-const GLYPH = "#0f1011";
+const GLYPH = "var(--glyph)";
 
 /** Linear's workflow glyphs: queued = dashed ring, working = half pie, awaiting = three-quarter
  *  pie, needs you = filled "!", done = filled check, failed/stopped = filled cross. */
@@ -354,6 +355,7 @@ export function Menu(p: {
   button: (open: boolean, toggle: () => void) => ReactNode;
   children: (close: () => void) => ReactNode;
   align?: "start" | "end";
+  up?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
@@ -376,7 +378,7 @@ export function Menu(p: {
     <span className="menu-wrap" ref={ref}>
       {p.button(open, () => setOpen(!open))}
       {open && (
-        <div className={`menu ${p.align === "end" ? "end" : ""}`} role="menu">
+        <div className={`menu ${p.align === "end" ? "end" : ""} ${p.up ? "up" : ""}`} role="menu">
           {p.children(() => setOpen(false))}
         </div>
       )}
@@ -394,3 +396,39 @@ export function MenuItem(p: { icon?: ReactNode; label: string; hint?: string; ch
     </button>
   );
 }
+
+/** A drag handle on the edge of a pane that sets its width, kept per device. `edge` is
+ *  the side of the pane the handle sits on; double-click puts the default back. */
+export function Resizer({ name, edge, min, max }: { name: string; edge: "left" | "right"; min: number; max: number }) {
+  const start = (e: React.PointerEvent<HTMLDivElement>) => {
+    const pane = e.currentTarget.parentElement!;
+    const from = e.clientX;
+    const width = pane.getBoundingClientRect().width;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    document.documentElement.classList.add("resizing");
+    const move = (m: PointerEvent) => {
+      const d = edge === "right" ? m.clientX - from : from - m.clientX;
+      setPrefs((p) => ({ widths: { ...p.widths, [name]: Math.round(Math.min(max, Math.max(min, width + d))) } }));
+    };
+    const up = () => {
+      document.documentElement.classList.remove("resizing");
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+  };
+  return (
+    <div
+      className={`resizer resizer-${edge}`}
+      role="separator"
+      aria-orientation="vertical"
+      onPointerDown={start}
+      onDoubleClick={() => setPrefs((p) => ({ widths: Object.fromEntries(Object.entries(p.widths).filter(([k]) => k !== name)) }))}
+    />
+  );
+}
+
+/** The panes' widths as CSS variables, e.g. --w-notes. */
+export const widthVars = (widths: Record<string, number>) =>
+  Object.fromEntries(Object.entries(widths).map(([k, v]) => [`--w-${k}`, `${v}px`])) as React.CSSProperties;

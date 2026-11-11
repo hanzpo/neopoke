@@ -3,12 +3,16 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Api, Setting } from "./api.ts";
 import { IconButton, Menu, MenuItem } from "./ui.tsx";
+import { setPrefs, usePrefs, type Prefs } from "./prefs.ts";
 
 const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode" };
 const ROOMS = ["notify.room", "inbox.room", "school.room", "errors.room", "swejobs.room"];
 
 const SECTIONS: { name: string; has: (k: string) => boolean }[] = [
+  { name: "Appearance", has: () => false },
+  { name: "You", has: (k) => k.startsWith("profile.") },
   { name: "Agents", has: (k) => k.startsWith("durable.") || k.startsWith("workers.") },
+  { name: "Models", has: (k) => k.startsWith("model.") },
   { name: "Chat and memory", has: (k) => k.startsWith("thread.") || k.startsWith("memory.") },
   { name: "Email and calendar", has: (k) => k.startsWith("email.") || k.startsWith("calendar.") || k.startsWith("brief.") },
   { name: "School", has: (k) => k.startsWith("d2l.") || k.startsWith("courses.") || k.startsWith("deadlines.") },
@@ -73,6 +77,7 @@ export function SettingsDialog({ api, onClose, onChanged }: { api: Api; onClose:
           </header>
           {error && <div className="banner">{error}</div>}
           <div className="settings-list">
+            {section === "Appearance" && <Appearance />}
             {shown.map((s) => (
               <div key={s.key} className="setting">
                 <div className="setting-text">
@@ -169,5 +174,54 @@ function TextControl({ s, onSave }: { s: Setting; onSave: (v: unknown) => void }
       onBlur={commit}
       onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
     />
+  );
+}
+
+const THEMES: { id: Prefs["theme"]; label: string }[] = [
+  { id: "system", label: "System" },
+  { id: "dark", label: "Dark" },
+  { id: "light", label: "Light" },
+];
+
+/** This device's look: theme, sidebar and pane widths. */
+function Appearance() {
+  const p = usePrefs();
+  return (
+    <>
+      <div className="setting">
+        <div className="setting-text">
+          <div className="setting-label">Theme</div>
+        </div>
+        <div className="setting-control">
+          <div className="tabs">
+            {THEMES.map((t) => (
+              <button key={t.id} className={p.theme === t.id ? "on" : ""} onClick={() => setPrefs({ theme: t.id })}>
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="setting">
+        <div className="setting-text">
+          <div className="setting-label">Sidebar</div>
+          <div className="setting-desc">{"⌘\\ hides and shows it"}</div>
+        </div>
+        <div className="setting-control">
+          <button role="switch" aria-checked={p.sidebar} aria-label="Sidebar" className={`switch ${p.sidebar ? "on" : ""}`} onClick={() => setPrefs({ sidebar: !p.sidebar })} />
+        </div>
+      </div>
+      <div className="setting">
+        <div className="setting-text">
+          <div className="setting-label">Pane widths</div>
+          <div className="setting-desc">Drag a pane's edge to resize it; double-click the edge to reset it</div>
+        </div>
+        <div className="setting-control">
+          <button className="btn btn-secondary" disabled={!Object.keys(p.widths).length} onClick={() => setPrefs({ widths: {} })}>
+            Reset all
+          </button>
+        </div>
+      </div>
+    </>
   );
 }

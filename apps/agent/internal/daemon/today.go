@@ -58,6 +58,8 @@ func (s todaySources) dismissible() {
 }
 
 // Archive takes a mail off Today and, when Hanz granted it, out of his Gmail inbox.
+func (s todaySources) CanArchive() bool { return s.d.gmail != nil && s.d.gmail.CanArchive() }
+
 func (s todaySources) Archive(ctx context.Context, id string) (bool, error) {
 	s.dismissible()
 	var thread string

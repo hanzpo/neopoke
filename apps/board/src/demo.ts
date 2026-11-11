@@ -653,6 +653,8 @@ export function demoClient(): Api {
       inbox: [{ id: "m1", from: "recruiting@example.com", subject: "Offer deadline extended to Friday", snippet: "We can give you until Friday to decide.", received: iso(90) }],
       todos: demoTodos().filter((t) => !t.done && (t.fields.due || t.heading.at(-1) === "now")),
       waiting: tasks.filter((t) => t.status === "blocked" || t.status === "awaiting"),
+      name: "Hanz",
+      can_archive: false,
     }),
     stream: (on, signal) =>
       new Promise<void>((resolve) => {

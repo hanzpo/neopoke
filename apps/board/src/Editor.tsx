@@ -32,7 +32,7 @@ const theme = EditorView.theme(
     ".cm-cursor": { borderLeftColor: "var(--text-1)" },
     "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "rgb(94 106 210 / 0.36) !important" },
     ".cm-wikilink": { color: "var(--link)", cursor: "pointer" },
-    ".cm-codeline": { backgroundColor: "rgb(255 255 255 / 0.03)", fontFamily: "var(--mono)", fontSize: "13px" },
+    ".cm-codeline": { backgroundColor: "rgb(var(--ink) / 0.03)", fontFamily: "var(--mono)", fontSize: "13px" },
     ".cm-task": { display: "inline-flex", verticalAlign: "-2px", marginRight: "6px", cursor: "pointer" },
     ".cm-done": { color: "var(--text-3)", textDecoration: "line-through" },
     ".cm-meta, .cm-meta *": { color: "var(--text-4) !important", fontSize: "13px" },

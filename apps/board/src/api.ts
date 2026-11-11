@@ -160,6 +160,8 @@ export interface Today {
   inbox: { id: string; from: string; subject: string; snippet: string; received: string }[];
   todos: Todo[];
   waiting: Task[];
+  name?: string;
+  can_archive?: boolean;
 }
 
 /** One daemon setting, as /api/settings lists it. */

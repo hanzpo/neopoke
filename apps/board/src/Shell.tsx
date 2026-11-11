@@ -1,13 +1,14 @@
 import {
-  CalendarCheck,
   CaretDown,
+  House,
+  SidebarSimple,
   ChatsCircle,
   CheckCircle,
   DotsThree,
   FileText,
   FunnelSimple,
   GearSix,
-  Key,
+  Globe,
   MagnifyingGlass,
   NotePencil,
   Robot,
@@ -28,28 +29,32 @@ import { Palette } from "./Palette.tsx";
 import { TaskPanel } from "./TaskPanel.tsx";
 import { TasksView } from "./Tasks.tsx";
 import { TodayView } from "./Today.tsx";
-import { IconButton, Menu, MenuItem, usePoll, usePresence, type HiddenControls } from "./ui.tsx";
+import { IconButton, Menu, MenuItem, Resizer, usePoll, usePresence, widthVars, type HiddenControls } from "./ui.tsx";
+import { setPrefs, usePrefs } from "./prefs.ts";
 import { SettingsDialog } from "./Settings.tsx";
 import { UsageCard } from "./UsageCard.tsx";
 
-export type View = "today" | "agents" | "tasks" | "notes" | "chat" | "logins";
-const VIEWS: View[] = ["today", "agents", "tasks", "notes", "chat", "logins"];
-export const TITLES: Record<View, string> = { today: "Today", agents: "Agents", tasks: "Tasks", notes: "Notes", chat: "Chat", logins: "Logins" };
+export type View = "home" | "agents" | "todos" | "notes" | "chat" | "browsers";
+const VIEWS: View[] = ["home", "agents", "todos", "notes", "chat", "browsers"];
+/** In the sidebar itself; the rest sit under More. */
+const MAIN: View[] = ["home", "agents", "todos", "notes", "chat"];
+const EXTRA: View[] = VIEWS.filter((v) => !MAIN.includes(v));
+export const TITLES: Record<View, string> = { home: "Home", agents: "Agents", todos: "To-dos", notes: "Notes", chat: "Chat", browsers: "Browsers" };
 export const ICONS: Record<View, (size: number, on?: boolean) => ReactNode> = {
-  today: (s, on) => <CalendarCheck size={s} weight={on ? "fill" : "regular"} />,
+  home: (s, on) => <House size={s} weight={on ? "fill" : "regular"} />,
   agents: (s, on) => <Robot size={s} weight={on ? "fill" : "regular"} />,
-  tasks: (s, on) => <CheckCircle size={s} weight={on ? "fill" : "regular"} />,
+  todos: (s, on) => <CheckCircle size={s} weight={on ? "fill" : "regular"} />,
   notes: (s, on) => <FileText size={s} weight={on ? "fill" : "regular"} />,
   chat: (s, on) => <ChatsCircle size={s} weight={on ? "fill" : "regular"} />,
-  logins: (s, on) => <Key size={s} weight={on ? "fill" : "regular"} />,
+  browsers: (s, on) => <Globe size={s} weight={on ? "fill" : "regular"} />,
 };
-const TABBAR: View[] = ["today", "agents", "tasks", "notes", "chat"];
+const TABBAR: View[] = ["home", "agents", "todos", "chat"];
+export const PRODUCT = "Ariel";
 type HostFilter = "all" | Host;
 
 function initialView(params: URLSearchParams): View {
   const v = params.get("view");
-  if (v === "board" || v === "quick") return "agents";
-  return VIEWS.find((x) => x === v) ?? "today";
+  return VIEWS.find((x) => x === v) ?? "home";
 }
 
 function initialMode(params: URLSearchParams): AgentsMode {
@@ -70,6 +75,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   const { data: usage } = usePoll(() => api.usage(), 60_000, "usage");
   const { data: agents, refresh: refreshAgents } = usePoll(() => api.agents(), 600_000, "agents");
   const [settings, setSettings] = useState(false);
+  const prefs = usePrefs();
   const names = Object.fromEntries((agents ?? []).map((a) => [a.id, a.name]));
   const params = new URLSearchParams(location.search);
   const [view, setView] = useState<View>(() => initialView(params));
@@ -82,7 +88,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   const [note, setNote] = useState<string | null>(() => params.get("note"));
   // Polled everywhere so the tab can say when Duo is waiting on a passcode; fast while a login runs.
   const [loginsFast, setLoginsFast] = useState(false);
-  const logins = usePoll(() => api.logins(), loginsFast ? 1000 : view === "logins" ? 4000 : 10_000, "logins");
+  const logins = usePoll(() => api.logins(), loginsFast ? 1000 : view === "browsers" ? 4000 : 10_000, "logins");
   const loginRunning = !!logins.data?.live?.running || !!logins.data?.sites.some((s) => s.running);
   useEffect(() => setLoginsFast(loginRunning), [loginRunning]);
   const codeWanted = logins.data?.sites.filter((s) => s.waitingForCode).length ?? 0;
@@ -115,7 +121,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
     const u = new URL(location.href);
     if (open) u.searchParams.set("task", String(open));
     else u.searchParams.delete("task");
-    if (view !== "today") u.searchParams.set("view", view);
+    if (view !== "home") u.searchParams.set("view", view);
     else u.searchParams.delete("view");
     if (view === "agents" && mode !== "board") u.searchParams.set("mode", mode);
     else u.searchParams.delete("mode");
@@ -186,6 +192,11 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
         setSettings(true);
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
+        e.preventDefault();
+        setPrefs((p) => ({ sidebar: !p.sidebar }));
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPalette((p) => !p);
@@ -216,14 +227,14 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   const waiting = all.filter((t) => t.status === "blocked").length;
   useEffect(() => {
     const n = waiting + codeWanted;
-    document.title = n ? `(${n}) Agents` : "Agents";
+    document.title = n ? `(${n}) ${PRODUCT}` : PRODUCT;
   }, [waiting, codeWanted]);
-  const problem = error ?? (view === "logins" ? logins.error : null);
+  const problem = error ?? (view === "browsers" ? logins.error : null);
   const current = all.find((t) => t.id === open) ?? null;
   const modal = usePresence(creating !== false);
   const badges: Partial<Record<View, { n?: number; warn?: boolean }>> = {
     agents: { n: waiting || undefined, warn: true },
-    logins: { n: codeWanted || undefined, warn: true },
+    browsers: { n: codeWanted || undefined, warn: true },
   };
   const signOut = () => {
     auth?.signOut();
@@ -241,7 +252,9 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
       {(close) => (
         <>
           <MenuItem icon={<MagnifyingGlass size={14} />} label="Search" onClick={() => (setPalette(true), close())} />
-          <MenuItem icon={<Key size={14} />} label="Logins" onClick={() => (go("logins"), close())} />
+          {["notes", ...EXTRA].map((v) => (
+            <MenuItem key={v} icon={ICONS[v as View](14)} label={TITLES[v as View]} onClick={() => (go(v as View), close())} />
+          ))}
           <MenuItem icon={<GearSix size={14} />} label="Settings" onClick={() => (setSettings(true), close())} />
           <MenuItem icon={<SignOut size={14} />} label="Sign out" onClick={signOut} />
         </>
@@ -274,14 +287,15 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
     );
 
   return (
-    <div className={`shell ${current ? "has-task" : ""} view-is-${view}`}>
-      <aside className="sidebar">
+    <div className={`shell ${current ? "has-task" : ""} ${prefs.sidebar ? "" : "no-sidebar"} view-is-${view}`} style={widthVars(prefs.widths)}>
+      <aside className="sidebar" inert={!prefs.sidebar}>
+        <Resizer name="sidebar" edge="right" min={200} max={360} />
         <div className="sidebar-top">
           <Menu
             button={(o, toggle) => (
               <button className={`workspace ${o ? "on" : ""}`} onClick={toggle}>
                 <img src={mark} alt="" className="mark" />
-                <span className="workspace-name">Agents</span>
+                <span className="workspace-name">{PRODUCT}</span>
                 <CaretDown size={10} weight="bold" />
               </button>
             )}
@@ -293,6 +307,9 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
               </>
             )}
           </Menu>
+          <IconButton label="Hide sidebar (⌘\\)" onClick={() => setPrefs({ sidebar: false })}>
+            <SidebarSimple size={15} />
+          </IconButton>
           <IconButton label="Search (⌘K)" onClick={() => setPalette(true)}>
             <MagnifyingGlass size={15} />
           </IconButton>
@@ -301,13 +318,34 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           </IconButton>
         </div>
         <nav className="nav">
-          {VIEWS.map((v) => (
+          {MAIN.map((v) => (
             <button key={v} className={`nav-item ${view === v ? "on" : ""}`} onClick={() => go(v)} aria-current={view === v ? "page" : undefined}>
               {ICONS[v](15)}
               <span>{TITLES[v]}</span>
               {badges[v]?.n !== undefined && <span className={`nav-badge ${badges[v]?.warn ? "warn" : ""}`}>{badges[v]?.n}</span>}
             </button>
           ))}
+          <Menu
+            button={(o, toggle) => {
+              const here = EXTRA.includes(view);
+              return (
+                <button className={`nav-item ${here ? "on" : ""} ${o ? "open" : ""}`} onClick={toggle} aria-haspopup="menu">
+                  {here ? ICONS[view](15) : <DotsThree size={15} weight="bold" />}
+                  <span>{here ? TITLES[view] : "More"}</span>
+                  {EXTRA.some((v) => badges[v]?.n) && <span className="nav-badge warn">{EXTRA.reduce((n, v) => n + (badges[v]?.n ?? 0), 0)}</span>}
+                </button>
+              );
+            }}
+          >
+            {(close) => (
+              <>
+                {EXTRA.map((v) => (
+                  <MenuItem key={v} icon={ICONS[v](14)} label={TITLES[v]} hint={badges[v]?.n ? String(badges[v]?.n) : undefined} onClick={() => (close(), go(v))} />
+                ))}
+                <MenuItem icon={<GearSix size={14} />} label="Settings" hint="⌘," onClick={() => (close(), setSettings(true))} />
+              </>
+            )}
+          </Menu>
         </nav>
         <div className="sidebar-foot">
           <UsageCard usage={usage} names={names} main={agents?.find((a) => a.default)?.id} />
@@ -315,6 +353,11 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
       </aside>
 
       <main className="main">
+        {!prefs.sidebar && (
+          <IconButton label="Show sidebar (⌘\\)" className="sidebar-show" onClick={() => setPrefs({ sidebar: true })}>
+            <SidebarSimple size={15} />
+          </IconButton>
+        )}
         {problem && problem !== "auth" && <div className="banner">{problem}</div>}
         {current ? (
           <TaskPanel api={api} task={current} onClose={closeTask} onChanged={refresh} />
@@ -322,9 +365,9 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           <Chat api={api} extra={more} />
         ) : view === "notes" ? (
           <NotesView api={api} path={note} onOpen={setNote} live={live.notes} extra={more} />
-        ) : view === "tasks" ? (
+        ) : view === "todos" ? (
           <TasksView api={api} live={live.todos} onOpenTask={openTask} onTasksChanged={refresh} extra={more} />
-        ) : view === "today" ? (
+        ) : view === "home" ? (
           <TodayView api={api} live={live.todos} onOpenTask={openTask} onTasksChanged={refresh} onGo={go} onNewTask={() => setCreating("")} extra={more} />
         ) : view === "agents" ? (
           <AgentsView
@@ -364,12 +407,31 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
 
       <nav className="tabbar" aria-label="Sections">
         <div className="tabbar-tabs">
-          {TABBAR.map((v) => (
+          {[...TABBAR].map((v) => (
             <button key={v} className={view === v ? "on" : ""} onClick={() => go(v)} aria-current={view === v ? "page" : undefined} aria-label={TITLES[v]}>
               {ICONS[v](22, view === v)}
               {badges[v]?.n !== undefined && <span className={`tab-badge ${badges[v]?.warn ? "warn" : ""}`}>{badges[v]?.n}</span>}
             </button>
           ))}
+          <Menu
+            align="end"
+            up
+            button={(_o, toggle) => (
+              <button className={!TABBAR.includes(view) ? "on" : ""} onClick={toggle} aria-label="More">
+                {TABBAR.includes(view) ? <DotsThree size={22} weight="bold" /> : ICONS[view](22, true)}
+                {EXTRA.some((v) => badges[v]?.n) && <span className="tab-badge warn">{EXTRA.reduce((n, v) => n + (badges[v]?.n ?? 0), 0)}</span>}
+              </button>
+            )}
+          >
+            {(close) => (
+              <>
+                {(["notes", ...EXTRA] as View[]).map((v) => (
+                  <MenuItem key={v} icon={ICONS[v](16)} label={TITLES[v]} checked={view === v} onClick={() => (close(), go(v))} />
+                ))}
+                <MenuItem icon={<GearSix size={16} />} label="Settings" onClick={() => (close(), setSettings(true))} />
+              </>
+            )}
+          </Menu>
         </div>
         <button className="tabbar-compose" onClick={() => setCreating("")} aria-label="New task">
           <NotePencil size={22} />

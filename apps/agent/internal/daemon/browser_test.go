@@ -49,7 +49,7 @@ func TestBrowserTakeover(t *testing.T) {
 	defer srv.Close()
 	c := client{t, srv.URL}
 	auth := map[string]string{"authorization": "Bearer good"}
-	page := `data:text/html,<input id=q autofocus style="width:300px;height:40px">`
+	page := `data:text/html,<input id=q style="width:300px;height:40px">`
 	res, body := c.do("POST", "/api/browser/tabs", auth, map[string]any{"url": page})
 	if res.StatusCode != 200 {
 		t.Fatalf("%d %s", res.StatusCode, body)

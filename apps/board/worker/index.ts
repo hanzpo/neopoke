@@ -21,6 +21,12 @@ export default {
       if (!user || !ALLOW.includes(user.email.toLowerCase())) return json(401, { login: loginUrl(url.searchParams.get("return") || url.origin + "/") });
       return json(200, { token: readCookie(req.headers.get("cookie"), COOKIE), email: user.email });
     }
-    return env.ASSETS.fetch(req);
+    const res = await env.ASSETS.fetch(req);
+    // The SPA fallback would answer a missing hashed file with index.html, which the
+    // browser then rejects as a script with a confusing MIME error.
+    if (url.pathname.startsWith("/assets/") && res.headers.get("content-type")?.startsWith("text/html")) {
+      return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
+    }
+    return res;
   },
 };

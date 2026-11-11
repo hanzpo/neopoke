@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -36,8 +38,28 @@ func serveTerm(w http.ResponseWriter, r *http.Request, rx TermPane, block string
 		default:
 		}
 	}
+	var mu sync.Mutex
+	var pending strings.Builder
+	typed := make(chan struct{}, 1)
+	go func() {
+		for {
+			_, open := <-typed
+			mu.Lock()
+			text := pending.String()
+			pending.Reset()
+			mu.Unlock()
+			if text != "" {
+				rx.Type(block, text)
+				wake()
+			}
+			if !open {
+				return
+			}
+		}
+	}()
 	go func() {
 		defer cancel()
+		defer close(typed)
 		for {
 			_, data, err := ws.Read(ctx)
 			if err != nil {
@@ -53,8 +75,12 @@ func serveTerm(w http.ResponseWriter, r *http.Request, rx TermPane, block string
 			}
 			switch m.T {
 			case "input":
-				if m.Data != "" {
-					rx.Type(block, m.Data)
+				mu.Lock()
+				pending.WriteString(m.Data)
+				mu.Unlock()
+				select {
+				case typed <- struct{}{}:
+				default:
 				}
 			case "resize":
 				if m.Cols >= 20 && m.Rows >= 5 && m.Cols <= 400 && m.Rows <= 200 {

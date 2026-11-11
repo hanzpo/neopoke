@@ -73,7 +73,7 @@ struct BrowsersView: View {
                 }
             }
             if tabs?.isEmpty == true {
-                Text("Open a tab, or start a task that browses").font(.inter(15)).foregroundStyle(Color.text3).plainRow(top: 24, horizontal: 20)
+                Text("No tabs open").font(.inter(15)).foregroundStyle(Color.text3).plainRow(top: 24, horizontal: 20)
             }
         }
         .plainList()
@@ -399,7 +399,7 @@ struct LoginsView: View {
                 }
                 if let live = data.live { session(live).plainRow(top: 6, bottom: 10, horizontal: 16) }
                 if data.sites.isEmpty {
-                    Text("No sites configured. Add one to the sites.logins setting.").font(.inter(15)).foregroundStyle(Color.text3).plainRow(top: 16, horizontal: 20)
+                    Text("No sites").font(.inter(15)).foregroundStyle(Color.text3).plainRow(top: 16, horizontal: 20)
                 }
                 ForEach(data.sites) { s in SiteRow(site: s) { await load() }.plainRow(top: 10, bottom: 10, horizontal: 20) }
             }

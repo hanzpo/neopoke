@@ -113,7 +113,7 @@ struct TasksView: View {
         let lines = lines
         NavigationStack(path: $model.tasksPath) {
             VStack(spacing: 0) {
-                ScreenHeader(title: "Tasks") {
+                ScreenHeader(title: "To-dos") {
                     RoundButton(icon: "plus", label: "New to-do") { add(to: lists.first ?? "") }
                 }
                 FilterPills(items: ["Open", "All"], selection: $filter, counts: model.todos == nil ? [:] : ["Open": items.filter { !$0.done }.count])

@@ -11,16 +11,17 @@ struct AgentsApp: App {
                 // Paint behind everything, keyboard area included: the floating keyboard's
                 // rounded corners otherwise show the window's black through.
                 .background { Color.bg.ignoresSafeArea() }
-                .onAppear {
+                .onChange(of: model.theme, initial: true) {
+                    let style: UIUserInterfaceStyle = model.theme == "Dark" ? .dark : model.theme == "Light" ? .light : .unspecified
                     for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
                         scene.windows.forEach {
                             $0.backgroundColor = UIColor(Color.bg)
                             $0.tintColor = UIColor(Color.accent)
+                            $0.overrideUserInterfaceStyle = style
                         }
                     }
                 }
                 .environment(model)
-                .preferredColorScheme(.dark)
                 .tint(.accent)
                 .font(.inter(15))
         }
@@ -49,6 +50,10 @@ struct Root: View {
             guard phase == .active, model.token != nil else { return }
             await model.live()
         }
+        .task(id: "badges-\(phase == .active)-\(model.token ?? "")") {
+            guard phase == .active, model.token != nil else { return }
+            await model.pollBadges()
+        }
         // Once signed in, and on each launch, so the daemon always has the current push token.
         .task(id: model.token) {
             #if DEBUG
@@ -73,12 +78,12 @@ struct Tabs: View {
     }()
 
     var body: some View {
-        TabView(selection: Binding(get: { model.tab }, set: { model.tab = $0 })) {
-            Tab(value: "today") { TodayView().toolbarVisibility(.hidden, for: .tabBar) }
+        TabView(selection: Binding(get: { AppSection.extra.contains { $0.id == model.tab } ? "more" : model.tab }, set: { model.tab = $0 })) {
+            Tab(value: "home") { TodayView().toolbarVisibility(.hidden, for: .tabBar) }
             Tab(value: "agents") { BoardView().toolbarVisibility(.hidden, for: .tabBar) }
-            Tab(value: "tasks") { TasksView().toolbarVisibility(.hidden, for: .tabBar) }
-            Tab(value: "notes") { NotesView().toolbarVisibility(.hidden, for: .tabBar) }
+            Tab(value: "todos") { TasksView().toolbarVisibility(.hidden, for: .tabBar) }
             Tab(value: "chat") { ChannelsView().toolbarVisibility(.hidden, for: .tabBar) }
+            Tab(value: "more") { MoreTab().toolbarVisibility(.hidden, for: .tabBar) }
         }
         .overlay(alignment: .bottom) {
             if !model.pushed {
@@ -89,7 +94,7 @@ struct Tabs: View {
         .overlay(alignment: .bottom) {
             if let t = model.toast {
                 ToastBar(toast: t)
-                    .padding(.bottom, model.pushed ? 12 : 66)
+                    .padding(.bottom, model.pushed ? 100 : 66)
                     .transition(.opacity.combined(with: .offset(y: 8)))
                     .id(t.id)
             }
@@ -100,24 +105,36 @@ struct Tabs: View {
         .sheet(isPresented: $creating) { NewTaskView() }
         // neo's relays end with a board link to the task; open it here rather than in Safari.
         .environment(\.openURL, OpenURLAction { url in
-            guard url.host() == "agents.hanzpo.com",
+            guard url.host() == "home.hanzpo.com",
                   let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "task" })?.value.flatMap(Int.init)
             else { return .systemAction }
             model.tab = "agents"
             model.openTask = id
             return .handled
         })
+        #if DEBUG
+        .task {
+            // Simulator testing: `-demoToast "Archived"` shows a toast once the app is up.
+            guard let t = UserDefaults.standard.string(forKey: "demoToast") else { return }
+            try? await Task.sleep(for: .seconds(1))
+            model.show(t)
+        }
+        #endif
     }
 }
 
-/// What just happened, for 5s, with an undo when there is one.
+/// What just happened, for 4s (held while touched), with an undo when there is one.
+/// Swipe it down or tap the X to dismiss it sooner.
 struct ToastBar: View {
     let toast: AppModel.Toast
     @Environment(AppModel.self) private var model
+    @State private var drag: CGFloat = 0
+    @State private var held = false
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 12) {
             Text(toast.text).font(.inter(14, .medium)).foregroundStyle(Color.text1).lineLimit(2)
+            Spacer(minLength: 0)
             if let undo = toast.undo {
                 Button {
                     undo()
@@ -129,21 +146,78 @@ struct ToastBar: View {
                 }
                 .buttonStyle(.plain)
             }
+            Button(action: close) {
+                Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.text3)
+                    .frame(width: 32, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
+            .padding(.trailing, -8)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 4)
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
         .frame(minHeight: 44)
         .background(Color.pop, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.line3))
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: 420)
         .padding(.horizontal, 20)
-        .task {
-            try? await Task.sleep(for: .seconds(5))
+        .offset(y: max(0, drag))
+        .opacity(1 - Double(max(0, drag)) / 160)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { v in
+                    held = true
+                    drag = v.translation.height
+                }
+                .onEnded { v in
+                    held = false
+                    if v.translation.height > 24 || v.predictedEndTranslation.height > 80 {
+                        close()
+                    } else {
+                        withAnimation(.snappy(duration: 0.2)) { drag = 0 }
+                    }
+                }
+        )
+        .task(id: held) {
+            guard !held else { return }
+            try? await Task.sleep(for: .seconds(4))
             close()
         }
     }
 
     private func close() {
-        if model.toast == toast { withAnimation(.snappy) { model.toast = nil } }
+        if model.toast == toast { withAnimation(.easeOut(duration: 0.2)) { model.toast = nil } }
+    }
+}
+
+/// The sections that don't fit in the tab bar.
+enum AppSection {
+    static let main: [(id: String, name: String, icon: String)] = [
+        ("home", "Home", "house.fill"),
+        ("agents", "Agents", "rectangle.split.3x1.fill"),
+        ("todos", "To-dos", "checkmark.circle.fill"),
+        ("chat", "Chat", "bubble.left.and.bubble.right.fill"),
+    ]
+    static let extra: [(id: String, name: String, icon: String)] = [
+        ("notes", "Notes", "doc.text.fill"),
+        ("jobs", "Jobs", "briefcase.fill"),
+        ("drop.fill"),
+        ("browsers", "Browsers", "globe"),
+        ("settings", "Settings", "gearshape.fill"),
+    ]
+}
+
+extension AppModel {
+    func badge(_ tab: String) -> Int {
+        switch tab {
+        case "agents": blockedCount
+        case "jobs": jobsReview
+        case "browsers": codeWanted
+        case "more": jobsReview + codeWanted
+        default: 0
+        }
     }
 }
 
@@ -151,35 +225,14 @@ struct TabBar: View {
     @Environment(AppModel.self) private var model
     let compose: () -> Void
 
-    private let tabs: [(id: String, name: String, icon: String)] = [
-        ("today", "Today", "calendar"),
-        ("agents", "Agents", "rectangle.split.3x1.fill"),
-        ("tasks", "Tasks", "checkmark.circle.fill"),
-        ("notes", "Notes", "doc.text.fill"),
-        ("chat", "Chat", "bubble.left.and.bubble.right.fill"),
-    ]
-
     var body: some View {
+        let extra = AppSection.extra.first { $0.id == model.tab }
         HStack(spacing: 8) {
             HStack(spacing: 0) {
-                ForEach(tabs, id: \.id) { tab in
-                    let on = model.tab == tab.id
-                    Button {
-                        // A tap on the tab that's already showing; the chat answers it by jumping to the bottom.
-                        if on && tab.id == "chat" { model.chatReselect += 1 }
-                        model.tab = tab.id
-                    } label: {
-                        Image(systemName: tab.icon)
-                            .font(.system(size: 19, weight: .medium))
-                            .foregroundStyle(Color.text1)
-                            .frame(width: 56, height: 46)
-                            .background(on ? Color.white.opacity(0.08) : Color.clear, in: Capsule())
-                            .overlay(alignment: .topTrailing) { badge(tab.id) }
-                            .contentShape(Capsule())
-                    }
-                    .accessibilityLabel(tab.name)
-                    .accessibilityAddTraits(on ? .isSelected : [])
+                ForEach(AppSection.main, id: \.id) { tab in
+                    button(tab.id, tab.name, tab.icon, on: model.tab == tab.id, badge: model.badge(tab.id))
                 }
+                button("more", "More", extra?.icon ?? "ellipsis", on: model.tab == "more" || extra != nil, badge: model.badge("more"))
             }
             .padding(4)
             .background(Color.pop, in: Capsule())
@@ -200,17 +253,81 @@ struct TabBar: View {
         .padding(.bottom, -4)
     }
 
-    @ViewBuilder private func badge(_ tab: String) -> some View {
-        let n = tab == "agents" ? model.blockedCount : 0
-        if n > 0 {
-            Text("\(n)")
-                .font(.inter(10, .semibold)).monospacedDigit()
-                .foregroundStyle(Color.white)
-                .padding(.horizontal, 4)
-                .frame(minWidth: 16, minHeight: 16)
-                .background(Color.tIndigo, in: Capsule())
-                .offset(x: -6, y: 5)
+    private func button(_ id: String, _ name: String, _ icon: String, on: Bool, badge n: Int) -> some View {
+        Button {
+            // A tap on the tab that's already showing; the chat answers it by jumping to the bottom.
+            if on && id == "chat" { model.chatReselect += 1 }
+            model.tab = id
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(Color.text1)
+                .frame(width: 56, height: 46)
+                .background(on ? Color.ink(0.08) : Color.clear, in: Capsule())
+                .overlay(alignment: .topTrailing) {
+                    if n > 0 {
+                        Text("\(n)")
+                            .font(.inter(10, .semibold)).monospacedDigit()
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 4)
+                            .frame(minWidth: 16, minHeight: 16)
+                            .background(Color.tIndigo, in: Capsule())
+                            .offset(x: -6, y: 5)
+                    }
+                }
+                .contentShape(Capsule())
         }
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// The More tab: its list, or the section picked from it.
+struct MoreTab: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        switch model.tab {
+        case "notes": NotesView()
+        case "jobs": JobsView()
+        case "browsers": BrowsersView()
+        case "settings": SettingsView()
+        default: MoreView()
+        }
+    }
+}
+
+/// Notes, Jobs, Browsers and Settings: the sections past the tab bar.
+struct MoreView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScreenHeader(title: "More") { EmptyView() }
+            List {
+                ForEach(AppSection.extra, id: \.id) { s in
+                    Button { model.tab = s.id } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: s.icon).font(.system(size: 16, weight: .medium)).foregroundStyle(Color.text3)
+                                .frame(width: 22)
+                            Text(s.name).font(.inter(16, .medium)).foregroundStyle(Color.text1)
+                            Spacer(minLength: 0)
+                            let n = model.badge(s.id)
+                            if n > 0 {
+                                Text("\(n)").font(.inter(14)).monospacedDigit().foregroundStyle(Color.text3)
+                            }
+                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.text4)
+                        }
+                        .frame(height: 48)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .plainRow(horizontal: 20)
+                }
+            }
+            .plainList()
+        }
+        .background(Color.bg)
     }
 }
 
@@ -222,7 +339,7 @@ struct SignInView: View {
             Image("Mark").resizable().scaledToFit()
                 .frame(width: 56, height: 56)
                 .clipShape(.rect(cornerRadius: 13, style: .continuous))
-            Text("Sign in to agents").font(.inter(20, .semibold)).tracking(-0.3).foregroundStyle(Color.text1)
+            Text("Sign in to Home").font(.inter(20, .semibold)).tracking(-0.3).foregroundStyle(Color.text1)
                 .padding(.top, 24)
             Text("Use the Google account neo knows.").font(.inter(15)).foregroundStyle(Color.text3)
                 .padding(.top, 6)

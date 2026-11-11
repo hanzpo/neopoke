@@ -37,11 +37,14 @@ struct BoardView: View {
                 ScreenHeader(title: "Agents") {
                     RoundButton(icon: "gauge.with.dots.needle.33percent", label: "Usage") { showUsage = true }
                 }
-                FilterPills(items: ["Board", "List"], selection: $model.agentsMode)
+                FilterPills(items: ["Board", "List", "Chats"], selection: $model.agentsMode)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.top, -4)
                     .padding(.bottom, 6)
+                if model.agentsMode == "Chats" {
+                    ChatsList()
+                } else {
                 List {
                     if let e = model.error {
                         Text(e).font(.inter(14)).foregroundStyle(Color.tRed).plainRow(bottom: 8, horizontal: 20)
@@ -82,6 +85,7 @@ struct BoardView: View {
                 // Tasks glide between sections as their status changes instead of jumping.
                 .animation(.smooth(duration: 0.4), value: shown.map { "\($0.id)\($0.status.rawValue)" })
                 .refreshable { await model.refresh() }
+                }
             }
             .background(Color.bg)
             .toolbar(.hidden, for: .navigationBar)
@@ -119,7 +123,7 @@ struct TaskCard: View {
                     Text(String(task.agentLabel.prefix(1)))
                         .font(.inter(9, .semibold)).foregroundStyle(Color.text2)
                         .frame(width: 16, height: 16)
-                        .background(Color.white.opacity(0.1), in: Circle())
+                        .background(Color.ink(0.1), in: Circle())
                 }
             }
             .frame(height: 22)
@@ -232,7 +236,7 @@ struct UsageView: View {
             }
             GeometryReader { g in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.08))
+                    Capsule().fill(Color.ink(0.08))
                     Capsule().fill((pct ?? 0) >= 80 ? Color.tOrange : Color.text3)
                         .frame(width: g.size.width * min(max(pct ?? 0, 0), 100) / 100)
                 }

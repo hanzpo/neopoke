@@ -19,11 +19,10 @@ targets:
     info:
       path: Agents/Info.plist
       properties:
-        CFBundleDisplayName: Agents
+        CFBundleDisplayName: Home
         UILaunchScreen:
           UIColorName: AccentColor
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        UIUserInterfaceStyle: Dark
         UIAppFonts: [InterVariable.ttf]
         # Only HTTPS, which is exempt: skips App Store Connect's export compliance question.
         ITSAppUsesNonExemptEncryption: false

@@ -519,7 +519,7 @@ struct NoteText: UIViewRepresentable {
 
     static let wikiKey = NSAttributedString.Key("noteWikilink")
     private static let size: CGFloat = 16
-    private static let codeBg = UIColor.white.withAlphaComponent(0.03)
+    private static let codeBg = UIColor(Color.ink(0.04))
 
     private static let base: [NSAttributedString.Key: Any] = {
         let p = NSMutableParagraphStyle()

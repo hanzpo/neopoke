@@ -61,16 +61,24 @@ final class AppModel {
     var tab: String = {
         #if DEBUG
         // Simulator testing: `-tab chat` opens on that tab.
-        if let t = UserDefaults.standard.string(forKey: "tab") { return ["board": "agents", "quick": "agents"][t] ?? t }
+        if let t = UserDefaults.standard.string(forKey: "tab") { return ["board": "agents", "quick": "agents", "today": "home", "tasks": "todos"][t] ?? t }
         if UserDefaults.standard.string(forKey: "note") != nil { return "notes" }
         #endif
-        return "today"
+        return "home"
     }()
+    /// System, Dark or Light; this phone only, like the board's Appearance setting.
+    var theme: String = UserDefaults.standard.string(forKey: "theme") ?? "System" {
+        didSet { UserDefaults.standard.set(theme, forKey: "theme") }
+    }
+    /// jobs waiting for Hanz to review a filled application
+    var jobsReview = 0
+    /// site logins waiting for a Duo passcode
+    var codeWanted = 0
     /// Board or List on the Agents tab
     var agentsMode: String = {
         #if DEBUG
-        // Simulator testing: `-view list` opens the Agents tab on its list.
-        if UserDefaults.standard.string(forKey: "view") == "list" { return "List" }
+        // Simulator testing: `-view list` (or chats) opens the Agents tab on its list.
+        if let v = UserDefaults.standard.string(forKey: "view"), ["list", "chats"].contains(v) { return v.capitalized }
         #endif
         return "Board"
     }()
@@ -108,14 +116,40 @@ final class AppModel {
         return []
     }()
     var chatPath: [ChannelRef] = []
+    var jobsPath: [Int] = {
+        #if DEBUG
+        // Simulator testing: `-job 12` opens that job.
+        let j = UserDefaults.standard.integer(forKey: "job")
+        if j > 0 { return [j] }
+        #endif
+        return []
+    }()
+    var browsersPath: [String] = {
+        #if DEBUG
+        // Simulator testing: `-browserTab t1` opens that tab's viewer.
+        if let t = UserDefaults.standard.string(forKey: "browserTab") { return [t] }
+        #endif
+        return []
+    }()
+    var settingsPath: [String] = {
+        #if DEBUG
+        // Simulator testing: `-settingsSection Agents` opens that section.
+        if let s = UserDefaults.standard.string(forKey: "settingsSection") { return [s] }
+        #endif
+        return []
+    }()
     /// whether the selected tab has a task, note or conversation open, which hides the tab bar
     var pushed: Bool {
         switch tab {
         case "agents": !boardPath.isEmpty
-        case "today": !todayPath.isEmpty
-        case "tasks": !tasksPath.isEmpty
+        case "home": !todayPath.isEmpty
+        case "todos": !tasksPath.isEmpty
         case "notes": !notesPath.isEmpty
-        default: !chatPath.isEmpty
+        case "jobs": !jobsPath.isEmpty
+        case "browsers": !browsersPath.isEmpty
+        case "settings": !settingsPath.isEmpty
+        case "chat": !chatPath.isEmpty
+        default: false
         }
     }
 
@@ -218,6 +252,18 @@ final class AppModel {
     var visible: [AgentTask] { tasks.filter { $0.hidden == 0 } }
     var blockedCount: Int { tasks.filter { $0.status == .blocked }.count }
 
+    /// The counts the More tab shows: jobs to review and logins waiting for a code.
+    func pollBadges() async {
+        var tick = 0
+        while !Task.isCancelled {
+            guard let api else { return }
+            if tick % 6 == 0, let j = try? await api.jobs() { jobsReview = j.jobs.filter { $0.stage == "review" }.count }
+            if let l = try? await api.logins() { codeWanted = l.sites.filter(\.waitingForCode).count }
+            tick += 1
+            try? await Task.sleep(for: .seconds(10))
+        }
+    }
+
     /// Polls every 3s, or every 30s while the stream is up.
     func poll() async {
         while !Task.isCancelled {
@@ -296,7 +342,7 @@ final class AppModel {
         if let i = today?.todos.firstIndex(where: { $0.key == t.key }) { change(&today!.todos[i]) }
     }
 
-    /// A line at the bottom of the screen for 5s, with an undo when there is one.
+    /// A line at the bottom of the screen for 4s, with an undo when there is one.
     struct Toast: Equatable {
         let id = UUID()
         let text: String
@@ -444,7 +490,7 @@ final class AppModel {
         Task {
             do {
                 let archived = try await api?.archiveMail(id) ?? false
-                show(archived ? "Archived" : "Removed from Today. Gmail needs permission to archive.")
+                show(archived ? "Archived" : "Removed from Home")
             } catch {
                 todoError = error.localizedDescription
                 await loadToday()

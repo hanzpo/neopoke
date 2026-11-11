@@ -290,7 +290,7 @@ struct InitialAvatar: View {
     var body: some View {
         Text(String(name.prefix(1))).font(.inter(10, .semibold)).foregroundStyle(Color.text2)
             .frame(width: 20, height: 20)
-            .background(Color.white.opacity(0.1), in: Circle())
+            .background(Color.ink(0.1), in: Circle())
     }
 }
 

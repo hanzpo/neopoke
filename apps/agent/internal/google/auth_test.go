@@ -285,3 +285,23 @@ func TestReadClientFile(t *testing.T) {
 		t.Fatal(string(b))
 	}
 }
+
+func TestTokenRefreshKeepsAGrantInstalledMeanwhile(t *testing.T) {
+	dir := t.TempDir()
+	fresh := `{"refresh_token":"new","scopes":["a","b","c"]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Consent installs a new grant while the old one is being refreshed.
+		_ = os.WriteFile(filepath.Join(dir, "google-token.json"), []byte(fresh), 0o600)
+		_, _ = io.WriteString(w, `{"access_token":"from-old"}`)
+	}))
+	defer srv.Close()
+	_ = os.WriteFile(filepath.Join(dir, "google-client.json"), []byte(`{"client_id":"id","client_secret":"secret"}`), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "google-token.json"), []byte(`{"refresh_token":"old"}`), 0o600)
+	auth := NewAuth(dir, Options{Client: srv.Client(), TokenURL: srv.URL, Now: func() time.Time { return time.UnixMilli(5) }})
+	if tok, err := auth.Token(context.Background()); err != nil || tok != "from-old" {
+		t.Fatal(tok, err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "google-token.json")); string(got) != fresh {
+		t.Fatalf("the new grant was overwritten: %s", got)
+	}
+}

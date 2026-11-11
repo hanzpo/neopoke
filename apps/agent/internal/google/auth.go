@@ -293,6 +293,11 @@ func (a *Auth) refresh(ctx context.Context, tokenData []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Consent may have installed a new grant while this request was out. The access token
+	// is still good for now, but writing it back would put the old grant over the new one.
+	if now, err := os.ReadFile(a.TokenPath); err == nil && !bytes.Equal(now, tokenData) {
+		return access, nil
+	}
 	if err := os.WriteFile(a.TokenPath, out, 0o600); err != nil {
 		return "", err
 	}

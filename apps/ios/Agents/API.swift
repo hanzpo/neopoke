@@ -500,13 +500,19 @@ struct API {
     }
 }
 
-extension String {
-    /// SQLite timestamps ("2026-10-06T03:32:50.123Z") as dates.
-    var date: Date? {
+/// Built once: every list row reads a date or two, and a formatter is slow to make.
+private enum ISO {
+    static let fractional: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f.date(from: self) ?? ISO8601DateFormatter().date(from: self)
-    }
+        return f
+    }()
+    static let plain = ISO8601DateFormatter()
+}
+
+extension String {
+    /// SQLite timestamps ("2026-10-06T03:32:50.123Z") as dates.
+    var date: Date? { ISO.fractional.date(from: self) ?? ISO.plain.date(from: self) }
 
     var ago: String {
         guard let d = date else { return "" }

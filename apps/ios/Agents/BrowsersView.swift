@@ -14,6 +14,7 @@ struct BrowsersView: View {
     }()
     @State private var tabs: [BrowserTab]?
     @State private var error: String?
+    @State private var health = FetchHealth()
     @State private var current: String?
     @State private var width: CGFloat = 0
     @State private var showBackground: Bool = {
@@ -94,7 +95,7 @@ struct BrowsersView: View {
         let selected = current ?? yours.first?.id
         return List {
             if let error {
-                Text(error).font(.inter(14)).foregroundStyle(Color.tRed).plainRow(top: 8, horizontal: 20)
+                ErrorRow(error)
             }
             if tabs != nil && error == nil && yours.isEmpty {
                 Text("No tabs").font(.inter(15)).foregroundStyle(Color.text3).plainRow(top: 16, horizontal: 20)
@@ -155,8 +156,9 @@ struct BrowsersView: View {
         do {
             tabs = try await api.browserTabs()
             error = nil
+            health.ok()
         } catch {
-            self.error = error.localizedDescription
+            self.error = health.failed(error) ?? self.error
         }
     }
 
@@ -255,12 +257,13 @@ struct LoginsView: View {
     @Environment(AppModel.self) private var model
     @State private var data: Logins?
     @State private var error: String?
+    @State private var health = FetchHealth()
     @State private var shot: UIImage?
     @State private var shotAt: Double?
 
     var body: some View {
         List {
-            if let error { Text(error).font(.inter(14)).foregroundStyle(Color.tRed).plainRow(top: 8, horizontal: 20) }
+            if let error { ErrorRow(error) }
             if let data {
                 if !data.browser {
                     Text("The browser isn't answering, so logins can't run right now.").font(.inter(15)).foregroundStyle(Color.tOrange)
@@ -295,12 +298,13 @@ struct LoginsView: View {
             data = d
             model.codeWanted = d.sites.filter(\.waitingForCode).count
             error = nil
+            health.ok()
             if let at = d.live?.shotAt, at != shotAt, let bytes = try? await api.loginShot() {
                 shotAt = at
                 shot = UIImage(data: bytes)
             }
         } catch {
-            self.error = error.localizedDescription
+            self.error = health.failed(error) ?? self.error
         }
     }
 
@@ -394,7 +398,7 @@ private struct Passcode: View {
                     .accessibilityLabel("Duo passcode")
                 LinearButton(title: busy ? "Entering…" : "Enter code", primary: true, busy: busy || !valid, action: submit)
             }
-            if let error { Text(error).font(.inter(13)).foregroundStyle(Color.tRed) }
+            if let error { FormError(error) }
         }
         .padding(12)
         .background(Color.bg1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))

@@ -76,6 +76,8 @@ struct ProfileEditor: View {
     @State private var accounts: [JobAccount] = []
     @State private var error: String?
     @State private var picking: String?
+    @State private var saves = 0
+    @State private var lastSave: Task<Void, Never>?
 
     private var sections: [String] {
         profileFields.map(\.section).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
@@ -168,15 +170,24 @@ struct ProfileEditor: View {
     }
 
     /// Changes the profile and saves it; files already on the server go without their bytes.
+    /// Each save sends the whole profile, so they go one at a time, in order, and only the
+    /// newest reply is shown: an older one landing late would put back what was just typed.
     private func save(_ change: (inout JobProfile) -> Void) {
         guard var next = p else { return }
         change(&next)
         p = next
-        Task {
+        saves += 1
+        let mine = saves
+        let before = lastSave
+        lastSave = Task {
+            await before?.value
             do {
                 guard let api = model.api else { return }
-                p = try await api.saveJobProfile(next)
-                error = nil
+                let saved = try await api.saveJobProfile(next)
+                if mine == saves {
+                    p = saved
+                    error = nil
+                }
             } catch {
                 self.error = error.localizedDescription
             }

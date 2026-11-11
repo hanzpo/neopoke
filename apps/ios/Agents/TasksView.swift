@@ -123,7 +123,7 @@ struct TasksView: View {
                     .padding(.bottom, 6)
                 List {
                     if let e = model.todoError {
-                        Text(e).font(.inter(14)).foregroundStyle(Color.tRed).plainRow(bottom: 8, horizontal: 20)
+                        ErrorRow(e)
                     }
                     ForEach(lines) { line in
                         row(line)

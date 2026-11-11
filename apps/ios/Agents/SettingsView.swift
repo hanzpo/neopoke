@@ -30,7 +30,7 @@ struct SettingsView: View {
             VStack(spacing: 0) {
                 ScreenHeader(title: "Settings") { EmptyView() }
                 List {
-                    if let error { Text(error).font(.inter(14)).foregroundStyle(Color.tRed).plainRow(top: 8, horizontal: 20) }
+                    if let error { ErrorRow(error) }
                     ForEach(settingSections, id: \.name) { s in
                         Button { model.settingsPath.append(s.name) } label: {
                             HStack {

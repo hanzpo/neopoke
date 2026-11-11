@@ -599,3 +599,23 @@ extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
         viewControllers.count > 1
     }
 }
+
+/// A failed load, as a row at the top of a list.
+struct ErrorRow: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).font(.inter(14)).foregroundStyle(Color.tRed).plainRow(top: 8, bottom: 8, horizontal: 20)
+    }
+}
+
+/// A failed action, under the form it came from.
+struct FormError: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).font(.inter(13)).foregroundStyle(Color.tRed).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}

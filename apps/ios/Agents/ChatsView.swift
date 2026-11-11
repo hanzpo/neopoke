@@ -126,7 +126,10 @@ struct NewChat: View {
             Composer(placeholder: "Describe the outcome and what done looks like", text: $text) { goal in
                 guard !busy else { return }
                 busy = true
+                error = nil
                 Task {
+                    // Every way out clears it, the early return included.
+                    defer { busy = false }
                     do {
                         guard let api = model.api else { return }
                         let t = try await api.create(goal: goal, kind: "durable", host: "ec2", cwd: nil, agent: nil)
@@ -136,7 +139,6 @@ struct NewChat: View {
                         self.error = error.localizedDescription
                         text = goal
                     }
-                    busy = false
                 }
             }
             .opacity(busy ? 0.5 : 1)

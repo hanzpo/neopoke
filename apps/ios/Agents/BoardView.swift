@@ -47,7 +47,7 @@ struct BoardView: View {
                 } else {
                 List {
                     if let e = model.error {
-                        Text(e).font(.inter(14)).foregroundStyle(Color.tRed).plainRow(bottom: 8, horizontal: 20)
+                        ErrorRow(e)
                     }
                     ForEach(list ? groups : sections, id: \.0) { title, statuses in
                         let items = shown.filter { statuses.contains($0.status) }

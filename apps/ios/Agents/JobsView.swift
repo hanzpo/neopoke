@@ -38,6 +38,7 @@ final class JobsStore {
     var moves: [String: [String]] = [:]
     var error: String?
     weak var model: AppModel?
+    private var health = FetchHealth()
 
     func next(_ j: Job) -> [String] { moves[j.stage] ?? [] }
 
@@ -49,8 +50,9 @@ final class JobsStore {
             moves = r.moves
             model?.jobsReview = r.jobs.filter { $0.stage == "review" }.count
             error = nil
+            health.ok()
         } catch {
-            self.error = error.localizedDescription
+            self.error = health.failed(error) ?? self.error
         }
     }
 
@@ -195,7 +197,7 @@ struct JobsView: View {
             SearchField(text: $query, prompt: "Search jobs").padding(.horizontal, 16).padding(.bottom, 4)
             List {
                 if let e = store.error {
-                    Text(e).font(.inter(14)).foregroundStyle(Color.tRed).plainRow(top: 8, horizontal: 20)
+                    ErrorRow(e)
                 }
                 ForEach(shown) { j in
                     Button { model.jobsPath.append(j.id) } label: { JobRow(job: j, next: store.next(j)) { s in
@@ -332,7 +334,7 @@ struct AddJob: View {
                 field("Link to the posting", $url, keyboard: .URL).focused($focused)
                 field("Role (optional)", $title)
                 if let error {
-                    Text(error).font(.inter(13)).foregroundStyle(Color.tRed).frame(maxWidth: .infinity, alignment: .leading)
+                    FormError(error)
                 }
             }
             .padding(.horizontal, 20)
@@ -361,6 +363,8 @@ struct AddJob: View {
         busy = true
         error = nil
         Task {
+            // Every way out clears it, the early return included.
+            defer { busy = false }
             do {
                 guard let api = model.api else { return }
                 let (j, made) = try await api.addJob(url: url.trimmingCharacters(in: .whitespaces), title: title.isEmpty ? nil : title)
@@ -368,7 +372,6 @@ struct AddJob: View {
             } catch {
                 self.error = error.localizedDescription
             }
-            busy = false
         }
     }
 }

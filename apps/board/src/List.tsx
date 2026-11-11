@@ -67,16 +67,12 @@ export function ListView({
                   <span className="row-title">{t.title ?? t.goal}</span>
                   <span className={`row-sub ${t.status === "failed" ? "bad" : ""}`}>{latest(t)}</span>
                 </span>
-                <span className="row-meta hide-sm row-kind">
-                  {t.kind === "durable" ? (
-                    <>
-                      <HostIcon host={t.host} size={12} />
-                      {t.agent_name ?? "Claude"} on {hostName(t.host)}
-                    </>
-                  ) : (
-                    "Quick job"
-                  )}
-                </span>
+                {t.kind === "durable" && (
+                  <span className="row-meta hide-sm row-kind">
+                    <HostIcon host={t.host} size={12} />
+                    {t.agent_name ?? "Claude"} on {hostName(t.host)}
+                  </span>
+                )}
                 <span className="row-meta hide-sm">{duration(t.started_at, t.finished_at)}</span>
                 <span className="row-meta row-time">{ago(t.started_at ?? t.created_at)}</span>
               </button>

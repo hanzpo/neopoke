@@ -1,9 +1,10 @@
-import { Archive, EnvelopeSimple, GraduationCap } from "@phosphor-icons/react";
+import { Archive, CheckCircle, EnvelopeSimple, GraduationCap, Plus, Robot } from "@phosphor-icons/react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { Api, Today, Todo, TodoEdit } from "./api.ts";
 import type { View } from "./Shell.tsx";
-import { ToastBar, TodoRow } from "./Tasks.tsx";
-import { ago, IconButton, StatusIcon, STATUS_WORD } from "./ui.tsx";
+import { parseDue } from "./dates.ts";
+import { AddRow, ToastBar, TodoRow } from "./Tasks.tsx";
+import { ago, IconButton, Menu, MenuItem, StatusIcon, STATUS_WORD } from "./ui.tsx";
 
 const target = (t: Todo) => (t.id ? `^${t.id}` : String(t.line));
 
@@ -14,6 +15,7 @@ export function TodayView({
   onOpenTask,
   onTasksChanged,
   onGo,
+  onNewTask,
   extra,
 }: {
   api: Api;
@@ -21,12 +23,14 @@ export function TodayView({
   onOpenTask: (id: number) => void;
   onTasksChanged: () => void;
   onGo: (v: View) => void;
+  onNewTask: () => void;
   extra: ReactNode;
 }) {
   const [data, setData] = useState<Today | null>(null);
   const [headings, setHeadings] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
+  const [adding, setAdding] = useState(false);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 5000);
@@ -61,6 +65,22 @@ export function TodayView({
       (err: Error) => (setError(err.message), load()),
     );
   };
+  const add = (raw: string) => {
+    setAdding(false);
+    const { text, due } = parseDue(raw);
+    if (!text) return;
+    api.addTodo(text, headings[0], due ? { due } : undefined).then(load, (err: Error) => setError(err.message));
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (e.key !== "n" || e.metaKey || e.ctrlKey || e.altKey || el.closest("input, textarea, [contenteditable]")) return;
+      e.preventDefault();
+      setAdding(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const run = (t: Todo) =>
     api.runTodo(target(t)).then(
       () => (load(), onTasksChanged()),
@@ -77,6 +97,22 @@ export function TodayView({
         <h1 className="view-title">Today</h1>
         <span className="view-sub">{date}</span>
         <span className="grow" />
+        <Menu
+          align="end"
+          button={(_o, toggle) => (
+            <button className="btn btn-secondary" onClick={toggle}>
+              <Plus size={14} />
+              <span className="btn-label">New</span>
+            </button>
+          )}
+        >
+          {(close) => (
+            <>
+              <MenuItem icon={<CheckCircle size={14} />} label="To-do" hint="N" onClick={() => (close(), setAdding(true))} />
+              <MenuItem icon={<Robot size={14} />} label="Agent task" hint="C" onClick={() => (close(), onNewTask())} />
+            </>
+          )}
+        </Menu>
         {extra}
       </header>
       <div className="view-body view-today">
@@ -115,12 +151,16 @@ export function TodayView({
                     <button className="btn btn-subtle small" onClick={() => onGo("tasks")}>
                       All tasks
                     </button>
+                    <IconButton label="Add to-do (N)" className="small" onClick={() => setAdding(true)}>
+                      <Plus size={14} />
+                    </IconButton>
                   </span>
                 </div>
+                {adding && <AddRow onDone={add} />}
                 {data.todos.map((t) => (
                   <TodoRow key={`${t.line}-${t.text}`} t={t} headings={headings} onEdit={(e, o) => edit(t, e, o)} onRun={() => void run(t)} onOpenTask={onOpenTask} />
                 ))}
-                {!data.todos.length && <p className="list-empty">Nothing due</p>}
+                {!data.todos.length && !adding && <p className="list-empty">Nothing due</p>}
               </section>
             </div>
             <div className="list today-side">

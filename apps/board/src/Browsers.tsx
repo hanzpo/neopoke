@@ -133,15 +133,7 @@ function Viewer({ api, tab, onChanged, onClosed, onInput }: { api: Api; tab: Bro
   const canvas = useRef<HTMLCanvasElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const [full, setFull] = useState(false);
-  // Scrolled but not yet repainted by the server: the picture is shifted by this much
-  // right away, and the next frame from the server takes over.
-  const shift = useRef({ x: 0, y: 0 });
-  const nudge = (dx: number, dy: number) => {
-    const c = canvas.current;
-    if (!c) return;
-    shift.current = { x: shift.current.x - dx, y: shift.current.y - dy };
-    c.style.transform = `translate(${shift.current.x}px, ${shift.current.y}px)`;
-  };
+
   const surface = useRef<HTMLDivElement>(null);
   const live = useRef<LiveTab | null>(null);
   const size = useRef({ w: 0, h: 0 });
@@ -180,10 +172,14 @@ function Viewer({ api, tab, onChanged, onClosed, onInput }: { api: Api; tab: Bro
             img.onload = () => {
               const c = canvas.current;
               if (!c) return;
-              if (c.width !== img.width || c.height !== img.height) (c.width = img.width), (c.height = img.height);
-              c.getContext("2d")!.drawImage(img, 0, 0);
-              shift.current = { x: 0, y: 0 };
-              c.style.transform = "";
+              // The canvas keeps the viewer's size; every frame is drawn to fill it exactly,
+              // so frames of slightly different sizes never move the page around.
+              const r = c.getBoundingClientRect();
+              const dpr = Math.min(2, devicePixelRatio || 1);
+              const w = Math.round(r.width * dpr);
+              const h = Math.round(r.height * dpr);
+              if (c.width !== w || c.height !== h) (c.width = w), (c.height = h);
+              c.getContext("2d")!.drawImage(img, 0, 0, w, h);
               size.current = { w: m.w, h: m.h };
               setDrawn(true);
             };
@@ -276,7 +272,6 @@ function Viewer({ api, tab, onChanged, onClosed, onInput }: { api: Api; tab: Bro
       touch.current = { x: e.clientX, y: e.clientY, moved: true };
       pending.current.dx += dx;
       pending.current.dy += dy;
-      nudge(dx, dy);
       pending.current.at = at(e);
       later();
       return;
@@ -297,21 +292,26 @@ function Viewer({ api, tab, onChanged, onClosed, onInput }: { api: Api; tab: Bro
     flush();
     send({ t: "mouse", type: "up", ...at(e), button: BUTTON[e.button] ?? "left", clicks: e.detail || 1, mods: mods(e) });
   };
+  const onWheel = useRef<(e: globalThis.WheelEvent) => void>(() => {});
+  onWheel.current = (e) => {
+    const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
+    pending.current.dx += e.deltaX * k;
+    pending.current.dy += e.deltaY * k;
+    pending.current.at = at(e);
+    later();
+  };
   useEffect(() => {
-    const c = canvas.current;
-    if (!c) return;
+    const el = surface.current;
+    if (!el) return;
+    // On the whole viewer, attached once: Safari must never see a wheel it may scroll
+    // the app with.
     const wheel = (e: globalThis.WheelEvent) => {
       e.preventDefault();
-      const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
-      pending.current.dx += e.deltaX * k;
-      pending.current.dy += e.deltaY * k;
-      nudge(e.deltaX * k, e.deltaY * k);
-      pending.current.at = at(e);
-      later();
+      onWheel.current(e);
     };
-    c.addEventListener("wheel", wheel, { passive: false });
-    return () => c.removeEventListener("wheel", wheel);
-  });
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, []);
 
   const key = (type: "down" | "up") => (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing) return;

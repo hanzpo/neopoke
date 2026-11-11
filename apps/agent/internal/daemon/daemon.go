@@ -28,6 +28,7 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/cdp"
 	"github.com/hanzpo/neopoke/apps/agent/internal/channels"
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
+	"github.com/hanzpo/neopoke/apps/agent/internal/jobs"
 	"github.com/hanzpo/neopoke/apps/agent/internal/devices"
 	"github.com/hanzpo/neopoke/apps/agent/internal/google"
 	"github.com/hanzpo/neopoke/apps/agent/internal/googleid"
@@ -99,6 +100,8 @@ type Daemon struct {
 	calendar *google.Calendar
 	notes    *vault.Vault
 	browsers *Browsers
+	jobs     *jobs.Store
+	filler   *jobs.Filler
 	// dismissOnce adds email_triage.dismissed_at the first time Today needs it.
 	dismissOnce sync.Once
 	sites       *sites.Login
@@ -523,6 +526,12 @@ func (d *Daemon) startBoard() error {
 		return err
 	}
 	d.browsers = NewBrowsers(cdp.New(getenv("NEOPOKE_CHROME_URL", "http://127.0.0.1:9222")))
+	if d.jobs, err = jobs.Open(d.sqlDB); err != nil {
+		return err
+	}
+	d.jobs.Unstick()
+	d.filler = &jobs.Filler{Store: d.jobs, Chrome: d.browsers.Chrome, Tabs: d.browsers, Jev: jobs.JevFromEnv()}
+	go d.importJobs(d.ctx)
 	canvas, err := NewCanvas(d.sqlDB)
 	if err != nil {
 		return err
@@ -549,6 +558,8 @@ func (d *Daemon) startBoard() error {
 		Vault:        notes,
 		Canvas:       canvas,
 		Browsers:     d.browsers,
+		Jobs:         d.jobs,
+		Filler:       d.filler,
 		Today:        todaySources{d},
 	}, port)
 	if err != nil {

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/cdp"
+	"github.com/hanzpo/neopoke/apps/agent/internal/db"
+	"github.com/hanzpo/neopoke/apps/agent/internal/jobs"
 )
 
 // TestBrowserTakeover drives a real headless Chrome (CHROME=path) through the board:
@@ -118,5 +120,48 @@ func TestWithScheme(t *testing.T) {
 		if got := withScheme(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestJobRoutes(t *testing.T) {
+	sqlDB, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sqlDB.Close() })
+	st, err := jobs.Open(sqlDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(NewBoard(BoardDeps{
+		Store: newTaskStore(t), Runner: &fakeRunner{}, Durable: &fakeDurable{}, Verifier: fakeVerifier{},
+		DefaultRoom: func() string { return "!r" }, Audit: func(map[string]any) {}, Jobs: st,
+	}))
+	defer srv.Close()
+	c := client{t, srv.URL}
+	auth := map[string]string{"authorization": "Bearer good"}
+	res, body := c.do("POST", "/api/jobs", auth, map[string]any{"url": "https://jobs.lever.co/stripe/1", "title": "SWE Intern"})
+	if res.StatusCode != 200 || !strings.Contains(string(body), `"company":"Stripe"`) {
+		t.Fatalf("%d %s", res.StatusCode, body)
+	}
+	if res, body := c.do("POST", "/api/jobs/1/stage", auth, map[string]any{"stage": "offer"}); res.StatusCode != 409 || !strings.Contains(string(body), `"stage":"saved"`) {
+		t.Fatalf("jumped to offer: %d %s", res.StatusCode, body)
+	}
+	if res, _ := c.do("POST", "/api/jobs/1/stage", auth, map[string]any{"stage": "applied"}); res.StatusCode != 200 {
+		t.Fatal("apply")
+	}
+	if res, _ := c.do("POST", "/api/jobs/1/fill", auth, nil); res.StatusCode != 400 {
+		t.Fatal("filled with no browser")
+	}
+	_, body = c.do("GET", "/api/jobs/1", auth, nil)
+	if !strings.Contains(string(body), `"to":"applied"`) || !strings.Contains(string(body), `"applied_at":"20`) {
+		t.Fatalf("%s", body)
+	}
+	res, body = c.do("POST", "/api/jobs/profile", auth, map[string]any{"profile": map[string]string{"email": "h@x.ca"}, "files": map[string]any{"resume": map[string]string{"name": "r.pdf", "type": "application/pdf", "data": "JVBERi0="}}})
+	if res.StatusCode != 200 || strings.Contains(string(body), "JVBERi0") {
+		t.Fatalf("profile leaked or failed: %d %s", res.StatusCode, body)
+	}
+	if res, _ := c.do("GET", "/api/jobs/9", auth, nil); res.StatusCode != 404 {
+		t.Fatal("missing job")
 	}
 }

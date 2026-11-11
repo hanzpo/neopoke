@@ -559,7 +559,7 @@ func (d *Daemon) startBoard() error {
 		Logins:       d.sites,
 		DefaultRoom:  d.boardRoom,
 		Audit:        d.audit,
-		Origins:      strings.Split(getenv("NEOPOKE_BOARD_ORIGINS", "https://agents.hanzpo.com,http://localhost:5173"), ","),
+		Origins:      strings.Split(getenv("NEOPOKE_BOARD_ORIGINS", "https://home.hanzpo.com,https://agents.hanzpo.com,http://localhost:5173"), ","),
 		Vault:        notes,
 		Canvas:       canvas,
 		Cycle:        d.cycleSummary,

@@ -192,3 +192,16 @@ func TestUsageReportedFromCodexTranscript(t *testing.T) {
 		t.Fatal(err, len(entries), got)
 	}
 }
+
+func TestLoginCommandPerHost(t *testing.T) {
+	for host, want := range map[string]string{
+		"ec2": `ssh -t neopoke 'bash -lc "claude /login"'`, "cloud": `ssh -t neopoke 'sudo -iu cloud bash -lc "claude /login"'`, "mac": "claude /login",
+	} {
+		if got, err := LoginCommand(host); err != nil || got != want {
+			t.Errorf("%s: %q %v", host, got, err)
+		}
+	}
+	if _, err := LoginCommand("moon"); err == nil {
+		t.Error("unknown host accepted")
+	}
+}

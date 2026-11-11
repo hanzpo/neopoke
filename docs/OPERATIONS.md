@@ -142,7 +142,7 @@ of only digits in the notify room skips neo and goes to the sidecar (`POST /logi
 which types it into Duo. A login waits up to 4 minutes for the code. If Duo offers no text,
 the login fails at once with what Duo asked for.
 
-The board's **Logins** tab (agents.hanzpo.com/?view=logins) is the other way in. It shows
+The board's **Logins** tab (home.hanzpo.com/?view=logins) is the other way in. It shows
 each site's session (from the last login, a fetch that found it expired, or a **Check**,
 which opens the login URL without logging in: a live session goes straight through), starts
 a login like `site_login` does, follows a running login step by step with a picture of the

@@ -4,6 +4,9 @@
   "name": "agents-board",
   "compatibility_date": "2026-10-01",
   "workers_dev": false,
-  "routes": [{ "pattern": "agents.hanzpo.com", "custom_domain": true }],
+  "routes": [
+    { "pattern": "home.hanzpo.com", "custom_domain": true },
+    { "pattern": "agents.hanzpo.com", "custom_domain": true },
+  ],
   "assets": { "directory": "./dist", "not_found_handling": "single-page-application" },
 }

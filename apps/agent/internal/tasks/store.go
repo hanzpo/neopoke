@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
+	"github.com/hanzpo/neopoke/apps/agent/internal/fsm"
 )
 
 // Statuses. awaiting: a durable task whose Claude finished its turn; the window
@@ -442,7 +443,27 @@ func (s *Store) CountRunning(kind string) int {
 type StatusFields struct{ Result, Error, Progress string }
 
 // SetStatus moves a task and stamps started_at/finished_at.
-func (s *Store) SetStatus(id int64, status string, f StatusFields) {
+// Lifecycle is every status move a task may make. done and failed are final; stopped
+// is a durable task interrupted with its window open, so a message starts it again.
+var Lifecycle = fsm.Machine{
+	Table: "tasks", Column: "status",
+	Moves: map[string][]string{
+		Queued:   {Queued, Running, Blocked, Awaiting, Done, Failed, Stopped},
+		Running:  {Queued, Running, Blocked, Awaiting, Done, Failed, Stopped},
+		Blocked:  {Blocked, Running, Awaiting, Done, Failed, Stopped},
+		Awaiting: {Awaiting, Running, Blocked, Done, Failed, Stopped},
+		Stopped:  {Running, Done, Failed},
+	},
+}
+
+// SetStatus moves the task to status, if its lifecycle allows the move from where it
+// is now; false (and an event saying so) when it doesn't, so a late update can't undo
+// a stop or revive a finished task.
+func (s *Store) SetStatus(id int64, status string, f StatusFields) bool {
+	from := Lifecycle.From(status)
+	if len(from) == 0 {
+		return false
+	}
 	stamp := ""
 	switch status {
 	case Running:
@@ -450,13 +471,27 @@ func (s *Store) SetStatus(id int64, status string, f StatusFields) {
 	case Done, Failed, Stopped:
 		stamp = ", finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')"
 	}
-	s.db.Exec("update tasks set status = ?, result = coalesce(?, result), error = coalesce(?, error), progress = coalesce(?, progress)"+stamp+" where id = ?",
-		status, db.NullString(f.Result), db.NullString(f.Error), db.NullString(f.Progress), id)
+	args := []any{status, db.NullString(f.Result), db.NullString(f.Error), db.NullString(f.Progress), id}
+	for _, st := range from {
+		args = append(args, st)
+	}
+	r, err := s.db.Exec("update tasks set status = ?, result = coalesce(?, result), error = coalesce(?, error), progress = coalesce(?, progress)"+stamp+
+		" where id = ? and status in (?"+strings.Repeat(", ?", len(from)-1)+")", args...)
+	if err != nil {
+		return false
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		if cur := s.Get(id); cur != nil {
+			s.Event(id, "status", fmt.Sprintf("kept %s; %s isn't allowed from it", cur.Status, status))
+		}
+		return false
+	}
 	msg := status
 	if f.Error != "" {
 		msg += ": " + f.Error
 	}
 	s.Event(id, "status", msg)
+	return true
 }
 
 // Progress records the last progress line.

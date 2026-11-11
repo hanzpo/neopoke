@@ -150,3 +150,24 @@ func TestDurableDefaultsAndJSON(t *testing.T) {
 		t.Fatal("title")
 	}
 }
+
+func TestLifecycleKeepsFinalStatuses(t *testing.T) {
+	if err := Lifecycle.Check(Done, Failed); err != nil {
+		t.Fatal(err)
+	}
+	s := newStore(t)
+	task, _ := s.Create("!r", "g", "", CreateOptions{Kind: Durable})
+	if !s.SetStatus(task.ID, Running, StatusFields{}) || !s.SetStatus(task.ID, Stopped, StatusFields{}) {
+		t.Fatal("ordinary moves refused")
+	}
+	if !s.SetStatus(task.ID, Running, StatusFields{}) {
+		t.Fatal("a message should restart a stopped task")
+	}
+	s.SetStatus(task.ID, Done, StatusFields{})
+	if s.SetStatus(task.ID, Awaiting, StatusFields{Result: "late"}) {
+		t.Fatal("a late hook revived a finished task")
+	}
+	if got := s.Get(task.ID); got.Status != Done || Str(got.Result) == "late" {
+		t.Fatalf("status %s result %q", got.Status, Str(got.Result))
+	}
+}

@@ -1,6 +1,6 @@
 // Development only (`vite` with ?demo): a fake API with sample tasks, so the board can
 // be looked at without signing in or reaching the tailnet. Never bundled in production.
-import type { Api, LiveLogin, Logins, SiteLogin, Task, TranscriptEntry } from "./api.ts";
+import type { Api, LiveLogin, Logins, Setting, SiteLogin, Task, TranscriptEntry } from "./api.ts";
 
 const now = Date.now();
 const iso = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
@@ -378,6 +378,24 @@ function demoMove(target: string, list?: string, before?: string) {
       notes["to do.md"] = lines.join("\n");
 }
 
+const demoSettings: Setting[] = [
+  { key: "workers.max_concurrent", label: "Workers at once", type: "number", value: 3, default: 3, min: 1, max: 8, overridden: false, description: "How many background workers may run at once" },
+  { key: "durable.agents", label: "Agents offered", type: "string[]", value: ["claude", "opencode"], default: ["claude", "opencode"], choices: ["claude", "codex", "opencode"], overridden: false, description: "Coding agents new durable tasks can use; the others stay installed but aren't offered" },
+  { key: "durable.agent", label: "Default agent", type: "string", value: "claude", default: "claude", choices: ["claude", "codex", "opencode"], overridden: false, description: "Coding agent for durable tasks that don't name one; the first offered agent when this one is off" },
+  { key: "durable.model.claude", label: "Claude model", type: "string", value: "", default: "", overridden: false, description: "Model for Claude Code tasks (blank: Claude Code's default)" },
+  { key: "durable.model.codex", label: "Codex model", type: "string", value: "", default: "", overridden: false, description: "Model for Codex tasks, e.g. gpt-5.6-luna (blank: Codex's default)" },
+  { key: "durable.model.opencode", label: "OpenCode model", type: "string", value: "", default: "", overridden: false, description: "Model for OpenCode tasks as provider/model (blank: OpenCode's default)" },
+  { key: "thread.idle_minutes", label: "Conversation reset after", type: "number", value: 60, default: 60, min: 5, max: 1440, overridden: false, description: "Minutes of silence before a conversation resets on its own" },
+  { key: "memory.recall_max", label: "Facts per turn", type: "number", value: 5, default: 5, min: 0, max: 20, overridden: false, description: "Max remembered facts injected per turn (0 disables recall)" },
+  { key: "brief.enabled", label: "Morning brief", type: "boolean", value: true, default: true, overridden: false, description: "Post the 8am brief (today's events, deadlines, mail needing action)" },
+  { key: "email.urgent_interrupt", label: "Urgent email right away", type: "boolean", value: true, default: true, overridden: false, description: "Post right away when an email needs action now (else it waits for the morning brief)" },
+  { key: "d2l.courses", label: "D2L courses", type: "string[]", value: ["CS 240", "STAT 231"], default: [], overridden: true, description: "D2L course name prefixes to monitor, e.g. ECON 371" },
+  { key: "swejobs.enabled", label: "Internship alerts", type: "boolean", value: true, default: true, overridden: false, description: "Watch company boards for new SWE/quant internships every minute" },
+  { key: "cycle.enabled", label: "Cycle reminders", type: "boolean", value: false, default: false, overridden: false, description: "Post reminders from Hanz's partner's cycle in the Cycle channel" },
+  { key: "notify.room", label: "Notification room", type: "string", value: "", default: "", overridden: false, description: "Matrix room id where recipes post (defaults to the owner DM)" },
+  { key: "sites.logins", label: "Site logins", type: "string[]", value: ["uwaterloo|uwaterloo.ca|…"], default: [], overridden: false, description: "Sites neo can log into itself" },
+];
+
 export function demoClient(): Api {
   return {
     tasks: async () => tasks,
@@ -416,11 +434,25 @@ export function demoClient(): Api {
           : [],
     screen: async (_id, pane) => ({ screen: pane === 0 ? screen : pane === 1 ? "ubuntu@neopoke:~/work/neopoke$ " : "" }),
     create: async (b) => ({ ...tasks[2]!, id: 99, goal: b.goal }),
-    agents: async () => [
-      { id: "claude", name: "Claude", default: true },
-      { id: "codex", name: "Codex", default: false },
-      { id: "opencode", name: "OpenCode", default: false },
-    ],
+    agents: async () => {
+      const on = demoSettings.find((x) => x.key === "durable.agents")!.value as string[];
+      const def = demoSettings.find((x) => x.key === "durable.agent")!.value as string;
+      const names: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode" };
+      return on.map((id) => ({ id, name: names[id], default: id === (on.includes(def) ? def : on[0]) }));
+    },
+    settings: async () => demoSettings.map((x) => ({ ...x })),
+    setSetting: async (key: string, value: unknown) => {
+      const x = demoSettings.find((s) => s.key === key);
+      if (!x) throw new Error("unknown setting");
+      if (Array.isArray(value) && x.choices && !value.length) throw new Error(`${key} needs at least one`);
+      Object.assign(x, { value, overridden: true });
+      return { key, value };
+    },
+    resetSetting: async (key: string) => {
+      const x = demoSettings.find((s) => s.key === key)!;
+      Object.assign(x, { value: x.default, overridden: false });
+      return { key, value: x.default };
+    },
     message: () => ok("sent to Claude in task #71"),
     shell: () => ok("running in the shell."),
     keys: (_id: number, _pane: number, keys: string[]) => ok(`sent ${keys.join(" ")}.`),

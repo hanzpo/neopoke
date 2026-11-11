@@ -6,6 +6,7 @@ import {
   DotsThree,
   FileText,
   FunnelSimple,
+  GearSix,
   Key,
   MagnifyingGlass,
   NotePencil,
@@ -28,6 +29,7 @@ import { TaskPanel } from "./TaskPanel.tsx";
 import { TasksView } from "./Tasks.tsx";
 import { TodayView } from "./Today.tsx";
 import { IconButton, Menu, MenuItem, usePoll, usePresence, type HiddenControls } from "./ui.tsx";
+import { SettingsDialog } from "./Settings.tsx";
 import { UsageCard } from "./UsageCard.tsx";
 
 export type View = "today" | "agents" | "tasks" | "notes" | "chat" | "logins";
@@ -66,7 +68,8 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   const { data: polled, error, refresh } = usePoll(() => api.tasks(), live.connected ? 30_000 : 3000, "tasks");
   const tasks = useMergedTasks(polled, live.patches);
   const { data: usage } = usePoll(() => api.usage(), 60_000, "usage");
-  const { data: agents } = usePoll(() => api.agents(), 600_000, "agents");
+  const { data: agents, refresh: refreshAgents } = usePoll(() => api.agents(), 600_000, "agents");
+  const [settings, setSettings] = useState(false);
   const names = Object.fromEntries((agents ?? []).map((a) => [a.id, a.name]));
   const params = new URLSearchParams(location.search);
   const [view, setView] = useState<View>(() => initialView(params));
@@ -178,6 +181,11 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        setSettings(true);
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPalette((p) => !p);
@@ -234,6 +242,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
         <>
           <MenuItem icon={<MagnifyingGlass size={14} />} label="Search" onClick={() => (setPalette(true), close())} />
           <MenuItem icon={<Key size={14} />} label="Logins" onClick={() => (go("logins"), close())} />
+          <MenuItem icon={<GearSix size={14} />} label="Settings" onClick={() => (setSettings(true), close())} />
           <MenuItem icon={<SignOut size={14} />} label="Sign out" onClick={signOut} />
         </>
       )}
@@ -277,7 +286,12 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
               </button>
             )}
           >
-            {() => <MenuItem icon={<SignOut size={14} />} label="Sign out" onClick={signOut} />}
+            {(close) => (
+              <>
+                <MenuItem icon={<GearSix size={14} />} label="Settings" hint="⌘," onClick={() => (close(), setSettings(true))} />
+                <MenuItem icon={<SignOut size={14} />} label="Sign out" onClick={signOut} />
+              </>
+            )}
           </Menu>
           <IconButton label="Search (⌘K)" onClick={() => setPalette(true)}>
             <MagnifyingGlass size={15} />
@@ -375,6 +389,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           }}
         />
       )}
+      {settings && <SettingsDialog api={api} onClose={() => setSettings(false)} onChanged={refreshAgents} />}
       {palette && (
         <Palette
           api={api}

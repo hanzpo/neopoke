@@ -124,6 +124,7 @@ extension Demo {
             case "input":
                 tabs[i]["holder"] = ["by": "hanz"]
                 inputs.append(req)
+                print("[demo input] \(req.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))")
                 if req["kind"] as? String == "navigate", let u = req["url"] as? String { tabs[i]["url"] = u }
             default: break
             }

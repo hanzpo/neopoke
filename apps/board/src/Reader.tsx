@@ -1,5 +1,5 @@
 import { ArrowClockwise, ArrowSquareOut, CaretLeft, EnvelopeSimple, EnvelopeSimpleOpen, Plus, Star, Trash, UploadSimple } from "@phosphor-icons/react";
-import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Api, ReaderEntry, ReaderFeed, ReaderFilter } from "./api.ts";
 import { useAction, useEscape, useHotkey, useResource, useStored, type Resource } from "./hooks.ts";
 import { usePrefs } from "./prefs.ts";
@@ -183,7 +183,7 @@ function EntryList({ api, filter, entries }: { api: Api; filter: ReaderFilter; e
                 <ArrowSquareOut size={15} />
               </a>
             </div>
-            <Article entry={current} />
+            <Article api={api} entry={current} />
           </>
         )}
       </div>
@@ -194,8 +194,18 @@ function EntryList({ api, filter, entries }: { api: Api; filter: ReaderFilter; e
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
 /** The item in a sandboxed frame: feed HTML never runs script or reaches the board. */
-function Article({ entry }: { entry: ReaderEntry }) {
+function Article({ api, entry }: { api: Api; entry: ReaderEntry }) {
   const prefs = usePrefs();
+  const empty = !entry.content.replace(/<[^>]*>/g, "").trim();
+  const [fetched, setFetched] = useState<Record<number, string>>({});
+  const got = fetched[entry.id];
+  useEffect(() => {
+    if (!empty || got !== undefined) return;
+    const id = entry.id;
+    const done = (c: string) => setFetched((f) => ({ ...f, [id]: c }));
+    api.readerFetch(entry).then(done, () => done(""));
+  }, [entry.id, empty, got]);
+  const body = !empty ? entry.content : got === undefined ? `<p class="meta">Loading the article…</p>` : got || `<p class="meta">This feed has no text for this item. <a href="${esc(entry.url)}">Open the original</a>.</p>`;
   const doc = useMemo(() => {
     const css = getComputedStyle(document.documentElement);
     const v = (n: string) => css.getPropertyValue(n).trim();
@@ -219,8 +229,8 @@ blockquote{margin:0;padding-left:16px;border-left:2px solid ${v("--text-4")};col
 hr{border:0;border-top:1px solid ${v("--text-4")}}
 table{border-collapse:collapse}td,th{padding:4px 8px;border:1px solid ${v("--text-4")}}
 @media (max-width:600px){body{padding:20px 16px 120px}}
-</style></head><body><main><h1 class="title"><a href="${esc(entry.url)}">${esc(entry.title || entry.url)}</a></h1><p class="meta">${meta}</p>${entry.content}</main></body></html>`;
-  }, [entry.id, entry.content, prefs]);
+</style></head><body><main><h1 class="title"><a href="${esc(entry.url)}">${esc(entry.title || entry.url)}</a></h1><p class="meta">${meta}</p>${body}</main></body></html>`;
+  }, [entry.id, body, prefs]);
   return <iframe key={entry.id} className="reader-frame" title={entry.title} sandbox="allow-popups allow-popups-to-escape-sandbox" srcDoc={doc} />;
 }
 

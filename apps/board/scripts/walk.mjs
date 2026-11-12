@@ -125,6 +125,13 @@ for (const [label, width, height] of [
       await page.keyboard.press("Escape");
       await gone(".reader-frame", "the item");
     });
+    await step("reader-fetch", async () => {
+      await open("&view=reader");
+      await page.click(".reader-row:has-text('How to do great work')");
+      const frame = page.frameLocator(".reader-frame");
+      await frame.locator("p:has-text('long tail of small waits')").first().waitFor();
+      await page.keyboard.press("Escape");
+    });
     await step("reader-feeds", async () => {
       await open("&view=reader");
       await page.click(".tabs button:has-text('Feeds')");

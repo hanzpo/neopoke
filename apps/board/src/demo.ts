@@ -38,7 +38,7 @@ let demoEntries: ReaderEntry[] = [
   title: title as string,
   url: `https://example.com/post/${i}`,
   author: "",
-  content: `${para}<h2>Measure first</h2>${para}<pre><code>curl -w "%{time_total}" https://example.com</code></pre>${para}<blockquote>Make it work, then make it fast.</blockquote>${para}`,
+  content: feed === 3 ? "" : `${para}<h2>Measure first</h2>${para}<pre><code>curl -w "%{time_total}" https://example.com</code></pre>${para}<blockquote>Make it work, then make it fast.</blockquote>${para}`,
   published_at: iso(min as number),
   status: status as ReaderEntry["status"],
   starred: starred as boolean,
@@ -679,6 +679,11 @@ export function demoClient(): Api {
     },
     readerMark: async (ids: number[], status: "read" | "unread") => ((demoEntries = demoEntries.map((e) => (ids.includes(e.id) ? { ...e, status } : e))), {}),
     readerStar: async (id: number) => ((demoEntries = demoEntries.map((e) => (e.id === id ? { ...e, starred: !e.starred } : e))), {}),
+    readerFetch: async (e: ReaderEntry) => {
+      const content = `${para}${para}`;
+      demoEntries = demoEntries.map((d) => (d.id === e.id ? { ...d, content } : d));
+      return content;
+    },
     readerFeeds: async () => demoFeeds.map((f) => ({ ...f })),
     readerCounts: async () => ({ unreads: Object.fromEntries(demoFeeds.map((f) => [f.id, demoEntries.filter((e) => e.feed.id === f.id && e.status === "unread").length])) }),
     readerAdd: async (url: string) => {

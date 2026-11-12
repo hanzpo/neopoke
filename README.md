@@ -14,10 +14,10 @@ rules for changing it safely.
 apps/agent/     the daemon: Matrix bridge, manager/worker sessions, tasks,
                 scheduler, recipes, memory, history, Google, site logins
 apps/browser/   Python sidecar in front of a headless Chrome holding the logins
-apps/board/     the board (home.hanzpo.com): today, agents, to-dos, notes, chat, logins
+apps/board/     the board (home.hanzpo.com): today, agents, to-dos, notes, reader, chat, logins
 packages/jev/   typed client for TypeSafe System One (the classifier)
 packages/router/pi extension that picks a model per turn
-deploy/         provisioning, systemd units, the on-box deploy script
+deploy/         provisioning, systemd units, Miniflux (the reader), the on-box deploy script
 docs/           architecture, operations, UI practice, scheduling, Google setup, backlog
 ```
 

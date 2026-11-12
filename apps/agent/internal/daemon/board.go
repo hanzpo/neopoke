@@ -181,6 +181,8 @@ type BoardDeps struct {
 	Filler *jobs.Filler
 	// Browsers are the box's Chrome tabs, to watch and take over.
 	Browsers *Browsers
+	// Reader is Miniflux, the feed reader.
+	Reader *Reader
 	Today    TodayDeps
 	// Settings are the daemon's tunables, for the board's settings dialog.
 	Settings *settings.Store
@@ -271,7 +273,7 @@ func (bd *Board) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			cors = map[string]string{
 				"access-control-allow-origin":  origin,
 				"access-control-allow-headers": "authorization, content-type",
-				"access-control-allow-methods": "GET, POST, OPTIONS",
+				"access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
 				// Chrome asks before a public page talks to a private (tailnet) address.
 				"access-control-allow-private-network": "true",
 				"vary":                                 "origin",
@@ -504,6 +506,9 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 	}
 	if p(1) == "browser" && d.Browsers != nil {
 		return d.Browsers.handle(w, r, p, cors, send)
+	}
+	if p(1) == "reader" && d.Reader != nil {
+		return d.Reader.handle(w, r, cors, send)
 	}
 	if p(1) == "settings" && d.Settings != nil {
 		if r.Method == http.MethodGet {

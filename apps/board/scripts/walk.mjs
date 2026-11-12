@@ -72,7 +72,7 @@ for (const [label, width, height] of [
     }
   };
 
-  for (const view of ["home", "agents", "todos", "notes", "chat", "jobs", "browsers"]) {
+  for (const view of ["home", "agents", "todos", "notes", "reader", "chat", "jobs", "browsers"]) {
     await step(view, () => open(`&view=${view}`));
   }
   await step("task", () => open("&task=71"));
@@ -115,6 +115,21 @@ for (const [label, width, height] of [
       await page.click(".issue-title");
       await page.keyboard.press("Escape");
       await gone(".issue", "the task");
+    });
+    await step("reader-keys", async () => {
+      await open("&view=reader");
+      await page.keyboard.press("j");
+      await page.waitForSelector(".reader-frame");
+      await page.keyboard.press("s");
+      await page.waitForSelector(".reader-row.on svg");
+      await page.keyboard.press("Escape");
+      await gone(".reader-frame", "the item");
+    });
+    await step("reader-feeds", async () => {
+      await open("&view=reader");
+      await page.click(".tabs button:has-text('Feeds')");
+      await page.waitForSelector(".reader-feed");
+      await page.click(".tabs button:has-text('Unread')");
     });
     await step("jobs-keys", async () => {
       await open("&view=jobs");

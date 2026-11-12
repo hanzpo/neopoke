@@ -122,6 +122,22 @@ if ! cmp -s "$REPO_DIR/deploy/systemd/neopoke-neko.service" /tmp/neopoke-neko.la
 fi
 cp "$REPO_DIR/deploy/systemd/neopoke-neko.service" /tmp/neopoke-neko.last
 sudo tailscale serve --bg --https=8443 http://127.0.0.1:8080 >/dev/null && echo "neko on the tailnet at :8443"
+# Miniflux: the board's Reader, with its own Postgres. Passwords are made once.
+MINIFLUX_ENV=$STATE_DIR/secrets/miniflux.env
+if ! sudo test -f "$MINIFLUX_ENV"; then
+  printf 'POSTGRES_PASSWORD=%s\nMINIFLUX_PASSWORD=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 16)" | sudo -u neo tee "$MINIFLUX_ENV" >/dev/null
+  sudo chmod 600 "$MINIFLUX_ENV"
+fi
+TS_NAME=$(tailscale status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
+sudo sed -i '/^BASE_URL=/d' "$MINIFLUX_ENV"
+echo "BASE_URL=https://$TS_NAME:8444/" | sudo tee -a "$MINIFLUX_ENV" >/dev/null
+sudo docker compose --env-file "$MINIFLUX_ENV" -f "$REPO_DIR/deploy/miniflux/compose.yml" up -d --pull always --quiet-pull
+sudo tailscale serve --bg --https=8444 http://127.0.0.1:8081 >/dev/null && echo "miniflux on the tailnet at :8444"
+for i in $(seq 1 30); do
+  if curl -fsS -m 3 http://127.0.0.1:8081/healthcheck >/dev/null 2>&1; then echo "miniflux healthy"; break; fi
+  if [ "$i" -eq 30 ]; then echo "miniflux did not become healthy" >&2; sudo docker compose --env-file "$MINIFLUX_ENV" -f "$REPO_DIR/deploy/miniflux/compose.yml" logs --tail=30 >&2; exit 1; fi
+  sleep 2
+done
 for u in neopoke-textshim neopoke-browser; do
   sudo systemctl enable "$u" >/dev/null 2>&1 || true
   sudo systemctl restart "$u" && echo "restarted $u"

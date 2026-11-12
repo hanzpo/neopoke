@@ -1,6 +1,6 @@
 // Development only (`vite` with ?demo): a fake API with sample tasks, so the board can
 // be looked at without signing in or reaching the tailnet. Never bundled in production.
-import type { Api, BrowserTab, LiveIn, TermIn, Job, JobMove, JobProfile, TabInput, TabMessage, LiveLogin, Logins, Setting, SiteLogin, Task, TranscriptEntry } from "./api.ts";
+import type { Api, BrowserTab, ReaderEntry, ReaderFeed, ReaderFilter, LiveIn, TermIn, Job, JobMove, JobProfile, TabInput, TabMessage, LiveLogin, Logins, Setting, SiteLogin, Task, TranscriptEntry } from "./api.ts";
 
 const now = Date.now();
 const iso = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
@@ -21,6 +21,30 @@ const base = {
   attach: 'rex do session.select session_id="$(rex -S neopoke session inspect neopoke-agent --json | jq -r .session_id)" window_id=window:01a0003',
 };
 
+const demoFeeds: ReaderFeed[] = [
+  { id: 1, title: "Simon Willison's Weblog", site_url: "https://simonwillison.net/", feed_url: "https://simonwillison.net/atom/everything/", parsing_error_count: 0, parsing_error_message: "" },
+  { id: 2, title: "Dan Luu", site_url: "https://danluu.com/", feed_url: "https://danluu.com/atom.xml", parsing_error_count: 0, parsing_error_message: "" },
+  { id: 3, title: "Paul Graham: Essays", site_url: "http://www.paulgraham.com/", feed_url: "http://www.aaronsw.com/2002/feeds/pgessays.rss", parsing_error_count: 2, parsing_error_message: "Unable to fetch this resource (Status Code = 503)" },
+];
+const para = "<p>Most of what makes a system feel fast is not the hot loop. It is the long tail of small waits that nobody owns: a DNS lookup here, a cold cache there, a lock held one call too long.</p>";
+let demoEntries: ReaderEntry[] = [
+  ["Notes on running a feed reader on a small box", 1, 25, "unread", false],
+  ["Latency is a product decision", 2, 140, "unread", true],
+  ["How to do great work, revisited", 3, 600, "unread", false],
+  ["What I learned from reading every postmortem for a year", 2, 1500, "read", false],
+  ["Datasette plugins and the long tail of tools", 1, 3000, "read", true],
+].map(([title, feed, min, status, starred], i) => ({
+  id: 100 + i,
+  title: title as string,
+  url: `https://example.com/post/${i}`,
+  author: "",
+  content: `${para}<h2>Measure first</h2>${para}<pre><code>curl -w "%{time_total}" https://example.com</code></pre>${para}<blockquote>Make it work, then make it fast.</blockquote>${para}`,
+  published_at: iso(min as number),
+  status: status as ReaderEntry["status"],
+  starred: starred as boolean,
+  reading_time: 4,
+  feed: { id: feed as number, title: demoFeeds[(feed as number) - 1].title, site_url: demoFeeds[(feed as number) - 1].site_url },
+}));
 const tasks: Task[] = [
   {
     ...base,
@@ -595,6 +619,22 @@ export function demoClient(): Api {
         onState: (fn: (open: boolean) => void) => setTimeout(() => fn(true)),
       };
     },
+    readerEntries: async (f: ReaderFilter) => {
+      const entries = demoEntries.filter((e) => (f === "unread" ? e.status === "unread" : f === "starred" ? e.starred : true)).map((e) => ({ ...e }));
+      return { total: entries.length, entries };
+    },
+    readerMark: async (ids: number[], status: "read" | "unread") => ((demoEntries = demoEntries.map((e) => (ids.includes(e.id) ? { ...e, status } : e))), {}),
+    readerStar: async (id: number) => ((demoEntries = demoEntries.map((e) => (e.id === id ? { ...e, starred: !e.starred } : e))), {}),
+    readerFeeds: async () => demoFeeds.map((f) => ({ ...f })),
+    readerCounts: async () => ({ unreads: Object.fromEntries(demoFeeds.map((f) => [f.id, demoEntries.filter((e) => e.feed.id === f.id && e.status === "unread").length])) }),
+    readerAdd: async (url: string) => {
+      const id = demoFeeds.length + 1;
+      demoFeeds.push({ id, title: new URL(url.includes("://") ? url : `https://${url}`).host, site_url: url, feed_url: url, parsing_error_count: 0, parsing_error_message: "" });
+      return { feed_id: id };
+    },
+    readerRemove: async (id: number) => (demoFeeds.splice(demoFeeds.findIndex((f) => f.id === id), 1), {}),
+    readerRefresh: async () => ({}),
+    readerImport: async () => {},
     browserTabs: async () => demoTabs.map((t) => ({ ...t })),
     nekoLogin: async () => {
       throw new Error("The browser stream only runs against the server");

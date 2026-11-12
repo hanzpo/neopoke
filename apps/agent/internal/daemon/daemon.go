@@ -569,6 +569,7 @@ func (d *Daemon) startBoard() error {
 		Canvas:       canvas,
 		Cycle:        d.cycleSummary,
 		Browsers:     d.browsers,
+		Reader:       NewReader(getenv("NEOPOKE_MINIFLUX_URL", "http://127.0.0.1:8081"), getenv("NEOPOKE_MINIFLUX_ENV", filepath.Join(d.cfg.Home, "secrets", "miniflux.env"))),
 		Jobs:         d.jobs,
 		Filler:       d.filler,
 		LogCycle:     d.cycles.Set,

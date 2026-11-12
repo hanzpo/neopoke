@@ -231,6 +231,27 @@ export type JobProfile = {
 export type JobAccount = { host: string; email: string; password: string; created_at: string };
 
 /** A tab in the box's Chrome, and whoever is working in it. */
+export type ReaderEntry = {
+  id: number;
+  title: string;
+  url: string;
+  author: string;
+  content: string;
+  published_at: string;
+  status: "unread" | "read" | "removed";
+  starred: boolean;
+  reading_time: number;
+  feed: { id: number; title: string; site_url: string };
+};
+export type ReaderFeed = {
+  id: number;
+  title: string;
+  site_url: string;
+  feed_url: string;
+  parsing_error_count: number;
+  parsing_error_message: string;
+};
+export type ReaderFilter = "unread" | "starred" | "all";
 export type BrowserTab = { id: string; url: string; title: string; type: string; holder?: { by: string; label?: string; since?: string }; yours?: boolean };
 export type TabInput =
   | { kind: "down" | "up"; x: number; y: number; button?: string; clicks?: number; modifiers?: number }
@@ -275,13 +296,13 @@ export type Pushed =
   | { type: "todos"; version: string };
 
 export function client(token: string) {
-  async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async function call<T>(method: string, path: string, body?: unknown, type = "application/json"): Promise<T> {
     let res: Response;
     try {
       res = await fetch(API + path, {
         method,
-        headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) },
-        body: body ? JSON.stringify(body) : undefined,
+        headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": type } : {}) },
+        body: body ? (typeof body === "string" ? body : JSON.stringify(body)) : undefined,
       });
     } catch {
       throw new UnreachableError("Can't reach neo. Is this device on Tailscale?");
@@ -291,7 +312,23 @@ export function client(token: string) {
     if (!res.ok) throw new Error(data.error ?? `${res.status}`);
     return data as T;
   }
+  const readerQuery = (f: ReaderFilter) =>
+    new URLSearchParams({ order: "published_at", direction: "desc", limit: "200", ...(f === "unread" ? { status: "unread" } : f === "starred" ? { starred: "true" } : {}) });
   return {
+    readerEntries: (f: ReaderFilter) => call<{ total: number; entries: ReaderEntry[] }>("GET", `/api/reader/entries?${readerQuery(f)}`),
+    readerMark: (ids: number[], status: "read" | "unread") => call<unknown>("PUT", "/api/reader/entries", { entry_ids: ids, status }),
+    readerStar: (id: number) => call<unknown>("PUT", `/api/reader/entries/${id}/bookmark`),
+    readerFeeds: () => call<ReaderFeed[]>("GET", "/api/reader/feeds"),
+    readerCounts: () => call<{ unreads: Record<string, number> }>("GET", "/api/reader/feeds/counters"),
+    readerAdd: async (url: string) => {
+      const found = await call<{ url: string }[]>("POST", "/api/reader/discover", { url });
+      if (!found.length) throw new Error("No feed at that address");
+      const [category] = await call<{ id: number }[]>("GET", "/api/reader/categories");
+      return call<{ feed_id: number }>("POST", "/api/reader/feeds", { feed_url: found[0].url, category_id: category.id });
+    },
+    readerRemove: (id: number) => call<unknown>("DELETE", `/api/reader/feeds/${id}`),
+    readerRefresh: () => call<unknown>("PUT", "/api/reader/feeds/refresh"),
+    readerImport: (opml: string) => call<unknown>("POST", "/api/reader/import", opml, "application/xml"),
     tasks: () => call<Task[]>("GET", "/api/tasks"),
     task: (id: number) => call<Task & { events: TaskEvent[] }>("GET", `/api/tasks/${id}`),
     transcript: (id: number) => call<TranscriptEntry[]>("GET", `/api/tasks/${id}/transcript`),

@@ -15,6 +15,7 @@ import {
   MagnifyingGlass,
   NotePencil,
   Robot,
+  Rss,
   SignOut,
   X,
 } from "@phosphor-icons/react";
@@ -27,6 +28,7 @@ import { CycleView } from "./Cycle.tsx";
 import { JobsView } from "./Jobs.tsx";
 import { useLive, useMergedTasks } from "./live.ts";
 import { BrowsersView } from "./Browsers.tsx";
+import { ReaderView } from "./Reader.tsx";
 import mark from "./logo-mark.svg";
 import { NewTask } from "./NewTask.tsx";
 import { NotesView } from "./Notes.tsx";
@@ -41,16 +43,17 @@ import { setPrefs, usePrefs } from "./prefs.ts";
 import { SettingsDialog } from "./Settings.tsx";
 import { UsageCard } from "./UsageCard.tsx";
 
-export type View = "home" | "agents" | "todos" | "notes" | "chat" | "jobs" | "quick" | "cycle" | "browsers";
-const VIEWS: View[] = ["home", "agents", "todos", "notes", "chat", "jobs", "quick", "cycle", "browsers"];
+export type View = "home" | "agents" | "todos" | "notes" | "reader" | "chat" | "jobs" | "quick" | "cycle" | "browsers";
+const VIEWS: View[] = ["home", "agents", "todos", "notes", "reader", "chat", "jobs", "quick", "cycle", "browsers"];
 /** In the sidebar itself; the rest sit under More. */
-const MAIN: View[] = ["home", "agents", "todos", "notes", "chat", "jobs"];
+const MAIN: View[] = ["home", "agents", "todos", "notes", "reader", "chat", "jobs"];
 const EXTRA: View[] = VIEWS.filter((v) => !MAIN.includes(v));
 export const TITLES: Record<View, string> = {
   home: "Home",
   agents: "Agents",
   todos: "To-dos",
   notes: "Notes",
+  reader: "Reader",
   chat: "Chat",
   jobs: "Jobs",
   quick: "Quick jobs",
@@ -62,6 +65,7 @@ export const ICONS: Record<View, (size: number, on?: boolean) => ReactNode> = {
   agents: (s, on) => <Robot size={s} weight={on ? "fill" : "regular"} />,
   todos: (s, on) => <CheckCircle size={s} weight={on ? "fill" : "regular"} />,
   notes: (s, on) => <FileText size={s} weight={on ? "fill" : "regular"} />,
+  reader: (s, on) => <Rss size={s} weight={on ? "bold" : "regular"} />,
   chat: (s, on) => <ChatsCircle size={s} weight={on ? "fill" : "regular"} />,
   jobs: (s, on) => <Briefcase size={s} weight={on ? "fill" : "regular"} />,
   quick: (s, on) => <Lightning size={s} weight={on ? "fill" : "regular"} />,
@@ -256,7 +260,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
       {(close) => (
         <>
           <MenuItem icon={<MagnifyingGlass size={14} />} label="Search" onClick={() => (setPalette(true), close())} />
-          {["notes", ...EXTRA].map((v) => (
+          {["notes", "reader", ...EXTRA].map((v) => (
             <MenuItem key={v} icon={ICONS[v as View](14)} label={TITLES[v as View]} onClick={() => (go(v as View), close())} />
           ))}
           <MenuItem icon={<GearSix size={14} />} label="Settings" onClick={() => (setSettings(true), close())} />
@@ -421,6 +425,8 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
               />
             </div>
           </>
+        ) : view === "reader" ? (
+          <ReaderView api={api} extra={more} />
         ) : view === "cycle" ? (
           <CycleView api={api} extra={more} />
         ) : view === "notes" ? (
@@ -495,7 +501,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           >
             {(close) => (
               <>
-                {(["notes", ...EXTRA] as View[]).map((v) => (
+                {(["notes", "reader", ...EXTRA] as View[]).map((v) => (
                   <MenuItem key={v} icon={ICONS[v](16)} label={TITLES[v]} checked={view === v} onClick={() => (close(), go(v))} />
                 ))}
                 <MenuItem icon={<GearSix size={16} />} label="Settings" onClick={() => (close(), setSettings(true))} />

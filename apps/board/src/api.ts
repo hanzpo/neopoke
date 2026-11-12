@@ -301,6 +301,11 @@ export function client(token: string) {
     readerEntries: (f: ReaderFilter) => call<{ total: number; entries: ReaderEntry[] }>("GET", `/api/reader/entries?${readerQuery(f)}`),
     readerMark: (ids: number[], status: "read" | "unread") => call<unknown>("PUT", "/api/reader/entries", { entry_ids: ids, status }),
     readerStar: (id: number) => call<unknown>("PUT", `/api/reader/entries/${id}/bookmark`),
+    readerFetch: async (e: ReaderEntry) => {
+      const { content } = await call<{ content: string }>("GET", `/api/reader/entries/${e.id}/fetch-content?update_content=true`);
+      void call<unknown>("PUT", `/api/reader/feeds/${e.feed.id}`, { crawler: true }).catch(() => {});
+      return content;
+    },
     readerFeeds: () => call<ReaderFeed[]>("GET", "/api/reader/feeds"),
     readerCounts: () => call<{ unreads: Record<string, number> }>("GET", "/api/reader/feeds/counters"),
     readerAdd: async (url: string) => {

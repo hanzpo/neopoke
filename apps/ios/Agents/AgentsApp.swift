@@ -105,7 +105,7 @@ struct Tabs: View {
         .sheet(isPresented: $creating) { NewTaskView() }
         // neo's relays end with a board link to the task; open it here rather than in Safari.
         .environment(\.openURL, OpenURLAction { url in
-            guard url.host() == "home.hanzpo.com",
+            guard ["hq.hanzpo.com", "home.hanzpo.com"].contains(url.host() ?? ""),
                   let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "task" })?.value.flatMap(Int.init)
             else { return .systemAction }
             model.tab = "agents"

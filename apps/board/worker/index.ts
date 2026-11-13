@@ -11,9 +11,13 @@ const ALLOW = ["hanznathanpo@gmail.com"];
 // the page sends to the daemon (the cookie can't reach the tailnet).
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
+    const url = new URL(req.url);
+    if (url.hostname === "home.hanzpo.com" || url.hostname === "agents.hanzpo.com") {
+      url.hostname = "hq.hanzpo.com";
+      return Response.redirect(url.toString(), 301);
+    }
     const auth = await handleAuth(req);
     if (auth) return auth;
-    const url = new URL(req.url);
     if (url.pathname === "/.auth/token") {
       const user = await getUser(req);
       const json = (status: number, body: unknown) =>

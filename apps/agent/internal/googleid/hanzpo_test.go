@@ -32,9 +32,9 @@ func TestHanzpoTokens(t *testing.T) {
 		r, s, _ := ecdsa.Sign(rand.Reader, key, d[:])
 		return in + "." + b64(append(pad(r.Bytes()), pad(s.Bytes())...))
 	}
-	v := NewHanzpo([]string{"home.hanzpo.com"}, []string{"Hanz@Example.com"})
+	v := NewHanzpo([]string{"hq.hanzpo.com"}, []string{"Hanz@Example.com"})
 	v.JWKSURL, v.Now = jwks.URL, func() time.Time { return now }
-	good := map[string]any{"iss": AuthOrigin, "aud": "home.hanzpo.com", "sub": "1", "email": "hanz@example.com", "exp": now.Unix() + 60}
+	good := map[string]any{"iss": AuthOrigin, "aud": "hq.hanzpo.com", "sub": "1", "email": "hanz@example.com", "exp": now.Unix() + 60}
 	tok := sign(good)
 	if !IsHanzpo(tok) {
 		t.Fatal("not recognized")
@@ -63,7 +63,7 @@ func TestHanzpoTokens(t *testing.T) {
 	if id, _ := v.Verify(context.Background(), forged); id != nil {
 		t.Error("forged signature accepted")
 	}
-	down := NewHanzpo([]string{"home.hanzpo.com"}, []string{"hanz@example.com"})
+	down := NewHanzpo([]string{"hq.hanzpo.com"}, []string{"hanz@example.com"})
 	down.JWKSURL = "http://127.0.0.1:1"
 	if _, err := down.Verify(context.Background(), tok); err == nil {
 		t.Error("an unreachable auth server should be an error, not a sign-out")

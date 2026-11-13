@@ -1,6 +1,6 @@
 import Foundation
 
-/// The daemon's board API, reached over the tailnet. Same endpoints as home.hanzpo.com;
+/// The daemon's board API, reached over the tailnet. Same endpoints as hq.hanzpo.com;
 /// the app signs in with a paired device token instead of a Google ID token.
 enum Config {
     static let api: URL = {
@@ -10,7 +10,7 @@ enum Config {
         #endif
         return URL(string: "https://neopoke.taila023d5.ts.net")!
     }()
-    static let board = URL(string: "https://home.hanzpo.com")!
+    static let board = URL(string: "https://hq.hanzpo.com")!
 }
 
 enum Status: String, Codable, CaseIterable {

@@ -1,6 +1,6 @@
 name: board
 
-# Publishes the agents board (apps/board) to home.hanzpo.com on Cloudflare.
+# Publishes the agents board (apps/board) to hq.hanzpo.com on Cloudflare.
 on:
   push:
     branches: [main]

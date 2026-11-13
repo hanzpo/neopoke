@@ -525,7 +525,7 @@ enum Demo {
                  "text": "Three things:\n\n**9:30 AM** ECON 371 lecture\n**1:00 PM** Dentist, Dr. Lam\n**6:00 PM** Dinner with Maya\n\nThe dentist overlaps with your `CPSC 320` office hours."],
                 ["id": 3, "role": "user", "text": "How is the calendar fix going?", "ts": ago(5)],
                 ["id": 4, "role": "assistant", "ts": ago(4),
-                 "text": "Claude finished it and opened [pull request #212](https://home.hanzpo.com/?task=47). Checks are passing."],
+                 "text": "Claude finished it and opened [pull request #212](https://hq.hanzpo.com/?task=47). Checks are passing."],
                 ["id": 5, "role": "user", "text": "And move the dentist to next week", "ts": ago(1)],
             ],
         ]

@@ -550,7 +550,7 @@ func (d *Daemon) startBoard() error {
 		Runner:  d.runner,
 		Durable: d.durable,
 		Verifier: googleid.Either{
-			Hanzpo: googleid.NewHanzpo(strings.Split(getenv("NEOPOKE_BOARD_HOSTS", "home.hanzpo.com,agents.hanzpo.com"), ","), emails),
+			Hanzpo: googleid.NewHanzpo(strings.Split(getenv("NEOPOKE_BOARD_HOSTS", "hq.hanzpo.com"), ","), emails),
 			Google: googleid.New(clientID, emails),
 		},
 		Usage:        d.usage,
@@ -564,7 +564,7 @@ func (d *Daemon) startBoard() error {
 		Logins:       d.sites,
 		DefaultRoom:  d.boardRoom,
 		Audit:        d.audit,
-		Origins:      strings.Split(getenv("NEOPOKE_BOARD_ORIGINS", "https://home.hanzpo.com,https://agents.hanzpo.com,http://localhost:5173"), ","),
+		Origins:      strings.Split(getenv("NEOPOKE_BOARD_ORIGINS", "https://hq.hanzpo.com,http://localhost:5173"), ","),
 		Vault:        notes,
 		Canvas:       canvas,
 		Cycle:        d.cycleSummary,

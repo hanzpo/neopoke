@@ -194,7 +194,7 @@ const transcript: TranscriptEntry[] = [
   },
   { ts: iso(13), role: "user", kind: "text", text: "the usage card should look like this", images: ["demo.svg"] },
   { ts: iso(12), role: "assistant", kind: "tool", text: 'Read {"file_path":"apps/agent/src/daemon/board.ts"}' },
-  { ts: iso(12), role: "user", kind: "result", text: "// The agents board's API (home.hanzpo.com)…" },
+  { ts: iso(12), role: "user", kind: "result", text: "// The agents board's API (hq.hanzpo.com)…" },
   { ts: iso(12), role: "assistant", kind: "tool", text: 'Grep {"pattern":"rate_limits","path":"apps"}' },
   { ts: iso(12), role: "user", kind: "result", text: "No matches found" },
   {

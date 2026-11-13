@@ -1,6 +1,6 @@
 package daemon
 
-// The board's API (home.hanzpo.com). Listens on loopback; `tailscale serve`
+// The board's API (hq.hanzpo.com). Listens on loopback; `tailscale serve`
 // publishes it to the tailnet only, at https://neopoke.<tailnet>.ts.net. Every /api
 // request carries a Google ID token for an allowed email. It also takes durable-task
 // hook reports from the Mac, which has no loopback path to the daemon.
@@ -34,7 +34,7 @@ import (
 )
 
 // BoardURL is where the board lives, for links back into it from chat.
-var BoardURL = envOr("NEOPOKE_BOARD_URL", "https://home.hanzpo.com")
+var BoardURL = envOr("NEOPOKE_BOARD_URL", "https://hq.hanzpo.com")
 
 func envOr(k, def string) string {
 	if v, ok := os.LookupEnv(k); ok {

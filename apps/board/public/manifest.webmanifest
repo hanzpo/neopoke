@@ -1,6 +1,6 @@
 {
-  "name": "Home",
-  "short_name": "Home",
+  "name": "HQ",
+  "short_name": "HQ",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#090a0b",

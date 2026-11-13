@@ -310,7 +310,9 @@ export function client(token: string) {
     readerCounts: () => call<{ unreads: Record<string, number> }>("GET", "/api/reader/feeds/counters"),
     readerAdd: async (url: string) => {
       if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
-      const found = await call<{ url: string }[]>("POST", "/api/reader/discover", { url });
+      const found = await call<{ url: string }[]>("POST", "/api/reader/discover", { url }).catch((e: Error) => {
+        throw /not found/i.test(e.message) ? new Error("No feed at that address") : e;
+      });
       if (!found.length) throw new Error("No feed at that address");
       const [category] = await call<{ id: number }[]>("GET", "/api/reader/categories");
       return call<{ feed_id: number }>("POST", "/api/reader/feeds", { feed_url: found[0].url, category_id: category.id });

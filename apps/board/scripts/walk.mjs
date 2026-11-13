@@ -132,6 +132,20 @@ for (const [label, width, height] of [
       await frame.locator("p:has-text('long tail of small waits')").first().waitFor();
       await page.keyboard.press("Escape");
     });
+    await step("note-read", async () => {
+      await open("&view=notes&note=areas%2Fschool%2Fcs%20241.md");
+      await page.waitForSelector(".cm-content");
+      await page.click("button[aria-label='Read (⌘E)']");
+      await page.waitForSelector(".note-md h1:has-text('CS 241')");
+      await page.click(".note-md a:has-text('goals')");
+      await page.waitForSelector(".note-md h1:has-text('Goals')");
+    });
+    await step("note-edit", async () => {
+      await open("&view=notes&note=areas%2Fgoals.md");
+      await page.waitForSelector(".note-md");
+      await page.click("button[aria-label='Edit (⌘E)']");
+      await page.waitForSelector(".cm-content:visible");
+    });
     await step("reader-feeds", async () => {
       await open("&view=reader");
       await page.click(".tabs button:has-text('Feeds')");

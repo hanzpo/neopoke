@@ -1,8 +1,10 @@
-import { CaretDown, CaretLeft, CaretRight, DotsThree, FileText, Folder, MagnifyingGlass, NotePencil, PencilSimple, Trash, X } from "@phosphor-icons/react";
+import { BookOpen, CaretDown, CaretLeft, CaretRight, DotsThree, FileText, Folder, MagnifyingGlass, NotePencil, PencilSimple, Trash, X } from "@phosphor-icons/react";
 import type { EditorView } from "@codemirror/view";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Api, Hit, Note, NoteFile } from "./api.ts";
 import { Editor, replaceText } from "./Editor.tsx";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { toLoadError, useHotkey, useResource, useSearch, useStored } from "./hooks.ts";
 import { ErrorBanner, IconButton, InlineEdit, Menu, MenuItem, Resizer } from "./ui.tsx";
 
@@ -182,6 +184,8 @@ function NotePane({
   const [state, setState] = useState<SaveState>("saved");
   const [links, setLinks] = useState<Hit[]>([]);
   const [renaming, setRenaming] = useState(false);
+  const [mode, setMode] = useStored<"edit" | "read">("note-mode", "edit", (v) => v === "edit" || v === "read");
+  const [, setRev] = useState(0);
   const view = useRef<EditorView | null>(null);
   const base = useRef({ text: "", version: "" });
   const pending = useRef<string | null>(null);
@@ -229,6 +233,7 @@ function NotePane({
     }
   }, [api, path]);
 
+  useHotkey("mod+e", () => setMode((m) => (m === "edit" ? "read" : "edit")));
   useHotkey("mod+s", () => {
     clearTimeout(timer.current);
     void flush();
@@ -248,6 +253,7 @@ function NotePane({
         if (f.version === base.current.version || pending.current !== null || saving.current) return;
         base.current = { text: f.text, version: f.version };
         if (view.current) replaceText(view.current, f.text);
+        setRev((n) => n + 1);
       },
       () => {},
     );
@@ -284,6 +290,10 @@ function NotePane({
     );
   };
 
+  const openLink = (name: string) => {
+    const to = resolve(name);
+    if (to) onOpen(to);
+  };
   const crumbs = path.replace(/\.md$/, "").split("/");
   const words: Record<SaveState, string> = { saved: "Saved", saving: "Saving…", unsaved: "Edited", merged: "Merged with changes from another device", error: "Not saved" };
 
@@ -310,6 +320,9 @@ function NotePane({
         </span>
         <span className="grow" />
         <span className={`save-state ${state}`}>{words[state]}</span>
+        <IconButton label={mode === "edit" ? "Read (⌘E)" : "Edit (⌘E)"} onClick={() => setMode(mode === "edit" ? "read" : "edit")}>
+          {mode === "edit" ? <BookOpen size={15} /> : <PencilSimple size={15} />}
+        </IconButton>
         <Menu
           align="end"
           button={(_o, toggle) => (
@@ -329,16 +342,11 @@ function NotePane({
       <div className="note-scroll">
         <div className="doc">
           <ErrorBanner error={error} />
+          {file && mode === "read" && <Rendered text={view.current?.state.doc.toString() ?? file.text} onLink={openLink} />}
           {file && (
-            <Editor
-              text={file.text}
-              onChange={onChange}
-              bind={(v) => (view.current = v)}
-              onLink={(name) => {
-                const to = resolve(name);
-                if (to) onOpen(to);
-              }}
-            />
+            <div hidden={mode === "read"}>
+              <Editor text={file.text} onChange={onChange} bind={(v) => (view.current = v)} onLink={openLink} />
+            </div>
           )}
           {links.length > 0 && (
             <section className="backlinks">
@@ -353,6 +361,32 @@ function NotePane({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+const WIKI = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
+
+/** The note as a reader sees it: no frontmatter, and wikilinks open the note they name. */
+function Rendered({ text, onLink }: { text: string; onLink: (name: string) => void }) {
+  const body = text
+    .replace(/^---\n[\s\S]*?\n---\n?/, "")
+    .replace(WIKI, (_m, to: string, label?: string) => `[${label ?? to}](#note=${encodeURIComponent(to.trim())})`);
+  return (
+    <div className="md note-md">
+      <Markdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          a: ({ node: _n, href = "", ...p }) =>
+            href.startsWith("#note=") ? (
+              <a {...p} href={href} onClick={(e) => (e.preventDefault(), onLink(decodeURIComponent(href.slice(6))))} />
+            ) : (
+              <a {...p} href={href} target="_blank" rel="noreferrer" />
+            ),
+        }}
+      >
+        {body}
+      </Markdown>
     </div>
   );
 }

@@ -178,7 +178,7 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
 
 ### The board (`apps/board`, `apps/agent/internal/daemon/board.go`)
 
-A React app called Home at home.hanzpo.com (Cloudflare static assets; deployed by the `board`
+A React app called HQ at hq.hanzpo.com (Cloudflare static assets; deployed by the `board`
 workflow, or `pnpm --filter @neopoke/board deploy`). It talks straight to the daemon,
 never through Cloudflare: the daemon serves the board API on loopback :7340 and
 `tailscale serve` publishes it to the tailnet only, at `https://neopoke.<tailnet>.ts.net`.

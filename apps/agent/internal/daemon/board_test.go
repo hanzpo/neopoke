@@ -190,7 +190,7 @@ func TestBoardSignInListCORSChatPictures(t *testing.T) {
 		Store: store, Runner: &fakeRunner{}, Durable: durable, Verifier: fakeVerifier{},
 		ChooseKind:  func(context.Context, string, string) string { return tasks.Ephemeral },
 		DefaultRoom: func() string { return "!r" }, Audit: func(map[string]any) {},
-		Origins: []string{"https://home.hanzpo.com"}, Pictures: chat.media, Chat: chat,
+		Origins: []string{"https://hq.hanzpo.com"}, Pictures: chat.media, Chat: chat,
 	}))
 	defer srv.Close()
 	c := client{t, srv.URL}
@@ -198,9 +198,9 @@ func TestBoardSignInListCORSChatPictures(t *testing.T) {
 	if res, _ := c.do("GET", "/api/tasks", nil, nil); res.StatusCode != 401 {
 		t.Fatal("unauthenticated list", res.StatusCode)
 	}
-	auth := map[string]string{"authorization": "Bearer good", "origin": "https://home.hanzpo.com"}
+	auth := map[string]string{"authorization": "Bearer good", "origin": "https://hq.hanzpo.com"}
 	res, body := c.do("GET", "/api/tasks", auth, nil)
-	if res.StatusCode != 200 || res.Header.Get("access-control-allow-origin") != "https://home.hanzpo.com" {
+	if res.StatusCode != 200 || res.Header.Get("access-control-allow-origin") != "https://hq.hanzpo.com" {
 		t.Fatal(res.StatusCode, res.Header)
 	}
 	var list []map[string]any
@@ -214,7 +214,7 @@ func TestBoardSignInListCORSChatPictures(t *testing.T) {
 	if !strings.HasSuffix(fmt.Sprint(list[0]["attach"]), "window_id=window:01a0001") || list[0]["window"] != "window:01a0001" {
 		t.Fatal(list[0]["attach"])
 	}
-	pre, _ := c.do("OPTIONS", "/api/tasks", map[string]string{"origin": "https://home.hanzpo.com"}, nil)
+	pre, _ := c.do("OPTIONS", "/api/tasks", map[string]string{"origin": "https://hq.hanzpo.com"}, nil)
 	if pre.StatusCode != 204 || pre.Header.Get("access-control-allow-private-network") != "true" {
 		t.Fatal("preflight")
 	}

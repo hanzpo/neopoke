@@ -69,7 +69,7 @@ export const ICONS: Record<View, (size: number, on?: boolean) => ReactNode> = {
   browsers: (s, on) => <Globe size={s} weight={on ? "fill" : "regular"} />,
 };
 const TABBAR: View[] = ["home", "agents", "todos", "chat"];
-export const PRODUCT = "Home";
+export const PRODUCT = "HQ";
 type HostFilter = "all" | Host;
 
 function initialView(params: URLSearchParams): View {
@@ -177,7 +177,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
       if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
       const u = new URL(a.href, location.href);
       const id = Number(u.searchParams.get("task"));
-      if (!id || (u.origin !== location.origin && u.hostname !== "home.hanzpo.com")) return;
+      if (!id || (u.origin !== location.origin && u.hostname !== "hq.hanzpo.com")) return;
       e.preventDefault();
       openRef.current(id);
     };

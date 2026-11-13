@@ -7,6 +7,7 @@
   "compatibility_date": "2026-10-01",
   "workers_dev": false,
   "routes": [
+    { "pattern": "hq.hanzpo.com", "custom_domain": true },
     { "pattern": "home.hanzpo.com", "custom_domain": true },
     { "pattern": "agents.hanzpo.com", "custom_domain": true },
   ],

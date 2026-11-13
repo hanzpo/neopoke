@@ -326,6 +326,7 @@ export function client(token: string) {
     readerFeeds: () => call<ReaderFeed[]>("GET", "/api/reader/feeds"),
     readerCounts: () => call<{ unreads: Record<string, number> }>("GET", "/api/reader/feeds/counters"),
     readerAdd: async (url: string) => {
+      if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
       const found = await call<{ url: string }[]>("POST", "/api/reader/discover", { url });
       if (!found.length) throw new Error("No feed at that address");
       const [category] = await call<{ id: number }[]>("GET", "/api/reader/categories");

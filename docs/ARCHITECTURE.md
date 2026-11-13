@@ -233,13 +233,17 @@ are debuggable.
   reminds before timed events.
 - `swejobs` runs every minute: polls ~200 company job boards (Greenhouse, Lever, Ashby,
   Workday, and career sites such as Uber, TikTok, LinkedIn, Bloomberg and Shopify) plus the
-  Simplify and NUFT lists with ETag conditional requests, and marks `notified` (for the
+  community lists on GitHub (Simplify, vanshb03, speedyapply, a Canadian list, NUFT)
+  with ETag conditional requests, and marks `notified` (for the
   Jobs page, which pushes each new one to the phone)
   each new SWE/quant internship in the US or Canada at a company at the bar (curated list
   in `swejobs-companies.json`, `swejobs.allow`/`swejobs.block`, and Jev for companies it
   has not seen). Security, data science, QA, hardware and business roles are filtered out
   by title. A Simplify listing is news when the bot has not seen it before; its term and
   category tags are not trusted. A board seen for the first time is recorded silently.
+  One job on several lists is passed once: postings match on their canonical URL, or on
+  company and title folded by `NormCompany`/`NormTitle` within 21 days. Short links
+  (`go.vansh.nyc`) are followed to the real job URL first.
 
 - The period tracker is in the board (More > Cycle): days logged with flow and symptoms
   in `cycle_days`; periods, averages and predictions are worked out from them

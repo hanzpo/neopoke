@@ -27,6 +27,10 @@ type boards struct {
 	mu          sync.Mutex
 	simplify    string
 	nuft        string
+	vansh       string
+	speedy      string
+	canadian    string
+	shortLinks  map[string]string // go.vansh.nyc path -> where it points
 	greenhouse  string
 	workday     int // status
 	metaJobs    string
@@ -51,7 +55,8 @@ func etagged(r seen, body string) (int, string, map[string]string) {
 }
 
 func newBoards(t *testing.T) *boards {
-	b := &boards{workday: 429, nuft: "# NUFT\n", simplify: "[]",
+	b := &boards{workday: 429, nuft: "# NUFT\n", simplify: "[]", vansh: "[]", speedy: "# speedyapply\n", canadian: "# Canada\n",
+		shortLinks: map[string]string{},
 		greenhouse: `{"jobs":[{"title":"Software Engineer Intern","absolute_url":"https://stripe.com/jobs?gh_jid=1","location":{"name":"Toronto"}}]}`,
 		metaJobs:   `[{"id":"1","title":"Software Engineer Intern","locations":["Menlo Park, CA"]}]`,
 	}
@@ -63,6 +68,14 @@ func newBoards(t *testing.T) *boards {
 			return etagged(r, b.simplify)
 		case "raw.githubusercontent.com/northwesternfintech/2027QuantInternships/main/README.md":
 			return 200, b.nuft, nil
+		case "raw.githubusercontent.com/vanshb03/Summer2027-Internships/dev/.github/scripts/listings.json":
+			return etagged(r, b.vansh)
+		case "raw.githubusercontent.com/speedyapply/2027-SWE-College-Jobs/main/README.md":
+			return etagged(r, b.speedy)
+		case "raw.githubusercontent.com/speedyapply/2027-SWE-College-Jobs/main/INTERN_INTL.md":
+			return etagged(r, "# International\n")
+		case "raw.githubusercontent.com/negarprh/Canadian-Tech-Internships-2027/main/README.md":
+			return etagged(r, b.canadian)
 		case "boards-api.greenhouse.io/v1/boards/stripe/jobs":
 			return etagged(r, b.greenhouse)
 		case "nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/Site/jobs":
@@ -104,6 +117,11 @@ func newBoards(t *testing.T) *boards {
 				return 200, `{"errors":[1]}`, nil
 			}
 			return 200, `{"data":{"job_search_with_featured_jobs":{"all_jobs":` + b.metaJobs + `}}}` + "\n{}", nil
+		}
+		if r.Host == "go.vansh.nyc" {
+			if to, ok := b.shortLinks[r.Path]; ok {
+				return 302, "", map[string]string{"Location": to}
+			}
 		}
 		return 404, "", nil
 	})
@@ -196,7 +214,7 @@ func TestSwejobsSeedsThenPostsWithDedupeBarAndETags(t *testing.T) {
 
 	// Run 1: every source is new, so its postings are recorded silently.
 	out := w.runAt(0)
-	if out != "sources ok 4, failed 1 (workday:nvidia); new 0, passed 0, seeded 2, jev 0\n" {
+	if out != "sources ok 8, failed 1 (workday:nvidia); new 0, passed 0, seeded 2, jev 0\n" {
 		t.Fatalf("%q", out)
 	}
 	if len(te.notices()) != 0 {
@@ -239,8 +257,8 @@ func TestSwejobsSeedsThenPostsWithDedupeBarAndETags(t *testing.T) {
 		b.nuft = "## Alphabet\n|Role|Links|\n|SWE|[✅ Summer](https://careers.google.com/x)|\n"
 	})
 	out = w.runAt(2)
-	if out != "bar: Hudson River Trading p=0.30 -> no\nbar: Ramp p=0.90 -> yes\nsources ok 3, failed 0; new 4, passed 2, seeded 0, jev 2\n" &&
-		out != "bar: Ramp p=0.90 -> yes\nbar: Hudson River Trading p=0.30 -> no\nsources ok 3, failed 0; new 4, passed 2, seeded 0, jev 2\n" {
+	if out != "bar: Hudson River Trading p=0.30 -> no\nbar: Ramp p=0.90 -> yes\nsources ok 7, failed 0; new 4, passed 2, seeded 0, jev 2\n" &&
+		out != "bar: Ramp p=0.90 -> yes\nbar: Hudson River Trading p=0.30 -> no\nsources ok 7, failed 0; new 4, passed 2, seeded 0, jev 2\n" {
 		t.Fatalf("%q", out)
 	}
 	for _, h := range w.hosts() {
@@ -573,5 +591,77 @@ func TestSimplifyReseedsOnceAfterTermsStopMattering(t *testing.T) {
 	w.runAt(2)
 	if w.status(t, "url:simplify.jobs/p/new") != "notified" {
 		t.Fatal(w.status(t, "url:simplify.jobs/p/new"))
+	}
+}
+
+func TestOneJobOnSeveralListsIsPassedOnce(t *testing.T) {
+	w := newSwejobsWorld(t)
+	w.runAt(0)
+	simplify := func(title, url string) map[string]any {
+		return map[string]any{"company_name": "Stripe, Inc.", "title": title, "url": url, "active": true, "is_visible": true, "category": "Software", "locations": []string{"Seattle, WA"}}
+	}
+	vansh := func(company, title, url string) map[string]any {
+		return map[string]any{"company_name": company, "title": title, "url": url, "active": true, "is_visible": true, "locations": []string{"NYC"}, "season": "Summer"}
+	}
+	w.b.set(func(b *boards) {
+		b.simplify = mustJSON([]any{simplify("Software Engineering Intern, Payments - Summer 2027", "https://job-boards.greenhouse.io/stripe/jobs/77")})
+		b.vansh = mustJSON([]any{
+			// Spelled differently, behind a short link to the same Greenhouse job.
+			vansh("Stripe", "SWE Intern, Payments", "https://go.vansh.nyc/a1"),
+			// Only on this list: passed, with the real link.
+			vansh("Stripe", "Backend Engineer Intern", "https://go.vansh.nyc/b2"),
+		})
+		b.shortLinks["/a1"] = "https://job-boards.greenhouse.io/stripe/jobs/77?gh_src=vansh"
+		b.shortLinks["/b2"] = "https://jobs.ashbyhq.com/stripe/b2b2"
+		b.speedy = "### Other\n\n| Company | Position | Location | Posting | Age |\n|---|---|---|---|---|\n" +
+			`| <a href="https://stripe.com"><strong>Stripe</strong></a> | Software Engineer - Intern, Payments (2027 Start) | Seattle, WA | <a href="https://stripe.com/jobs/listing/x/77"><img src="apply.png" alt="Apply"/></a> | 0d |` + "\n"
+	})
+	w.runAt(1)
+	for key, status := range map[string]string{
+		"gh:77":                            "notified",
+		"url:go.vansh.nyc/a1":              "duplicate",
+		"ashby:b2b2":                       "notified",
+		"url:stripe.com/jobs/listing/x/77": "duplicate",
+	} {
+		if got := w.status(t, key); got != status {
+			t.Errorf("%s = %q, want %q", key, got, status)
+		}
+	}
+	if got := w.te.count(t, "select count(*) from swejobs_postings where status = 'notified'"); got != 2 {
+		t.Fatalf("passed %d postings, want 2", got)
+	}
+	if got := w.te.str(t, "select url from swejobs_postings where key = 'ashby:b2b2'"); got != "https://jobs.ashbyhq.com/stripe/b2b2" {
+		t.Fatalf("stored %q, not the real link", got)
+	}
+	// Short links already recorded are not followed again.
+	w.b.set(func(b *boards) { b.vansh = strings.Replace(b.vansh, "Payments", "Payments ", 1) })
+	w.runAt(2)
+	for _, h := range w.hosts() {
+		if h == "go.vansh.nyc" {
+			t.Fatal("followed a known short link again")
+		}
+	}
+}
+
+func TestStoredIdentitiesAreRecomputedOnce(t *testing.T) {
+	w := newSwejobsWorld(t)
+	w.runAt(0)
+	if _, err := w.te.DB.Exec(`insert into swejobs_postings (key, ident, company, title, url, source, first_seen, status)
+		values ('url:x.example/1', 'stripe|software engineering intern - summer 2027', 'Stripe', 'Software Engineering Intern - Summer 2027', 'https://x.example/1', 'simplify', ?, 'notified')`, isoString(w.t0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.te.DB.Exec("delete from swejobs_migrations where name = 'normalized-identity'"); err != nil {
+		t.Fatal(err)
+	}
+	// The same job, spelled another way on a list, a day later.
+	w.b.set(func(b *boards) {
+		b.vansh = mustJSON([]any{map[string]any{"company_name": "Stripe", "title": "Software Engineer Intern", "url": "https://y.example/1", "active": true, "is_visible": true}})
+	})
+	w.runAt(24 * 60)
+	if got := w.te.str(t, "select ident from swejobs_postings where key = 'url:x.example/1'"); got != "stripe|software engineer intern" {
+		t.Fatalf("ident = %q", got)
+	}
+	if got := w.status(t, "url:y.example/1"); got != "duplicate" {
+		t.Fatalf("status = %q", got)
 	}
 }

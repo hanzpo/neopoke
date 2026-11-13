@@ -539,3 +539,79 @@ func TestParseBoardDirectCareerSites(t *testing.T) {
 		t.Fatalf("davinci %#v", davinci)
 	}
 }
+
+func TestListsSpellOneJobTheSameWay(t *testing.T) {
+	same := [][2][2]string{
+		{{"Stripe", "Software Engineering Intern - Summer 2027"}, {"Stripe, Inc.", "Software Engineer Intern"}},
+		{{"TikTok", "Backend Software Engineer Intern - Global E-Commerce"}, {"TikTok", "Backend Software Engineer Intern, Global E-Commerce - 2027 Start"}},
+		{{"Susquehanna International Group (SIG)", "Quant Trading Internship"}, {"Susquehanna International Group, LLP", "Quant Trading Intern"}},
+		{{"Qube Research & Technologies", "Software Engineer Intern"}, {"Qube Research and Technologies", "Software Engineer Intern"}},
+		{{"Sun Life", "Software Engineer - 2027 Co-op"}, {"Sun Life", "Software Engineer Co-op (Summer 2027)"}},
+		{{"Keysight", "R&D Software Engineer - Intern"}, {"Keysight Technologies", "R and D Software Engineer Intern"}},
+	}
+	for _, c := range same {
+		if a, b := Identity(c[0][0], c[0][1]), Identity(c[1][0], c[1][1]); a != b {
+			t.Errorf("%v: %q != %q", c, a, b)
+		}
+	}
+	different := [][2][2]string{
+		{{"Ciena", "Software Engineer Intern (Winter 2027)"}, {"Ciena", "Software Engineer Intern (Summer 2027)"}},
+		{{"Apple", "Software Engineer Intern"}, {"Apple Bank", "Software Engineer Intern"}},
+		{{"Stripe", "Backend Engineer Intern"}, {"Stripe", "Frontend Engineer Intern"}},
+	}
+	for _, c := range different {
+		if Identity(c[0][0], c[0][1]) == Identity(c[1][0], c[1][1]) {
+			t.Errorf("%v merged", c)
+		}
+	}
+	if got := NormCompany("Group"); got != "group" {
+		t.Errorf("NormCompany(Group) = %q", got)
+	}
+}
+
+func TestParseSpeedyApply(t *testing.T) {
+	now := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
+	md := "### Quant\n\n| Company | Position | Location | Salary | Posting | Age |\n|---|---|---|---|---|---|\n" +
+		`| <a href="https://hrt.com"><strong>Hudson River Trading</strong></a> | Software Engineering Intern | New York, NY | $120/hr | <a href="https://hrt.com/job?a=1&amp;b=2"><img src="apply.png" alt="Apply" width="70"/></a> | 3d |` + "\n" +
+		`| <a href="https://x.com"><strong>X</strong></a> | Data Scientist Intern | NYC | $50/hr | <a href="https://x.com/1"><img src="apply.png"/></a> | 1d |` + "\n" +
+		"\nText between tables.\n\n| Company | Position | Location | Posting | Age |\n|---|---|---|---|---|\n" +
+		`| <a href="https://muon.space"><strong>Muon</strong></a> | Software Engineering Intern - Summer 2027 | San Jose, CA | <a href="https://job-boards.greenhouse.io/muon/jobs/5"><img src="apply.png"/></a> | 0d |` + "\n"
+	got := ParseSpeedyApply(md, now)
+	if len(got) != 2 {
+		t.Fatalf("%#v", got)
+	}
+	if p := got[0]; p.Company != "Hudson River Trading" || p.Title != "Software Engineering Intern" || p.Location != "New York, NY" ||
+		p.URL != "https://hrt.com/job?a=1&b=2" || p.PostedAt != "2026-11-10T12:00:00.000Z" || p.Source != "speedyapply" {
+		t.Fatalf("%#v", p)
+	}
+	if got[1].Company != "Muon" || got[1].URL != "https://job-boards.greenhouse.io/muon/jobs/5" {
+		t.Fatalf("%#v", got[1])
+	}
+}
+
+func TestParseCanadianList(t *testing.T) {
+	md := "## 💼 2027 Internship Listings\n\n| Company | Role | Location | Apply | Date Posted |\n|--------|------|----------|:-----:|--------------|\n" +
+		"| SOTI | Software Developer Intern (Summer 2027) | Mississauga, ON | [![Apply](https://img.shields.io/badge/-Apply-blue)](https://soti.wd3.myworkdayjobs.com/x/job/Y_R1) | Nov 10, 2026 |\n" +
+		"| ↳ | Backend Developer Co-op | Toronto, ON | [![Apply](https://img.shields.io/badge/-Apply-blue)](https://soti.example/2) | Nov 9, 2026 |\n" +
+		"| Bank of Montreal | Software Engineer Co-op Intern (Winter 2027) | Toronto, ON | Closed🔒 | Nov 6, 2026 |\n" +
+		"| [Ciena](https://ciena.com) | Marketing Intern | Ottawa, ON | [Apply](https://ciena.example/1) | Nov 6, 2026 |\n"
+	got := ParseCanadianList(md)
+	if len(got) != 2 {
+		t.Fatalf("%#v", got)
+	}
+	if p := got[0]; p.Company != "SOTI" || p.URL != "https://soti.wd3.myworkdayjobs.com/x/job/Y_R1" || p.PostedAt != "2026-11-10T00:00:00.000Z" || p.Source != "canadian" {
+		t.Fatalf("%#v", p)
+	}
+	if p := got[1]; p.Company != "SOTI" || p.Title != "Backend Developer Co-op" {
+		t.Fatalf("%#v", p)
+	}
+}
+
+func TestParseVansh(t *testing.T) {
+	got, err := ParseVansh(`[{"company_name":"Envita","title":"Software Engineer Intern","url":"https://go.vansh.nyc/1z8","locations":["Indianapolis, IN"],"active":true,"is_visible":true,"date_posted":1794600434},
+		{"company_name":"Envita","title":"Data Scientist Intern","url":"https://go.vansh.nyc/1z9","active":true,"is_visible":true},
+		{"company_name":"Gone","title":"Software Engineer Intern","url":"https://go.vansh.nyc/1", "active":false,"is_visible":true}]`)
+	if err != nil || len(got) != 1 || got[0].Source != "vansh" || got[0].URL != "https://go.vansh.nyc/1z8" || got[0].PostedAt == "" {
+		t.Fatalf("%#v %v", got, err)
+	}
+}

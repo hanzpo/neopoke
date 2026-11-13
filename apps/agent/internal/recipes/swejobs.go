@@ -5,9 +5,11 @@ package recipes
 //
 // Runs every minute as a scheduler script job (deploy/scripts/swejobs wraps it).
 // Polls ~200 company boards directly (Greenhouse, Lever, Ashby, Workday, ...) listed in
-// swejobs-companies.json, plus the Simplify and NUFT community lists for companies whose
-// own career sites cannot be polled (Google, Meta, Citadel, ...). Every request is an
-// ETag conditional GET, so a quiet minute costs almost nothing.
+// swejobs-companies.json, plus the community lists on GitHub (Simplify, vanshb03,
+// speedyapply, a Canadian list, NUFT) for companies whose own career sites cannot be
+// polled (Google, Citadel, ...). Every request is an ETag conditional GET, so a quiet
+// minute costs almost nothing. One job on several lists is posted once: postings match
+// on their canonical URL, or on company and title (NormCompany, NormTitle).
 //
 // Only companies at the bar get through: the curated list, plus `swejobs.allow`. A company
 // seen for the first time on a community list is scored once by Jev against the bar and
@@ -59,7 +61,9 @@ const (
 	identWindowDays = 21
 )
 
-var lists = map[string]bool{"simplify": true, "nuft": true}
+// listRank orders the community lists after the boards: when two have the same job,
+// the first one's link and publish time win. Simplify's links go straight to the board.
+var listRank = map[string]int{"simplify": 1, "vansh": 2, "speedyapply": 3, "speedyapply-intl": 3, "canadian": 4, "nuft": 5}
 
 //go:embed swejobs-companies.json
 var companiesJSON []byte
@@ -181,6 +185,39 @@ func (s *swejobs) get(url string, etag *string, method, body string, extra [][2]
 		tag = &t
 	}
 	return fetched{res.StatusCode, &text, tag, cookies}, nil
+}
+
+// unshorten follows a list's short link one hop to the job's real URL. ok is false for
+// a link that is not short, or one that does not redirect.
+func (s *swejobs) unshorten(link string) (string, bool) {
+	u, err := url.Parse(link)
+	if err != nil || !ShortLinkHosts[strings.ToLower(u.Hostname())] {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout8s)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", link, nil)
+	if err != nil {
+		return "", false
+	}
+	req.Header.Set("user-agent", swejobsUA)
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if s.env.HTTP != nil {
+		client.Transport = s.env.HTTP.Transport
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return "", false
+	}
+	res.Body.Close()
+	if res.StatusCode < 300 || res.StatusCode > 399 {
+		return "", false
+	}
+	to, err := res.Location()
+	if err != nil {
+		return "", false
+	}
+	return to.String(), true
 }
 
 // mergeCookies applies a response's Set-Cookie headers to a Cookie header value.
@@ -356,7 +393,56 @@ func (s *swejobs) migrate() error {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n > 0 {
-		_, err = s.db.Exec("update swejobs_sources set seeded_at = null, etag = null where source = 'simplify'")
+		if _, err = s.db.Exec("update swejobs_sources set seeded_at = null, etag = null where source = 'simplify'"); err != nil {
+			return err
+		}
+	}
+	// Identities now fold title and company spellings (NormTitle, NormCompany). Recompute
+	// the stored ones, or a known job spelled the new way would be news again.
+	res, err = s.db.Exec("insert or ignore into swejobs_migrations (name) values ('normalized-identity')")
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return s.reidentify()
+	}
+	return nil
+}
+
+func (s *swejobs) reidentify() error {
+	rows, err := s.db.Query("select key, company, title from swejobs_postings")
+	if err != nil {
+		return err
+	}
+	var updates [][2]string
+	for rows.Next() {
+		var key, company, title string
+		if err := rows.Scan(&key, &company, &title); err != nil {
+			rows.Close()
+			return err
+		}
+		updates = append(updates, [2]string{Identity(company, title), key})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	// A dry run is already inside the transaction it rolls back.
+	if !s.dry {
+		if _, err := s.db.Exec("begin"); err != nil {
+			return err
+		}
+	}
+	for _, u := range updates {
+		if _, err := s.db.Exec("update swejobs_postings set ident = ? where key = ?", u[0], u[1]); err != nil {
+			if !s.dry {
+				s.db.Exec("rollback")
+			}
+			return err
+		}
+	}
+	if !s.dry {
+		_, err = s.db.Exec("commit")
 	}
 	return err
 }
@@ -613,6 +699,10 @@ func (s *swejobs) collect(cat *Catalogue) ([]sourceResult, []string, error) {
 	specs := []sourceSpec{
 		{name: "simplify", reqs: []Request{{Method: "GET", URL: SimplifyURL}}, parse: ParseSimplify},
 		{name: "nuft", reqs: []Request{{Method: "GET", URL: NuftURL}}, parse: func(t string) ([]Posting, error) { return ParseNuft(t), nil }},
+		{name: "vansh", reqs: []Request{{Method: "GET", URL: VanshURL}}, parse: ParseVansh},
+		{name: "speedyapply", reqs: []Request{{Method: "GET", URL: SpeedyURL}}, parse: func(t string) ([]Posting, error) { return ParseSpeedyApply(t, now), nil }},
+		{name: "speedyapply-intl", reqs: []Request{{Method: "GET", URL: SpeedyIntlURL}}, parse: func(t string) ([]Posting, error) { return ParseSpeedyApply(t, now), nil }},
+		{name: "canadian", reqs: []Request{{Method: "GET", URL: CanadianListURL}}, parse: func(t string) ([]Posting, error) { return ParseCanadianList(t), nil }},
 	}
 	for _, b := range cat.Boards {
 		spec := sourceSpec{name: BoardID(b), every: b.Every, parse: func(t string) ([]Posting, error) { return ParseBoard(b, t, now) }}
@@ -854,13 +944,13 @@ func (s *swejobs) run(cat *Catalogue) error {
 
 	// Direct boards first: when a list and a board both have the job, the board's link
 	// and publish time win.
-	sort.SliceStable(results, func(i, j int) bool { return !lists[results[i].name] && lists[results[j].name] })
+	sort.SliceStable(results, func(i, j int) bool { return listRank[results[i].name] < listRank[results[j].name] })
 	type freshPosting struct {
 		key string
 		p   Posting
 	}
 	var fresh []freshPosting
-	seenThisRun := map[string]bool{}
+	seenThisRun, freshKeys := map[string]bool{}, map[string]bool{}
 	seeded := 0
 	for _, r := range results {
 		for _, raw := range r.postings {
@@ -888,14 +978,32 @@ func (s *swejobs) run(cat *Catalogue) error {
 				}
 				continue
 			}
-			seenThisRun[ident] = true
 			if r.seeding {
+				seenThisRun[ident] = true
 				if err := record(key, p, "seeded"); err != nil {
 					return err
 				}
 				seeded++
 				continue
 			}
+			if real, ok := s.unshorten(p.URL); ok {
+				p.URL, key = real, CanonicalKey(real)
+				k, err := known(key)
+				if err != nil {
+					return err
+				}
+				if k || freshKeys[key] {
+					// Recorded under the short link, so it is not followed again.
+					if err := record(CanonicalKey(raw.URL), p, "duplicate"); err != nil {
+						return err
+					}
+					continue
+				}
+			}
+			if freshKeys[key] {
+				continue
+			}
+			seenThisRun[ident], freshKeys[key] = true, true
 			fresh = append(fresh, freshPosting{key, p})
 		}
 	}

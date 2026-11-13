@@ -217,18 +217,58 @@ func hasKey(m map[string]any, k string) bool {
 var (
 	nonCompanyRe = regexp.MustCompile(`[^a-z0-9 ]`)
 	spacesRe     = regexp.MustCompile(`\s+`)
-	suffixRe     = regexp.MustCompile(`\b(inc|llc|lp|llp|ltd|corp|corporation|co|group|holdings|technologies|labs)\.?$`)
+	parenRe      = regexp.MustCompile(`\([^)]*\)`)
+	andRe        = regexp.MustCompile(`\band\b`)
+	suffixRe     = regexp.MustCompile(`\b(inc|incorporated|llc|lp|llp|ltd|limited|corp|corporation|co|company|group|holdings|technologies|labs|management|international|usa)\.?$`)
 )
 
-// NormCompany folds a company name for matching: lowercase, no punctuation, no legal
-// suffixes, no leading "the".
+// NormCompany folds a company name for matching: lowercase, no punctuation, no "and",
+// no bracketed acronym, no legal suffixes, no leading "the". The lists write one firm
+// several ways ("Susquehanna International Group (SIG)", "Qube Research & Technologies").
 func NormCompany(name string) string {
-	s := strings.TrimSpace(spacesRe.ReplaceAllString(nonCompanyRe.ReplaceAllString(strings.ToLower(name), ""), " "))
+	s := strings.ReplaceAll(parenRe.ReplaceAllString(strings.ToLower(name), " "), "&", " and ")
+	s = andRe.ReplaceAllString(nonCompanyRe.ReplaceAllString(s, ""), " ")
+	s = strings.TrimSpace(spacesRe.ReplaceAllString(s, " "))
 	for prev := ""; prev != s; {
 		prev = s
-		s = strings.TrimSpace(suffixRe.ReplaceAllString(s, ""))
+		// A name that is all suffix ("Group") keeps its last word.
+		if t := strings.TrimSpace(suffixRe.ReplaceAllString(s, "")); t != "" {
+			s = t
+		}
 	}
 	return strings.TrimSpace(strings.TrimPrefix(s, "the "))
+}
+
+var titleWordRe = regexp.MustCompile(`[a-z0-9+#]+`)
+
+// titleWords folds the words lists spell differently for one job; "" drops the word.
+// Summer is the default term, so it says nothing; fall, winter and spring co-op terms
+// are different jobs and stay.
+var titleWords = map[string]string{
+	"internship": "intern", "internships": "intern", "interns": "intern",
+	"engineering": "engineer", "and": "", "summer": "", "start": "", "starting": "",
+}
+
+// NormTitle folds a title for matching: "Software Engineering Intern - Summer 2027",
+// "Software Engineer Intern, Summer" and "Software Engineer - Intern (2027 Start)" are
+// all "software engineer intern".
+func NormTitle(title string) string {
+	t := strings.ReplaceAll(strings.ToLower(title), "&", " and ")
+	t = strings.ReplaceAll(strings.ReplaceAll(t, "co-op", "coop"), "co op", "coop")
+	var out []string
+	for _, w := range titleWordRe.FindAllString(t, -1) {
+		if len(w) == 4 && strings.HasPrefix(w, "20") && digitsRe.MatchString(w) {
+			continue
+		}
+		if r, ok := titleWords[w]; ok {
+			if r == "" {
+				continue
+			}
+			w = r
+		}
+		out = append(out, w)
+	}
+	return strings.Join(out, " ")
 }
 
 var tracking = []string{"utm_", "lever-", "gh_src", "ref", "src", "source"}
@@ -376,7 +416,7 @@ func CanonicalKey(raw string) string {
 
 // Identity: same company + same title = same job, whichever list or location it came from.
 func Identity(company, title string) string {
-	return NormCompany(company) + "|" + jsTrim(collapse(strings.ToLower(title)))
+	return NormCompany(company) + "|" + NormTitle(title)
 }
 
 var emojiRe = regexp.MustCompile(`[\x{1F100}-\x{1FAFF}\x{2600}-\x{27BF}\x{FE0F}]`)
@@ -959,12 +999,27 @@ func MetaSearchBody(lsd, docID string) string {
 
 // Community list URLs; vars so tests can point them elsewhere.
 var (
-	SimplifyURL = "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json"
-	NuftURL     = "https://raw.githubusercontent.com/northwesternfintech/2027QuantInternships/main/README.md"
+	SimplifyURL     = "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json"
+	NuftURL         = "https://raw.githubusercontent.com/northwesternfintech/2027QuantInternships/main/README.md"
+	VanshURL        = "https://raw.githubusercontent.com/vanshb03/Summer2027-Internships/dev/.github/scripts/listings.json"
+	SpeedyURL       = "https://raw.githubusercontent.com/speedyapply/2027-SWE-College-Jobs/main/README.md"
+	SpeedyIntlURL   = "https://raw.githubusercontent.com/speedyapply/2027-SWE-College-Jobs/main/INTERN_INTL.md"
+	CanadianListURL = "https://raw.githubusercontent.com/negarprh/Canadian-Tech-Internships-2027/main/README.md"
 )
 
+// ShortLinkHosts are list link shorteners. A short link hides the job's real URL, so
+// its key would match no board and the Jobs page could not tell its ATS; a new posting
+// with one is followed to where it points.
+var ShortLinkHosts = map[string]bool{"go.vansh.nyc": true}
+
 // ParseSimplify reads Simplify's listings.json.
-func ParseSimplify(text string) ([]Posting, error) {
+func ParseSimplify(text string) ([]Posting, error) { return parseSimplifyFormat(text, "simplify") }
+
+// ParseVansh reads vanshb03's list, a Simplify-format listings.json without category
+// or degree tags.
+func ParseVansh(text string) ([]Posting, error) { return parseSimplifyFormat(text, "vansh") }
+
+func parseSimplifyFormat(text, source string) ([]Posting, error) {
 	d, err := decode(text)
 	if err != nil {
 		return nil, err
@@ -985,10 +1040,125 @@ func ParseSimplify(text string) ([]Posting, error) {
 			Location: tasks.SliceUTF16(joinStrings(arr(x["locations"]), "; ", nil), 120),
 			URL:      strOr(x["url"], ""),
 			PostedAt: postedISO(x["date_posted"]),
-			Source:   "simplify",
+			Source:   source,
 		})
 	}
 	return out, nil
+}
+
+// listWanted decides a title from a list that holds only internships: the role, not
+// the word "intern", is what is checked.
+func listWanted(title string) bool {
+	if unwantedRole(title) || GradOnly(title) || !roleRe.MatchString(title) {
+		return false
+	}
+	y, any := maxYear(title)
+	return !any || y >= 2027
+}
+
+var (
+	hrefRe      = regexp.MustCompile(`href="([^"]+)"`)
+	mdURLRe     = regexp.MustCompile(`\]\((https?://[^)\s]+)\)`)
+	ageRe       = regexp.MustCompile(`^(\d+)\s*([mhdw])`)
+	tableSepRe  = regexp.MustCompile(`^\|[\s:|-]+\|$`)
+	ageDuration = map[string]time.Duration{"m": time.Minute, "h": time.Hour, "d": 24 * time.Hour, "w": 7 * 24 * time.Hour}
+)
+
+// mdTables yields each row of each Markdown table, as cells keyed by header name.
+func mdTables(md string, row func(cells map[string]string)) {
+	var header []string
+	lines := strings.Split(md, "\n")
+	for i, raw := range lines {
+		line := jsTrim(raw)
+		if !tableLineRe.MatchString(line) {
+			header = nil
+			continue
+		}
+		split := strings.Split(line, "|")
+		cells := split[1 : len(split)-1]
+		for j := range cells {
+			cells[j] = jsTrim(cells[j])
+		}
+		if header == nil {
+			if i+1 < len(lines) && tableSepRe.MatchString(jsTrim(lines[i+1])) {
+				header = make([]string, len(cells))
+				for j, c := range cells {
+					header[j] = strings.ToLower(cellText(c))
+				}
+			}
+			continue
+		}
+		if tableSepRe.MatchString(line) {
+			continue
+		}
+		m := map[string]string{}
+		for j, c := range cells {
+			if j < len(header) {
+				m[header[j]] = c
+			}
+		}
+		row(m)
+	}
+}
+
+// cellText is a table cell as plain text: no HTML, no Markdown emphasis or link targets.
+func cellText(c string) string {
+	c = mdLinkRe.ReplaceAllString(c, "$1")
+	c = strings.ReplaceAll(tagRe.ReplaceAllString(c, ""), "**", "")
+	return jsTrim(collapse(html.UnescapeString(c)))
+}
+
+// cellURL is the link in a cell; "" when it has none (closed). In Markdown it is the
+// last target: "[![Apply](badge.svg)](job)" names the badge image first.
+func cellURL(c string) string {
+	if m := hrefRe.FindStringSubmatch(c); m != nil {
+		return html.UnescapeString(m[1])
+	}
+	if m := mdURLRe.FindAllStringSubmatch(c, -1); m != nil {
+		return m[len(m)-1][1]
+	}
+	return ""
+}
+
+// ParseSpeedyApply reads a speedyapply README: tables of Company | Position | Location
+// | (Salary) | Posting | Age, where Age is how long ago it was posted ("3d").
+func ParseSpeedyApply(md string, now time.Time) []Posting {
+	out := []Posting{}
+	mdTables(md, func(c map[string]string) {
+		company, title, link := cellText(c["company"]), cleanTitle(cellText(c["position"])), cellURL(c["posting"])
+		if company == "" || link == "" || !listWanted(title) {
+			return
+		}
+		posted := ""
+		if m := ageRe.FindStringSubmatch(cellText(c["age"])); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			posted = isoString(now.Add(-time.Duration(n) * ageDuration[m[2]]))
+		}
+		out = append(out, Posting{Company: company, Title: title, Location: cellText(c["location"]), URL: link, PostedAt: posted, Source: "speedyapply"})
+	})
+	return out
+}
+
+// ParseCanadianList reads negarprh's Canadian list: Company | Role | Location | Apply |
+// Date Posted. "↳" repeats the company above; a closed role has no link.
+func ParseCanadianList(md string) []Posting {
+	out := []Posting{}
+	company := ""
+	mdTables(md, func(c map[string]string) {
+		if name := cellText(c["company"]); name != "↳" {
+			company = name
+		}
+		title, link := cleanTitle(cellText(c["role"])), cellURL(c["apply"])
+		if company == "" || link == "" || !listWanted(title) {
+			return
+		}
+		posted := ""
+		if t, err := time.Parse("Jan 2, 2006", cellText(c["date posted"])); err == nil {
+			posted = isoString(t)
+		}
+		out = append(out, Posting{Company: company, Title: title, Location: cellText(c["location"]), URL: link, PostedAt: posted, Source: "canadian"})
+	})
+	return out
 }
 
 var nuftRoles = map[string]string{

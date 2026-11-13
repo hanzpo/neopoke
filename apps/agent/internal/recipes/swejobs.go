@@ -43,7 +43,7 @@ const (
 	swejobsActor   = "recipe:swejobs"
 	concurrency    = 16
 	fetchTimeout8s = 8 * time.Second
-	// Some career sites (Citadel, Google) turn away anything that does not look like a browser.
+	// Some career sites (Google) turn away anything that does not look like a browser.
 	swejobsUA = "Mozilla/5.0 (compatible; neopoke-swejobs; +https://github.com/hanzpo)"
 	// jevPerRun caps Jev calls per run; the rest wait a minute rather than stall this one.
 	jevPerRun = 15

@@ -754,7 +754,7 @@ func ParseBoard(b Board, text string, now time.Time) ([]Posting, error) {
 			add(at(1), "https://www.google.com/about/careers/applications/jobs/results/"+strOr(at(0), "undefined"), strings.Join(locs, "; "), postedISO(posted))
 		}
 	case "sitemap":
-		// Citadel's career sitemap: only a URL slug per job, e.g. .../details/software-engineer-intern-us/
+		// A career sitemap: only a URL slug per job, e.g. .../job/quant-trading-intern/
 		path := b.Path
 		if path == "" {
 			path = "/details/"

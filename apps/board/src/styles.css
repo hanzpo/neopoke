@@ -2745,13 +2745,32 @@ a.row {
 .note-md a {
   color: var(--link);
 }
-.note-md li:has(> input[type="checkbox"]) {
-  list-style: none;
-  margin-left: -1.4em;
+.note-md .contains-task-list {
+  padding-left: 0;
 }
-.note-md li:has(> input:checked) {
+.note-md .task-list-item .contains-task-list {
+  padding-left: 20px;
+}
+.note-md li > ul,
+.note-md li > ol {
+  margin: 2px 0 0;
+}
+.note-md .task-list-item {
+  list-style: none;
+}
+.note-md .task-list-item:has(> .note-task[aria-checked="true"]) {
   color: var(--text-3);
   text-decoration: line-through;
+}
+.note-meta {
+  color: var(--text-4);
+  font-size: 13px;
+}
+.note-task {
+  display: inline-flex;
+  margin-right: 6px;
+  vertical-align: -2px;
+  cursor: pointer;
 }
 .note-md img {
   max-width: 100%;

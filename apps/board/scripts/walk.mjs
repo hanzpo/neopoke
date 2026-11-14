@@ -140,6 +140,14 @@ for (const [label, width, height] of [
       await page.click(".note-md a:has-text('goals')");
       await page.waitForSelector(".note-md h1:has-text('Goals')");
     });
+    await step("note-tasks", async () => {
+      await open("&view=notes&note=to%20do.md");
+      const task = page.locator(".note-md li:has-text('study for stat midterm') > .note-task");
+      await task.click();
+      await page.waitForSelector(".note-md li:has-text('study for stat midterm') > .note-task[aria-checked='true']");
+      const box = await task.boundingBox();
+      if (!box || box.height > 20) throw new Error(`task check is ${box?.height}px tall`);
+    });
     await step("note-edit", async () => {
       await open("&view=notes&note=areas%2Fgoals.md");
       await page.waitForSelector(".note-md");

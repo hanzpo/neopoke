@@ -294,6 +294,16 @@ function NotePane({
     const to = resolve(name);
     if (to) onOpen(to);
   };
+  const toggleTask = (line: number) => {
+    const v = view.current;
+    if (!v || line > v.state.doc.lines) return;
+    const l = v.state.doc.line(line);
+    const m = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])\]/.exec(l.text);
+    if (!m) return;
+    const at = l.from + m[1]!.length;
+    v.dispatch({ changes: { from: at, to: at + 1, insert: m[2] === " " ? "x" : " " } });
+    setRev((n) => n + 1);
+  };
   const crumbs = path.replace(/\.md$/, "").split("/");
   const words: Record<SaveState, string> = { saved: "Saved", saving: "Saving…", unsaved: "Edited", merged: "Merged with changes from another device", error: "Not saved" };
 
@@ -342,7 +352,7 @@ function NotePane({
       <div className="note-scroll">
         <div className="doc">
           <ErrorBanner error={error} />
-          {file && mode === "read" && <Rendered text={view.current?.state.doc.toString() ?? file.text} onLink={openLink} />}
+          {file && mode === "read" && <Rendered text={view.current?.state.doc.toString() ?? file.text} onLink={openLink} onToggle={toggleTask} />}
           {file && (
             <div hidden={mode === "read"}>
               <Editor text={file.text} onChange={onChange} bind={(v) => (view.current = v)} onLink={openLink} />
@@ -368,9 +378,13 @@ function NotePane({
 const WIKI = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
 
 /** The note as a reader sees it: no frontmatter, and wikilinks open the note they name. */
-function Rendered({ text, onLink }: { text: string; onLink: (name: string) => void }) {
+function Rendered({ text, onLink, onToggle }: { text: string; onLink: (name: string) => void; onToggle: (line: number) => void }) {
+  const front = /^---\n[\s\S]*?\n---\n?/.exec(text)?.[0] ?? "";
+  const skip = front.split("\n").length - 1;
   const body = text
-    .replace(/^---\n[\s\S]*?\n---\n?/, "")
+    .slice(front.length)
+    .replace(/[ \t]\^[\w-]+$/gm, "")
+    .replace(/\[([\w-]+)::\s*([^\]]*)\]/g, (_m, k: string, v: string) => `[${k}: ${v.trim()}](#meta)`)
     .replace(WIKI, (_m, to: string, label?: string) => `[${label ?? to}](#note=${encodeURIComponent(to.trim())})`);
   return (
     <div className="md note-md">
@@ -378,11 +392,37 @@ function Rendered({ text, onLink }: { text: string; onLink: (name: string) => vo
         remarkPlugins={[remarkGfm]}
         components={{
           a: ({ node: _n, href = "", ...p }) =>
-            href.startsWith("#note=") ? (
+            href === "#meta" ? (
+              <span className="note-meta">{p.children}</span>
+            ) : href.startsWith("#note=") ? (
               <a {...p} href={href} onClick={(e) => (e.preventDefault(), onLink(decodeURIComponent(href.slice(6))))} />
             ) : (
               <a {...p} href={href} target="_blank" rel="noreferrer" />
             ),
+          input: ({ checked }) => (
+            <span className="note-task" role="checkbox" aria-checked={!!checked} aria-label={checked ? "Done" : "Not done"}>
+              {checked ? (
+                <svg width="14" height="14" viewBox="0 0 14 14">
+                  <path fill="var(--indigo)" fillRule="evenodd" d="M7 0a7 7 0 1 0 0 14A7 7 0 0 0 7 0Zm4.1 5.1a.85.85 0 0 0-1.2-1.2L5.5 8.3 4.1 6.9a.85.85 0 0 0-1.2 1.2l2 2c.33.33.87.33 1.2 0l5-5Z" />
+                </svg>
+              ) : (
+                <svg width="14" height="14" viewBox="0 0 14 14">
+                  <circle cx="7" cy="7" r="6" fill="none" stroke="var(--text-3)" strokeWidth="1.5" />
+                </svg>
+              )}
+            </span>
+          ),
+          li: ({ node, ...p }) => (
+            <li
+              {...p}
+              onClick={(e) => {
+                const line = node?.position?.start.line;
+                if (!line || !(e.target instanceof Element) || !e.target.closest(".note-task")) return;
+                e.stopPropagation();
+                onToggle(skip + line);
+              }}
+            />
+          ),
         }}
       >
         {body}

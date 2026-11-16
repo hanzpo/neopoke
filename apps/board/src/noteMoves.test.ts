@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Note } from "./api.ts";
-import { planMove, remap } from "./noteMoves.ts";
+import { folders, freePath, linkTo, planMove, planRename, remap } from "./noteMoves.ts";
 
 const vault = ["inbox/idea.md", "school/cs 241.md", "school/old/notes.md", "goals.md"].map((path): Note => ({
   path,
@@ -41,5 +41,39 @@ describe("remap", () => {
     expect(remap("school/old/notes.md", "school/old", "inbox/old")).toBe("inbox/old/notes.md");
     expect(remap("school/cs 241.md", "school/cs 241.md", "cs 241.md")).toBe("cs 241.md");
     expect(remap("school/older/x.md", "school/old", "inbox/old")).toBeNull();
+  });
+});
+
+describe("planRename", () => {
+  it("keeps a note in its folder", () => {
+    expect(planRename(vault, { kind: "note", path: "school/cs 241.md" }, "CS 241 notes")).toEqual({ to: "school/CS 241 notes.md" });
+  });
+  it("renames a folder", () => {
+    expect(planRename(vault, { kind: "folder", path: "school/old" }, "archive")).toEqual({ to: "school/archive" });
+  });
+  it("refuses a slash", () => {
+    expect(planRename(vault, { kind: "note", path: "goals.md" }, "a/b")).toHaveProperty("error");
+  });
+  it("refuses a name another note has", () => {
+    expect(planRename(vault, { kind: "folder", path: "inbox" }, "school")).toHaveProperty("error");
+  });
+  it("allows a change of case only", () => {
+    expect(planRename(vault, { kind: "note", path: "goals.md" }, "Goals")).toEqual({ to: "Goals.md" });
+  });
+});
+
+describe("freePath and linkTo", () => {
+  it("numbers a taken name", () => {
+    const v = [...vault, { path: "inbox/Untitled.md", title: "Untitled", mtime: 0, size: 0 }];
+    expect(freePath(v, "inbox", "Untitled")).toBe("inbox/Untitled 2.md");
+    expect(freePath(v, "", "Untitled")).toBe("Untitled.md");
+  });
+  it("uses the path when two notes share a name", () => {
+    const v = [...vault, { path: "inbox/goals.md", title: "goals", mtime: 0, size: 0 }];
+    expect(linkTo(v, v.at(-1)!)).toBe("inbox/goals");
+    expect(linkTo(vault, vault[3]!)).toBe("goals");
+  });
+  it("lists every folder", () => {
+    expect(folders(vault)).toEqual(["inbox", "school", "school/old"]);
   });
 });

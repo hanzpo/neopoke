@@ -2646,6 +2646,29 @@ a.row {
   background: var(--active);
   color: var(--text-1);
 }
+.tree-row.menu-on {
+  background: var(--hover);
+}
+.tree-input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 4px;
+}
+.context-menu {
+  position: fixed;
+  transform-origin: top left;
+}
+.menu-sep {
+  height: 1px;
+  margin: 4px -4px;
+  background: var(--line);
+}
+.note-nav {
+  display: inline-flex;
+  gap: 2px;
+  margin-right: 4px;
+}
 .tree-root {
   min-height: 100%;
 }
@@ -2763,6 +2786,9 @@ a.row {
 }
 .note-md a {
   color: var(--link);
+}
+.note-md a.missing {
+  opacity: 0.6;
 }
 .note-md .contains-task-list {
   padding-left: 0;

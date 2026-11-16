@@ -3860,6 +3860,88 @@ a.row {
   }
 }
 
+/* focus */
+.view-focus {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  padding: 32px 16px 48px;
+}
+.focus-goal {
+  width: min(560px, 100%);
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  outline: none;
+  color: var(--text-1);
+  font-size: 22px;
+  font-weight: var(--medium);
+  letter-spacing: -0.01em;
+  text-align: center;
+  text-overflow: ellipsis;
+}
+.focus-goal:focus-visible {
+  background: var(--hover);
+}
+.focus-dial {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(300px, 72vw);
+  aspect-ratio: 1;
+}
+.focus-dial svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.focus-dial circle {
+  fill: none;
+  stroke-width: 3;
+}
+.focus-track {
+  stroke: var(--line-2);
+}
+.focus-arc {
+  stroke: var(--indigo);
+  stroke-linecap: round;
+}
+.focus-dial.idle .focus-arc {
+  stroke: var(--line-3);
+}
+.focus-dial.paused .focus-arc {
+  stroke: var(--text-4);
+}
+.focus-dial.done .focus-arc {
+  stroke: none;
+}
+.focus-time {
+  color: var(--text-1);
+  font-size: clamp(48px, 15vw, 64px);
+  font-weight: var(--medium);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.focus-dial.paused .focus-time {
+  color: var(--text-3);
+}
+.focus-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 32px;
+}
+.focus-go {
+  min-width: 96px;
+  height: 32px;
+}
+
 
 /* claude login */
 .login-flow {

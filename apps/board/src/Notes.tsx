@@ -1,7 +1,9 @@
+import { DndContext, DragOverlay, MouseSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from "@dnd-kit/core";
 import { BookOpen, CaretDown, CaretLeft, CaretRight, DotsThree, FileText, Folder, MagnifyingGlass, NotePencil, PencilSimple, Trash, X } from "@phosphor-icons/react";
 import type { EditorView } from "@codemirror/view";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import type { Api, Hit, Note, NoteFile } from "./api.ts";
+import { planMove, remap, type Dragged } from "./noteMoves.ts";
 import { Editor, replaceText } from "./Editor.tsx";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -32,6 +34,16 @@ function build(notes: Note[]): Tree {
 }
 
 const OPEN = "notes-open-folders";
+
+// The smallest folder under the pointer wins, so a nested folder beats its parent and the root.
+const innermost: CollisionDetection = (args) =>
+  pointerWithin(args).sort((a, b) => {
+    const area = (id: typeof a.id) => {
+      const r = args.droppableRects.get(id);
+      return r ? r.width * r.height : Infinity;
+    };
+    return area(a.id) - area(b.id);
+  });
 
 /** Hanz's vault: the folder tree, search, and one note open in the editor. */
 export function NotesView({
@@ -93,23 +105,69 @@ export function NotesView({
       return next;
     });
 
+  const flushOpen = useRef<(() => Promise<boolean>) | null>(null);
+  const [dragging, setDragging] = useState<Dragged | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+  );
+  // Hovering a closed folder mid-drag opens it, so a note can go several levels deep in one drag.
+  useEffect(() => {
+    if (!dragging || !over || openFolders.has(over)) return;
+    const t = setTimeout(() => setOpenFolders((s) => new Set(s).add(over)), 600);
+    return () => clearTimeout(t);
+  }, [dragging, over, openFolders]);
+
+  const move = async (item: Dragged, dir: string) => {
+    const plan = planMove(notes ?? [], item, dir);
+    if (!plan) return;
+    if ("error" in plan) return setError(plan.error);
+    const { to } = plan;
+    const opened = path ? remap(path, item.path, to) : null;
+    if (opened && flushOpen.current && !(await flushOpen.current())) return setError("The open note isn't saved, so it wasn't moved.");
+    setError(null);
+    try {
+      await list.act(
+        () => api.moveNote(item.path, to),
+        (all) => all.map((n) => ({ ...n, path: remap(n.path, item.path, to) ?? n.path })),
+      );
+    } catch (e) {
+      return setError(toLoadError(e).message);
+    }
+    setOpenFolders((s) => {
+      const next = new Set([...s].map((p) => remap(p, item.path, to) ?? p));
+      if (dir) next.add(dir);
+      return next;
+    });
+    if (opened) onOpen(opened);
+  };
+  const onDragEnd = (e: DragEndEvent) => {
+    setDragging(null);
+    setOver(null);
+    const item = e.active.data.current as Dragged | undefined;
+    if (item && e.over) void move(item, String(e.over.id));
+  };
+
+  const dropInto = dragging && over !== null && planMove(notes ?? [], dragging, over) ? over : null;
+
   const folder = (t: Tree, depth: number): ReactNode => (
     <>
       {t.folders.map((f) => (
-        <div key={f.path}>
-          <button className="tree-row" style={{ paddingLeft: 8 + depth * 14 }} onClick={() => toggle(f.path)}>
+        <FolderNode key={f.path} path={f.path} target={dropInto === f.path}>
+          <TreeItem item={{ kind: "folder", path: f.path }} className="tree-row" style={{ paddingLeft: 8 + depth * 14 }} onClick={() => toggle(f.path)}>
             {openFolders.has(f.path) ? <CaretDown size={10} weight="bold" className="tree-caret" /> : <CaretRight size={10} weight="bold" className="tree-caret" />}
             <Folder size={14} />
             <span>{f.name}</span>
-          </button>
+          </TreeItem>
           {openFolders.has(f.path) && folder(f, depth + 1)}
-        </div>
+        </FolderNode>
       ))}
       {t.notes.map((n) => (
-        <button key={n.path} className={`tree-row ${n.path === path ? "on" : ""}`} style={{ paddingLeft: 22 + depth * 14 }} onClick={() => onOpen(n.path)}>
+        <TreeItem key={n.path} item={{ kind: "note", path: n.path }} className={`tree-row ${n.path === path ? "on" : ""}`} style={{ paddingLeft: 22 + depth * 14 }} onClick={() => onOpen(n.path)}>
           <FileText size={14} />
           <span>{n.title}</span>
-        </button>
+        </TreeItem>
       ))}
     </>
   );
@@ -147,16 +205,66 @@ export function NotesView({
                   </span>
                 </button>
               ))
-            : folder(tree, 0)}
+            : (
+              <DndContext
+                sensors={sensors}
+                collisionDetection={innermost}
+                onDragStart={(e) => setDragging((e.active.data.current as Dragged | undefined) ?? null)}
+                onDragOver={(e) => setOver(e.over ? String(e.over.id) : null)}
+                onDragEnd={onDragEnd}
+                onDragCancel={() => (setDragging(null), setOver(null))}
+              >
+                <FolderNode path="" target={dropInto === ""} className="tree-root">
+                  {folder(tree, 0)}
+                </FolderNode>
+                <DragOverlay dropAnimation={null}>
+                  {dragging && (
+                    <div className="tree-row drag-ghost">
+                      {dragging.kind === "folder" ? <Folder size={14} /> : <FileText size={14} />}
+                      <span>{dragging.path.split("/").pop()!.replace(/\.md$/, "")}</span>
+                    </div>
+                  )}
+                </DragOverlay>
+              </DndContext>
+            )}
           {hits && !hits.length && <p className="list-empty">No matches</p>}
         </div>
       </div>
       {path ? (
-        <NotePane key={path} api={api} path={path} live={live} onBack={() => onOpen(null)} onOpen={onOpen} onChanged={load} resolve={(n) => resolve(n)?.path} />
+        <NotePane
+          key={path}
+          api={api}
+          path={path}
+          live={live}
+          onBack={() => onOpen(null)}
+          onOpen={onOpen}
+          onChanged={load}
+          resolve={(n) => resolve(n)?.path}
+          flushRef={flushOpen}
+        />
       ) : (
         <div className="note-pane empty" />
       )}
     </section>
+  );
+}
+
+/** A folder and everything shown under it, as one drop target. */
+function FolderNode({ path, target, className = "", children }: { path: string; target: boolean; className?: string; children: ReactNode }) {
+  const { setNodeRef } = useDroppable({ id: path });
+  return (
+    <div ref={setNodeRef} className={`tree-folder ${className} ${target ? "drop-target" : ""}`}>
+      {children}
+    </div>
+  );
+}
+
+function TreeItem({ item, className, style, onClick, children }: { item: Dragged; className: string; style: CSSProperties; onClick: () => void; children: ReactNode }) {
+  const { setNodeRef, listeners, attributes, isDragging } = useDraggable({ id: `${item.kind}:${item.path}`, data: item });
+  return (
+    <button ref={setNodeRef} {...attributes} {...listeners} className={`${className} ${isDragging ? "is-dragging" : ""}`} style={style} onClick={onClick}>
+      {children}
+    </button>
   );
 }
 
@@ -170,6 +278,7 @@ function NotePane({
   onOpen,
   onChanged,
   resolve,
+  flushRef,
 }: {
   api: Api;
   path: string;
@@ -178,6 +287,8 @@ function NotePane({
   onOpen: (p: string | null) => void;
   onChanged: () => void;
   resolve: (name: string) => string | undefined;
+  /** lets the tree save this note before it moves it */
+  flushRef: MutableRefObject<(() => Promise<boolean>) | null>;
 }) {
   const [file, setFile] = useState<NoteFile | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -232,6 +343,18 @@ function NotePane({
       timer.current = setTimeout(() => void flush(), 600);
     }
   }, [api, path]);
+
+  useEffect(() => {
+    const save = async () => {
+      clearTimeout(timer.current);
+      await flush();
+      return pending.current === null;
+    };
+    flushRef.current = save;
+    return () => {
+      if (flushRef.current === save) flushRef.current = null;
+    };
+  }, [flush, flushRef]);
 
   useHotkey("mod+e", () => setMode((m) => (m === "edit" ? "read" : "edit")));
   useHotkey("mod+s", () => {

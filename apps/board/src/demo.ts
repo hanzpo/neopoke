@@ -757,8 +757,11 @@ export function demoClient(): Api {
       return { path, text, version: String(text.length), mtime: Date.now(), merged: false };
     },
     moveNote: async (from, to) => {
-      notes[to] = notes[from]!;
-      delete notes[from];
+      for (const p of Object.keys(notes)) {
+        if (p !== from && !p.startsWith(`${from}/`)) continue;
+        notes[to + p.slice(from.length)] = notes[p]!;
+        delete notes[p];
+      }
       return { path: to };
     },
     deleteNote: async (path) => {

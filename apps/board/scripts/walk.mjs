@@ -72,7 +72,7 @@ for (const [label, width, height] of [
     }
   };
 
-  for (const view of ["home", "agents", "todos", "notes", "reader", "chat", "jobs", "cycle", "browsers"]) {
+  for (const view of ["home", "agents", "todos", "focus", "notes", "reader", "chat", "jobs", "cycle", "browsers"]) {
     await step(view, () => open(`&view=${view}`));
   }
   await step("task", () => open("&task=71"));
@@ -159,6 +159,20 @@ for (const [label, width, height] of [
       await page.click(".tabs button:has-text('Feeds')");
       await page.waitForSelector(".reader-feed");
       await page.click(".tabs button:has-text('Unread')");
+    });
+    await step("focus-run", async () => {
+      await open("&view=focus");
+      await page.fill(".focus-goal", "Finish the CS 241 assignment");
+      await page.keyboard.press("Enter");
+      await page.keyboard.press(" ");
+      await page.waitForSelector(".focus-dial.running");
+      await page.waitForTimeout(1200);
+      await page.click(".nav-item:has-text('Home')");
+      await page.waitForSelector(".nav-item:has-text('Focus') .nav-badge");
+      if (!/^\d+:\d\d · /.test(await page.title())) throw new Error(`title is "${await page.title()}"`);
+      await page.click(".nav-item:has-text('Focus')");
+      await page.keyboard.press(" ");
+      await page.waitForSelector(".focus-dial.paused");
     });
     await step("jobs-keys", async () => {
       await open("&view=jobs");

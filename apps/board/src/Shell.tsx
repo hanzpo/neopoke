@@ -17,6 +17,7 @@ import {
   Robot,
   Rss,
   SignOut,
+  Timer,
   X,
 } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -25,6 +26,7 @@ import type { Auth } from "./auth.ts";
 import { AgentsView, type AgentsMode } from "./Agents.tsx";
 import { Chat } from "./Chat.tsx";
 import { CycleView } from "./Cycle.tsx";
+import { FocusBadge, FocusClock, FocusView } from "./Focus.tsx";
 import { JobsView } from "./Jobs.tsx";
 import { useLive, useMergedTasks } from "./live.ts";
 import { BrowsersView } from "./Browsers.tsx";
@@ -43,15 +45,16 @@ import { setPrefs, usePrefs } from "./prefs.ts";
 import { SettingsDialog } from "./Settings.tsx";
 import { UsageCard } from "./UsageCard.tsx";
 
-export type View = "home" | "agents" | "todos" | "notes" | "reader" | "chat" | "jobs" | "quick" | "cycle" | "browsers";
-const VIEWS: View[] = ["home", "agents", "todos", "notes", "reader", "chat", "jobs", "quick", "cycle", "browsers"];
+export type View = "home" | "agents" | "todos" | "focus" | "notes" | "reader" | "chat" | "jobs" | "quick" | "cycle" | "browsers";
+const VIEWS: View[] = ["home", "agents", "todos", "focus", "notes", "reader", "chat", "jobs", "quick", "cycle", "browsers"];
 /** In the sidebar itself; the rest sit under More. */
-const MAIN: View[] = ["home", "agents", "todos", "notes", "reader", "chat", "jobs"];
+const MAIN: View[] = ["home", "agents", "todos", "focus", "notes", "reader", "chat", "jobs"];
 const EXTRA: View[] = VIEWS.filter((v) => !MAIN.includes(v));
 export const TITLES: Record<View, string> = {
   home: "Home",
   agents: "Agents",
   todos: "To-dos",
+  focus: "Focus",
   notes: "Notes",
   reader: "Reader",
   chat: "Chat",
@@ -64,6 +67,7 @@ export const ICONS: Record<View, (size: number, on?: boolean) => ReactNode> = {
   home: (s, on) => <House size={s} weight={on ? "fill" : "regular"} />,
   agents: (s, on) => <Robot size={s} weight={on ? "fill" : "regular"} />,
   todos: (s, on) => <CheckCircle size={s} weight={on ? "fill" : "regular"} />,
+  focus: (s, on) => <Timer size={s} weight={on ? "fill" : "regular"} />,
   notes: (s, on) => <FileText size={s} weight={on ? "fill" : "regular"} />,
   reader: (s, on) => <Rss size={s} weight={on ? "bold" : "regular"} />,
   chat: (s, on) => <ChatsCircle size={s} weight={on ? "fill" : "regular"} />,
@@ -231,10 +235,8 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   };
   const waiting = all.filter((t) => t.status === "blocked").length;
   const waitingAgents = all.filter((t) => t.status === "blocked" && t.kind === "durable").length;
-  useEffect(() => {
-    const n = waiting + codeWanted;
-    document.title = n ? `(${n}) ${PRODUCT}` : PRODUCT;
-  }, [waiting, codeWanted]);
+  const alerts = waiting + codeWanted;
+  const title = alerts ? `(${alerts}) ${PRODUCT}` : PRODUCT;
   const problem = error ?? (view === "browsers" ? logins.error : null);
   const current = all.find((t) => t.id === open) ?? null;
   const modal = usePresence(creating !== false);
@@ -260,7 +262,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
       {(close) => (
         <>
           <MenuItem icon={<MagnifyingGlass size={14} />} label="Search" onClick={() => (setPalette(true), close())} />
-          {["notes", "reader", ...EXTRA].map((v) => (
+          {["focus", "notes", "reader", ...EXTRA].map((v) => (
             <MenuItem key={v} icon={ICONS[v as View](14)} label={TITLES[v as View]} onClick={() => (go(v as View), close())} />
           ))}
           <MenuItem icon={<GearSix size={14} />} label="Settings" onClick={() => (setSettings(true), close())} />
@@ -344,6 +346,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
               {ICONS[v](15)}
               <span>{TITLES[v]}</span>
               {badges[v]?.n !== undefined && <span className={`nav-badge ${badges[v]?.warn ? "warn" : ""}`}>{badges[v]?.n}</span>}
+              {v === "focus" && view !== "focus" && <FocusBadge />}
             </button>
           ))}
           <Menu
@@ -427,6 +430,8 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           </>
         ) : view === "reader" ? (
           <ReaderView api={api} extra={more} />
+        ) : view === "focus" ? (
+          <FocusView extra={more} />
         ) : view === "cycle" ? (
           <CycleView api={api} extra={more} />
         ) : view === "notes" ? (
@@ -472,6 +477,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
         )}
       </main>
       <Toaster />
+      <FocusClock title={title} />
 
       <nav className="tabbar" aria-label="Sections">
         <div className="tabbar-tabs">
@@ -501,7 +507,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           >
             {(close) => (
               <>
-                {(["notes", "reader", ...EXTRA] as View[]).map((v) => (
+                {(["focus", "notes", "reader", ...EXTRA] as View[]).map((v) => (
                   <MenuItem key={v} icon={ICONS[v](16)} label={TITLES[v]} checked={view === v} onClick={() => (close(), go(v))} />
                 ))}
                 <MenuItem icon={<GearSix size={16} />} label="Settings" onClick={() => (close(), setSettings(true))} />
@@ -542,3 +548,4 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
     </div>
   );
 }
+

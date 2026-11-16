@@ -2649,6 +2649,25 @@ a.row {
   background: var(--active);
   color: var(--text-1);
 }
+.tree-root {
+  min-height: 100%;
+}
+.tree-folder {
+  border-radius: 6px;
+}
+.tree-folder.drop-target {
+  background: var(--active);
+}
+.tree-row.is-dragging {
+  opacity: 0.35;
+}
+.tree-row.drag-ghost {
+  width: auto;
+  background: var(--bg-3);
+  color: var(--text-1);
+  max-width: 280px;
+  padding-right: 12px;
+}
 .tree-row.hit {
   align-items: flex-start;
   padding-top: 6px;

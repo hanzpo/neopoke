@@ -56,6 +56,9 @@ if ! cmp -s "$REPO_DIR/deploy/systemd/neopoke-chrome.service" /etc/systemd/syste
 if ! /usr/bin/rex server --help >/dev/null 2>&1; then
   curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh && echo "installed rex"
 fi
+# Ubuntu ships an unrelated Perl "rex" with a higher version, and unattended-upgrades swaps it in.
+printf 'Package: rex\nPin: origin pkgs.superlogical.com\nPin-Priority: 1001\n\nPackage: rex\nPin: release o=Ubuntu\nPin-Priority: -1\n' | sudo tee /etc/apt/preferences.d/rex >/dev/null
+echo 'Unattended-Upgrade::Package-Blacklist { "rex"; };' | sudo tee /etc/apt/apt.conf.d/52neopoke-rex >/dev/null
 REX_UNITS="neopoke-rex"
 REX_CHANGED=""
 for u in $REX_UNITS; do

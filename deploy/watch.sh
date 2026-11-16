@@ -22,6 +22,8 @@ problems=()
 [ "$active" = "active" ] || problems+=("service is '$active'")
 [ "$restarts" -gt "$prev_restarts" ] && problems+=("restarted $((restarts - prev_restarts))x in the last 2 min (total $restarts)")
 [ -n "$api" ] || problems+=("task API not answering")
+rex_active=$(systemctl is-active neopoke-rex 2>/dev/null || echo unknown)
+[ "$rex_active" = "active" ] || problems+=("Rex server is '$rex_active'")
 
 if [ ${#problems[@]} -gt 0 ]; then
   if [ "$prev" = "ok" ]; then

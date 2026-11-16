@@ -39,7 +39,8 @@ export const reset = (f: Focus): Focus => ({ ...f, run: { kind: "idle" } });
 export const setLength = (f: Focus, minutes: number): Focus => ({ ...f, minutes, run: { kind: "idle" } });
 
 /** A running session whose deadline has passed is done. */
-export const settle = (f: Focus, now: number): Focus => (f.run.kind === "running" && now >= f.run.endsAt ? { ...f, run: { kind: "done" } } : f);
+export const settle = (f: Focus, now: number): Focus =>
+  f.run.kind === "running" && now >= f.run.endsAt ? { ...f, run: { kind: "done" } } : f;
 
 /** 1500000 → "25:00". Rounds up, so the last second reads 0:01 and not 0:00. */
 export function clock(ms: number): string {
@@ -50,7 +51,9 @@ export function clock(ms: number): string {
 function valid(v: unknown): v is Focus {
   if (!v || typeof v !== "object") return false;
   const f = v as Focus;
-  return typeof f.goal === "string" && typeof f.minutes === "number" && !!f.run && ["idle", "running", "paused", "done"].includes(f.run.kind);
+  return (
+    typeof f.goal === "string" && typeof f.minutes === "number" && !!f.run && ["idle", "running", "paused", "done"].includes(f.run.kind)
+  );
 }
 
 function read(): Focus {

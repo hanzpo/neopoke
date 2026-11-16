@@ -3920,8 +3920,8 @@ a.row {
 .focus-dial.paused .focus-arc {
   stroke: var(--text-4);
 }
-.focus-dial.done .focus-arc {
-  stroke: none;
+.focus-dial.break.running .focus-arc {
+  stroke: var(--green);
 }
 .focus-time {
   color: var(--text-1);

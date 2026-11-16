@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { clock, pause, remaining, reset, setLength, settle, start, type Focus } from "./focus.ts";
+import { clock, parse, pause, remaining, reset, setLength, setMode, settle, start, type Focus } from "./focus.ts";
 
-const idle: Focus = { goal: "ship it", minutes: 25, run: { kind: "idle" } };
+const idle: Focus = { goal: "ship it", mode: "focus", minutes: { focus: 25, break: 5 }, run: { kind: "idle" } };
 
 describe("focus timer", () => {
   it("counts down from a deadline", () => {
@@ -19,21 +19,30 @@ describe("focus timer", () => {
     expect(remaining(resumed, 500_000)).toBe(24 * 60_000);
   });
 
-  it("ends a running session only once its deadline passes", () => {
+  it("moves to a break once a session's deadline passes, then back to focus", () => {
     const f = start(idle, 0);
     expect(settle(f, 25 * 60_000 - 1)).toBe(f);
-    expect(settle(f, 25 * 60_000).run.kind).toBe("done");
+    const rest = settle(f, 25 * 60_000);
+    expect(rest).toMatchObject({ mode: "break", run: { kind: "idle" } });
+    expect(remaining(rest, 0)).toBe(5 * 60_000);
+    expect(settle(start(rest, 0), Infinity)).toMatchObject({ mode: "focus", run: { kind: "idle" } });
     expect(settle(pause(f, 10), Infinity).run.kind).toBe("paused");
   });
 
-  it("starts a full session again after one ends", () => {
-    const done = settle(start(idle, 0), Infinity);
-    expect(remaining(start(done, 0), 0)).toBe(25 * 60_000);
+  it("keeps a length for each mode and the goal through changes", () => {
+    const f = setLength(setMode(setLength(reset(start(idle, 0)), 50), "break"), 10);
+    expect(f).toEqual({ goal: "ship it", mode: "break", minutes: { focus: 50, break: 10 }, run: { kind: "idle" } });
+    expect(setMode(start(f, 0), "focus").run.kind).toBe("idle");
   });
 
-  it("keeps the goal through reset and a length change", () => {
-    const f = setLength(reset(start(idle, 0)), 50);
-    expect(f).toEqual({ goal: "ship it", minutes: 50, run: { kind: "idle" } });
+  it("reads what the first version stored", () => {
+    expect(parse({ goal: "ship it", minutes: 50, run: { kind: "done" } })).toEqual({
+      goal: "ship it",
+      mode: "focus",
+      minutes: { focus: 50, break: 5 },
+      run: { kind: "idle" },
+    });
+    expect(parse(null).goal).toBe("");
   });
 
   it("rounds the clock up so the last second is not 0:00", () => {

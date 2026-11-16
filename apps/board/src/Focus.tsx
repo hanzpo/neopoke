@@ -1,13 +1,29 @@
 import { ArrowCounterClockwise, Pause, Play } from "@phosphor-icons/react";
 import { useEffect, type ReactNode } from "react";
 import { useHotkey } from "./hooks.ts";
-import { chime, clock, LENGTHS, pause, remaining, reset, setFocus, setLength, settle, start, total, useFocus, useNow } from "./focus.ts";
+import {
+  chime,
+  clock,
+  LENGTHS,
+  pause,
+  remaining,
+  reset,
+  setFocus,
+  setLength,
+  setMode,
+  settle,
+  start,
+  total,
+  useFocus,
+  useNow,
+  type Mode,
+} from "./focus.ts";
 import { IconButton, toast } from "./ui.tsx";
 
 const R = 140;
 const LOOP = 2 * Math.PI * R;
 
-/** One goal and a countdown. The goal is the only text on the page. */
+/** One goal and a countdown, with a break between sessions. */
 export function FocusView({ extra }: { extra: ReactNode }) {
   const f = useFocus();
   const now = useNow(f.run.kind === "running");
@@ -21,6 +37,19 @@ export function FocusView({ extra }: { extra: ReactNode }) {
       <header className="view-head">
         <h1 className="view-title">Focus</h1>
         <span className="grow" />
+        <div className="tabs" role="radiogroup" aria-label="Timer">
+          {(["focus", "break"] as Mode[]).map((m) => (
+            <button
+              key={m}
+              role="radio"
+              aria-checked={f.mode === m}
+              className={f.mode === m ? "on" : ""}
+              onClick={() => setFocus((x) => setMode(x, m))}
+            >
+              {m === "focus" ? "Focus" : "Break"}
+            </button>
+          ))}
+        </div>
         {extra}
       </header>
       <div className="view-body view-focus">
@@ -36,7 +65,7 @@ export function FocusView({ extra }: { extra: ReactNode }) {
           aria-label="Goal"
           spellCheck={false}
         />
-        <div className={`focus-dial ${f.run.kind}`}>
+        <div className={`focus-dial ${f.run.kind} ${f.mode}`}>
           <svg viewBox="0 0 300 300" aria-hidden>
             <circle className="focus-track" cx="150" cy="150" r={R} />
             <circle
@@ -54,14 +83,14 @@ export function FocusView({ extra }: { extra: ReactNode }) {
           </time>
         </div>
         <div className="focus-controls">
-          {(f.run.kind === "idle" || f.run.kind === "done") && (
+          {f.run.kind === "idle" && (
             <div className="tabs" role="radiogroup" aria-label="Length">
-              {LENGTHS.map((m) => (
+              {LENGTHS[f.mode].map((m) => (
                 <button
                   key={m}
                   role="radio"
-                  aria-checked={f.minutes === m}
-                  className={f.minutes === m ? "on" : ""}
+                  aria-checked={f.minutes[f.mode] === m}
+                  className={f.minutes[f.mode] === m ? "on" : ""}
                   onClick={() => setFocus((x) => setLength(x, m))}
                 >
                   {m}m
@@ -92,6 +121,7 @@ export function FocusClock({ title }: { title: string }) {
   const running = f.run.kind === "running";
   const now = useNow(running, 1000);
   const endsAt = f.run.kind === "running" ? f.run.endsAt : 0;
+  const mode = f.mode;
   useEffect(() => {
     if (!endsAt) return;
     // Time ran out while the page was closed: end it quietly.
@@ -100,14 +130,14 @@ export function FocusClock({ title }: { title: string }) {
     const t = setTimeout(() => {
       setFocus((x) => settle(x, Infinity));
       chime();
-      toast("Focus session done");
+      toast(mode === "focus" ? "Time for a break" : "Break's over");
     }, endsAt - Date.now());
     return () => clearTimeout(t);
-  }, [endsAt]);
+  }, [endsAt, mode]);
   const left = running || f.run.kind === "paused" ? clock(remaining(f, now)) : null;
   useEffect(() => {
-    document.title = left ? `${left} · ${title}` : title;
-  }, [left, title]);
+    document.title = left ? `${mode === "break" ? "Break " : ""}${left} · ${title}` : title;
+  }, [left, title, mode]);
   return null;
 }
 

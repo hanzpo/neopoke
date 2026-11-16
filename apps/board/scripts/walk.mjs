@@ -174,6 +174,13 @@ for (const [label, width, height] of [
       await page.keyboard.press(" ");
       await page.waitForSelector(".focus-dial.paused");
     });
+    await step("focus-break", async () => {
+      await open("&view=focus");
+      await page.click(".view-head .tabs button:has-text('Break')");
+      await page.waitForSelector(".focus-time:has-text('5:00')");
+      await page.keyboard.press(" ");
+      await page.waitForSelector(".focus-dial.break.running");
+    });
     await step("jobs-keys", async () => {
       await open("&view=jobs");
       await page.keyboard.press("j");

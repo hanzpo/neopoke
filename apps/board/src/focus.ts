@@ -1,16 +1,17 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
-/** A focus session: one goal and a countdown. Kept per device, like prefs, and shared
- *  between this browser's tabs. The clock is a deadline, not a counter, so it keeps
- *  time while the tab sleeps or the page is closed. */
-export type Run = { kind: "idle" } | { kind: "running"; endsAt: number } | { kind: "paused"; left: number } | { kind: "done" };
-export type Focus = { goal: string; minutes: number; run: Run };
+/** A focus session: one goal and a countdown, then a break. Kept per device, like
+ *  prefs, and shared between this browser's tabs. The clock is a deadline, not a
+ *  counter, so it keeps time while the tab sleeps or the page is closed. */
+export type Mode = "focus" | "break";
+export type Run = { kind: "idle" } | { kind: "running"; endsAt: number } | { kind: "paused"; left: number };
+export type Focus = { goal: string; mode: Mode; minutes: Record<Mode, number>; run: Run };
 
-export const LENGTHS = [15, 25, 50];
+export const LENGTHS: Record<Mode, number[]> = { focus: [15, 25, 50], break: [5, 10, 15] };
 const KEY = "focus";
-const DEFAULT: Focus = { goal: "", minutes: 25, run: { kind: "idle" } };
+const DEFAULT: Focus = { goal: "", mode: "focus", minutes: { focus: 25, break: 5 }, run: { kind: "idle" } };
 
-export const total = (f: Focus) => f.minutes * 60_000;
+export const total = (f: Focus) => f.minutes[f.mode] * 60_000;
 
 export function remaining(f: Focus, now: number): number {
   switch (f.run.kind) {
@@ -20,8 +21,6 @@ export function remaining(f: Focus, now: number): number {
       return Math.max(0, f.run.endsAt - now);
     case "paused":
       return f.run.left;
-    case "done":
-      return 0;
   }
 }
 
@@ -36,11 +35,18 @@ export function pause(f: Focus, now: number): Focus {
 
 export const reset = (f: Focus): Focus => ({ ...f, run: { kind: "idle" } });
 
-export const setLength = (f: Focus, minutes: number): Focus => ({ ...f, minutes, run: { kind: "idle" } });
+export const setMode = (f: Focus, mode: Mode): Focus => (f.mode === mode ? f : { ...f, mode, run: { kind: "idle" } });
 
-/** A running session whose deadline has passed is done. */
+export const setLength = (f: Focus, minutes: number): Focus => ({
+  ...f,
+  minutes: { ...f.minutes, [f.mode]: minutes },
+  run: { kind: "idle" },
+});
+
+/** A running timer whose deadline has passed hands over to the other mode: focus to a
+ *  break, a break back to focus. */
 export const settle = (f: Focus, now: number): Focus =>
-  f.run.kind === "running" && now >= f.run.endsAt ? { ...f, run: { kind: "done" } } : f;
+  f.run.kind === "running" && now >= f.run.endsAt ? { ...f, mode: f.mode === "focus" ? "break" : "focus", run: { kind: "idle" } } : f;
 
 /** 1500000 → "25:00". Rounds up, so the last second reads 0:01 and not 0:00. */
 export function clock(ms: number): string {
@@ -48,18 +54,28 @@ export function clock(ms: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function valid(v: unknown): v is Focus {
-  if (!v || typeof v !== "object") return false;
-  const f = v as Focus;
-  return (
-    typeof f.goal === "string" && typeof f.minutes === "number" && !!f.run && ["idle", "running", "paused", "done"].includes(f.run.kind)
-  );
+/** Reads what was stored, filling in what an older version didn't keep. */
+export function parse(v: unknown): Focus {
+  if (!v || typeof v !== "object") return DEFAULT;
+  const o = v as Record<string, unknown>;
+  const run = o.run as Run | undefined;
+  const minutes = o.minutes;
+  return {
+    goal: typeof o.goal === "string" ? o.goal : "",
+    mode: o.mode === "break" ? "break" : "focus",
+    minutes:
+      typeof minutes === "number"
+        ? { ...DEFAULT.minutes, focus: minutes }
+        : minutes && typeof minutes === "object"
+          ? { ...DEFAULT.minutes, ...(minutes as Record<Mode, number>) }
+          : DEFAULT.minutes,
+    run: run && (run.kind === "running" || run.kind === "paused") ? run : { kind: "idle" },
+  };
 }
 
 function read(): Focus {
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? "null");
-    return valid(v) ? v : DEFAULT;
+    return parse(JSON.parse(localStorage.getItem(KEY) ?? "null"));
   } catch {
     return DEFAULT;
   }

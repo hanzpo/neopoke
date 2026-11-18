@@ -307,7 +307,7 @@ function Conversation({
               </div>
             </div>
           )}
-          {working && <div className="thinking-line">{durable ? who : "The worker"} is working…</div>}
+          {working && <div className="thinking-line">{(durable && task.progress) || `${durable ? who : "The worker"} is working`}…</div>}
         </div>
       </StickyScroll>
       <div className="thread compose">

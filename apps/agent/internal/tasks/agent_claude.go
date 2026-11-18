@@ -97,6 +97,17 @@ func (claudeAgent) Title(raw, _ string, _ ReadFile) string  { return AITitle(raw
 func (claudeAgent) Limits(string) *usage.Limits             { return nil }
 func (claudeAgent) LiveReply(screen string) string          { return LiveReply(screen) }
 
+// Busy reads Claude Code's footer, the last lines of its screen: its mode line ends in
+// "esc to interrupt" while a turn runs. A dialog or menu replaces the footer.
+func (claudeAgent) Busy(screen string) (bool, bool) {
+	lines := strings.Split(strings.TrimRight(screen, " \n"), "\n")
+	tail := strings.Join(lines[max(0, len(lines)-4):], "\n")
+	if !strings.Contains(tail, "shift+tab to cycle") && !strings.Contains(tail, "? for shortcuts") {
+		return false, false
+	}
+	return strings.Contains(tail, "esc to interrupt"), true
+}
+
 // SignedOut is Claude Code's error when its OAuth login has lapsed and won't refresh.
 func (claudeAgent) SignedOut(screen string) bool {
 	tail := screen[max(0, len(screen)-2000):]

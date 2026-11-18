@@ -36,6 +36,8 @@ const Session = "neopoke-agent"
 const (
 	staleNote  = "Waiting a day for instructions"
 	wrappingUp = "Wrapping up"
+	continuing = "Continuing in the background"
+	idleNote   = "Idle at its prompt; awaiting instructions"
 )
 
 // DurableOptions are the durable controller's dependencies and callbacks.
@@ -79,6 +81,9 @@ type DurableOptions struct {
 	Quiet time.Duration
 	// Settle is how long a stop must stand (no new turn, no subagent) before it is announced (20s).
 	Settle time.Duration
+	// Background is how long a turn Jev judged still going may sit idle at its prompt
+	// before the watchdog treats it as finished (30m).
+	Background time.Duration
 }
 
 // needsHanz are the notification types that mean the agent is waiting on Hanz.
@@ -203,6 +208,8 @@ type DurableTasks struct {
 	lostNotes map[int64]string
 	// reviving are the tasks whose agent is being restarted, closed when it is done.
 	reviving map[int64]chan struct{}
+	// idle are the running tasks the watchdog last saw idle at their prompt.
+	idle map[int64]bool
 }
 
 // NewDurableTasks makes the durable controller.
@@ -214,6 +221,7 @@ func NewDurableTasks(opts DurableOptions) *DurableTasks {
 		settling:  map[int64]*settleTimer{},
 		lostNotes: map[int64]string{},
 		reviving:  map[int64]chan struct{}{},
+		idle:      map[int64]bool{},
 	}
 }
 
@@ -641,6 +649,7 @@ func (d *DurableTasks) Hook(id int64, token string, body HookBody) bool {
 	}
 	at := db.Now()
 	d.d.Store.SetDurable(id, DurableFields{LastHookAt: &at})
+	d.forgetIdle(id)
 	ev := body.HookEventName
 	// Only new work cancels a stop that has not been announced yet. Claude Code's own helper
 	// agents send a SubagentStop (with no SubagentStart) right after a turn that used tools.
@@ -740,7 +749,7 @@ func (d *DurableTasks) onStop(t *Task, last string) {
 		verdict = fallback()
 	}
 	if verdict == VerdictContinuing {
-		d.running(t.ID, "Continuing in the background")
+		d.running(t.ID, continuing)
 		return
 	}
 	// Announce only if the stop stands: background work that finishes makes the agent resume
@@ -826,6 +835,7 @@ func (d *DurableTasks) Message(id int64, text string, pictures []Picture) (strin
 		return "", err
 	}
 	d.d.Store.Event(id, "steer", text)
+	d.forgetIdle(id)
 	if t.Status != Running {
 		d.d.Store.SetStatus(id, Running, StatusFields{Progress: working(t)})
 	}
@@ -1027,14 +1037,7 @@ func (d *DurableTasks) Tick(now time.Time) {
 		// A daemon restart (a deploy) loses the settle timer of a stop it had not announced yet.
 		heard, ok := parseTime(t.LastHookAt)
 		if t.Status == Running && Str(t.Progress) == wrappingUp && !d.isSettling(t.ID) && ok && now.Sub(heard) >= time.Minute {
-			entries, _ := d.Transcript(t.ID, 0)
-			said := ""
-			for _, e := range entries {
-				if e.Role == "assistant" && e.Kind == "text" {
-					said = e.Text
-				}
-			}
-			d.onStop(t, said)
+			d.onStop(t, d.lastSaid(t.ID))
 			continue
 		}
 		since := t.LastHookAt
@@ -1063,12 +1066,16 @@ func (d *DurableTasks) Tick(now time.Time) {
 		}
 		last, ok := parseTime(since)
 		if ok && now.Sub(last) >= time.Minute {
-			if a, can := AgentOf(t).(signedOut); can {
-				if screen, _ := d.Capture(t.ID, 0, 40); a.SignedOut(screen) {
-					d.block(t, a.Name()+" is logged out on "+hostLabel(t)+". Sign it in from this task, then tell it to carry on.")
-					continue
-				}
+			screen, _ := d.Capture(t.ID, 0, 40)
+			if a, can := AgentOf(t).(signedOut); can && a.SignedOut(screen) {
+				d.block(t, a.Name()+" is logged out on "+hostLabel(t)+". Sign it in from this task, then tell it to carry on.")
+				continue
 			}
+			if d.settleIdle(t, screen, now.Sub(last)) {
+				continue
+			}
+		} else {
+			d.forgetIdle(t.ID)
 		}
 		if !d.jevConfigured() {
 			continue
@@ -1100,6 +1107,71 @@ func (d *DurableTasks) Tick(now time.Time) {
 			d.block(t, AgentOf(t).Name()+" looks stuck at a prompt:\n"+strings.Join(lines, "\n"))
 		}
 	}
+}
+
+// turnReader is an agent that can tell from its screen whether a turn is running. known
+// is false when the screen shows something else (a dialog, a menu, a shell).
+type turnReader interface {
+	Agent
+	Busy(screen string) (busy, known bool)
+}
+
+// settleIdle catches a running task whose agent sits idle at its prompt, which hooks
+// alone miss: an agent relaunched by hand without neopoke's hooks, a message that never
+// reached the prompt, or Jev reading a finished turn as still going. It needs two looks a
+// tick apart, and gives a turn Jev judged still going the Background period first. True
+// when it settled the task.
+func (d *DurableTasks) settleIdle(t *Task, screen string, silent time.Duration) bool {
+	a, can := AgentOf(t).(turnReader)
+	busy, known := false, false
+	if can {
+		busy, known = a.Busy(screen)
+	}
+	if !known || busy || d.isSettling(t.ID) || d.agentCount(t.ID) > 0 {
+		d.forgetIdle(t.ID)
+		return false
+	}
+	if Str(t.Progress) == continuing && silent < orDefault(d.d.Background, 30*time.Minute) {
+		return false
+	}
+	d.mu.Lock()
+	seen := d.idle[t.ID]
+	d.idle[t.ID] = true
+	d.mu.Unlock()
+	if !seen {
+		return false
+	}
+	d.forgetIdle(t.ID)
+	said := d.lastSaid(t.ID)
+	if said == "" || said == Str(t.Result) {
+		// Nothing new to announce: its last reply was announced already.
+		d.d.Store.Move(t.ID, Awaiting, StatusFields{Progress: idleNote}, Running)
+		return true
+	}
+	verdict := VerdictFinished
+	if endsInQuestion.MatchString(jsTrim(said)) {
+		verdict = VerdictNeedsHanz
+	}
+	d.settleStop(t, said, verdict)
+	return true
+}
+
+func (d *DurableTasks) forgetIdle(id int64) {
+	d.mu.Lock()
+	delete(d.idle, id)
+	d.mu.Unlock()
+}
+
+// lastSaid is the last text the agent wrote in its transcript.
+func (d *DurableTasks) lastSaid(id int64) string {
+	entries, _ := d.Transcript(id, 0)
+	said := ""
+	for _, e := range entries {
+		if e.Role == "assistant" && e.Kind == "text" {
+			said = e.Text
+		}
+	}
+	return said
 }
 
 // agentGone reports whether the task's agent block holds a bare shell.

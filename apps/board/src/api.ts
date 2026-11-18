@@ -291,8 +291,13 @@ export function client(token: string) {
       throw new UnreachableError("Can't reach neo. Is this device on Tailscale?");
     }
     if (res.status === 401) throw new AuthError("signed out");
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error ?? `${res.status}`);
+    const text = await res.text().catch(() => null);
+    let data: { error?: string } | null = null;
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {}
+    if (!res.ok) throw new Error(data?.error ?? `${res.status}`);
+    if (!data) throw new Error("Neo's reply was cut off. Try again.");
     return data as T;
   }
   const readerQuery = (f: ReaderFilter) =>

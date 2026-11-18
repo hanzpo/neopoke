@@ -20,8 +20,12 @@ type Reader struct {
 }
 
 func NewReader(url, envFile string) *Reader {
-	return &Reader{URL: strings.TrimRight(url, "/"), EnvFile: envFile, Client: &http.Client{Timeout: 30 * time.Second}}
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.ResponseHeaderTimeout = readerHeaderTimeout
+	return &Reader{URL: strings.TrimRight(url, "/"), EnvFile: envFile, Client: &http.Client{Transport: t}}
 }
+
+var readerHeaderTimeout = 30 * time.Second
 
 func (rd *Reader) password() string {
 	raw, err := os.ReadFile(rd.EnvFile)
@@ -55,8 +59,10 @@ func (rd *Reader) handle(w http.ResponseWriter, r *http.Request, cors map[string
 		return err
 	}
 	req.SetBasicAuth("hanz", pw)
-	if ct := r.Header.Get("content-type"); ct != "" {
-		req.Header.Set("content-type", ct)
+	for _, k := range []string{"content-type", "accept-encoding"} {
+		if v := r.Header.Get(k); v != "" {
+			req.Header.Set(k, v)
+		}
 	}
 	res, err := rd.Client.Do(req)
 	if err != nil {
@@ -69,7 +75,9 @@ func (rd *Reader) handle(w http.ResponseWriter, r *http.Request, cors map[string
 			ErrorMessage string `json:"error_message"`
 		}
 		raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
-		if json.Unmarshal(raw, &msg) != nil || msg.ErrorMessage == "" {
+		if res.Header.Get("content-encoding") != "" {
+			msg.ErrorMessage = http.StatusText(res.StatusCode)
+		} else if json.Unmarshal(raw, &msg) != nil || msg.ErrorMessage == "" {
 			msg.ErrorMessage = strings.TrimSpace(string(raw))
 		}
 		send(res.StatusCode, map[string]string{"error": msg.ErrorMessage})
@@ -79,8 +87,10 @@ func (rd *Reader) handle(w http.ResponseWriter, r *http.Request, cors map[string
 	for k, v := range cors {
 		h.Set(k, v)
 	}
-	if ct := res.Header.Get("content-type"); ct != "" {
-		h.Set("content-type", ct)
+	for _, k := range []string{"content-type", "content-encoding", "vary"} {
+		if v := res.Header.Get(k); v != "" {
+			h.Set(k, v)
+		}
 	}
 	h.Set("cache-control", "no-store")
 	w.WriteHeader(res.StatusCode)

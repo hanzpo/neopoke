@@ -48,13 +48,15 @@ type fakeRex struct {
 	fail error
 	// failOnce fails the next call of a command ("block ls") with the error.
 	failOnce map[string]error
+	// bare are blocks whose shell runs nothing, until something is typed into them.
+	bare map[string]bool
 }
 
 func newFakeRex(screens []string) *fakeRex {
 	if screens == nil {
 		screens = []string{readyScreen}
 	}
-	return &fakeRex{windows: map[string][]string{}, rows: 50, screens: screens}
+	return &fakeRex{windows: map[string][]string{}, rows: 50, screens: screens, bare: map[string]bool{}}
 }
 
 func (f *fakeRex) id(kind string) string {
@@ -139,7 +141,19 @@ func (f *fakeRex) run(args []string, input string) (string, error) {
 		if args[4] == "com.superlogical.terminal.size" {
 			return fmt.Sprintf(`{"columns":200,"rows":%d}`, f.rows), nil
 		}
+		if args[4] == "com.superlogical.terminal.process" {
+			var req struct {
+				BlockID string `json:"block_id"`
+			}
+			json.Unmarshal([]byte(args[5]), &req)
+			if f.bare[req.BlockID] {
+				return `{"child":{"pid":10,"name":"bash"},"foreground":{"pid":10,"name":"bash"}}`, nil
+			}
+			return `{"child":{"pid":10,"name":"bash"},"foreground":{"pid":20,"name":"claude"}}`, nil
+		}
 		return "{}", nil
+	case "send":
+		delete(f.bare, flagValue(args, "-b"))
 	case "capture":
 		s := f.screens[0]
 		if len(f.screens) > 1 {

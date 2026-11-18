@@ -24,6 +24,9 @@ func (claudeAgent) Command(l Launch) string {
 	if l.Model != "" {
 		cmd += " --model " + Shq(l.Model)
 	}
+	if l.Session != "" {
+		cmd += " --resume " + Shq(l.Session)
+	}
 	return cmd
 }
 

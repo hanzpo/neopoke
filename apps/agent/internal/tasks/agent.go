@@ -22,6 +22,8 @@ type Launch struct {
 	Token  string
 	Repo   string
 	Model  string
+	// Session is the agent's own session to resume; "" starts a new one.
+	Session string
 }
 
 type Agent interface {

@@ -21,7 +21,11 @@ var codexHookEvents = []string{"SessionStart", "UserPromptSubmit", "Stop", "Perm
 func (codexAgent) Command(l Launch) string {
 	// Hooks from the command line are not in ~/.codex's trust list, hence the bypass. The
 	// update check would stop at a question before the prompt.
-	parts := []string{"codex", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust", "--enable", "hooks", "-c", "check_for_update_on_startup=false"}
+	parts := []string{"codex"}
+	if l.Session != "" {
+		parts = append(parts, "resume", Shq(l.Session))
+	}
+	parts = append(parts, "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust", "--enable", "hooks", "-c", "check_for_update_on_startup=false")
 	if l.Model != "" {
 		parts = append(parts, "-m", Shq(l.Model))
 	}

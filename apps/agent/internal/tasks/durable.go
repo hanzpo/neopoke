@@ -201,6 +201,8 @@ type DurableTasks struct {
 	settling map[int64]*settleTimer
 	// lostNotes is the last host-lost note announced per task, so Hanz is not told repeatedly.
 	lostNotes map[int64]string
+	// reviving are the tasks whose agent is being restarted, closed when it is done.
+	reviving map[int64]chan struct{}
 }
 
 // NewDurableTasks makes the durable controller.
@@ -211,6 +213,7 @@ func NewDurableTasks(opts DurableOptions) *DurableTasks {
 		agents:    map[int64]map[string]bool{},
 		settling:  map[int64]*settleTimer{},
 		lostNotes: map[int64]string{},
+		reviving:  map[int64]chan struct{}{},
 	}
 }
 
@@ -242,6 +245,12 @@ func (d *DurableTasks) isStarting(id int64) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.starting[id]
+}
+
+func (d *DurableTasks) isReviving(id int64) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.reviving[id] != nil
 }
 
 func (d *DurableTasks) agentCount(id int64) int {
@@ -796,6 +805,13 @@ func (d *DurableTasks) Message(id int64, text string, pictures []Picture) (strin
 	if t.Status == Queued || d.isStarting(id) {
 		return fmt.Sprintf("task #%d has not started yet", id), nil
 	}
+	// Into a bare shell the message would run as a command.
+	if _, err := d.revive(t); err != nil {
+		return "", err
+	}
+	if t = d.d.Store.Get(id); t == nil {
+		return fmt.Sprintf("no task #%d", id), nil
+	}
 	host := hostOf(t)
 	text = withMarkers(text, pictures)
 	block, err := d.blockOf(t, 0)
@@ -1004,6 +1020,10 @@ func (d *DurableTasks) Tick(now time.Time) {
 	quiet := orDefault(d.d.Quiet, time.Hour)
 	stale := orDefault(d.d.Stale, 24*time.Hour)
 	for _, t := range d.d.Store.LiveDurable() {
+		if (t.Status == Running || t.Status == Blocked || t.Status == Awaiting) && !d.isStarting(t.ID) && !d.isReviving(t.ID) && d.agentGone(t) {
+			go d.revive(t)
+			continue
+		}
 		// A daemon restart (a deploy) loses the settle timer of a stop it had not announced yet.
 		heard, ok := parseTime(t.LastHookAt)
 		if t.Status == Running && Str(t.Progress) == wrappingUp && !d.isSettling(t.ID) && ok && now.Sub(heard) >= time.Minute {
@@ -1080,6 +1100,77 @@ func (d *DurableTasks) Tick(now time.Time) {
 			d.block(t, AgentOf(t).Name()+" looks stuck at a prompt:\n"+strings.Join(lines, "\n"))
 		}
 	}
+}
+
+// agentGone reports whether the task's agent block holds a bare shell.
+func (d *DurableTasks) agentGone(t *Task) bool {
+	block, err := d.blockOf(t, 0)
+	if err != nil {
+		return false
+	}
+	bare, err := d.term(t).Bare(block)
+	return err == nil && bare
+}
+
+// revive starts the agent again in its block when the block holds a bare shell: the agent
+// quit, or a Rex restart restored the window without it. It resumes the agent's own
+// session, so the window shows the same conversation, under the task's hook token. A turn
+// it was in the middle of is lost, so a running or blocked task waits for instructions.
+// True when it restarted the agent; a second caller waits for the first.
+func (d *DurableTasks) revive(t *Task) (bool, error) {
+	d.mu.Lock()
+	if wait := d.reviving[t.ID]; wait != nil {
+		d.mu.Unlock()
+		<-wait
+		return false, nil
+	}
+	done := make(chan struct{})
+	d.reviving[t.ID] = done
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		delete(d.reviving, t.ID)
+		d.mu.Unlock()
+		close(done)
+	}()
+	rx := d.term(t)
+	block, err := d.blockOf(t, 0)
+	if err != nil {
+		return false, err
+	}
+	if bare, err := rx.Bare(block); err != nil || !bare {
+		return false, nil
+	}
+	host := hostOf(t)
+	cfg := d.d.Hosts[host]
+	cwd := Str(t.Cwd)
+	if t.Cwd == nil {
+		cwd = cfg.WorkRoot
+	}
+	a := AgentOf(t)
+	session := Str(t.AgentSession)
+	launch := Launch{TaskID: t.ID, Base: cfg.HookBase(), Token: Str(t.HookToken), Repo: cfg.Repo, Model: d.model(a.ID()), Session: session}
+	if err := d.run(rx, block, CdCommand(cwd)+" && "+a.Command(launch)); err != nil {
+		return false, err
+	}
+	if err := d.waitReady(rx, block, a, host); err != nil {
+		return false, err
+	}
+	if session == "" {
+		text, err := d.localize(host, FirstPrompt(t))
+		if err != nil {
+			return false, err
+		}
+		if err := d.paste(rx, block, text); err != nil {
+			return false, err
+		}
+		d.d.Store.Event(t.ID, "message", a.Name()+" was gone from the window; started it again")
+		d.running(t.ID, working(t))
+		return true, nil
+	}
+	d.d.Store.Event(t.ID, "message", a.Name()+" was gone from the window; resumed its session")
+	d.d.Store.Move(t.ID, Awaiting, StatusFields{Progress: a.Name() + " restarted; its last turn was cut off"}, Running, Blocked)
+	return true, nil
 }
 
 // signedOut is an agent that can tell from its screen that its login has lapsed.

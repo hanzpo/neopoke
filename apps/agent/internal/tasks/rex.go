@@ -199,6 +199,22 @@ func (r *Rex) Capture(block string, history int) (string, error) {
 	return strings.Join(lines, "\n") + "\n", nil
 }
 
+// Bare reports whether a block's shell has nothing running in it: the program typed into
+// it exited, or Rex restarted and restored the block as a new shell.
+func (r *Rex) Bare(block string) (bool, error) {
+	type proc struct {
+		PID int `json:"pid"`
+	}
+	var p struct {
+		Child      *proc `json:"child"`
+		Foreground *proc `json:"foreground"`
+	}
+	if err := r.call(block, "com.superlogical.terminal.process", map[string]any{}, &p); err != nil {
+		return false, err
+	}
+	return p.Child != nil && p.Foreground != nil && p.Foreground.PID == p.Child.PID, nil
+}
+
 // CloseBlock closes a block and whatever runs in it.
 func (r *Rex) CloseBlock(block string) error {
 	_, err := r.run([]string{"block", "close", "-s", Session, block}, "")

@@ -22,8 +22,12 @@ func (openCodeAgent) Command(l Launch) string {
 		config["model"] = l.Model
 	}
 	raw, _ := json.Marshal(config)
-	return fmt.Sprintf("NEOPOKE_HOOK_URL=%s NEOPOKE_HOOK_TOKEN=%s NEOPOKE_TASK=%d OPENCODE_CONFIG_DIR=%s OPENCODE_CONFIG_CONTENT=%s opencode --standalone --auto",
-		Shq(l.hookURL()), Shq(l.Token), l.TaskID, ShPath(l.Repo+"/apps/agent/opencode"), Shq(string(raw)))
+	resume := ""
+	if l.Session != "" {
+		resume = " --session " + Shq(l.Session)
+	}
+	return fmt.Sprintf("NEOPOKE_HOOK_URL=%s NEOPOKE_HOOK_TOKEN=%s NEOPOKE_TASK=%d OPENCODE_CONFIG_DIR=%s OPENCODE_CONFIG_CONTENT=%s opencode --standalone --auto%s",
+		Shq(l.hookURL()), Shq(l.Token), l.TaskID, ShPath(l.Repo+"/apps/agent/opencode"), Shq(string(raw)), resume)
 }
 
 var openCodeReadyRe = regexp.MustCompile(`Ask anything`)

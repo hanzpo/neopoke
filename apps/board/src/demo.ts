@@ -590,8 +590,9 @@ export function demoClient(): Api {
       return {
         send: (m: { t: string; data?: string }) => {
           if (m.t !== "input" || !m.data) return;
-          text += m.data === "\r" ? "\r\n" : m.data;
-          on({ t: "screen", vt: text });
+          const out = m.data === "\r" ? "\r\n" : m.data;
+          text += out;
+          on({ t: "out", data: new TextEncoder().encode(out) });
         },
         close: () => {},
         onMessage: (fn: (m: TermIn) => void) => {

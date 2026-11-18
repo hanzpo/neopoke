@@ -566,15 +566,10 @@ function TermView({ api, task, pane }: { api: Api; task: number; pane: number })
       conn.onState((open) => {
         if (open) size();
       });
-      const scrollback = () => (term as unknown as { getScrollbackLength: () => number }).getScrollbackLength();
       conn.onMessage((m) => {
-        if (m.t === "error") return setError(m.error ?? "");
-        if (m.t !== "screen") return;
-        const up = term.viewportY;
-        const before = scrollback();
-        term.write("\x1bc" + (m.vt ?? ""), () => {
-          if (up > 0) term.scrollLines(-(up + scrollback() - before));
-        });
+        if (m.t === "error") return setError(m.error);
+        if (m.t === "out") return term.write(m.data);
+        term.write("\x1bc" + m.vt);
       });
       term.onData((data) => conn.send({ t: "input", data }));
       let wheel = 0;

@@ -5,6 +5,7 @@
 package tasks
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,7 +40,8 @@ type RexRunner func(args []string, input string) (string, error)
 
 // Rex is the Rex server on one host.
 type Rex struct {
-	run RexRunner
+	run  RexRunner
+	dial RexDial
 }
 
 // NewRex drives Rex through run.
@@ -47,7 +49,7 @@ func NewRex(run RexRunner) *Rex { return &Rex{run: run} }
 
 // HostRex runs Rex on the host. timeout 0 means 15s.
 func HostRex(cfg HostConfig, timeout time.Duration) *Rex {
-	return NewRex(func(args []string, input string) (string, error) {
+	r := NewRex(func(args []string, input string) (string, error) {
 		// Never start a server of our own: a Mac without Rex running is asleep, as far as
 		// neopoke cares, and the task stays queued. On EC2 systemd keeps one running.
 		args = append(append([]string{}, args...), "--autostart=false")
@@ -62,6 +64,31 @@ func HostRex(cfg HostConfig, timeout time.Duration) *Rex {
 		}
 		return out, err
 	})
+	r.dial = HostRexDial(cfg)
+	return r
+}
+
+// WithDial lets a Rex open live connections through dial.
+func (r *Rex) WithDial(dial RexDial) *Rex {
+	r.dial = dial
+	return r
+}
+
+// TermStream is a live terminal block (rexlive.go).
+type TermStream interface {
+	Read(ctx context.Context) ([]byte, error)
+	CaptureVT(ctx context.Context) (string, error)
+	Type(ctx context.Context, text string) error
+	Resize(ctx context.Context, cols, rows int) error
+	Close()
+}
+
+// OpenTerm streams a block of the task session live.
+func (r *Rex) OpenTerm(ctx context.Context, block string) (TermStream, error) {
+	if r.dial == nil {
+		return nil, errors.New("no live connection to this host's Rex")
+	}
+	return OpenRexTerm(ctx, r.dial, Session, block)
 }
 
 // EnsureSession makes the session unless it is there already.
@@ -236,13 +263,17 @@ func (r *Rex) size(block string) {
 // CaptureVT is a block's screen and recent scrollback as escape sequences that redraw it
 // with its colors, modes and cursor, for a terminal emulator to show. Long scrollback is
 // cut to its last vtTail bytes at a line break, keeping the modes set at the start.
-func (r *Rex) CaptureVT(block string) (string, error) {
+func (r *Rex) CaptureVT(block string) (string, error) { return captureVT(block, r.call) }
+
+type blockCall func(block, method string, args map[string]any, out any) error
+
+func captureVT(block string, call blockCall) (string, error) {
 	var head struct {
 		Content string `json:"content"`
 		ID      int64  `json:"id"`
 		Total   int    `json:"total"`
 	}
-	if err := r.call(block, "com.superlogical.terminal.format", map[string]any{
+	if err := call(block, "com.superlogical.terminal.format", map[string]any{
 		"format": "vt", "max_bytes": vtTail, "extra_cursor": true, "extra_modes": true,
 		"extra_style": true, "extra_scrolling_region": true,
 	}, &head); err != nil {
@@ -257,7 +288,7 @@ func (r *Rex) CaptureVT(block string) (string, error) {
 			Data string `json:"data"`
 			EOF  bool   `json:"eof"`
 		}
-		if err := r.call(block, "com.superlogical.terminal.blob_read", map[string]any{"id": head.ID, "offset": off, "max_bytes": 983040}, &part); err != nil {
+		if err := call(block, "com.superlogical.terminal.blob_read", map[string]any{"id": head.ID, "offset": off, "max_bytes": 983040}, &part); err != nil {
 			return "", err
 		}
 		tail.WriteString(part.Data)

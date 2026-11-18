@@ -72,25 +72,27 @@ func Shq(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// hostArgv is the command line that runs bin with args on the host. SSH joins argv into
+// one remote command line, so it is quoted here.
+func hostArgv(cfg HostConfig, bin string, args []string) []string {
+	argv := append([]string{}, cfg.Prefix...)
+	if len(cfg.Prefix) > 0 && cfg.Prefix[0] == "ssh" {
+		words := make([]string, 0, len(args)+1)
+		for _, w := range append([]string{bin}, args...) {
+			words = append(words, Shq(w))
+		}
+		return append(argv, strings.Join(words, " "))
+	}
+	return append(append(argv, bin), args...)
+}
+
 // HostRun runs a program on the host as the durable-task user (sudo on EC2, SSH to
 // the Mac). timeout 0 means 15s.
 func HostRun(cfg HostConfig, bin string, args []string, input []byte, timeout time.Duration) (string, error) {
 	if timeout == 0 {
 		timeout = 15 * time.Second
 	}
-	// SSH joins argv into one remote command line, so quote it ourselves.
-	remote := len(cfg.Prefix) > 0 && cfg.Prefix[0] == "ssh"
-	argv := append([]string{}, cfg.Prefix...)
-	if remote {
-		words := make([]string, 0, len(args)+1)
-		for _, w := range append([]string{bin}, args...) {
-			words = append(words, Shq(w))
-		}
-		argv = append(argv, strings.Join(words, " "))
-	} else {
-		argv = append(argv, bin)
-		argv = append(argv, args...)
-	}
+	argv := hostArgv(cfg, bin, args)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)

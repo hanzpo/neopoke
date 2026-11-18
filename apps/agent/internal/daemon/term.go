@@ -9,20 +9,18 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
 )
 
-// TermPane is a task pane as a terminal: its screen as escape sequences, typed input and
-// its size.
+// TermPane opens a task pane as a live terminal.
 type TermPane interface {
-	CaptureVT(block string) (string, error)
-	Type(block, text string) error
-	Resize(block string, cols, rows int) error
+	OpenTerm(ctx context.Context, block string) (tasks.TermStream, error)
 }
 
-// serveTerm streams a pane's screen to a terminal emulator on the board and types what
-// Hanz types into it. Rex's live output stream isn't public, so the screen is captured
-// whenever it may have changed (often right after input, rarely when idle) and sent
-// only when it did.
+// serveTerm streams a pane to a terminal emulator on the board and types what Hanz types
+// into it. The board gets the screen once as a text message, then the program's output
+// as binary messages as Rex streams it.
 func serveTerm(w http.ResponseWriter, r *http.Request, rx TermPane, block string) error {
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"bearer"}, InsecureSkipVerify: true})
 	if err != nil {
@@ -31,13 +29,50 @@ func serveTerm(w http.ResponseWriter, r *http.Request, rx TermPane, block string
 	defer ws.CloseNow()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	poke := make(chan struct{}, 1)
-	wake := func() {
+	fail := func(err error) error {
+		msg, _ := json.Marshal(map[string]string{"t": "error", "error": err.Error()})
+		ws.Write(r.Context(), websocket.MessageText, msg)
+		return nil
+	}
+	slow := time.AfterFunc(20*time.Second, cancel)
+	term, err := rx.OpenTerm(ctx, block)
+	if err != nil {
+		return fail(err)
+	}
+	defer term.Close()
+	out := make(chan []byte, 256)
+	readErr := make(chan error, 1)
+	go func() {
+		defer close(out)
+		for {
+			b, err := term.Read(ctx)
+			if err != nil {
+				readErr <- err
+				return
+			}
+			out <- b
+		}
+	}()
+	screen, err := term.CaptureVT(ctx)
+	if !slow.Stop() || err != nil {
+		if err == nil {
+			err = context.DeadlineExceeded
+		}
+		return fail(err)
+	}
+	// Output that came in while the screen was captured is mostly in it already.
+	for drained := false; !drained; {
 		select {
-		case poke <- struct{}{}:
+		case <-out:
 		default:
+			drained = true
 		}
 	}
+	msg, _ := json.Marshal(map[string]string{"t": "screen", "vt": screen})
+	if ws.Write(ctx, websocket.MessageText, msg) != nil {
+		return nil
+	}
+
 	var mu sync.Mutex
 	var pending strings.Builder
 	typed := make(chan struct{}, 1)
@@ -49,8 +84,7 @@ func serveTerm(w http.ResponseWriter, r *http.Request, rx TermPane, block string
 			pending.Reset()
 			mu.Unlock()
 			if text != "" {
-				rx.Type(block, text)
-				wake()
+				term.Type(ctx, text)
 			}
 			if !open {
 				return
@@ -84,43 +118,25 @@ func serveTerm(w http.ResponseWriter, r *http.Request, rx TermPane, block string
 				}
 			case "resize":
 				if m.Cols >= 20 && m.Rows >= 5 && m.Cols <= 400 && m.Rows <= 200 {
-					rx.Resize(block, m.Cols, m.Rows)
+					term.Resize(ctx, m.Cols, m.Rows)
 				}
 			}
-			wake()
 		}
 	}()
-	last := ""
-	lastChange := time.Now()
-	lastInput := time.Now()
 	for {
-		screen, err := rx.CaptureVT(block)
-		if err != nil {
-			msg, _ := json.Marshal(map[string]string{"t": "error", "error": err.Error()})
-			ws.Write(ctx, websocket.MessageText, msg)
-			return nil
-		}
-		if screen != last {
-			last, lastChange = screen, time.Now()
-			msg, _ := json.Marshal(map[string]string{"t": "screen", "vt": screen})
-			if ws.Write(ctx, websocket.MessageText, msg) != nil {
+		select {
+		case b, ok := <-out:
+			if !ok {
+				if err := <-readErr; ctx.Err() == nil {
+					return fail(err)
+				}
 				return nil
 			}
-		}
-		wait := 250 * time.Millisecond
-		switch {
-		case time.Since(lastInput) < 2*time.Second:
-			wait = 80 * time.Millisecond
-		case time.Since(lastChange) > 10*time.Second:
-			wait = time.Second
-		}
-		select {
+			if ws.Write(ctx, websocket.MessageBinary, b) != nil {
+				return nil
+			}
 		case <-ctx.Done():
 			return nil
-		case <-poke:
-			lastInput = time.Now()
-			time.Sleep(40 * time.Millisecond)
-		case <-time.After(wait):
 		}
 	}
 }

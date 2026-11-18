@@ -257,7 +257,7 @@ export type LiveIn =
   | { t: "error"; error: string }
   | { t: "gone" };
 /** One open connection to a live tab. */
-export type TermIn = { t: "screen" | "error"; vt?: string; error?: string };
+export type TermIn = { t: "screen"; vt: string } | { t: "out"; data: Uint8Array } | { t: "error"; error: string };
 export type TermConn = {
   send: (m: { t: "input"; data: string } | { t: "resize"; cols: number; rows: number }) => void;
   close: () => void;
@@ -415,9 +415,11 @@ export function client(token: string) {
     /** A live connection to a tab: frames and page state in, Hanz's input out. */
     termConn: (task: number, pane: number): TermConn => {
       const ws = new WebSocket(`${API.replace(/^http/, "ws")}/api/tasks/${task}/term?pane=${pane}`, ["bearer", token]);
+      ws.binaryType = "arraybuffer";
       let onMsg: (m: TermIn) => void = () => {};
       let onState: (open: boolean) => void = () => {};
       ws.onmessage = (e) => {
+        if (e.data instanceof ArrayBuffer) return onMsg({ t: "out", data: new Uint8Array(e.data) });
         try {
           onMsg(JSON.parse(String(e.data)) as TermIn);
         } catch {}

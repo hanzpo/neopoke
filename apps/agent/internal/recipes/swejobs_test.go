@@ -24,20 +24,21 @@ const testCatalogue = `{"top":["Google"],"aliases":{"HRT":"Hudson River Trading"
 
 // boards is the fake internet for swejobs: every job board, list and Meta.
 type boards struct {
-	mu          sync.Mutex
-	simplify    string
-	nuft        string
-	vansh       string
-	speedy      string
-	canadian    string
-	shortLinks  map[string]string // go.vansh.nyc path -> where it points
-	greenhouse  string
-	workday     int // status
-	metaJobs    string
-	sessions    int    // Eightfold sessions handed out
-	wdSessions  int    // Workday sessions handed out
-	deadSession string // a Workday session cookie the board now refuses
-	srv         *fakeServer
+	mu            sync.Mutex
+	simplify      string
+	nuft          string
+	vansh         string
+	speedy        string
+	canadian      string
+	shortLinks    map[string]string // go.vansh.nyc path -> where it points
+	greenhouse    string
+	workday       int // status
+	metaJobs      string
+	eightfoldDown bool   // Eightfold answers 429 to everyone
+	sessions      int    // Eightfold sessions handed out
+	wdSessions    int    // Workday sessions handed out
+	deadSession   string // a Workday session cookie the board now refuses
+	srv           *fakeServer
 }
 
 func (b *boards) set(fn func(b *boards)) {
@@ -100,6 +101,9 @@ func newBoards(t *testing.T) *boards {
 		case "static.community.workday.com/maintenance-page.html":
 			return 200, "<!DOCTYPE html><title>Workday Maintenance</title>", nil
 		case "apply.careers.microsoft.com/api/pcsx/search":
+			if b.eightfoldDown {
+				return 429, "", nil
+			}
 			// Eightfold turns away a visitor without its session cookie.
 			want := fmt.Sprintf("_vs=s%d", b.sessions)
 			if b.sessions == 0 || !strings.Contains(r.Header.Get("cookie"), want) {
@@ -498,6 +502,33 @@ func TestRateLimitedBoardsStayUnderTwoRequestsAnHour(t *testing.T) {
 		if perHour := float64(reqs) * 60 / float64(b.Every); perHour > 2 {
 			t.Errorf("%s makes %.0f requests an hour", b.Name, perHour)
 		}
+	}
+}
+
+// A rate-limited board that answers 429 is not asked sooner than its interval: LinkedIn's
+// hourly board was retried at 5, 10 and 20 minutes and stayed blocked.
+func TestRateLimitedBoardKeepsItsIntervalAfterA429(t *testing.T) {
+	w := newSwejobsWorld(t)
+	cat, err := ParseCatalogue([]byte(`{"boards":[{"name":"Microsoft","ats":"eightfold","url":"https://apply.careers.microsoft.com/api/pcsx/search?domain=microsoft.com&query=intern&start=0&sort_by=timestamp","every":60}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.cat = cat
+	w.b.set(func(b *boards) { b.eightfoldDown = true })
+	var polls []float64
+	for _, min := range []float64{0, 5, 10, 20, 40, 59, 60, 61, 80, 119, 120} {
+		w.runAt(min)
+		for _, r := range w.b.srv.requests() {
+			if r.Host == "apply.careers.microsoft.com" {
+				polls = append(polls, min)
+			}
+		}
+	}
+	if fmt.Sprint(polls) != "[0 60 120]" {
+		t.Fatalf("polled at %v", polls)
+	}
+	if got := w.te.str(t, "select next_at from swejobs_sources where source = 'eightfold:microsoft'"); got != "2026-09-24T14:59:30.000Z" {
+		t.Fatalf("next_at %s", got)
 	}
 }
 

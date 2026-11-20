@@ -519,9 +519,9 @@ type failState struct {
 	firstFailedAt  string
 }
 
-// sourceFailed records a failure; a 429 also pushes the next attempt out. Returns the
-// new state.
-func (s *swejobs) sourceFailed(name, msg string, now time.Time) (failState, error) {
+// sourceFailed records a failure and when to try again: a board with a poll interval
+// keeps it, and a 429 waits out its backoff too. Returns the new state.
+func (s *swejobs) sourceFailed(name, msg string, every int, now time.Time) (failState, error) {
 	var f failState
 	nowISO := isoString(now)
 	if _, err := s.db.Exec(`insert into swejobs_sources (source, fails, last_error, first_failed_at) values (?, 1, ?, ?)
@@ -534,9 +534,15 @@ func (s *swejobs) sourceFailed(name, msg string, now time.Time) (failState, erro
 		return f, err
 	}
 	f.firstFailedAt = first.String
-	var next any
+	// LinkedIn rate-limits an hourly board; retrying its 429s 5, 10 and 20 minutes later
+	// kept it blocked.
+	wait := time.Duration(every*60-30) * time.Second
 	if strings.Contains(msg, "HTTP 429") {
-		next = isoString(now.Add(time.Duration(BackoffMinutes(f.fails)) * time.Minute))
+		wait = max(wait, time.Duration(BackoffMinutes(f.fails))*time.Minute)
+	}
+	var next any
+	if wait > 0 {
+		next = isoString(now.Add(wait))
 	}
 	_, err := s.db.Exec("update swejobs_sources set next_at = ? where source = ?", next, name)
 	return f, err
@@ -824,7 +830,7 @@ func (s *swejobs) collect(cat *Catalogue) ([]sourceResult, []string, error) {
 			s.env.logf("%s: %s", sp.name, msg)
 			return nil
 		}
-		f, err := s.sourceFailed(sp.name, msg, now)
+		f, err := s.sourceFailed(sp.name, msg, sp.every, now)
 		if err != nil {
 			return err
 		}

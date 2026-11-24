@@ -40,9 +40,10 @@ enum Demo {
             body = life(method, parts, path, req)
         } else if method == "POST" {
             switch parts.last {
-            case "message", "shell", "keys", "dev", "stop", "close": body = ["message": "Sent."]
+            case "message", "shell", "keys", "dev", "stop", "close", "remove-worktree": body = ["message": "Sent."]
             case "hide-finished": body = ["hidden": 0]
-            case "tasks": body = tasks[0]
+            case "tasks", "start", "edit": body = tasks[0]
+            case "delete": body = ["ok": true]
             default: body = ["ok": true]
             }
         } else {

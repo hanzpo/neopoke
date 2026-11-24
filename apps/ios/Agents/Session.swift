@@ -55,6 +55,10 @@ final class AppModel {
     var usage: Usage?
     /// The coding agents durable tasks can run, from the daemon.
     var agents: [AgentKind] = []
+    /// Synced GitHub repositories from the project index.
+    var projects: [Project] = LastSeen.load("projects") ?? []
+    var projectsEpoch = 0
+    var projectsPath: [String] = []
     var error: String?
     var loaded = LastSeen.load("tasks", as: [AgentTask].self) != nil
     /// the selected tab; a notification tap can switch it
@@ -153,6 +157,7 @@ final class AppModel {
     var pushed: Bool {
         switch tab {
         case "agents": !boardPath.isEmpty
+        case "projects": !projectsPath.isEmpty
         case "home": !todayPath.isEmpty
         case "todos": !tasksPath.isEmpty
         case "notes": !notesPath.isEmpty
@@ -251,6 +256,24 @@ final class AppModel {
         agents = a
     }
 
+    func loadProjects() async {
+        guard let api, let p = try? await api.projects() else { return }
+        projects = p
+        LastSeen.save(p, "projects")
+    }
+
+    func syncProjects() async -> String? {
+        guard let api else { return "Signed out" }
+        do {
+            let p = try await api.syncProjects()
+            projects = p
+            LastSeen.save(p, "projects")
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     func agentName(_ id: String) -> String {
         agents.first { $0.id == id }?.name ?? ["claude": "Claude", "codex": "Codex", "opencode": "OpenCode"][id] ?? id.capitalized
     }
@@ -326,6 +349,9 @@ final class AppModel {
             todosEpoch += 1
         case "notes":
             notesEpoch += 1
+        case "projects":
+            projectsEpoch += 1
+            Task { await loadProjects() }
         default:
             break
         }

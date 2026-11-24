@@ -1,13 +1,13 @@
-import { CheckCircle, FileText, MagnifyingGlass, NotePencil, Plus } from "@phosphor-icons/react";
+import { CheckCircle, FileText, FolderSimple, MagnifyingGlass, NotePencil, Plus } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Api, Hit, Task } from "./api.ts";
 import { ICONS, TITLES, type View } from "./Shell.tsx";
-import { useEscape, useSearch } from "./hooks.ts";
+import { useEscape, useResource, useSearch } from "./hooks.ts";
 import { StatusIcon } from "./ui.tsx";
 
 type Item = { key: string; icon: ReactNode; label: string; hint?: string; run: () => void };
 
-/** ⌘K: go anywhere, open a task or note, start a task, add a to-do. */
+/** ⌘K: go anywhere, open a project, task or note, start a task, add a to-do. */
 export function Palette({
   api,
   tasks,
@@ -15,6 +15,7 @@ export function Palette({
   onGo,
   onOpenTask,
   onOpenNote,
+  onOpenProject,
   onNewTask,
 }: {
   api: Api;
@@ -23,11 +24,13 @@ export function Palette({
   onGo: (v: View) => void;
   onOpenTask: (id: number) => void;
   onOpenNote: (path: string) => void;
+  onOpenProject: (repo: string) => void;
   onNewTask: (goal: string) => void;
 }) {
   const [q, setQ] = useState("");
   const [at, setAt] = useState(0);
   const hits = (useSearch((q) => api.searchNotes(q), q, [] as Hit[], 120) ?? []).slice(0, 8);
+  const projects = useResource(() => api.projects(), { key: "projects" }).data ?? [];
   const [note, setNote] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   useEscape(onClose);
@@ -53,8 +56,20 @@ export function Palette({
       if (!s || TITLES[v].toLowerCase().includes(s)) out.push({ key: `go-${v}`, icon: ICONS[v](15), label: `Go to ${TITLES[v]}`, run: () => onGo(v) });
     }
     const words = s.split(/\s+/).filter(Boolean);
+    const matchingProjects = words.length
+      ? projects.filter((p) => words.every((w) => `${p.full_name} ${p.description}`.toLowerCase().includes(w))).slice(0, 6)
+      : projects.filter((p) => p.pinned).slice(0, 4);
+    for (const p of matchingProjects) {
+      out.push({
+        key: `proj-${p.full_name}`,
+        icon: <FolderSimple size={15} />,
+        label: p.name,
+        hint: p.open_prs.length ? `${p.open_prs.length} PR${p.open_prs.length === 1 ? "" : "s"}` : p.full_name,
+        run: () => onOpenProject(p.full_name),
+      });
+    }
     const found = words.length
-      ? tasks.filter((t) => words.every((w) => `#${t.id} ${t.title ?? ""} ${t.goal}`.toLowerCase().includes(w))).slice(0, 8)
+      ? tasks.filter((t) => words.every((w) => `#${t.id} ${t.title ?? ""} ${t.goal} ${t.repo ?? ""}`.toLowerCase().includes(w))).slice(0, 8)
       : tasks.filter((t) => t.status === "blocked" || t.status === "running").slice(0, 6);
     for (const t of found)
       out.push({ key: `task-${t.id}`, icon: <StatusIcon status={t.status} />, label: t.title ?? t.goal, hint: `#${t.id}`, run: () => onOpenTask(t.id) });
@@ -65,7 +80,7 @@ export function Palette({
       out.push({ key: `note-${h.path}`, icon: <FileText size={15} />, label: h.path.split("/").pop()!.replace(/\.md$/, ""), hint: h.line ? h.text : h.path, run: () => onOpenNote(h.path) });
     }
     return out;
-  }, [q, tasks, hits, api, onGo, onOpenTask, onOpenNote, onNewTask]);
+  }, [q, tasks, hits, projects, api, onGo, onOpenTask, onOpenNote, onOpenProject, onNewTask]);
 
   useEffect(() => setAt(0), [q]);
   useEffect(() => {

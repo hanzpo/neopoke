@@ -29,6 +29,7 @@ export default function managerTools(pi: ExtensionAPI) {
   // --tools/--exclude-tools flags. Also lets the daemon pass `--no-builtin-tools` alone.
   const MANAGER_TOOLS = [
     "delegate",
+    "start_task",
     "tasks",
     "stop_task",
     "message_task",
@@ -37,6 +38,8 @@ export default function managerTools(pi: ExtensionAPI) {
     "task_dev",
     "task_screen",
     "close_task",
+    "projects",
+    "project_create",
     "schedules",
     "remember",
     "recall",
@@ -84,8 +87,11 @@ export default function managerTools(pi: ExtensionAPI) {
           description: "ephemeral: quick cheap worker. durable: a coding agent (Claude Code by default) in Rex for hard/long work. Omit to let the system pick.",
         }),
       ),
-      host: Type.Optional(StringEnum(["ec2", "mac"] as const, { description: "durable only: where to run. Default ec2 (the server)." })),
-      cwd: Type.Optional(Type.String({ description: "durable only: directory to work in, e.g. a repo path" })),
+      host: Type.Optional(StringEnum(["ec2", "mac"] as const, { description: "durable only: where to run. Default ec2 (the server), or the repo's default host when repo is given." })),
+      cwd: Type.Optional(Type.String({ description: "durable only: directory to work in when not using repo" })),
+      repo: Type.Optional(Type.String({ description: "durable only: GitHub repository (short name like 'spendy' or 'hanzpo/spendy'). Auto-clones and creates an isolated git worktree." })),
+      backlog: Type.Optional(Type.Boolean({ description: "durable only: save to the project/board backlog instead of starting right away" })),
+      main_checkout: Type.Optional(Type.Boolean({ description: "durable only: run directly in the repo's main checkout instead of an isolated worktree" })),
       agent: Type.Optional(
         StringEnum(["claude", "codex", "opencode"] as const, {
           description: "durable only: which coding agent runs it. Only when Hanz names one; omit for his default. Agents turned off in settings are refused.",
@@ -93,12 +99,37 @@ export default function managerTools(pi: ExtensionAPI) {
       ),
     }),
     async execute(_id, p) {
-      const t = await api("POST", "/tasks", { roomId, goal: p.goal, context: p.context, kind: p.kind, host: p.host, cwd: p.cwd, agent: p.agent });
+      const t = await api("POST", "/tasks", {
+        roomId,
+        goal: p.goal,
+        context: p.context,
+        kind: p.kind,
+        host: p.host,
+        cwd: p.cwd,
+        repo: p.repo,
+        backlog: p.backlog,
+        main_checkout: p.main_checkout,
+        agent: p.agent,
+      });
+      if (t.status === "backlog")
+        return text(`saved task #${t.id} to backlog${t.repo ? ` on ${t.repo}` : ""} (${t.agent_name} on ${t.host}).`);
       if (t.kind === "durable")
         return text(
-          `started durable task #${t.id} (${t.agent_name} on ${t.host}${t.cwd ? ` in ${t.cwd}` : ""}). Attach: ${t.attach}\nTell Hanz it's running and that he can follow it on the agents board; you'll only be told if ${t.agent_name} needs him.`,
+          `started durable task #${t.id} (${t.agent_name} on ${t.host}${t.repo ? ` in ${t.repo}` : t.cwd ? ` in ${t.cwd}` : ""}). Attach: ${t.attach}\nTell Hanz it's running and that he can follow it on the agents board; you'll only be told if ${t.agent_name} needs him.`,
         );
       return text(`started task #${t.id}. Tell Hanz it's running; you'll be told when it finishes.`);
+    },
+  });
+
+  pi.registerTool({
+    name: "start_task",
+    label: "Start backlog task",
+    description: "Move a backlog task to queued so its coding agent starts running.",
+    promptSnippet: "Start a saved backlog task",
+    parameters: Type.Object({ id: Type.Number() }),
+    async execute(_id, p) {
+      const t = await api("POST", `/tasks/${p.id}/start`);
+      return text(`started task #${t.id} (${t.agent_name} on ${t.host}${t.repo ? ` in ${t.repo}` : ""}).`);
     },
   });
 
@@ -636,6 +667,61 @@ export default function managerTools(pi: ExtensionAPI) {
       }
       await api("POST", "/notes/file", { path: p.path, text: p.text.endsWith("\n") ? p.text : `${p.text}\n` });
       return text(`wrote ${p.path}`);
+    },
+  });
+
+  pi.registerTool({
+    name: "projects",
+    label: "Projects",
+    description: "List Hanz's GitHub repos from the project index (optionally filtered by name/description) or refresh them from GitHub.",
+    promptSnippet: "List or sync Hanz's GitHub projects and open PRs",
+    parameters: Type.Object({
+      query: Type.Optional(Type.String({ description: "filter by repo name or description" })),
+      sync: Type.Optional(Type.Boolean({ description: "refresh from GitHub before listing" })),
+    }),
+    async execute(_id, p) {
+      const list = p.sync ? await api("POST", "/projects/sync") : await api("GET", "/projects");
+      const q = (p.query ?? "").trim().toLowerCase();
+      const filtered = q ? list.filter((r: any) => `${r.full_name} ${r.description}`.toLowerCase().includes(q)) : list;
+      if (!filtered.length) return text(q ? `no projects matching "${p.query}"` : "no projects synced yet");
+      return text(
+        filtered
+          .slice(0, 40)
+          .map((r: any) => {
+            const bits = [
+              r.pinned ? "pinned" : "",
+              r.open_prs?.length ? `${r.open_prs.length} PR${r.open_prs.length === 1 ? "" : "s"}` : "",
+              r.hosts?.length ? r.hosts.join(",") : "",
+              r.ci_status ? `ci:${r.ci_status}` : "",
+            ].filter(Boolean);
+            return `${r.full_name}${bits.length ? ` [${bits.join(" · ")}]` : ""}${r.description ? ` — ${r.description}` : ""}`;
+          })
+          .join("\n"),
+      );
+    },
+  });
+
+  pi.registerTool({
+    name: "project_create",
+    label: "Create project repo",
+    description: "Create a new GitHub repository under hanzpo, optionally starting or backlogging a first coding-agent task on it.",
+    promptSnippet: "Create a new GitHub repository and optionally start an agent in it",
+    parameters: Type.Object({
+      name: Type.String({ description: "repository name, e.g. 'my-app'" }),
+      description: Type.Optional(Type.String()),
+      private: Type.Optional(Type.Boolean({ description: "default true" })),
+      goal: Type.Optional(Type.String({ description: "optional first durable task to start (or save to backlog) in the new repo" })),
+      backlog: Type.Optional(Type.Boolean({ description: "save the optional initial task to backlog instead of starting it immediately" })),
+      host: Type.Optional(StringEnum(["ec2", "mac"] as const)),
+      agent: Type.Optional(StringEnum(["claude", "codex", "opencode"] as const)),
+    }),
+    async execute(_id, p) {
+      const r = await api("POST", "/projects", { ...p, roomId });
+      const repo = r.project?.full_name ?? p.name;
+      if (r.task) {
+        return text(`created ${repo} and ${r.task.status === "backlog" ? "saved backlog" : "started"} task #${r.task.id}.`);
+      }
+      return text(`created ${repo}.`);
     },
   });
 }

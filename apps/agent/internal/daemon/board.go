@@ -25,6 +25,7 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/googleid"
 	"github.com/hanzpo/neopoke/apps/agent/internal/jobs"
 	"github.com/hanzpo/neopoke/apps/agent/internal/media"
+	"github.com/hanzpo/neopoke/apps/agent/internal/projects"
 	"github.com/hanzpo/neopoke/apps/agent/internal/settings"
 	"github.com/hanzpo/neopoke/apps/agent/internal/sites"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
@@ -69,6 +70,8 @@ type Durable interface {
 	Term(id int64, pane int) (*tasks.Rex, string, error)
 	// OpenLogin is the terminal command that signs Claude Code in on host.
 	OpenLogin(host string) (string, error)
+	// RemoveWorktree forces removal of a task's kept git worktree.
+	RemoveWorktree(id int64) (string, error)
 }
 
 // Runner is what the APIs need of the ephemeral worker runner.
@@ -179,6 +182,8 @@ type BoardDeps struct {
 	// Jobs is the job tracker; Filler fills applications in for review.
 	Jobs   *jobs.Store
 	Filler *jobs.Filler
+	// Projects is the GitHub repository index and gh wrapper.
+	Projects *projects.Service
 	// Browsers are the box's Chrome tabs, to watch and take over.
 	Browsers *Browsers
 	// Reader is Miniflux, the feed reader.
@@ -503,6 +508,9 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 			sheet = func() string { return d.Settings.String("jobs.sheet") }
 		}
 		return handleJobs(d.Jobs, d.Filler, sheet, w, r, p, send)
+	}
+	if p(1) == "projects" && d.Projects != nil {
+		return handleProjects(d.Projects, bd.createTask, bd.body, r, parts, 2, send)
 	}
 	if p(1) == "browser" && d.Browsers != nil {
 		return d.Browsers.handle(w, r, p, cors, send)
@@ -829,6 +837,65 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 	case "close":
 		send(200, map[string]string{"message": d.Durable.Close(id)})
 		return nil
+	case "start":
+		if !d.Store.StartBacklog(id) {
+			send(409, map[string]string{"error": "only backlog tasks can be started"})
+			return nil
+		}
+		d.Durable.Pump()
+		send(200, boardTask(d.Store.Get(id), nil))
+		return nil
+	case "edit":
+		var u tasks.BacklogUpdate
+		if s, ok := b["goal"].(string); ok {
+			u.Goal = &s
+		}
+		if s, ok := b["host"].(string); ok {
+			u.Host = &s
+		}
+		if s, ok := b["agent"].(string); ok {
+			if err := checkOffered(s, bd.offered()); err != nil {
+				send(400, map[string]string{"error": err.Error()})
+				return nil
+			}
+			u.Agent = &s
+		}
+		if s, ok := b["repo"].(string); ok {
+			r := s
+			if r != "" && d.Projects != nil {
+				if p := d.Projects.Store.Get(r); p != nil {
+					r = p.FullName
+				}
+			}
+			u.Repo = &r
+		}
+		if s, ok := b["cwd"].(string); ok {
+			u.Cwd = &s
+		}
+		if v, ok := b["main_checkout"].(bool); ok {
+			u.MainCheckout = &v
+		}
+		updated, err := d.Store.UpdateBacklog(id, u)
+		if err != nil {
+			send(400, map[string]string{"error": err.Error()})
+			return nil
+		}
+		send(200, boardTask(updated, nil))
+		return nil
+	case "delete":
+		if !d.Store.DeleteBacklog(id) {
+			send(409, map[string]string{"error": "only backlog tasks can be deleted"})
+			return nil
+		}
+		send(200, map[string]bool{"ok": true})
+		return nil
+	case "remove-worktree":
+		msg, err := d.Durable.RemoveWorktree(id)
+		if err != nil {
+			return err
+		}
+		send(200, map[string]string{"message": msg})
+		return nil
 	}
 	send(404, map[string]string{"error": "not found"})
 	return nil
@@ -923,6 +990,10 @@ func (bd *Board) createTask(ctx context.Context, b map[string]any) (int, map[str
 		return 409, map[string]any{"error": "no chat room to report to yet; message neo once first"}, nil
 	}
 	goal := str(b["goal"])
+	repo, host, repoAgent := resolveRepoOptions(d.Projects, b)
+	if repoAgent != "" {
+		b["agent"] = repoAgent
+	}
 	agent := agentOf(b, d.DefaultAgent)
 	if err := checkOffered(agent, bd.offered()); err != nil {
 		return 400, map[string]any{"error": err.Error()}, nil
@@ -941,18 +1012,32 @@ func (bd *Board) createTask(ctx context.Context, b map[string]any) (int, map[str
 		}
 		goal += "\n" + media.Marker(d.Pictures.Path(img.ID))
 	}
+	backlog := b["backlog"] == true
 	kind := kindOf(b)
+	if backlog || repo != "" {
+		kind = tasks.Durable
+	}
 	if kind == "" {
 		kind = d.ChooseKind(ctx, goal, optStr(b, "context"))
 	}
-	t, err := d.Store.Create(room, goal, optStr(b, "context"), tasks.CreateOptions{Kind: kind, Host: hostOf(b), Cwd: optStr(b, "cwd"), Agent: agent})
+	t, err := d.Store.Create(room, goal, optStr(b, "context"), tasks.CreateOptions{
+		Kind:         kind,
+		Host:         host,
+		Cwd:          optStr(b, "cwd"),
+		Agent:        agent,
+		Repo:         repo,
+		Backlog:      backlog,
+		MainCheckout: b["main_checkout"] == true,
+	})
 	if err != nil {
 		return 0, nil, err
 	}
-	if kind == tasks.Durable {
-		d.Durable.Pump()
-	} else {
-		d.Runner.Pump()
+	if !backlog {
+		if kind == tasks.Durable {
+			d.Durable.Pump()
+		} else {
+			d.Runner.Pump()
+		}
 	}
 	return 201, boardTask(d.Store.Get(t.ID), nil), nil
 }

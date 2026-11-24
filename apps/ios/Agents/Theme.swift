@@ -98,7 +98,8 @@ extension Font {
 extension Status {
     var color: Color {
         switch self {
-        case .queued: .text4
+        case .backlog: .text4
+        case .queued: .text3
         case .running: .tYellow
         case .blocked: .tOrange
         case .awaiting: .tGreen
@@ -123,6 +124,9 @@ struct StatusIcon: View {
             let ring = Path(ellipseIn: CGRect(x: s, y: s, width: 12 * s, height: 12 * s))
             let disc = Path(ellipseIn: CGRect(origin: .zero, size: sz))
             switch status {
+            case .backlog:
+                let inner = Path(ellipseIn: CGRect(x: 1.5 * s, y: 1.5 * s, width: 11 * s, height: 11 * s))
+                ctx.stroke(inner, with: c, style: StrokeStyle(lineWidth: 1.4 * s, lineCap: .round, dash: [0.8 * s, 2.4 * s]))
             case .queued:
                 ctx.stroke(ring, with: c, style: StrokeStyle(lineWidth: 1.5 * s, dash: [1.4 * s, 1.74 * s], dashPhase: 0.65 * s))
             case .running, .awaiting:

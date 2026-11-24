@@ -1,6 +1,6 @@
 // Development only (`vite` with ?demo): a fake API with sample tasks, so the board can
 // be looked at without signing in or reaching the tailnet. Never bundled in production.
-import type { Api, BrowserTab, ReaderEntry, ReaderFeed, ReaderFilter, LiveIn, TermIn, Job, JobMove, JobProfile, TabInput, TabMessage, LiveLogin, Logins, Setting, SiteLogin, Task, TranscriptEntry } from "./api.ts";
+import type { Api, BrowserTab, ReaderEntry, ReaderFeed, ReaderFilter, LiveIn, TermIn, Job, JobMove, JobProfile, Project, TabInput, TabMessage, LiveLogin, Logins, Setting, SiteLogin, Task, TranscriptEntry } from "./api.ts";
 
 const now = Date.now();
 const iso = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
@@ -20,6 +20,89 @@ const base = {
   progress: null,
   attach: 'rex do session.select session_id="$(rex -S neopoke session inspect neopoke-agent --json | jq -r .session_id)" window_id=window:01a0003',
 };
+
+let demoProjects: Project[] = [
+  {
+    full_name: "hanzpo/neopoke",
+    owner: "hanzpo",
+    name: "neopoke",
+    description: "Hanz's personal assistant, neo, and HQ board",
+    homepage: "https://hq.hanzpo.com",
+    default_branch: "main",
+    private: true,
+    archived: false,
+    fork: false,
+    pushed_at: iso(12),
+    ci_status: "passing",
+    open_prs: [
+      { number: 14, title: "Usage panel on the board", url: "https://github.com/hanzpo/neopoke/pull/14", state: "draft", checks: "pending", branch: "usage-panel", updated_at: iso(10) },
+    ],
+    hosts: ["ec2", "mac"],
+    pinned: true,
+    default_host: "ec2",
+    default_agent: "",
+    synced_at: iso(2),
+  },
+  {
+    full_name: "hanzpo/spendy",
+    owner: "hanzpo",
+    name: "spendy",
+    description: "Web app over the hledger journal",
+    homepage: "https://spendy.hanzpo.com",
+    default_branch: "main",
+    private: true,
+    archived: false,
+    fork: false,
+    pushed_at: iso(240),
+    ci_status: "passing",
+    open_prs: [
+      { number: 9, title: "Auto-categorize recurring coffee shops", url: "https://github.com/hanzpo/spendy/pull/9", state: "open", checks: "passing", branch: "neo/task-61", updated_at: iso(90) },
+    ],
+    hosts: ["ec2", "mac"],
+    pinned: true,
+    default_host: "ec2",
+    default_agent: "",
+    synced_at: iso(2),
+  },
+  {
+    full_name: "hanzpo/bubbletea-locator",
+    owner: "hanzpo",
+    name: "bubbletea-locator",
+    description: "Map of bubble tea shops from 24 chains",
+    homepage: "https://bubbletea.hanzpo.com",
+    default_branch: "main",
+    private: false,
+    archived: false,
+    fork: false,
+    pushed_at: iso(2800),
+    ci_status: "passing",
+    open_prs: [],
+    hosts: ["mac"],
+    pinned: false,
+    default_host: "mac",
+    default_agent: "",
+    synced_at: iso(2),
+  },
+  {
+    full_name: "hanzpo/fitbyte",
+    owner: "hanzpo",
+    name: "fitbyte",
+    description: "iOS calorie and macro tracker",
+    homepage: "",
+    default_branch: "main",
+    private: true,
+    archived: false,
+    fork: false,
+    pushed_at: iso(5400),
+    ci_status: "",
+    open_prs: [],
+    hosts: ["mac"],
+    pinned: false,
+    default_host: "mac",
+    default_agent: "claude",
+    synced_at: iso(2),
+  },
+];
 
 const demoFeeds: ReaderFeed[] = [
   { id: 1, title: "Simon Willison's Weblog", site_url: "https://simonwillison.net/", feed_url: "https://simonwillison.net/atom/everything/", parsing_error_count: 0, parsing_error_message: "" },
@@ -54,12 +137,30 @@ const tasks: Task[] = [
     kind: "durable",
     host: "ec2",
     status: "running",
+    repo: "hanzpo/neopoke",
+    branch: "neo/task-71",
+    worktree: "/home/ubuntu/projects/.worktrees/neopoke/task-71",
+    worktree_state: "active",
     goal: "add a usage panel to the agents board: claude 5-hour and weekly limits from the status line, go spend from pi's usage",
-    cwd: "/home/ubuntu/projects/neopoke",
+    cwd: "/home/ubuntu/projects/.worktrees/neopoke/task-71",
     progress: "Claude is working",
     pr: { url: "https://github.com/hanzpo/neopoke/pull/14", repo: "hanzpo/neopoke", number: 14, title: "Usage panel on the board", state: "draft", checks: "pending", branch: "usage-panel" },
     created_at: iso(14),
     started_at: iso(13),
+  },
+  {
+    ...base,
+    id: 74,
+    title: "Fix payee dedupe on reload",
+    kind: "durable",
+    host: "ec2",
+    status: "backlog",
+    repo: "hanzpo/spendy",
+    goal: "fix learned payees duplicating when the inbox reloads twice quickly",
+    window: null,
+    attach: null,
+    created_at: iso(45),
+    started_at: null,
   },
   {
     ...base,
@@ -537,9 +638,123 @@ export function demoClient(): Api {
           : [],
     screen: async (_id, pane) => ({ screen: pane === 0 ? screen : pane === 1 ? "ubuntu@neopoke:~/work/neopoke$ " : "" }),
     create: async (b) => {
-      const t: Task = { ...tasks[2]!, id: Math.max(...tasks.map((x) => x.id)) + 1, goal: b.goal, title: null, status: "queued", kind: (b.kind as Task["kind"]) ?? "durable", created_at: new Date().toISOString(), started_at: null, finished_at: null, result: null, pr: null, hidden: 0 };
+      const t: Task = {
+        ...tasks[2]!,
+        id: Math.max(...tasks.map((x) => x.id)) + 1,
+        goal: b.goal,
+        title: null,
+        status: b.backlog ? "backlog" : "queued",
+        kind: b.backlog || b.repo ? "durable" : ((b.kind as Task["kind"]) ?? "durable"),
+        host: (b.host as Task["host"]) ?? "ec2",
+        agent: b.agent ?? "claude",
+        agent_name: b.agent === "codex" ? "Codex" : b.agent === "opencode" ? "OpenCode" : "Claude",
+        repo: b.repo ?? null,
+        cwd: b.cwd ?? null,
+        main_checkout: b.main_checkout ? 1 : 0,
+        window: null,
+        attach: b.backlog ? null : base.attach,
+        created_at: new Date().toISOString(),
+        started_at: null,
+        finished_at: null,
+        result: null,
+        pr: null,
+        hidden: 0,
+      };
       tasks.unshift(t);
       return t;
+    },
+    startTask: async (id) => {
+      const t = tasks.find((x) => x.id === id);
+      if (!t || t.status !== "backlog") throw new Error("only backlog tasks can be started");
+      t.status = "queued";
+      return t;
+    },
+    editTask: async (id, b) => {
+      const t = tasks.find((x) => x.id === id);
+      if (!t || t.status !== "backlog") throw new Error("only backlog tasks can be edited");
+      if (b.goal !== undefined) {
+        t.goal = b.goal;
+        t.title = null;
+      }
+      if (b.host !== undefined) t.host = (b.host || "ec2") as Task["host"];
+      if (b.agent !== undefined) t.agent = b.agent || "claude";
+      if (b.repo !== undefined) t.repo = b.repo || null;
+      return t;
+    },
+    deleteTask: async (id) => {
+      const i = tasks.findIndex((x) => x.id === id && x.status === "backlog");
+      if (i < 0) throw new Error("only backlog tasks can be deleted");
+      tasks.splice(i, 1);
+      return { ok: true };
+    },
+    removeWorktree: async (id) => {
+      const t = tasks.find((x) => x.id === id);
+      if (t) t.worktree_state = "removed";
+      return { message: `removed worktree for task #${id}` };
+    },
+    projects: async () => demoProjects.map((p) => ({ ...p })),
+    syncProjects: async () => demoProjects.map((p) => ({ ...p })),
+    createProject: async (b) => {
+      const p: Project = {
+        full_name: `hanzpo/${b.name}`,
+        owner: "hanzpo",
+        name: b.name,
+        description: b.description ?? "",
+        homepage: "",
+        default_branch: "main",
+        private: b.private ?? true,
+        archived: false,
+        fork: false,
+        pushed_at: new Date().toISOString(),
+        ci_status: "",
+        open_prs: [],
+        hosts: [],
+        pinned: b.pinned ?? true,
+        default_host: (b.default_host as Project["default_host"]) ?? "",
+        default_agent: "",
+        synced_at: new Date().toISOString(),
+      };
+      demoProjects = [p, ...demoProjects];
+      let task: Task | undefined;
+      if (b.goal) {
+        task = {
+          ...base,
+          id: Math.max(...tasks.map((x) => x.id)) + 1,
+          goal: b.goal,
+          kind: "durable",
+          host: (b.host as Task["host"]) ?? "ec2",
+          repo: p.full_name,
+          status: b.backlog ? "backlog" : "queued",
+          window: null,
+          created_at: new Date().toISOString(),
+          started_at: null,
+        };
+        tasks.unshift(task);
+      }
+      return { project: p, task };
+    },
+    updateProject: async (fullName, b) => {
+      const p = demoProjects.find((x) => x.full_name === fullName);
+      if (!p) throw new Error("project not found");
+      if (b.pinned !== undefined) p.pinned = b.pinned;
+      if (b.default_host !== undefined) p.default_host = b.default_host as Project["default_host"];
+      if (b.default_agent !== undefined) p.default_agent = b.default_agent;
+      return { ...p };
+    },
+    refreshProject: async (fullName) => {
+      const p = demoProjects.find((x) => x.full_name === fullName);
+      if (!p) throw new Error("project not found");
+      return { ...p };
+    },
+    mergePR: async (fullName, num) => {
+      const p = demoProjects.find((x) => x.full_name === fullName);
+      if (p) p.open_prs = p.open_prs.filter((x) => x.number !== num);
+      return { ok: true, project: p };
+    },
+    closePR: async (fullName, num) => {
+      const p = demoProjects.find((x) => x.full_name === fullName);
+      if (p) p.open_prs = p.open_prs.filter((x) => x.number !== num);
+      return { ok: true, project: p };
     },
     agents: async () => {
       const on = demoSettings.find((x) => x.key === "durable.agents")!.value as string[];

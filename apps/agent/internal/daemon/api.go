@@ -22,6 +22,7 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/history"
 	"github.com/hanzpo/neopoke/apps/agent/internal/incidents"
 	"github.com/hanzpo/neopoke/apps/agent/internal/memory"
+	"github.com/hanzpo/neopoke/apps/agent/internal/projects"
 	"github.com/hanzpo/neopoke/apps/agent/internal/scheduler"
 	"github.com/hanzpo/neopoke/apps/agent/internal/settings"
 	"github.com/hanzpo/neopoke/apps/agent/internal/sites"
@@ -51,6 +52,8 @@ type APIDeps struct {
 	Sites      *sites.Login
 	// Vault is Hanz's notes, nil when the box has no nsync clone.
 	Vault *vault.Vault
+	// Projects is the GitHub repository index and gh wrapper.
+	Projects *projects.Service
 	// Alert posts an operator alert to the Errors channel.
 	Alert func(text string)
 	// Notify posts a notice into a room and records it for the manager.
@@ -100,22 +103,40 @@ func (a *API) createTask(ctx context.Context, b map[string]any) (int, map[string
 		return 400, map[string]any{"error": "roomId and goal required"}, nil
 	}
 	goal, context := str(b["goal"]), optStr(b, "context")
+	repo, host, repoAgent := resolveRepoOptions(d.Projects, b)
+	if repoAgent != "" {
+		b["agent"] = repoAgent
+	}
 	agent := agentOf(b, func() string { return defaultAgent(d.Settings) })
 	if err := checkOffered(agent, offeredAgents(d.Settings)); err != nil {
 		return 400, map[string]any{"error": err.Error()}, nil
 	}
+	backlog := b["backlog"] == true
 	kind := kindOf(b)
+	if backlog || repo != "" {
+		kind = tasks.Durable
+	}
 	if kind == "" {
 		kind = d.ChooseKind(ctx, goal, context)
 	}
-	t, err := d.Store.Create(str(b["roomId"]), goal, context, tasks.CreateOptions{Kind: kind, Host: hostOf(b), Cwd: optStr(b, "cwd"), Agent: agent})
+	t, err := d.Store.Create(str(b["roomId"]), goal, context, tasks.CreateOptions{
+		Kind:         kind,
+		Host:         host,
+		Cwd:          optStr(b, "cwd"),
+		Agent:        agent,
+		Repo:         repo,
+		Backlog:      backlog,
+		MainCheckout: b["main_checkout"] == true,
+	})
 	if err != nil {
 		return 0, nil, err
 	}
-	if kind == tasks.Durable {
-		d.Durable.Pump()
-	} else {
-		d.Runner.Pump()
+	if !backlog {
+		if kind == tasks.Durable {
+			d.Durable.Pump()
+		} else {
+			d.Runner.Pump()
+		}
 	}
 	created := d.Store.Get(t.ID)
 	if kind == tasks.Durable {
@@ -174,6 +195,17 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 	body := func() (map[string]any, error) { return readBody(r, 0) }
 
 	switch p(0) {
+	case "projects":
+		if d.Projects == nil {
+			return errMsg(404, "no projects service")
+		}
+		room := r.Header.Get("x-neopoke-room")
+		return handleProjects(d.Projects, func(ctx context.Context, b map[string]any) (int, map[string]any, error) {
+			if !truthy(b["roomId"]) {
+				b["roomId"] = room
+			}
+			return a.createTask(ctx, b)
+		}, func(r *http.Request) (map[string]any, error) { return readBody(r, 0) }, r, parts, 1, send)
 	case "notes", "todos":
 		room := r.Header.Get("x-neopoke-room")
 		va := vaultAPI{vault: d.Vault, store: d.Store, changed: func() {}, create: func(ctx context.Context, b map[string]any) (int, map[string]any, error) {
@@ -300,6 +332,13 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 				return nil
 			case r.Method == http.MethodPost && p(2) == "close":
 				send(200, map[string]string{"message": d.Durable.Close(id)})
+				return nil
+			case r.Method == http.MethodPost && p(2) == "start":
+				if !d.Store.StartBacklog(id) {
+					return errMsg(409, "only backlog tasks can be started")
+				}
+				d.Durable.Pump()
+				send(200, pubTask(d.Store.Get(id), map[string]any{"attach": tasks.AttachCommand(d.Store.Get(id))}))
 				return nil
 			case r.Method == http.MethodGet && p(2) == "screen":
 				s, err := d.Durable.Capture(id, paneOf(r), 0)

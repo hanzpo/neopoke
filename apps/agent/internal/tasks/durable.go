@@ -71,6 +71,13 @@ type DurableOptions struct {
 	Upload   func(host, name string, data []byte) (string, error)
 	// GH runs gh (GHCommand when nil).
 	GH func(ctx context.Context, args ...string) ([]byte, error)
+	// DefaultBranch returns a repo's default branch (e.g. "main") for worktree setup/cleanup.
+	DefaultBranch func(repo string) string
+	// OnRepoCloned is called after a repo is cloned or opened on host so the project index updates.
+	OnRepoCloned func(repo, host string)
+	// PrepareWorktree and CleanupWorktree override the shell-based worktree commands in tests.
+	PrepareWorktree func(t *Task, host string, cfg HostConfig, rx *Rex, shellBlock string) (cwd, worktree, branch string, err error)
+	CleanupWorktree func(t *Task, host string, cfg HostConfig, rx *Rex, shellBlock string, merged, force bool) (removed bool, err error)
 
 	// ReadyTimeout is how long to wait for the agent to come up (90s); Poll is the pause
 	// between screen polls (2s); PasteDelay the pause before submitting a paste (300ms).
@@ -145,12 +152,19 @@ func FirstPrompt(t *Task) string {
 	if Str(t.Context) != "" {
 		ctx = "\nContext from the conversation:\n" + Str(t.Context)
 	}
-	return strings.Join([]string{
-		t.Goal,
-		ctx,
+	parts := []string{t.Goal, ctx}
+	if r := Str(t.Repo); r != "" {
+		if br := Str(t.Branch); br != "" {
+			parts = append(parts, fmt.Sprintf("\nRepository: %s (isolated git worktree on branch %s).", r, br))
+		} else {
+			parts = append(parts, fmt.Sprintf("\nRepository: %s.", r))
+		}
+	}
+	parts = append(parts,
 		fmt.Sprintf("\nYou are durable task #%d, started by neo (Hanz's assistant) from his chat. Hanz may attach to this terminal or send follow-ups through neo.", t.ID),
 		"When you are done, say so plainly with a short summary. If you need anything only Hanz can give (a decision, access, a credential), ask him directly and stop.",
-	}, "\n")
+	)
+	return strings.Join(parts, "\n")
 }
 
 // ShPath shell-quotes a path but keeps a leading ~/ expandable.
@@ -412,6 +426,13 @@ func (d *DurableTasks) start(t *Task) {
 	if t.Cwd == nil {
 		cwd = cfg.WorkRoot
 	}
+	if repo := Str(t.Repo); repo != "" {
+		if t.MainCheckout == 0 {
+			cwd = WorktreePath(cfg.WorkRoot, repo, t.ID)
+		} else if t.Cwd == nil || cwd == cfg.WorkRoot {
+			cwd = RepoCheckoutPath(cfg.WorkRoot, repo)
+		}
+	}
 	windowID, err := func() (string, error) {
 		if err := rx.EnsureSession(); err != nil {
 			return "", err
@@ -479,6 +500,28 @@ func (d *DurableTasks) start(t *Task) {
 		}
 		if shellBlock == "" {
 			return fmt.Errorf("rex window %s has no shell block", windowID)
+		}
+		if repo := Str(t.Repo); repo != "" {
+			d.d.Store.Progress(t.ID, fmt.Sprintf("Preparing %s on %s", repo, host))
+			newCwd, wt, br, err := d.prepareRepo(t, host, cfg, rx, shellBlock)
+			if err != nil {
+				return err
+			}
+			cwd = newCwd
+			fields := DurableFields{Cwd: &cwd}
+			if wt != "" {
+				st := WorktreeActive
+				fields.Worktree = &wt
+				fields.Branch = &br
+				fields.WorktreeState = &st
+			}
+			d.d.Store.SetDurable(t.ID, fields)
+			if d.d.OnRepoCloned != nil {
+				d.d.OnRepoCloned(repo, host)
+			}
+			if latest := d.d.Store.Get(t.ID); latest != nil {
+				t = latest
+			}
 		}
 		cd := CdCommand(cwd)
 		launch := Launch{TaskID: t.ID, Base: cfg.HookBase(), Token: token, Repo: cfg.Repo, Model: d.model(a.ID())}
@@ -952,23 +995,148 @@ func (d *DurableTasks) Stop(id int64) (string, error) {
 	return fmt.Sprintf("interrupted %s in task #%d; the window is still open (close_task to remove it)", AgentOf(t).Name(), id), nil
 }
 
-// Close is Hanz's call that he is done with it: kill the window and mark the task done.
+// Close is Hanz's call that he is done with it: kill the window, safely clean up any
+// automatic worktree when clean/merged, and mark the task done.
 func (d *DurableTasks) Close(id int64) string {
 	d.cancelSettle(id)
 	t := d.d.Store.Get(id)
 	if t == nil {
 		return fmt.Sprintf("no task #%d", id)
 	}
+	wtNote := ""
 	if Str(t.Window) != "" {
+		if Str(t.Worktree) != "" && Str(t.Repo) != "" && Str(t.WorktreeState) != WorktreeRemoved {
+			rx := d.term(t)
+			if shellBlock, err := blockAt(rx, *t.Window, 1); err == nil && shellBlock != "" {
+				merged := t.PR != nil && t.PR.State == PRMerged
+				removed, err := d.cleanupWorktree(t, hostOf(t), d.d.Hosts[hostOf(t)], rx, shellBlock, merged, false)
+				if err == nil {
+					if removed {
+						st := WorktreeRemoved
+						d.d.Store.SetDurable(id, DurableFields{WorktreeState: &st})
+					} else {
+						st := WorktreeKept
+						d.d.Store.SetDurable(id, DurableFields{WorktreeState: &st})
+						wtNote = " (kept worktree with unpushed changes)"
+					}
+				}
+			}
+		}
 		_ = d.term(t).CloseWindow(*t.Window)
 	}
 	none := ""
 	d.d.Store.SetDurable(id, DurableFields{Window: &none})
 	switch t.Status {
-	case Queued, Running, Blocked, Awaiting, Stopped:
-		d.d.Store.SetStatus(id, Done, StatusFields{Progress: "closed"})
+	case Backlog, Queued, Running, Blocked, Awaiting, Stopped:
+		d.d.Store.SetStatus(id, Done, StatusFields{Progress: "closed" + wtNote})
 	}
-	return fmt.Sprintf("closed task #%d", id)
+	return fmt.Sprintf("closed task #%d%s", id, wtNote)
+}
+
+func (d *DurableTasks) defaultBranch(repo string) string {
+	if d.d.DefaultBranch != nil {
+		if b := d.d.DefaultBranch(repo); b != "" {
+			return b
+		}
+	}
+	return "main"
+}
+
+func (d *DurableTasks) prepareRepo(t *Task, host string, cfg HostConfig, rx *Rex, shellBlock string) (string, string, string, error) {
+	if d.d.PrepareWorktree != nil {
+		return d.d.PrepareWorktree(t, host, cfg, rx, shellBlock)
+	}
+	repo := Str(t.Repo)
+	poll := orDefault(d.d.Poll, 500*time.Millisecond)
+	if poll > time.Second {
+		poll = 500 * time.Millisecond
+	}
+	if t.MainCheckout != 0 {
+		base := RepoCheckoutPath(cfg.WorkRoot, repo)
+		if err := d.run(rx, shellBlock, MainCheckoutSetupCommand(cfg.WorkRoot, repo)); err != nil {
+			return "", "", "", err
+		}
+		hit, _, err := waitSentinel(rx, shellBlock, poll, 90*time.Second, wtOK, wtErr)
+		if err != nil {
+			return "", "", "", err
+		}
+		if hit == wtErr {
+			return "", "", "", fmt.Errorf("could not clone %s on %s", repo, host)
+		}
+		return base, "", "", nil
+	}
+	wt := WorktreePath(cfg.WorkRoot, repo, t.ID)
+	br := WorktreeBranch(t.ID)
+	cmd := WorktreeSetupCommand(cfg.WorkRoot, repo, d.defaultBranch(repo), t.ID)
+	if err := d.run(rx, shellBlock, cmd); err != nil {
+		return "", "", "", err
+	}
+	hit, _, err := waitSentinel(rx, shellBlock, poll, 120*time.Second, wtOK, wtErr)
+	if err != nil {
+		return "", "", "", err
+	}
+	if hit == wtErr {
+		return "", "", "", fmt.Errorf("could not prepare worktree for %s on %s", repo, host)
+	}
+	return wt, wt, br, nil
+}
+
+func (d *DurableTasks) cleanupWorktree(t *Task, host string, cfg HostConfig, rx *Rex, shellBlock string, merged, force bool) (bool, error) {
+	if d.d.CleanupWorktree != nil {
+		return d.d.CleanupWorktree(t, host, cfg, rx, shellBlock, merged, force)
+	}
+	cmd := WorktreeCleanupCommand(cfg.WorkRoot, Str(t.Repo), Str(t.Worktree), Str(t.Branch), d.defaultBranch(Str(t.Repo)), merged, force)
+	if err := d.run(rx, shellBlock, cmd); err != nil {
+		return false, err
+	}
+	hit, _, err := waitSentinel(rx, shellBlock, 300*time.Millisecond, 15*time.Second, wtRemoved, wtKept)
+	if err != nil {
+		return false, err
+	}
+	return hit == wtRemoved, nil
+}
+
+// RemoveWorktree forces removal of a task's kept worktree (even after its Rex window closed).
+func (d *DurableTasks) RemoveWorktree(id int64) (string, error) {
+	t := d.d.Store.Get(id)
+	if t == nil {
+		return "", fmt.Errorf("no task #%d", id)
+	}
+	if Str(t.Worktree) == "" || Str(t.Repo) == "" {
+		return fmt.Sprintf("task #%d has no worktree", id), nil
+	}
+	host := hostOf(t)
+	cfg := d.d.Hosts[host]
+	rx := d.term(t)
+	if Str(t.Window) != "" {
+		if shellBlock, err := blockAt(rx, *t.Window, 1); err == nil && shellBlock != "" {
+			if _, err := d.cleanupWorktree(t, host, cfg, rx, shellBlock, true, true); err != nil {
+				return "", err
+			}
+			st := WorktreeRemoved
+			d.d.Store.SetDurable(id, DurableFields{WorktreeState: &st})
+			return fmt.Sprintf("removed worktree for task #%d", id), nil
+		}
+	}
+	// Window is already closed: run cleanup in a brief ephemeral Rex window on the host.
+	if err := rx.EnsureSession(); err != nil {
+		return "", err
+	}
+	win, err := rx.NewWindow(fmt.Sprintf("cleanup-%d", id))
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rx.CloseWindow(win) }()
+	blk, err := blockAt(rx, win, 0)
+	if err != nil || blk == "" {
+		return "", fmt.Errorf("could not open cleanup shell on %s", host)
+	}
+	if _, err := d.cleanupWorktree(t, host, cfg, rx, blk, true, true); err != nil {
+		return "", err
+	}
+	st := WorktreeRemoved
+	d.d.Store.SetDurable(id, DurableFields{WorktreeState: &st})
+	return fmt.Sprintf("removed worktree for task #%d", id), nil
 }
 
 // Adopt, after a daemon restart: keep tasks whose window still exists, fail the rest.

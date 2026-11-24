@@ -201,6 +201,7 @@ enum AppSection {
         ("chat", "Chat", "bubble.left.and.bubble.right.fill"),
     ]
     static let extra: [(id: String, name: String, icon: String)] = [
+        ("projects", "Projects", "folder.fill"),
         ("notes", "Notes", "doc.text.fill"),
         ("jobs", "Jobs", "briefcase.fill"),
         ("drop.fill"),
@@ -288,6 +289,7 @@ struct MoreTab: View {
 
     var body: some View {
         switch model.tab {
+        case "projects": ProjectsView()
         case "notes": NotesView()
         case "jobs": JobsView()
         case "browsers": BrowsersView()

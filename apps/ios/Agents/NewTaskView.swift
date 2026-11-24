@@ -1,13 +1,18 @@
 import SwiftUI
 
 struct NewTaskView: View {
+    var initialRepo: String? = nil
+    var initialBacklog: Bool = false
+
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var goal = ""
     @State private var kind = "auto"
     @State private var host = "ec2"
     @State private var agent: String?
+    @State private var repo = ""
     @State private var cwd = ""
+    @State private var mainCheckout = false
     @State private var error: String?
     @State private var busy = false
     @FocusState private var focused: Bool
@@ -16,21 +21,38 @@ struct NewTaskView: View {
 
     private var ready: Bool { !busy && !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var place: Host { Host.all.first { $0.id == host } ?? Host.all[0] }
+    private var repoLabel: String {
+        if repo.isEmpty { return "Repo" }
+        return repo.split(separator: "/").last.map(String.init) ?? repo
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            SheetHeader(title: "New task", mark: true, close: { dismiss() }) {
-                Button { start() } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(ready ? Color.white : Color.text4)
-                        .frame(width: 40, height: 40)
-                        .background(ready ? Color.tIndigo : Color.pop, in: Circle())
-                        .overlay(Circle().strokeBorder(ready ? Color.clear : Color.line2))
+            SheetHeader(title: initialBacklog ? "New backlog task" : "New task", mark: true, close: { dismiss() }) {
+                HStack(spacing: 8) {
+                    Button { start(backlog: true) } label: {
+                        Text("Backlog")
+                            .font(.inter(13, .medium))
+                            .foregroundStyle(ready ? Color.text1 : Color.text4)
+                            .padding(.horizontal, 12)
+                            .frame(height: 36)
+                            .background(Color.pop, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.line2))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!ready)
+                    Button { start(backlog: false) } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(ready ? Color.white : Color.text4)
+                            .frame(width: 40, height: 40)
+                            .background(ready ? Color.tIndigo : Color.pop, in: Circle())
+                            .overlay(Circle().strokeBorder(ready ? Color.clear : Color.line2))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!ready)
+                    .accessibilityLabel("Start")
                 }
-                .buttonStyle(.plain)
-                .disabled(!ready)
-                .accessibilityLabel("Start")
             }
             ScrollView {
                 TextField("", text: $goal, prompt: Text("What should get done?").foregroundStyle(Color.text4), axis: .vertical)
@@ -56,7 +78,7 @@ struct NewTaskView: View {
                         option(kinds.first { $0.0 == kind }?.1 ?? "", icon: kinds.first { $0.0 == kind }?.2 ?? "sparkles")
                     }
                     .accessibilityLabel("Run as")
-                    if kind == "durable" && !model.agents.isEmpty {
+                    if (kind == "durable" || !repo.isEmpty) && !model.agents.isEmpty {
                         Menu {
                             Picker("Agent", selection: $agent) {
                                 ForEach(model.agents) { Text($0.name).tag(Optional($0.id)) }
@@ -75,21 +97,46 @@ struct NewTaskView: View {
                             option(place.name, icon: place.icon)
                         }
                         .accessibilityLabel("Host")
-                        HStack(spacing: 6) {
-                            Image(systemName: "folder").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.text3)
-                            TextField("", text: $cwd, prompt: Text(place.root).foregroundStyle(Color.text4))
-                                .font(.mono(13))
-                                .foregroundStyle(Color.text2)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .frame(minWidth: 150)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .accessibilityLabel("Folder")
+                        Menu {
+                            Button("No repo (custom folder)") {
+                                repo = ""
+                                mainCheckout = false
+                            }
+                            ForEach(model.projects.filter { !$0.archived }.prefix(40)) { p in
+                                Button(p.name) {
+                                    repo = p.fullName
+                                    cwd = ""
+                                    kind = "durable"
+                                    if !p.defaultHost.isEmpty { host = p.defaultHost }
+                                    if !p.defaultAgent.isEmpty { agent = p.defaultAgent }
+                                }
+                            }
+                        } label: {
+                            option(repoLabel, icon: "folder")
                         }
-                        .padding(.horizontal, 12)
-                        .frame(height: 36)
-                        .background(Color.ink(0.06), in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.line))
+                        .accessibilityLabel("Repository")
+                        if !repo.isEmpty {
+                            Button { mainCheckout.toggle() } label: {
+                                option(mainCheckout ? "Main checkout" : "Auto worktree", icon: "arrow.triangle.branch")
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            HStack(spacing: 6) {
+                                Image(systemName: "folder").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.text3)
+                                TextField("", text: $cwd, prompt: Text(place.root).foregroundStyle(Color.text4))
+                                    .font(.mono(13))
+                                    .foregroundStyle(Color.text2)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .frame(minWidth: 150)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .accessibilityLabel("Folder")
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(height: 36)
+                            .background(Color.ink(0.06), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.line))
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -100,10 +147,21 @@ struct NewTaskView: View {
         .background(Color.bg1)
         .presentationBackground(Color.bg1)
         .presentationDragIndicator(.hidden)
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            if let r = initialRepo, !r.isEmpty {
+                repo = r
+                kind = "durable"
+            }
+        }
         .task {
             await model.loadAgents()
+            await model.loadProjects()
             if agent == nil { agent = model.agents.first { $0.default }?.id }
+            if !repo.isEmpty, let p = model.projects.first(where: { $0.fullName.lowercased() == repo.lowercased() }) {
+                if !p.defaultHost.isEmpty { host = p.defaultHost }
+                if !p.defaultAgent.isEmpty { agent = p.defaultAgent }
+            }
         }
     }
 
@@ -119,16 +177,19 @@ struct NewTaskView: View {
         .contentShape(Capsule())
     }
 
-    private func start() {
+    private func start(backlog: Bool) {
         busy = true
         Task {
             let err = await model.run { api in
                 _ = try await api.create(
                     goal: goal.trimmingCharacters(in: .whitespacesAndNewlines),
-                    kind: kind == "auto" ? nil : kind,
+                    kind: (backlog || !repo.isEmpty) ? "durable" : (kind == "auto" ? nil : kind),
                     host: host,
-                    cwd: cwd.isEmpty ? nil : cwd,
-                    agent: kind == "durable" ? agent : nil
+                    cwd: repo.isEmpty && !cwd.isEmpty ? cwd : nil,
+                    agent: (kind == "durable" || backlog || !repo.isEmpty) ? agent : nil,
+                    repo: repo.isEmpty ? nil : repo,
+                    backlog: backlog,
+                    mainCheckout: !repo.isEmpty && mainCheckout
                 )
             }
             busy = false

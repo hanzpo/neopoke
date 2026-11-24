@@ -1,13 +1,15 @@
-import { DotsThree, Eye, EyeSlash, Plus } from "@phosphor-icons/react";
+import { DotsThree, Eye, EyeSlash, Play, Plus } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import { HostIcon, hostName } from "./hosts.tsx";
 import type { Api, Status, Task, Usage } from "./api.ts";
 import { TaskMenu } from "./TaskMenu.tsx";
 import { PRChip } from "./pr.tsx";
-import { IconButton, isFinished, Menu, MenuItem, StatusIcon, type HiddenControls, agentName, askOf } from "./ui.tsx";
+import { toLoadError } from "./hooks.ts";
+import { IconButton, isFinished, Menu, MenuItem, repoShort, StatusIcon, toast, type HiddenControls, agentName, askOf } from "./ui.tsx";
 import { UsageCard } from "./UsageCard.tsx";
 
 const COLUMNS: { key: Status; title: string; match: (s: Status) => boolean }[] = [
+  { key: "backlog", title: "Backlog", match: (s) => s === "backlog" },
   { key: "queued", title: "Queued", match: (s) => s === "queued" },
   { key: "running", title: "Working", match: (s) => s === "running" },
   { key: "blocked", title: "Needs you", match: (s) => s === "blocked" },
@@ -24,7 +26,7 @@ export function BoardView(p: {
   failed: boolean;
   filtered: boolean;
   onOpen: (id: number) => void;
-  onNew: () => void;
+  onNew: (opts?: { backlog?: boolean }) => void;
   usage: Usage | null;
   names: Record<string, string>;
   main?: string;
@@ -43,7 +45,7 @@ export function BoardView(p: {
                 <span className="column-title">{c.title}</span>
                 <span className="count">{loaded ? items.length : ""}</span>
                 <span className="column-actions">
-                  <IconButton label="New task" className="small" onClick={onNew}>
+                  <IconButton label={c.key === "backlog" ? "New backlog task" : "New task"} className="small" onClick={() => onNew(c.key === "backlog" ? { backlog: true } : undefined)}>
                     <Plus size={14} />
                   </IconButton>
                   {c.key === "done" && loaded && (hidden.count > 0 || items.some((t) => isFinished(t.status) && !t.hidden)) && (
@@ -76,7 +78,14 @@ export function BoardView(p: {
               <div className="cards">
                 {!loaded && !failed && <div className="card skeleton" />}
                 {items.map((t) => (
-                  <Card key={t.id} t={t} onOpen={() => onOpen(t.id)} menu={<TaskMenu api={p.api} t={t} onOpen={() => onOpen(t.id)} onChanged={p.onChanged} />} />
+                  <Card
+                    key={t.id}
+                    api={p.api}
+                    t={t}
+                    onOpen={() => onOpen(t.id)}
+                    onChanged={p.onChanged}
+                    menu={<TaskMenu api={p.api} t={t} onOpen={() => onOpen(t.id)} onChanged={p.onChanged} />}
+                  />
                 ))}
               </div>
             </div>
@@ -93,10 +102,14 @@ export function BoardView(p: {
 const DOTS = ["var(--red)", "var(--orange)", "var(--yellow)", "var(--green)", "var(--teal)", "var(--blue)", "var(--indigo)", "var(--accent)"];
 const dot = (name: string) => DOTS[[...name].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 7) % DOTS.length];
 
-function Card({ t, onOpen, menu }: { t: Task; onOpen: () => void; menu: ReactNode }) {
-  const where = t.cwd?.replace(/^\/home\/ubuntu\/projects\/?/, "").replace(/^~\/projects\/?/, "") || null;
+function Card({ api, t, onOpen, onChanged, menu }: { api: Api; t: Task; onOpen: () => void; onChanged: () => void; menu: ReactNode }) {
+  const where = repoShort(t.repo) ?? (t.cwd?.replace(/^\/home\/ubuntu\/projects\/?/, "").replace(/^~\/projects\/?/, "") || null);
   const agent = agentName(t);
   const ask = askOf(t);
+  const start = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    void api.startTask(t.id).then(onChanged, (err: unknown) => toast(toLoadError(err).message));
+  };
   return (
     <div
       role="button"
@@ -109,6 +122,11 @@ function Card({ t, onOpen, menu }: { t: Task; onOpen: () => void; menu: ReactNod
       <div className="card-top">
         <span className="card-key">#{t.id}</span>
         <span className="grow" />
+        {t.status === "backlog" && (
+          <IconButton label="Start agent" className="small card-start" onClick={start}>
+            <Play size={12} weight="fill" />
+          </IconButton>
+        )}
         {menu}
         <span className="avatar" title={agent}>
           {agent.charAt(0)}

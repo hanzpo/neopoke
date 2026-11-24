@@ -5032,3 +5032,193 @@ body {
     display: inline-flex;
   }
 }
+
+/* projects & backlog */
+.proj-search {
+  max-width: 220px;
+}
+.proj-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 24px 0;
+}
+.proj-filters .pill.on {
+  background: var(--active);
+  border-color: var(--line-3);
+  color: var(--text-1);
+}
+.proj-row {
+  cursor: pointer;
+}
+.proj-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.proj-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.proj-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.proj-pin {
+  opacity: 0;
+}
+.proj-pin.on,
+.proj-pin:focus-visible {
+  opacity: 1;
+}
+@media (hover: hover) {
+  .proj-row:hover .proj-pin {
+    opacity: 1;
+  }
+}
+@media (hover: none) {
+  .proj-pin {
+    opacity: 1;
+  }
+}
+.proj-meta-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 24px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.proj-desc {
+  color: var(--text-3);
+  font-size: 13px;
+}
+.proj-props {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.proj-add {
+  display: flex;
+  gap: 8px;
+  padding: 8px 24px 10px;
+}
+.proj-add input {
+  flex: 1;
+  min-width: 0;
+}
+.proj-pr-row,
+.proj-backlog-row {
+  cursor: default;
+}
+.proj-backlog-row {
+  cursor: pointer;
+}
+.proj-pr-link {
+  text-decoration: none;
+  color: inherit;
+}
+.proj-pr-link:hover .row-title {
+  color: var(--link);
+}
+.proj-toggle {
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.proj-modal-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px 4px;
+}
+.proj-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.proj-field textarea {
+  height: auto;
+  padding: 8px 10px;
+  resize: vertical;
+}
+.repo-menu {
+  width: 240px;
+  max-width: 80vw;
+}
+.repo-menu-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 6px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-3);
+}
+.repo-menu-search input {
+  height: 26px;
+  border: 0;
+  background: none;
+  padding: 0;
+}
+.repo-menu-list {
+  max-height: 240px;
+  overflow-y: auto;
+  padding-top: 4px;
+}
+.backlog-editor {
+  gap: 10px;
+}
+.backlog-editor textarea {
+  height: auto;
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.backlog-editor-bar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.card-start {
+  opacity: 0;
+}
+@media (hover: hover) {
+  .card:hover .card-start,
+  .card-start:focus-visible {
+    opacity: 1;
+  }
+}
+@media (hover: none) {
+  .card-start {
+    opacity: 1;
+  }
+}
+.btn.small {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+.spin {
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (max-width: 720px) {
+  .proj-search {
+    display: none;
+  }
+  .proj-filters,
+  .proj-meta-bar,
+  .proj-add {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}

@@ -13,9 +13,11 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/fsm"
 )
 
-// Statuses. awaiting: a durable task whose Claude finished its turn; the window
-// waits for more instructions until Hanz marks it done.
+// Statuses. backlog: a durable task saved for later, not queued to run yet. awaiting: a
+// durable task whose agent finished its turn; the window waits for more instructions until
+// Hanz marks it done.
 const (
+	Backlog  = "backlog"
 	Queued   = "queued"
 	Running  = "running"
 	Blocked  = "blocked"
@@ -69,6 +71,16 @@ type Task struct {
 	// PR is the pull request Claude opened for the task (pulls.go), stored as JSON.
 	PR    *PR     `json:"pr"`
 	Agent *string `json:"agent"`
+	// Repo is the GitHub repository ("owner/name") a durable task is attached to.
+	Repo *string `json:"repo"`
+	// Worktree is the isolated git worktree directory created for this task.
+	Worktree *string `json:"worktree"`
+	// Branch is the git branch created for the task's worktree.
+	Branch *string `json:"branch"`
+	// WorktreeState is "", "active", "removed" or "kept" (dirty/unpushed changes left intact).
+	WorktreeState *string `json:"worktree_state"`
+	// MainCheckout is 1 when Hanz opted out of automatic worktree isolation.
+	MainCheckout int `json:"main_checkout"`
 }
 
 // Str dereferences a nullable column ("" for null).
@@ -96,15 +108,18 @@ type Event struct {
 	Text   string `json:"text"`
 }
 
-// CreateOptions are a task's kind, host, working directory and agent.
+// CreateOptions are a task's kind, host, working directory, agent, repository and backlog flag.
 type CreateOptions struct {
-	Kind  string
-	Host  string
-	Cwd   string
-	Agent string
+	Kind         string
+	Host         string
+	Cwd          string
+	Agent        string
+	Repo         string
+	Backlog      bool
+	MainCheckout bool
 }
 
-const columns = "id, room_id, goal, context, status, created_at, started_at, finished_at, result, error, progress, kind, host, window, cwd, agent_session, transcript, hook_token, last_hook_at, hidden, title, summary, agent, pr"
+const columns = "id, room_id, goal, context, status, created_at, started_at, finished_at, result, error, progress, kind, host, window, cwd, agent_session, transcript, hook_token, last_hook_at, hidden, title, summary, agent, pr, repo, worktree, branch, worktree_state, main_checkout"
 
 var laterColumns = []struct{ name, def string }{
 	{"kind", "text not null default 'ephemeral'"},
@@ -120,6 +135,11 @@ var laterColumns = []struct{ name, def string }{
 	{"summary", "text"},
 	{"pr", "text"},
 	{"agent", "text"},
+	{"repo", "text"},
+	{"worktree", "text"},
+	{"branch", "text"},
+	{"worktree_state", "text"},
+	{"main_checkout", "integer not null default 0"},
 }
 
 var active = []string{Queued, Running, Blocked, Awaiting}
@@ -228,7 +248,8 @@ func scanTask(r scanner) (*Task, error) {
 	var t Task
 	var pr sql.NullString
 	err := r.Scan(&t.ID, &t.RoomID, &t.Goal, &t.Context, &t.Status, &t.CreatedAt, &t.StartedAt, &t.FinishedAt, &t.Result, &t.Error,
-		&t.Progress, &t.Kind, &t.Host, &t.Window, &t.Cwd, &t.AgentSession, &t.Transcript, &t.HookToken, &t.LastHookAt, &t.Hidden, &t.Title, &t.Summary, &t.Agent, &pr)
+		&t.Progress, &t.Kind, &t.Host, &t.Window, &t.Cwd, &t.AgentSession, &t.Transcript, &t.HookToken, &t.LastHookAt, &t.Hidden, &t.Title, &t.Summary, &t.Agent, &pr,
+		&t.Repo, &t.Worktree, &t.Branch, &t.WorktreeState, &t.MainCheckout)
 	if err != nil {
 		return nil, err
 	}
@@ -261,11 +282,22 @@ func (s *Store) many(query string, args ...any) []*Task {
 	return out
 }
 
-// Create queues a task. A durable task defaults to the ec2 host and DefaultAgent.
+// Create queues a task (or saves it in backlog when o.Backlog is true). A durable task
+// defaults to the ec2 host and DefaultAgent.
 func (s *Store) Create(roomID, goal, context string, o CreateOptions) (*Task, error) {
 	kind := o.Kind
+	if o.Backlog || o.Repo != "" {
+		if kind == "" {
+			kind = Durable
+		}
+	}
 	if kind == "" {
 		kind = Ephemeral
+	}
+	status := Queued
+	if o.Backlog {
+		kind = Durable
+		status = Backlog
 	}
 	var host, agent any
 	if kind == Durable {
@@ -281,14 +313,18 @@ func (s *Store) Create(roomID, goal, context string, o CreateOptions) (*Task, er
 			host = HostEC2
 		}
 	}
-	t, err := scanTask(s.db.QueryRow("insert into tasks (room_id, goal, context, kind, host, cwd, agent) values (?, ?, ?, ?, ?, ?, ?) returning "+columns,
-		roomID, goal, db.NullString(context), kind, host, db.NullString(o.Cwd), agent))
+	mainCheckout := 0
+	if o.MainCheckout {
+		mainCheckout = 1
+	}
+	t, err := scanTask(s.db.QueryRow("insert into tasks (room_id, goal, context, status, kind, host, cwd, agent, repo, main_checkout) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning "+columns,
+		roomID, goal, db.NullString(context), status, kind, host, db.NullString(o.Cwd), agent, db.NullString(o.Repo), mainCheckout))
 	if err != nil {
 		return nil, err
 	}
-	msg := "queued"
+	msg := status
 	if kind == Durable {
-		msg = fmt.Sprintf("queued (durable, %s, %s)", Str(t.Host), Str(t.Agent))
+		msg = fmt.Sprintf("%s (durable, %s, %s)", status, Str(t.Host), Str(t.Agent))
 	}
 	s.Event(t.ID, "status", msg)
 	return t, nil
@@ -297,17 +333,27 @@ func (s *Store) Create(roomID, goal, context string, o CreateOptions) (*Task, er
 // DurableFields are the durable bookkeeping columns SetDurable may write. A nil
 // field is left alone; a pointer to "" writes NULL.
 type DurableFields struct {
-	Window, AgentSession, Transcript, HookToken, LastHookAt, Cwd *string
+	Window, AgentSession, Transcript, HookToken, LastHookAt, Cwd, Worktree, Branch, WorktreeState *string
 }
 
-// SetDurable writes window, agent session, hook token, last hook time.
+// SetDurable writes window, agent session, hook token, last hook time and worktree fields.
 func (s *Store) SetDurable(id int64, f DurableFields) {
 	var sets []string
 	var args []any
 	for _, c := range []struct {
 		col string
 		v   *string
-	}{{"window", f.Window}, {"agent_session", f.AgentSession}, {"transcript", f.Transcript}, {"hook_token", f.HookToken}, {"last_hook_at", f.LastHookAt}, {"cwd", f.Cwd}} {
+	}{
+		{"window", f.Window},
+		{"agent_session", f.AgentSession},
+		{"transcript", f.Transcript},
+		{"hook_token", f.HookToken},
+		{"last_hook_at", f.LastHookAt},
+		{"cwd", f.Cwd},
+		{"worktree", f.Worktree},
+		{"branch", f.Branch},
+		{"worktree_state", f.WorktreeState},
+	} {
 		if c.v != nil {
 			sets = append(sets, c.col+" = ?")
 			args = append(args, db.NullString(*c.v))
@@ -317,6 +363,103 @@ func (s *Store) SetDurable(id int64, f DurableFields) {
 		return
 	}
 	s.db.Exec("update tasks set "+strings.Join(sets, ", ")+" where id = ?", append(args, id)...)
+}
+
+// BacklogUpdate holds optional edits to a backlog task before it starts.
+type BacklogUpdate struct {
+	Goal         *string
+	Host         *string
+	Agent        *string
+	Repo         *string
+	Cwd          *string
+	MainCheckout *bool
+}
+
+// UpdateBacklog edits a task while it is still in backlog.
+func (s *Store) UpdateBacklog(id int64, u BacklogUpdate) (*Task, error) {
+	t := s.Get(id)
+	if t == nil {
+		return nil, fmt.Errorf("task #%d not found", id)
+	}
+	if t.Status != Backlog {
+		return nil, fmt.Errorf("only backlog tasks can be edited")
+	}
+	var sets []string
+	var args []any
+	if u.Goal != nil {
+		g := strings.TrimSpace(*u.Goal)
+		if g == "" {
+			return nil, fmt.Errorf("goal required")
+		}
+		sets = append(sets, "goal = ?", "title = null", "summary = null")
+		args = append(args, g)
+	}
+	if u.Host != nil {
+		if *u.Host != "" && !IsHost(*u.Host) {
+			return nil, fmt.Errorf("unknown host %q", *u.Host)
+		}
+		h := *u.Host
+		if h == "" {
+			h = HostEC2
+		}
+		sets = append(sets, "host = ?")
+		args = append(args, h)
+	}
+	if u.Agent != nil {
+		if err := CheckAgent(*u.Agent); err != nil {
+			return nil, err
+		}
+		a := *u.Agent
+		if a == "" {
+			a = DefaultAgent
+		}
+		sets = append(sets, "agent = ?")
+		args = append(args, a)
+	}
+	if u.Repo != nil {
+		sets = append(sets, "repo = ?")
+		args = append(args, db.NullString(*u.Repo))
+	}
+	if u.Cwd != nil {
+		sets = append(sets, "cwd = ?")
+		args = append(args, db.NullString(*u.Cwd))
+	}
+	if u.MainCheckout != nil {
+		v := 0
+		if *u.MainCheckout {
+			v = 1
+		}
+		sets = append(sets, "main_checkout = ?")
+		args = append(args, v)
+	}
+	if len(sets) > 0 {
+		args = append(args, id, Backlog)
+		if _, err := s.db.Exec("update tasks set "+strings.Join(sets, ", ")+" where id = ? and status = ?", args...); err != nil {
+			return nil, err
+		}
+	}
+	return s.Get(id), nil
+}
+
+// DeleteBacklog removes a backlog task that has never run.
+func (s *Store) DeleteBacklog(id int64) bool {
+	t := s.Get(id)
+	if t == nil || t.Status != Backlog {
+		return false
+	}
+	_, _ = s.db.Exec("delete from task_events where task_id = ?", id)
+	_, _ = s.db.Exec("delete from task_log where task_id = ?", id)
+	r, err := s.db.Exec("delete from tasks where id = ? and status = ?", id, Backlog)
+	if err != nil {
+		return false
+	}
+	n, _ := r.RowsAffected()
+	return n > 0
+}
+
+// StartBacklog moves a backlog task to queued so the durable runner picks it up.
+func (s *Store) StartBacklog(id int64) bool {
+	return s.Move(id, Queued, StatusFields{}, Backlog)
 }
 
 // SetPR records a task's pull request.
@@ -407,9 +550,10 @@ func (s *Store) HideFinished(kind string) int {
 	return int(n)
 }
 
-// Recent is newest first, every room and status: the board's view.
+// Recent is newest first, every room and status: the board's view. Always includes every
+// backlog task so queued-for-later items never drop off the board.
 func (s *Store) Recent(limit int) []*Task {
-	return s.many("select "+columns+" from tasks order by id desc limit ?", limit)
+	return s.many("select "+columns+" from tasks where status = 'backlog' or id in (select id from tasks order by id desc limit ?) order by id desc", limit)
 }
 
 // NextQueued is the oldest queued task of a kind, or nil.
@@ -461,6 +605,7 @@ var Lifecycles = map[string]fsm.Machine{
 	Durable: {
 		Table: "tasks", Column: "status",
 		Moves: map[string][]string{
+			Backlog:  {Queued, Done, Stopped},
 			Queued:   {Running, Done, Failed, Stopped},
 			Running:  {Queued, Blocked, Awaiting, Done, Failed, Stopped},
 			Blocked:  {Running, Awaiting, Done, Failed, Stopped},

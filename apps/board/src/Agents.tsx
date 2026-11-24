@@ -30,7 +30,7 @@ export function AgentsView(p: {
   host: "all" | Host;
   onHost: (h: "all" | Host) => void;
   onOpen: (id: number) => void;
-  onNew: () => void;
+  onNew: (opts?: { backlog?: boolean }) => void;
   onChanged: () => void;
   hidden: HiddenControls;
   usage: Usage | null;

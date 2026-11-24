@@ -157,9 +157,13 @@ A SQLite queue with two kinds of task. When the manager does not say which, Jev 
   minute until it is merged or closed, and the board and app show it on the card and in
   the task. A merge while the agent is awaiting instructions closes the task, since merging
   is Hanz saying it is done; merged while the agent still works, it closes once it finishes.
-  Statuses: queued, running, blocked (the agent asked something), **awaiting** (it
+  Statuses: **backlog** (saved for later, no Rex window yet; promoted to `queued` when started), queued, running, blocked (the agent asked something), **awaiting** (it
   finished its turn; the window stays open for more instructions) and done. Only closing
-  the task (Hanz's call, from chat or the board) makes it done. Durable results are not
+  the task (Hanz's call, from chat or the board) makes it done. A durable task attached to a GitHub `repo`
+  automatically clones the repo on the target host if missing, creates an isolated git worktree
+  (`<WorkRoot>/.worktrees/<name>/task-<id>` on branch `neo/task-<id>`) with `.env*` files copied from the base checkout
+  (unless `main_checkout` is opted into), and removes the worktree on close when clean/merged (keeping dirty or unpushed worktrees
+  flagged for manual cleanup). Durable results are not
   relayed through neo's chat: Hanz follows them on the board and the app, and neo only
   hears about a task when its agent needs him (blocked). The phone gets a notification that
   opens the task when the agent finishes its turn or the task fails. An awaiting task left for a day is
@@ -186,8 +190,12 @@ Every `/api` request carries a Google ID token for an email in `NEOPOKE_BOARD_EM
 Pages (Browsers and Settings sit under More):
 - **Home** (`/api/today`): a greeting, tasks waiting on Hanz, todos due within three days or
   under the first heading, the calendar, D2L deadlines and inbox items needing action.
-- **Agents**: every task as a board, a list (quick jobs too), a canvas of agent cards and
+- **Agents**: every task as a board (including the leftmost Backlog column), a list (quick jobs too), a canvas of agent cards and
   named groups Hanz drags around (`/api/canvas`, stored in the `canvas` table), or chats.
+- **Projects** (`/api/projects`, `internal/projects`): Hanz's `hanzpo/*` GitHub repositories synced via `gh api graphql`
+  (description, homepage, default branch, CI status, open PRs + checks) paired with host checkouts (`ec2`, `mac`),
+  per-repo preferences (`pinned`, `default_host`, `default_agent`), one-shot repo creation (`gh repo create`), PR merge/close,
+  and each repo's active agents and backlog tasks.
 - **To-dos**: `to do.md` in his notes vault, via `nsync tasks/edit/add` (`internal/vault`).
   "Run with agent" starts a task from a line, links it with a block id and an `agent::`
   field, and the daemon ticks the line when the task is done.

@@ -72,9 +72,10 @@ for (const [label, width, height] of [
     }
   };
 
-  for (const view of ["home", "agents", "todos", "focus", "notes", "reader", "chat", "jobs", "browsers"]) {
+  for (const view of ["home", "agents", "projects", "todos", "focus", "notes", "reader", "chat", "jobs", "browsers"]) {
     await step(view, () => open(`&view=${view}`));
   }
+  await step("project-detail", () => open("&view=projects&project=hanzpo%2Fspendy"));
   await step("task", () => open("&task=71"));
 
   if (label === "laptop") {

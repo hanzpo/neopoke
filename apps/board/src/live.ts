@@ -12,6 +12,8 @@ export interface Live {
   todos: number;
   /** bumps when any note changes */
   notes: number;
+  /** bumps when projects change */
+  projects: number;
   /** the stream said the sign-in expired */
   expired: boolean;
   /** bumps on every (re)connect; refetch then, since changes while away weren't sent */
@@ -25,6 +27,7 @@ export function useLive(api: Api): Live {
   const [lines, setLines] = useState<Map<number, string>>(() => new Map());
   const [todos, setTodos] = useState(0);
   const [notes, setNotes] = useState(0);
+  const [projects, setProjects] = useState(0);
   const [expired, setExpired] = useState(false);
   const [epoch, setEpoch] = useState(0);
   const [visible, setVisible] = useState(() => !document.hidden);
@@ -60,6 +63,8 @@ export function useLive(api: Api): Live {
             setTodos((n) => n + 1);
           } else if (p.type === "notes") {
             setNotes((n) => n + 1);
+          } else if (p.type === "projects") {
+            setProjects((n) => n + 1);
           }
         }, ctl.signal)
         .catch((e) => {
@@ -81,7 +86,7 @@ export function useLive(api: Api): Live {
     };
   }, [api, visible, expired]);
 
-  return { connected, patches, lines, todos, notes, expired, epoch };
+  return { connected, patches, lines, todos, notes, projects, expired, epoch };
 }
 
 /** The polled task list with the stream's newer copies laid over it. */

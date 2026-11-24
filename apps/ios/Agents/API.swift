@@ -14,10 +14,11 @@ enum Config {
 }
 
 enum Status: String, Codable, CaseIterable {
-    case queued, running, blocked, awaiting, done, failed, stopped
+    case backlog, queued, running, blocked, awaiting, done, failed, stopped
 
     var word: String {
         switch self {
+        case .backlog: "Backlog"
         case .queued: "Queued"
         case .running: "Working"
         case .blocked: "Needs you"
@@ -56,13 +57,22 @@ struct AgentTask: Codable, Identifiable, Hashable {
     /// The coding agent a durable task runs, e.g. "codex"; nil for quick jobs.
     let agent: String?
     let agentName: String?
+    /// GitHub repository ("owner/name") attached to a durable task.
+    let repo: String?
+    let worktree: String?
+    let branch: String?
+    let worktreeState: String?
+    let mainCheckout: Int?
 
     var heading: String { title ?? goal }
     var agentLabel: String { agentName ?? "Claude" }
 
     var durable: Bool { kind == "durable" }
-    /// The task's folder relative to the projects root; nil when it is the root itself.
+    /// The task's repo short name, or its folder relative to the projects root.
     var folder: String? {
+        if let r = repo, !r.isEmpty {
+            return r.split(separator: "/").last.map(String.init) ?? r
+        }
         guard var c = cwd else { return nil }
         for root in ["/home/ubuntu/projects", "~/projects"] where c.hasPrefix(root) {
             c = String(c.dropFirst(root.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -416,9 +426,16 @@ struct API {
         s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? s
     }
 
-    func create(goal: String, kind: String?, host: String, cwd: String?, agent: String?) async throws -> AgentTask {
-        try await call("POST", "api/tasks", ["goal": goal, "kind": kind, "host": host, "cwd": cwd, "agent": agent])
+    func create(goal: String, kind: String?, host: String, cwd: String?, agent: String?, repo: String? = nil, backlog: Bool = false, mainCheckout: Bool = false) async throws -> AgentTask {
+        var body: [String: Any?] = ["goal": goal, "kind": kind, "host": host, "cwd": cwd, "agent": agent, "repo": repo]
+        if backlog { body["backlog"] = true }
+        if mainCheckout { body["main_checkout"] = true }
+        return try await call("POST", "api/tasks", body)
     }
+    func startTask(_ id: Int) async throws -> AgentTask { try await call("POST", "api/tasks/\(id)/start", [:]) }
+    func editTask(_ id: Int, goal: String) async throws -> AgentTask { try await call("POST", "api/tasks/\(id)/edit", ["goal": goal]) }
+    func deleteTask(_ id: Int) async throws { let _: [String: Bool] = try await call("POST", "api/tasks/\(id)/delete", [:]) }
+    func removeWorktree(_ id: Int) async throws -> String { try await (call("POST", "api/tasks/\(id)/remove-worktree", [:]) as Message).message }
     /// `images` are JPEG, PNG, GIF or WebP bytes, at most four.
     func message(_ id: Int, _ text: String, images: [Data] = []) async throws -> String {
         let pictures: [String]? = images.isEmpty ? nil : images.map { $0.base64EncodedString() }

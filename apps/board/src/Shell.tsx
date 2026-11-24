@@ -7,6 +7,7 @@ import {
   CheckCircle,
   DotsThree,
   FileText,
+  FolderSimple,
   FunnelSimple,
   GearSix,
   Globe,
@@ -33,6 +34,7 @@ import mark from "./logo-mark.svg";
 import { NewTask } from "./NewTask.tsx";
 import { NotesView } from "./Notes.tsx";
 import { Palette } from "./Palette.tsx";
+import { ProjectsView } from "./Projects.tsx";
 import { TaskPanel } from "./TaskPanel.tsx";
 import { TasksView } from "./Tasks.tsx";
 import { ListView } from "./List.tsx";
@@ -43,14 +45,15 @@ import { setPrefs, usePrefs } from "./prefs.ts";
 import { SettingsDialog } from "./Settings.tsx";
 import { UsageCard } from "./UsageCard.tsx";
 
-export type View = "home" | "agents" | "todos" | "focus" | "notes" | "reader" | "chat" | "jobs" | "quick" | "browsers";
-const VIEWS: View[] = ["home", "agents", "todos", "focus", "notes", "reader", "chat", "jobs", "quick", "browsers"];
+export type View = "home" | "agents" | "projects" | "todos" | "focus" | "notes" | "reader" | "chat" | "jobs" | "quick" | "browsers";
+const VIEWS: View[] = ["home", "agents", "projects", "todos", "focus", "notes", "reader", "chat", "jobs", "quick", "browsers"];
 /** In the sidebar itself; the rest sit under More. */
-const MAIN: View[] = ["home", "agents", "todos", "focus", "notes", "reader", "chat", "jobs"];
+const MAIN: View[] = ["home", "agents", "projects", "todos", "focus", "notes", "reader", "chat", "jobs"];
 const EXTRA: View[] = VIEWS.filter((v) => !MAIN.includes(v));
 export const TITLES: Record<View, string> = {
   home: "Home",
   agents: "Agents",
+  projects: "Projects",
   todos: "To-dos",
   focus: "Focus",
   notes: "Notes",
@@ -63,6 +66,7 @@ export const TITLES: Record<View, string> = {
 export const ICONS: Record<View, (size: number, on?: boolean) => ReactNode> = {
   home: (s, on) => <House size={s} weight={on ? "fill" : "regular"} />,
   agents: (s, on) => <Robot size={s} weight={on ? "fill" : "regular"} />,
+  projects: (s, on) => <FolderSimple size={s} weight={on ? "fill" : "regular"} />,
   todos: (s, on) => <CheckCircle size={s} weight={on ? "fill" : "regular"} />,
   focus: (s, on) => <Timer size={s} weight={on ? "fill" : "regular"} />,
   notes: (s, on) => <FileText size={s} weight={on ? "fill" : "regular"} />,
@@ -112,6 +116,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
     } catch {}
   }, [mode]);
   const [note, setNote] = useState<string | null>(() => params.get("note"));
+  const [project, setProject] = useState<string | null>(() => params.get("project"));
   // Polled everywhere so the tab can say when Duo is waiting on a passcode; fast while a login runs.
   const [loginsFast, setLoginsFast] = useState(false);
   const logins = useResource(() => api.logins(), { key: "logins", every: loginsFast ? 1000 : view === "browsers" ? 4000 : 10_000 });
@@ -124,7 +129,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   const [query, setQuery] = useState("");
   const [filtering, setFiltering] = useState(false);
   const [host, setHost] = useState<HostFilter>("all");
-  const [creating, setCreating] = useState<string | false>(false);
+  const [creating, setCreating] = useState<{ goal?: string; repo?: string; backlog?: boolean } | false>(false);
   const [palette, setPalette] = useState(false);
 
   useEffect(() => {
@@ -145,12 +150,14 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
     else u.searchParams.delete("chat");
     if (view === "notes" && note) u.searchParams.set("note", note);
     else u.searchParams.delete("note");
+    if (view === "projects" && project) u.searchParams.set("project", project);
+    else u.searchParams.delete("project");
     // The chat keeps its channel in the URL itself; it means nothing anywhere else.
     if (view !== "chat") u.searchParams.delete("channel");
     if (view !== "jobs") u.searchParams.delete("job");
     if (view !== "browsers") u.searchParams.delete("tab");
     history.replaceState(history.state, "", u);
-  }, [open, view, mode, note, chat]);
+  }, [open, view, mode, note, project, chat]);
   // Opening a task is a history entry, so the browser's back button and the phone's
   // swipe-back close it instead of leaving the page.
   const openTask = (id: number | null) => {
@@ -170,6 +177,11 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
     if (open !== null) closeTask();
     setNote(path);
     setView("notes");
+  };
+  const openProject = (repo: string) => {
+    if (open !== null) closeTask();
+    setProject(repo);
+    setView("projects");
   };
   // The link handler below is registered once; it reaches the current openTask through this.
   const openRef = useRef(openTask);
@@ -208,12 +220,12 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   useHotkey("mod+,", () => setSettings(true));
   useHotkey("mod+\\", () => setPrefs((p) => ({ sidebar: !p.sidebar })));
   useHotkey("mod+k", () => setPalette((p) => !p));
-  useHotkey("c", () => setCreating(""));
+  useHotkey("c", () => setCreating({}));
   useHotkey("/", () => (setView("agents"), setFiltering(true)));
 
   const q = query.trim().toLowerCase();
   const matches = (t: Task) =>
-    (!q || `${t.id} ${t.title ?? ""} ${t.goal} ${t.cwd ?? ""}`.toLowerCase().includes(q)) &&
+    (!q || `${t.id} ${t.title ?? ""} ${t.goal} ${t.repo ?? ""} ${t.cwd ?? ""}`.toLowerCase().includes(q)) &&
     (host === "all" || t.kind === "ephemeral" || t.host === host);
   const all = tasks ?? [];
   const visible = (t: Task) => showHidden || !t.hidden;
@@ -258,7 +270,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
       {(close) => (
         <>
           <MenuItem icon={<MagnifyingGlass size={14} />} label="Search" onClick={() => (setPalette(true), close())} />
-          {["focus", "notes", "reader", ...EXTRA].map((v) => (
+          {["projects", "focus", "notes", "reader", ...EXTRA].map((v) => (
             <MenuItem key={v} icon={ICONS[v as View](14)} label={TITLES[v as View]} onClick={() => (go(v as View), close())} />
           ))}
           <MenuItem icon={<GearSix size={14} />} label="Settings" onClick={() => (setSettings(true), close())} />
@@ -327,7 +339,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           <IconButton label="Search (⌘K)" onClick={() => setPalette(true)}>
             <MagnifyingGlass size={15} />
           </IconButton>
-          <IconButton label="New task (C)" className="compose" onClick={() => setCreating("")}>
+          <IconButton label="New task (C)" className="compose" onClick={() => setCreating({})}>
             <NotePencil size={15} />
           </IconButton>
         </div>
@@ -392,9 +404,21 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           </div>
         )}
         {current ? (
-          <TaskPanel key={current.id} api={api} task={current} onClose={closeTask} onChanged={refresh} />
+          <TaskPanel key={current.id} api={api} task={current} onClose={closeTask} onChanged={refresh} onOpenProject={openProject} />
         ) : view === "chat" ? (
           <Chat api={api} extra={more} />
+        ) : view === "projects" ? (
+          <ProjectsView
+            api={api}
+            tasks={all}
+            live={live.projects}
+            selected={project}
+            onSelect={setProject}
+            onOpenTask={openTask}
+            onNewTask={(opts) => setCreating(opts)}
+            onTasksChanged={refresh}
+            extra={more}
+          />
         ) : view === "jobs" ? (
           <JobsView
             api={api}
@@ -439,7 +463,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             onOpenTask={openTask}
             onTasksChanged={refresh}
             onGo={go}
-            onNewTask={() => setCreating("")}
+            onNewTask={() => setCreating({})}
             extra={more}
           />
         ) : view === "agents" ? (
@@ -455,7 +479,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             host={host}
             onHost={setHost}
             onOpen={openTask}
-            onNew={() => setCreating("")}
+            onNew={(opts) => setCreating(opts ?? {})}
             onChanged={refresh}
             hidden={hiddenControls}
             usage={usage}
@@ -501,7 +525,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           >
             {(close) => (
               <>
-                {(["focus", "notes", "reader", ...EXTRA] as View[]).map((v) => (
+                {(["projects", "focus", "notes", "reader", ...EXTRA] as View[]).map((v) => (
                   <MenuItem key={v} icon={ICONS[v](16)} label={TITLES[v]} checked={view === v} onClick={() => (close(), go(v))} />
                 ))}
                 <MenuItem icon={<GearSix size={16} />} label="Settings" onClick={() => (close(), setSettings(true))} />
@@ -509,7 +533,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             )}
           </Menu>
         </div>
-        <button className="tabbar-compose" onClick={() => setCreating("")} aria-label="New task">
+        <button className="tabbar-compose" onClick={() => setCreating({})} aria-label="New task">
           <NotePencil size={22} />
         </button>
       </nav>
@@ -518,12 +542,14 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
         <NewTask
           leaving={modal.leaving}
           api={api}
-          goal={creating || ""}
+          goal={creating ? creating.goal ?? "" : ""}
+          repo={creating ? creating.repo ?? "" : ""}
+          backlog={creating ? !!creating.backlog : false}
           onClose={() => setCreating(false)}
           onCreated={(t) => {
             setCreating(false);
             refresh();
-            openTask(t.id);
+            if (t.status !== "backlog") openTask(t.id);
           }}
         />
       )}
@@ -536,7 +562,8 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           onGo={(v) => (go(v), setPalette(false))}
           onOpenTask={(id) => (openTask(id), setPalette(false))}
           onOpenNote={(p) => (openNote(p), setPalette(false))}
-          onNewTask={(goal) => (setCreating(goal), setPalette(false))}
+          onOpenProject={(r) => (openProject(r), setPalette(false))}
+          onNewTask={(goal) => (setCreating({ goal }), setPalette(false))}
         />
       )}
     </div>

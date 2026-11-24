@@ -6,9 +6,13 @@ import {
   Copy,
   Eye,
   EyeSlash,
+  FolderSimple,
+  GitBranch,
+  Play,
   Question,
   SidebarSimple,
   Stop,
+  Trash,
   Wrench,
 } from "@phosphor-icons/react";
 import { ClaudeLogin } from "./ClaudeLogin.tsx";
@@ -27,11 +31,27 @@ type Tab = "conversation" | "terminal" | "activity";
 const INFO = "neo-panel-info";
 
 /** One task as a page: its conversation, terminal and activity, with its properties beside them. */
-export function TaskPanel({ api, task, onClose, onChanged, embedded }: { api: Api; task: Task; onClose: () => void; onChanged: () => void; embedded?: boolean }) {
+export function TaskPanel({
+  api,
+  task,
+  onClose,
+  onChanged,
+  onOpenProject,
+  embedded,
+}: {
+  api: Api;
+  task: Task;
+  onClose: () => void;
+  onChanged: () => void;
+  onOpenProject?: (repo: string) => void;
+  embedded?: boolean;
+}) {
   const durable = task.kind === "durable";
+  const isBacklog = task.status === "backlog";
   const [tab, setTab] = useState<Tab>("conversation");
   const setNote = (text: string) => toast({ text });
   const [goalOpen, setGoalOpen] = useState(false);
+  const [draftGoal, setDraftGoal] = useState(task.goal);
   const [info, setInfo] = useStored(INFO, true);
   useEscape(onClose, !embedded, { page: true });
 
@@ -100,6 +120,30 @@ export function TaskPanel({ api, task, onClose, onChanged, embedded }: { api: Ap
           ))}
         </nav>
         <div className="issue-actions">
+          {isBacklog && (
+            <>
+              <Button variant="primary" disabled={action.busy} onClick={() => act(() => api.startTask(task.id).then(() => ({ message: `Started #${task.id}` })))}>
+                <Play size={14} weight="fill" />
+                <span className="btn-label">Start agent</span>
+              </Button>
+              <Button
+                disabled={action.busy}
+                onClick={() =>
+                  confirm(`Delete backlog task #${task.id}?`) &&
+                  void api.deleteTask(task.id).then(
+                    () => {
+                      onChanged();
+                      onClose();
+                    },
+                    (e) => setNote(toLoadError(e).message),
+                  )
+                }
+              >
+                <Trash size={14} />
+                <span className="btn-label">Delete</span>
+              </Button>
+            </>
+          )}
           {/* While it works, the composer's stop button interrupts; the bar's is for the other tabs.
               A blocked agent is only waiting on an answer, so there is nothing to interrupt. */}
           {live && !(tab === "conversation" && task.status === "running") && !(durable && task.status === "blocked") && (
@@ -163,7 +207,43 @@ export function TaskPanel({ api, task, onClose, onChanged, embedded }: { api: Ap
               <span>{(askOf(task) ?? task.progress).replace(/\*\*/g, "")}</span>
             </button>
           )}
-          {tab === "conversation" && (
+          {tab === "conversation" && isBacklog && (
+            <div className="thread backlog-editor">
+              <label className="prop-label">Task prompt</label>
+              <textarea
+                rows={8}
+                value={draftGoal}
+                onChange={(e) => setDraftGoal(e.target.value)}
+                placeholder="Describe what the agent should do"
+              />
+              <div className="backlog-editor-bar">
+                <Button
+                  variant="secondary"
+                  disabled={action.busy || !draftGoal.trim() || draftGoal.trim() === task.goal.trim()}
+                  onClick={() => act(() => api.editTask(task.id, { goal: draftGoal.trim() }).then(() => ({ message: "Saved changes" })))}
+                >
+                  Save prompt
+                </Button>
+                <Button
+                  variant="primary"
+                  disabled={action.busy}
+                  onClick={() =>
+                    act(async () => {
+                      if (draftGoal.trim() && draftGoal.trim() !== task.goal.trim()) {
+                        await api.editTask(task.id, { goal: draftGoal.trim() });
+                      }
+                      await api.startTask(task.id);
+                      return { message: `Started #${task.id}` };
+                    })
+                  }
+                >
+                  <Play size={14} weight="fill" />
+                  Start agent
+                </Button>
+              </div>
+            </div>
+          )}
+          {tab === "conversation" && !isBacklog && (
             <Conversation api={api} task={task} intro={intro} onChanged={onChanged} onStop={() => act(() => api.stop(task.id))} />
           )}
           {tab === "terminal" && <Terminal api={api} task={task} onNote={setNote} onChanged={onChanged} />}
@@ -185,9 +265,44 @@ export function TaskPanel({ api, task, onClose, onChanged, embedded }: { api: Ap
               "Quick job"
             )}
           </Prop>
+          {durable && task.repo && (
+            <Prop label="Repository">
+              <FolderSimple size={14} />
+              {onOpenProject ? (
+                <button className="link" onClick={() => onOpenProject(task.repo!)}>
+                  {task.repo}
+                </button>
+              ) : (
+                <a href={`https://github.com/${task.repo}`} target="_blank" rel="noreferrer">
+                  {task.repo}
+                </a>
+              )}
+            </Prop>
+          )}
+          {durable && task.branch && (
+            <Prop label="Branch">
+              <GitBranch size={14} />
+              <span className="mono">{task.branch}</span>
+            </Prop>
+          )}
           {task.pr && (
             <Prop label="Pull request" block>
               <PRDetails pr={task.pr} />
+            </Prop>
+          )}
+          {durable && task.worktree_state === "kept" && (
+            <Prop label="Worktree" block>
+              <p className="muted" style={{ marginBottom: 6 }}>
+                Kept because of uncommitted or unpushed changes.
+              </p>
+              <Button
+                variant="secondary"
+                disabled={action.busy}
+                onClick={() => confirm(`Remove kept worktree for #${task.id}? Unpushed changes will be lost.`) && act(() => api.removeWorktree(task.id))}
+              >
+                <Trash size={13} />
+                Remove worktree
+              </Button>
             </Prop>
           )}
           {durable && task.cwd && (

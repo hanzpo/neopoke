@@ -59,10 +59,14 @@ struct TaskDetailView: View {
                     question(q).padding(.horizontal, 16).padding(.bottom, 8)
                 }
                 Group {
-                    switch tab {
-                    case "Terminal" where t.durable: TerminalView(task: t, toast: $toast)
-                    case "Activity": ActivityView(task: t, modelName: modelName, toast: $toast)
-                    default: ConversationView(task: t, modelName: $modelName)
+                    if t.status == .backlog {
+                        BacklogEditView(task: t, toast: $toast)
+                    } else {
+                        switch tab {
+                        case "Terminal" where t.durable: TerminalView(task: t, toast: $toast)
+                        case "Activity": ActivityView(task: t, modelName: modelName, toast: $toast)
+                        default: ConversationView(task: t, modelName: $modelName)
+                        }
                     }
                 }
                 .transition(.opacity)
@@ -101,12 +105,23 @@ struct TaskDetailView: View {
 
     private func actions(_ t: AgentTask) -> some View {
         HeaderButtons {
+            if t.durable && t.status == .backlog {
+                Button { act { _ = try await $0.startTask(t.id); return "Started #\(t.id)" } } label: { HeaderIcon(name: "play.fill") }
+                    .accessibilityLabel("Start agent")
+            }
             if t.durable && t.status == .awaiting {
                 Button { confirmClose = true } label: { HeaderIcon(name: "checkmark") }
                     .accessibilityLabel("Mark done")
             }
             Menu {
                 Button("Show prompt", systemImage: "text.quote") { showPrompt = true }
+                if t.status == .backlog {
+                    Button("Start agent", systemImage: "play.fill") { act { _ = try await $0.startTask(t.id); return "Started #\(t.id)" } }
+                    Button("Delete", systemImage: "trash", role: .destructive) { act { try await $0.deleteTask(t.id); return "Deleted #\(t.id)" } }
+                }
+                if t.worktreeState == "kept" {
+                    Button("Remove worktree", systemImage: "trash", role: .destructive) { act { try await $0.removeWorktree(t.id) } }
+                }
                 if let pr = t.pr {
                     Link(destination: pr.url) { Label("Open pull request", systemImage: "arrow.triangle.pull") }
                 }
@@ -593,6 +608,24 @@ struct ActivityView: View {
                         .accessibilityLabel("Open pull request \(pr.number), \(pr.words)")
                     }
                 }
+                if task.durable, let repo = task.repo, !repo.isEmpty {
+                    prop("Repository") { Text(repo).font(.mono(13)).foregroundStyle(Color.text2) }
+                }
+                if task.durable, let branch = task.branch, !branch.isEmpty {
+                    prop("Branch") { Text(branch).font(.mono(13)).foregroundStyle(Color.text2) }
+                }
+                if task.durable, task.worktreeState == "kept" {
+                    prop("Worktree") {
+                        Button("Remove kept worktree", role: .destructive) {
+                            Task {
+                                var msg = ""
+                                let err = await model.run { msg = try await $0.removeWorktree(task.id) }
+                                toast = err ?? msg
+                            }
+                        }
+                        .font(.inter(14, .medium))
+                    }
+                }
                 if task.durable, let cwd = task.cwd {
                     prop("Folder") { Text(cwd).font(.mono(13)).foregroundStyle(Color.text2) }
                 }
@@ -671,6 +704,57 @@ struct ActivityView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 7)
+    }
+}
+
+private struct BacklogEditView: View {
+    let task: AgentTask
+    @Binding var toast: String?
+    @Environment(AppModel.self) private var model
+    @State private var draft = ""
+    @State private var busy = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                SectionLabel("Prompt")
+                TextField("Describe what the agent should do", text: $draft, axis: .vertical)
+                    .font(.inter(16))
+                    .foregroundStyle(Color.text1)
+                    .lineLimit(5...12)
+                    .padding(12)
+                    .background(Color.bg1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.line2))
+                HStack(spacing: 10) {
+                    Button("Save") { save(start: false) }
+                        .buttonStyle(.bordered)
+                        .disabled(busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Start agent") { save(start: true) }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.tIndigo)
+                        .disabled(busy)
+                }
+            }
+            .padding(20)
+        }
+        .onAppear { draft = task.goal }
+    }
+
+    private func save(start: Bool) {
+        busy = true
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            let err = await model.run { api in
+                if !text.isEmpty && text != task.goal {
+                    _ = try await api.editTask(task.id, goal: text)
+                }
+                if start {
+                    _ = try await api.startTask(task.id)
+                }
+            }
+            busy = false
+            toast = err ?? (start ? "Started #\(task.id)" : "Saved")
+        }
     }
 }
 

@@ -78,8 +78,39 @@ extension Demo {
         case ("POST", "logins/code"):
             codeAt = Date()
             return ["ok": true]
+        case ("GET", "projects"), ("POST", "projects/sync"):
+            return demoProjects
+        case ("POST", "projects"):
+            let name = (req["name"] as? String ?? "new-repo").trimmingCharacters(in: .whitespacesAndNewlines)
+            let p: [String: Any] = [
+                "full_name": "hanzpo/\(name)", "owner": "hanzpo", "name": name,
+                "description": req["description"] as? String ?? "", "homepage": "", "default_branch": "main",
+                "private": req["private"] as? Bool ?? true, "archived": false, "fork": false,
+                "pushed_at": iso(0), "ci_status": "", "open_prs": [[String: Any]](), "hosts": [String](),
+                "pinned": true, "default_host": req["default_host"] as? String ?? "", "default_agent": "", "synced_at": iso(0),
+            ]
+            demoProjects.insert(p, at: 0)
+            return ["project": p]
         default:
             break
+        }
+        if parts.count >= 4, parts[1] == "projects", method == "POST" {
+            let full = "\(parts[2])/\(parts[3])"
+            guard let i = demoProjects.firstIndex(where: { ($0["full_name"] as? String)?.lowercased() == full.lowercased() }) else {
+                return ["error": "project not found"]
+            }
+            if parts.count == 4 {
+                if let pinned = req["pinned"] as? Bool { demoProjects[i]["pinned"] = pinned }
+                if let host = req["default_host"] as? String { demoProjects[i]["default_host"] = host }
+                if let agent = req["default_agent"] as? String { demoProjects[i]["default_agent"] = agent }
+                return demoProjects[i]
+            }
+            if parts.count == 5, parts[4] == "refresh" { return demoProjects[i] }
+            if parts.count == 7, parts[4] == "prs", let num = Int(parts[5]) {
+                let prs = (demoProjects[i]["open_prs"] as? [[String: Any]] ?? []).filter { $0["number"] as? Int != num }
+                demoProjects[i]["open_prs"] = prs
+                return ["ok": true, "project": demoProjects[i]]
+            }
         }
         if parts.count == 3, parts[1] == "jobs", let id = Int(parts[2]), method == "GET" {
             return ["job": jobs.first { $0["id"] as? Int == id } ?? [:], "history": history[id] ?? []]
@@ -215,6 +246,25 @@ extension Demo {
     ]
 
     // MARK: Browser
+
+    nonisolated(unsafe) private static var demoProjects: [[String: Any]] = [
+        [
+            "full_name": "hanzpo/neopoke", "owner": "hanzpo", "name": "neopoke",
+            "description": "Hanz's personal assistant, neo, and HQ board", "homepage": "https://hq.hanzpo.com",
+            "default_branch": "main", "private": true, "archived": false, "fork": false,
+            "pushed_at": iso(12), "ci_status": "passing",
+            "open_prs": [["number": 14, "title": "Usage panel on the board", "url": "https://github.com/hanzpo/neopoke/pull/14", "state": "draft", "checks": "pending", "branch": "usage-panel", "updated_at": iso(10)]],
+            "hosts": ["ec2", "mac"], "pinned": true, "default_host": "ec2", "default_agent": "", "synced_at": iso(2),
+        ],
+        [
+            "full_name": "hanzpo/spendy", "owner": "hanzpo", "name": "spendy",
+            "description": "Web app over the hledger journal", "homepage": "https://spendy.hanzpo.com",
+            "default_branch": "main", "private": true, "archived": false, "fork": false,
+            "pushed_at": iso(240), "ci_status": "passing",
+            "open_prs": [["number": 9, "title": "Auto-categorize recurring coffee shops", "url": "https://github.com/hanzpo/spendy/pull/9", "state": "open", "checks": "passing", "branch": "neo/task-61", "updated_at": iso(90)]],
+            "hosts": ["ec2", "mac"], "pinned": true, "default_host": "ec2", "default_agent": "", "synced_at": iso(2),
+        ],
+    ]
 
     nonisolated(unsafe) private static var tabs: [[String: Any]] = [
         ["id": "t1", "url": "https://jobs.lever.co/stripe/123/apply", "title": "Stripe - Software Engineer Intern, Summer 2027", "type": "page", "holder": ["by": "job:12", "label": "Ready to review: Stripe"], "yours": true],

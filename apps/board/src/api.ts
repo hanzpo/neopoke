@@ -2,9 +2,39 @@
 // with this browser's device token (or a Google ID token); nothing passes through Cloudflare.
 export const API = import.meta.env.VITE_API_URL ?? "https://neopoke.taila023d5.ts.net";
 
-export type Status = "queued" | "running" | "blocked" | "awaiting" | "done" | "failed" | "stopped";
+export type Status = "backlog" | "queued" | "running" | "blocked" | "awaiting" | "done" | "failed" | "stopped";
 
 export type Host = "ec2" | "mac";
+
+export interface ProjectPR {
+  number: number;
+  title: string;
+  url: string;
+  state: "open" | "draft" | "merged" | "closed";
+  checks?: "passing" | "failing" | "pending";
+  branch?: string;
+  updated_at?: string;
+}
+
+export interface Project {
+  full_name: string;
+  owner: string;
+  name: string;
+  description: string;
+  homepage: string;
+  default_branch: string;
+  private: boolean;
+  archived: boolean;
+  fork: boolean;
+  pushed_at: string;
+  ci_status: "" | "passing" | "failing" | "pending";
+  open_prs: ProjectPR[];
+  hosts: Host[];
+  pinned: boolean;
+  default_host: "" | Host;
+  default_agent: string;
+  synced_at: string;
+}
 
 export interface Task {
   id: number;
@@ -35,6 +65,14 @@ export interface Task {
   summary: string | null;
   /** the pull request Claude opened for a Claude task, null when none */
   pr: PullRequest | null;
+  /** GitHub repository ("owner/name") attached to a durable task */
+  repo?: string | null;
+  /** automatic git worktree directory, when isolated */
+  worktree?: string | null;
+  /** git branch created for the worktree */
+  branch?: string | null;
+  worktree_state?: "active" | "removed" | "kept" | null;
+  main_checkout?: number;
 }
 
 /** A Claude task's pull request, as GitHub last reported it (looked up each minute until it is merged or closed). */
@@ -273,7 +311,7 @@ export type LiveTab = {
 
 /** What /api/stream pushes. */
 export type Pushed =
-  | { type: "hello" | "ping" | "notes" }
+  | { type: "hello" | "ping" | "notes" | "projects" }
   | { type: "tasks"; tasks: Task[] }
   | { type: "line"; id: number; line: string }
   | { type: "todos"; version: string };
@@ -331,7 +369,33 @@ export function client(token: string) {
     /** the reply the agent is writing right now ("" when none) */
     draft: (id: number) => call<{ text: string }>("GET", `/api/tasks/${id}/draft`),
     screen: (id: number, pane: number) => call<{ screen: string }>("GET", `/api/tasks/${id}/screen?pane=${pane}`),
-    create: (b: { goal: string; kind?: string; host?: string; cwd?: string; agent?: string; images?: string[] }) => call<Task>("POST", "/api/tasks", b),
+    create: (b: { goal: string; kind?: string; host?: string; cwd?: string; repo?: string; backlog?: boolean; main_checkout?: boolean; agent?: string; images?: string[] }) =>
+      call<Task>("POST", "/api/tasks", b),
+    startTask: (id: number) => call<Task>("POST", `/api/tasks/${id}/start`),
+    editTask: (id: number, b: { goal?: string; host?: string; agent?: string; repo?: string; cwd?: string; main_checkout?: boolean }) =>
+      call<Task>("POST", `/api/tasks/${id}/edit`, b),
+    deleteTask: (id: number) => call<{ ok: boolean }>("POST", `/api/tasks/${id}/delete`),
+    removeWorktree: (id: number) => call<{ message: string }>("POST", `/api/tasks/${id}/remove-worktree`),
+    projects: () => call<Project[]>("GET", "/api/projects"),
+    syncProjects: () => call<Project[]>("POST", "/api/projects/sync"),
+    createProject: (b: {
+      name: string;
+      description?: string;
+      private?: boolean;
+      pinned?: boolean;
+      default_host?: string;
+      goal?: string;
+      backlog?: boolean;
+      host?: string;
+      agent?: string;
+      main_checkout?: boolean;
+    }) => call<{ project: Project; task?: Task; task_error?: string }>("POST", "/api/projects", b),
+    updateProject: (fullName: string, b: { pinned?: boolean; default_host?: string; default_agent?: string }) =>
+      call<Project>("POST", `/api/projects/${fullName}`, b),
+    refreshProject: (fullName: string) => call<Project>("POST", `/api/projects/${fullName}/refresh`),
+    mergePR: (fullName: string, num: number, method: "squash" | "merge" | "rebase" = "squash") =>
+      call<{ ok: boolean; project?: Project }>("POST", `/api/projects/${fullName}/prs/${num}/merge`, { method }),
+    closePR: (fullName: string, num: number) => call<{ ok: boolean; project?: Project }>("POST", `/api/projects/${fullName}/prs/${num}/close`),
     agents: () => call<Agent[]>("GET", "/api/agents"),
     settings: () => call<Setting[]>("GET", "/api/settings"),
     openLogin: (host: string) => call<{ command: string }>("POST", "/api/agents/login", { host }),

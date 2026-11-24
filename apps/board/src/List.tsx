@@ -8,6 +8,7 @@ const GROUPS: { key: Status; title: string; match: (s: Status) => boolean }[] = 
   { key: "running", title: "Working", match: (s) => s === "running" },
   { key: "awaiting", title: "Awaiting instructions", match: (s) => s === "awaiting" },
   { key: "queued", title: "Queued", match: (s) => s === "queued" },
+  { key: "backlog", title: "Backlog", match: (s) => s === "backlog" },
   { key: "done", title: "Finished", match: isFinished },
 ];
 

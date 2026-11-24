@@ -42,6 +42,7 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/notices"
 	"github.com/hanzpo/neopoke/apps/agent/internal/paths"
 	"github.com/hanzpo/neopoke/apps/agent/internal/pirpc"
+	"github.com/hanzpo/neopoke/apps/agent/internal/projects"
 	"github.com/hanzpo/neopoke/apps/agent/internal/push"
 	"github.com/hanzpo/neopoke/apps/agent/internal/scheduler"
 	"github.com/hanzpo/neopoke/apps/agent/internal/session"
@@ -102,6 +103,7 @@ type Daemon struct {
 	browsers *Browsers
 	jobs     *jobs.Store
 	filler   *jobs.Filler
+	projects *projects.Service
 	// dismissOnce adds email_triage.dismissed_at the first time Today needs it.
 	dismissOnce sync.Once
 	sites       *sites.Login
@@ -260,15 +262,32 @@ func New(cfg *matrix.Config) (*Daemon, error) {
 			d.relayToManager(d.errorsRoom(), fmt.Sprintf("[system] Scheduled job \"%s\" failed: %s\n\nIf it is still failing in 10 minutes, a fix task opens on its own and Hanz is told; don't start one yourself.", j.Name, e), nil, 0)
 		})
 	d.usage = usage.New(cfg.Home)
+	hosts := tasks.HostConfigs(os.LookupEnv, func() int { return d.apiPort })
+	projStore, err := projects.NewStore(sqlDB)
+	if err != nil {
+		return nil, err
+	}
+	d.projects = projects.NewService(projects.Options{
+		Store: projStore,
+		Owner: os.Getenv("NEOPOKE_GITHUB_OWNER"),
+		Hosts: hosts,
+	})
 	d.durable = tasks.NewDurableTasks(tasks.DurableOptions{
 		Store:      d.store,
-		Hosts:      tasks.HostConfigs(os.LookupEnv, func() int { return d.apiPort }),
+		Hosts:      hosts,
 		Jev:        d.jev,
 		Log:        d.decide,
 		OnFinished: func(t *tasks.Task) { go d.onTaskFinished(t) },
 		OnBlocked:  func(t *tasks.Task, q string) { go d.onTaskBlocked(t, q) },
 		Model:      func(agent string) string { return d.settings.String("durable.model." + agent) },
 		OnUsage:    d.usage.Report,
+		DefaultBranch: func(repo string) string {
+			if p := d.projects.Store.Get(repo); p != nil && p.DefaultBranch != "" {
+				return p.DefaultBranch
+			}
+			return "main"
+		},
+		OnRepoCloned: func(repo, host string) { d.projects.Store.MarkHost(repo, host) },
 		Picture: func(id string) ([]byte, string, bool) {
 			m := d.media.Read(id)
 			if m == nil {
@@ -566,6 +585,7 @@ func (d *Daemon) startBoard() error {
 		Reader:       NewReader(getenv("NEOPOKE_MINIFLUX_URL", "http://127.0.0.1:8081"), getenv("NEOPOKE_MINIFLUX_ENV", filepath.Join(d.cfg.Home, "secrets", "miniflux.env"))),
 		Jobs:         d.jobs,
 		Filler:       d.filler,
+		Projects:     d.projects,
 		Today:        todaySources{d},
 	}, port)
 	if err != nil {
@@ -821,6 +841,7 @@ func (d *Daemon) Run() error {
 		Calendar:   d.calendar,
 		Sites:      d.sites,
 		Vault:      d.notes,
+		Projects:   d.projects,
 		Notify:     d.postNotice,
 		Alert:      func(t string) { go d.notifyErrors(t) },
 		Report:     d.incidents.Report,
@@ -867,6 +888,16 @@ func (d *Daemon) Run() error {
 	d.every(time.Minute, d.checkSchedules)
 	d.every(time.Minute, d.incidents.Pump)
 	d.every(5*time.Minute, d.checkCI)
+	d.every(10*time.Minute, func() {
+		if _, err := d.projects.Sync(d.ctx); err != nil {
+			log.Printf("[projects] sync: %v", err)
+		}
+	})
+	go func() {
+		if _, err := d.projects.Sync(d.ctx); err != nil {
+			log.Printf("[projects] initial sync: %v", err)
+		}
+	}()
 	if d.crashed != "" {
 		d.report("daemon:crash", "the daemon stopped without shutting down cleanly (a crash or a kill)", "Last lines of daemon.log from that run:\n"+d.crashed, 1, 0)
 	}

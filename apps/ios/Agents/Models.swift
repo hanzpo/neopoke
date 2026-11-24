@@ -216,8 +216,76 @@ struct Logins: Codable {
     let browser: Bool
 }
 
+struct ProjectPR: Codable, Hashable, Identifiable {
+    let number: Int
+    let title: String
+    let url: String
+    let state: String
+    let checks: String?
+    let branch: String?
+    let updatedAt: String?
+
+    var id: Int { number }
+}
+
+struct Project: Codable, Hashable, Identifiable {
+    let fullName: String
+    let owner: String
+    let name: String
+    let description: String
+    let homepage: String
+    let defaultBranch: String
+    let `private`: Bool
+    let archived: Bool
+    let fork: Bool
+    let pushedAt: String
+    let ciStatus: String
+    var openPrs: [ProjectPR]
+    let hosts: [String]
+    var pinned: Bool
+    var defaultHost: String
+    var defaultAgent: String
+    let syncedAt: String
+
+    var id: String { fullName }
+    var githubURL: URL? { URL(string: "https://github.com/\(fullName)") }
+    var homepageURL: URL? { homepage.isEmpty ? nil : URL(string: homepage) }
+}
+
 extension API {
     func jobs() async throws -> JobList { try await call("GET", "api/jobs", plain: true) }
+    func projects() async throws -> [Project] { try await call("GET", "api/projects") }
+    func syncProjects() async throws -> [Project] { try await call("POST", "api/projects/sync", [:], timeout: 60) }
+    func createProject(name: String, description: String?, isPrivate: Bool, defaultHost: String?, goal: String?, backlog: Bool) async throws -> Project {
+        struct R: Decodable { let project: Project }
+        var body: [String: Any?] = ["name": name, "description": description, "private": isPrivate, "pinned": true, "default_host": defaultHost, "host": defaultHost]
+        if let goal, !goal.isEmpty {
+            body["goal"] = goal
+            body["backlog"] = backlog
+        }
+        let r: R = try await call("POST", "api/projects", body, timeout: 45)
+        return r.project
+    }
+    func updateProject(_ fullName: String, pinned: Bool? = nil, defaultHost: String? = nil, defaultAgent: String? = nil) async throws -> Project {
+        var body: [String: Any?] = [:]
+        if let pinned { body["pinned"] = pinned }
+        if let defaultHost { body["default_host"] = defaultHost }
+        if let defaultAgent { body["default_agent"] = defaultAgent }
+        return try await call("POST", "api/projects/\(fullName)", body)
+    }
+    func refreshProject(_ fullName: String) async throws -> Project {
+        try await call("POST", "api/projects/\(fullName)/refresh", [:], timeout: 30)
+    }
+    func mergePR(_ fullName: String, number: Int, method: String = "squash") async throws -> Project? {
+        struct R: Decodable { let project: Project? }
+        let r: R = try await call("POST", "api/projects/\(fullName)/prs/\(number)/merge", ["method": method], timeout: 45)
+        return r.project
+    }
+    func closePR(_ fullName: String, number: Int) async throws -> Project? {
+        struct R: Decodable { let project: Project? }
+        let r: R = try await call("POST", "api/projects/\(fullName)/prs/\(number)/close", [:], timeout: 30)
+        return r.project
+    }
     func job(_ id: Int) async throws -> [JobMove] {
         struct R: Decodable { let history: [JobMove] }
         let r: R = try await call("GET", "api/jobs/\(id)", plain: true)

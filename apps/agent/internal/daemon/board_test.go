@@ -44,6 +44,9 @@ type fakeDurable struct {
 }
 
 func (f *fakeDurable) OpenLogin(host string) (string, error) { return "rex attach " + host, nil }
+func (f *fakeDurable) RemoveWorktree(id int64) (string, error) {
+	return "removed worktree", nil
+}
 
 func (f *fakeDurable) Term(int64, int) (*tasks.Rex, string, error) {
 	return nil, "", errors.New("no window")

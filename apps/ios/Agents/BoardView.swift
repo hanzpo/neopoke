@@ -17,6 +17,7 @@ struct BoardView: View {
         ("Awaiting instructions", [.awaiting]),
         ("Working", [.running]),
         ("Queued", [.queued]),
+        ("Backlog", [.backlog]),
         ("Finished", [.done, .failed, .stopped]),
     ]
 
@@ -25,6 +26,7 @@ struct BoardView: View {
         ("Working", [.running]),
         ("Awaiting instructions", [.awaiting]),
         ("Queued", [.queued]),
+        ("Backlog", [.backlog]),
         ("Finished", [.done, .failed, .stopped]),
     ]
 
@@ -73,6 +75,10 @@ struct BoardView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .swipeActions {
+                                    if t.status == .backlog {
+                                        Button("Start") { Task { _ = await model.run { _ = try await $0.startTask(t.id) } } }.tint(.tIndigo)
+                                        Button("Delete", role: .destructive) { Task { _ = await model.run { try await $0.deleteTask(t.id) } } }
+                                    }
                                     if t.status.finished {
                                         Button("Hide") { Task { _ = await model.run { try await $0.hide(t.id, true) } } }.tint(.bg3)
                                     }

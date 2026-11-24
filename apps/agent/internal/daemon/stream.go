@@ -18,15 +18,16 @@ import (
 )
 
 type streamHub struct {
-	bd    *Board
-	mu    sync.Mutex
-	subs  map[chan []byte]struct{}
-	live  bool
-	poke  chan struct{}
-	tasks map[int64]string
-	lines map[int64]string
-	vault string
-	todos string
+	bd       *Board
+	mu       sync.Mutex
+	subs     map[chan []byte]struct{}
+	live     bool
+	poke     chan struct{}
+	tasks    map[int64]string
+	lines    map[int64]string
+	vault    string
+	todos    string
+	projects string
 }
 
 func (bd *Board) hub() *streamHub {
@@ -186,6 +187,13 @@ func (h *streamHub) scan(withLines bool) {
 			}
 			h.todos = f.Version
 		}
+	}
+	if d.Projects != nil {
+		stamp := d.Projects.Store.Stamp()
+		if h.projects != "" && h.projects != stamp {
+			h.broadcast(map[string]any{"type": "projects"})
+		}
+		h.projects = stamp
 	}
 }
 

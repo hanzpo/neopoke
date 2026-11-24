@@ -26,11 +26,12 @@ export function IconButton({ label, children, className = "", ...rest }: ButtonH
 
 const GLYPH = "var(--glyph)";
 
-/** Linear's workflow glyphs: queued = dashed ring, working = half pie, awaiting = three-quarter
- *  pie, needs you = filled "!", done = filled check, failed/stopped = filled cross. */
+/** Linear's workflow glyphs: backlog = dotted ring, queued = dashed ring, working = half pie,
+ *  awaiting = three-quarter pie, needs you = filled "!", done = filled check, failed/stopped = filled cross. */
 export function StatusIcon({ status, size = 14 }: { status: Status; size?: number }) {
   const c = {
-    queued: "var(--text-4)",
+    backlog: "var(--text-4)",
+    queued: "var(--text-3)",
     running: "var(--yellow)",
     blocked: "var(--orange)",
     awaiting: "var(--green)",
@@ -40,6 +41,7 @@ export function StatusIcon({ status, size = 14 }: { status: Status; size?: numbe
   }[status];
   return (
     <svg className={`status-icon si-${status}`} width={size} height={size} viewBox="0 0 14 14" fill="none" aria-label={STATUS_WORD[status]} role="img">
+      {status === "backlog" && <circle cx="7" cy="7" r="5.5" stroke={c} strokeWidth="1.4" strokeDasharray="0.8 2.4" strokeLinecap="round" />}
       {status === "queued" && <circle cx="7" cy="7" r="6" stroke={c} strokeWidth="1.5" strokeDasharray="1.4 1.74" strokeDashoffset="0.65" />}
       {status === "running" && (
         <>
@@ -79,6 +81,7 @@ export function StatusIcon({ status, size = 14 }: { status: Status; size?: numbe
 }
 
 export const STATUS_WORD: Record<Status, string> = {
+  backlog: "Backlog",
   queued: "Queued",
   running: "Working",
   blocked: "Needs you",
@@ -87,6 +90,8 @@ export const STATUS_WORD: Record<Status, string> = {
   failed: "Failed",
   stopped: "Stopped",
 };
+
+export const repoShort = (repo: string | null | undefined) => (repo ? repo.replace(/^[^/]+\//, "") : null);
 
 /** The agent a task runs, by name. */
 export const agentName = (t: Task) => t.agent_name ?? "Claude";

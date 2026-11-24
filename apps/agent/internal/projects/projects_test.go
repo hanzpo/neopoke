@@ -2,6 +2,7 @@ package projects
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -168,5 +169,41 @@ func TestCreateRepoAndPR(t *testing.T) {
 	}
 	if strings.Join(calls[1], " ") != "pr merge 3 --repo hanzpo/cool-app --squash" {
 		t.Fatalf("unexpected merge call: %v", calls[1])
+	}
+}
+
+func TestSyncPaginationAndRetry(t *testing.T) {
+	store := openTestStore(t)
+	attempts := 0
+	svc := NewService(Options{
+		Store: store,
+		Owner: "hanzpo",
+		GH: func(_ context.Context, args ...string) ([]byte, error) {
+			attempts++
+			if attempts == 1 {
+				return nil, errors.New("HTTP 502")
+			}
+			hasCursor := false
+			for _, a := range args {
+				if a == "cursor=cur1" {
+					hasCursor = true
+				}
+			}
+			if !hasCursor {
+				return []byte(`{"data":{"user":{"repositories":{"pageInfo":{"hasNextPage":true,"endCursor":"cur1"},"nodes":[{"nameWithOwner":"hanzpo/one","name":"one","owner":{"login":"hanzpo"},"defaultBranchRef":{"name":"main"},"pullRequests":{"nodes":[]}}]}}}}`), nil
+			}
+			return []byte(`{"data":{"user":{"repositories":{"pageInfo":{"hasNextPage":false,"endCursor":""},"nodes":[{"nameWithOwner":"hanzpo/two","name":"two","owner":{"login":"hanzpo"},"defaultBranchRef":{"name":"main"},"pullRequests":{"nodes":[]}}]}}}}`), nil
+		},
+	})
+
+	list, err := svc.Sync(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("got %d projects, want 2", len(list))
+	}
+	if attempts != 3 {
+		t.Fatalf("got %d attempts, want 3 (1 failed + 2 pages)", attempts)
 	}
 }

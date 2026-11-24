@@ -3,8 +3,10 @@ package projects
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"sync"
@@ -53,15 +55,33 @@ func NewService(opts Options) *Service {
 }
 
 func (s *Service) gh(ctx context.Context, args ...string) ([]byte, error) {
+	var (
+		out []byte
+		err error
+	)
 	if s.ghFn != nil {
-		return s.ghFn(ctx, args...)
+		out, err = s.ghFn(ctx, args...)
+	} else {
+		out, err = tasks.GHCommand(ctx, args...)
 	}
-	return tasks.GHCommand(ctx, args...)
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			msg := strings.Join(strings.Fields(string(exitErr.Stderr)), " ")
+			if len(msg) > 240 {
+				msg = msg[:240] + "..."
+			}
+			if msg != "" {
+				return out, fmt.Errorf("%w: %s", err, msg)
+			}
+		}
+	}
+	return out, err
 }
 
 const listReposQuery = `query($owner: String!, $cursor: String) {
   user(login: $owner) {
-    repositories(first: 100, ownerAffiliations: OWNER, after: $cursor, orderBy: {field: PUSHED_AT, direction: DESC}) {
+    repositories(first: 25, ownerAffiliations: OWNER, after: $cursor, orderBy: {field: PUSHED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
         nameWithOwner
@@ -81,7 +101,7 @@ const listReposQuery = `query($owner: String!, $cursor: String) {
             }
           }
         }
-        pullRequests(states: OPEN, first: 20, orderBy: {field: UPDATED_AT, direction: DESC}) {
+        pullRequests(states: OPEN, first: 10, orderBy: {field: UPDATED_AT, direction: DESC}) {
           nodes {
             number
             title
@@ -250,14 +270,28 @@ func (s *Service) Sync(ctx context.Context) ([]*Project, error) {
 
 	var all []Project
 	cursor := ""
-	for range 10 {
+	for range 25 {
 		args := []string{"api", "graphql", "-f", "query=" + listReposQuery, "-F", "owner=" + s.Owner}
 		if cursor != "" {
 			args = append(args, "-F", "cursor="+cursor)
 		}
-		cctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-		out, err := s.gh(cctx, args...)
-		cancel()
+		var (
+			out []byte
+			err error
+		)
+		for attempt := range 2 {
+			cctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+			out, err = s.gh(cctx, args...)
+			cancel()
+			if err == nil || attempt == 1 || ctx.Err() != nil {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return nil, fmt.Errorf("gh sync failed: %w", ctx.Err())
+			case <-time.After(1500 * time.Millisecond):
+			}
+		}
 		if err != nil {
 			return nil, fmt.Errorf("gh sync failed: %w", err)
 		}

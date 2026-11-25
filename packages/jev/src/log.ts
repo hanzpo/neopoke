@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { createHash } from "node:crypto";
 import type { JevState, Questions } from "./types.ts";
@@ -23,6 +23,10 @@ export interface DecisionRecord {
 
 export class DecisionLog {
   private path: string;
+  private queue: Promise<void> = Promise.resolve();
+  private dirReady = false;
+  private loggedError = false;
+
   constructor(path: string) {
     this.path = path;
   }
@@ -46,12 +50,25 @@ export class DecisionLog {
       usage: result.usage,
       meta,
     };
-    try {
-      mkdirSync(dirname(this.path), { recursive: true });
-      appendFileSync(this.path, JSON.stringify(rec) + "\n");
-    } catch {
-      // logging must never break a decision
-    }
+    const line = JSON.stringify(rec) + "\n";
+    this.queue = this.queue
+      .then(async () => {
+        if (!this.dirReady) {
+          await mkdir(dirname(this.path), { recursive: true });
+          this.dirReady = true;
+        }
+        await appendFile(this.path, line);
+      })
+      .catch((err) => {
+        if (!this.loggedError) {
+          this.loggedError = true;
+          console.error(`[jev] decision log write failed (${this.path}): ${(err as Error).message}`);
+        }
+      });
     return rec;
+  }
+
+  flush(): Promise<void> {
+    return this.queue;
   }
 }

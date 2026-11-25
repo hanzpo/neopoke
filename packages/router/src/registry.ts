@@ -3,7 +3,7 @@ import { homedir, hostname } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
-import { ROLES, modelFor, type Role } from "./models.ts";
+import { ROLES, loadModels, type Models, type Role } from "./models.ts";
 
 export type Host = string;
 export type Complexity = "trivial" | "moderate" | "hard";
@@ -78,7 +78,8 @@ export function parseRegistry(
 
 export function loadRegistry(host?: Host): Registry {
   const path = registryPath();
-  return parseRegistry(readFileSync(path, "utf8"), path, host, modelFor);
+  let models: Models | undefined;
+  return parseRegistry(readFileSync(path, "utf8"), path, host, (role) => (models ??= loadModels()).roles[role]);
 }
 
 /** Providers usable on this host, minus anything disabled in the file or by the session. */

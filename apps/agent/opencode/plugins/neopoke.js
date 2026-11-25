@@ -7,6 +7,16 @@ import { join } from "node:path";
 
 const { NEOPOKE_HOOK_URL: url, NEOPOKE_HOOK_TOKEN: token, NEOPOKE_TASK: task } = process.env;
 
+const THINKING_MAX = 2_000;
+const TOOL_INPUT_MAX = 600;
+const RESULT_MAX = 1_500;
+const LAST_MESSAGE_MAX = 16_384;
+
+function clip(value, max) {
+  const s = String(value ?? "");
+  return s.length > max ? s.slice(0, max) + "…" : s;
+}
+
 export default {
   id: "neopoke",
   async setup(ctx) {
@@ -14,77 +24,133 @@ export default {
     const dir = join(homedir(), ".cache", "neopoke", "opencode");
     mkdirSync(dir, { recursive: true });
     const transcript = join(dir, `task-${task}.jsonl`);
-    const write = (entry) => appendFileSync(transcript, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + "\n");
-    const post = (body) =>
-      fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-neopoke-hook": token },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(10_000),
-      }).catch(() => {});
 
-    // The first session is the task's; any other is a subagent of it.
-    let root = null;
-    let model = "";
-    let last = "";
-    const tools = new Map();
+    const write = (entry) => {
+      try {
+        appendFileSync(transcript, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + "\n");
+      } catch (err) {
+        console.error(`[neopoke-plugin] transcript write failed: ${err?.message ?? err}`);
+      }
+    };
+
+    let postQueue = Promise.resolve();
+    const post = (body) => {
+      postQueue = postQueue
+        .then(async () => {
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-neopoke-hook": token },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (!res.ok) {
+            console.error(`[neopoke-plugin] hook ${body.hook_event_name} returned HTTP ${res.status}`);
+          }
+        })
+        .catch((err) => {
+          console.error(`[neopoke-plugin] hook ${body.hook_event_name} failed: ${err?.message ?? err}`);
+        });
+      return postQueue;
+    };
+
+    // The first non-parented session seen (created or resumed via --session) is the task's;
+    // any other session is treated as a subagent.
+    const state = {
+      rootSessionId: null,
+      model: "",
+      lastAssistantMessage: "",
+      pendingTools: new Map(),
+    };
+
+    const ensureRoot = (session, parentID) => {
+      if (state.rootSessionId === null && session && !parentID) {
+        state.rootSessionId = session;
+        post({ hook_event_name: "SessionStart", session_id: session, transcript_path: transcript });
+        return true;
+      }
+      return false;
+    };
 
     const controller = new AbortController();
     void (async () => {
       for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
         const d = event.data ?? {};
         const session = d.sessionID;
+
         if (event.type === "permission.asked" || event.type === "session.question.asked") {
-          if (root && (!session || session === root))
-            post({ hook_event_name: "Notification", session_id: root, notification_type: "agent_needs_input", message: d.title ?? d.question ?? "OpenCode is waiting for input" });
-          continue;
-        }
-        if (!session) continue;
-        if (event.type === "session.created") {
-          if (root === null && !d.parentID) {
-            root = session;
-            post({ hook_event_name: "SessionStart", session_id: session, transcript_path: transcript });
-          } else if (session !== root) {
-            post({ hook_event_name: "SubagentStart", session_id: root, agent_id: session });
+          ensureRoot(session, d.parentID);
+          if (state.rootSessionId && (!session || session === state.rootSessionId)) {
+            post({
+              hook_event_name: "Notification",
+              session_id: state.rootSessionId,
+              notification_type: "agent_needs_input",
+              message: d.title ?? d.question ?? "OpenCode is waiting for input",
+            });
           }
           continue;
         }
-        if (session !== root) {
-          if (/^session\.execution\.(succeeded|failed|cancelled|aborted)$/.test(event.type))
-            post({ hook_event_name: "SubagentStop", session_id: root, agent_id: session });
+        if (!session) continue;
+
+        if (event.type === "session.created") {
+          if (!ensureRoot(session, d.parentID) && session !== state.rootSessionId) {
+            post({ hook_event_name: "SubagentStart", session_id: state.rootSessionId, agent_id: session });
+          }
           continue;
         }
+
+        // Resumed sessions (--session) may not emit session.created; adopt the first non-parented session event.
+        ensureRoot(session, d.parentID);
+
+        if (session !== state.rootSessionId) {
+          if (/^session\.execution\.(succeeded|failed|cancelled|aborted)$/.test(event.type)) {
+            post({ hook_event_name: "SubagentStop", session_id: state.rootSessionId, agent_id: session });
+          }
+          continue;
+        }
+
         switch (event.type) {
           case "session.inbox.enqueued":
-            if (d.item?.type === "user" && d.item.payload?.text) write({ role: "user", kind: "text", text: d.item.payload.text });
+            if (d.item?.type === "user" && d.item.payload?.text) {
+              write({ role: "user", kind: "text", text: d.item.payload.text });
+            }
             break;
           case "session.execution.started":
-            last = "";
+            state.lastAssistantMessage = "";
             post({ hook_event_name: "UserPromptSubmit", session_id: session });
             break;
           case "session.step.started":
-            if (d.model?.id) model = d.model.providerID ? `${d.model.providerID}/${d.model.id}` : d.model.id;
+            if (d.model?.id) {
+              state.model = d.model.providerID ? `${d.model.providerID}/${d.model.id}` : d.model.id;
+            }
             break;
           case "session.reasoning.ended":
-            if (d.text?.trim()) write({ role: "assistant", kind: "thinking", text: d.text, model });
+            if (d.text?.trim()) {
+              write({ role: "assistant", kind: "thinking", text: clip(d.text, THINKING_MAX), model: state.model });
+            }
             break;
           case "session.text.ended":
             if (d.text?.trim()) {
-              last = d.text;
-              write({ role: "assistant", kind: "text", text: d.text, model });
+              state.lastAssistantMessage = d.text;
+              write({ role: "assistant", kind: "text", text: d.text, model: state.model });
             }
             break;
           case "session.tool.input.started":
-            tools.set(d.id, d.name);
+            state.pendingTools.set(d.id, d.name);
             break;
           case "session.tool.called":
-            write({ role: "assistant", kind: "tool", text: `${tools.get(d.id) ?? "tool"} ${JSON.stringify(d.input ?? {})}`, model });
+            write({
+              role: "assistant",
+              kind: "tool",
+              text: `${state.pendingTools.get(d.id) ?? "tool"} ${clip(JSON.stringify(d.input ?? {}), TOOL_INPUT_MAX)}`,
+              model: state.model,
+            });
             break;
           case "session.tool.success":
           case "session.tool.failed":
           case "session.tool.error": {
-            const text = Array.isArray(d.content) ? d.content.map((c) => c.text ?? "").join("") : String(d.error?.message ?? d.error ?? "");
-            write({ role: "user", kind: "result", text });
+            state.pendingTools.delete(d.id);
+            const raw = Array.isArray(d.content) ? d.content.map((c) => c.text ?? "").join("") : String(d.error?.message ?? d.error ?? "");
+            write({ role: "user", kind: "result", text: clip(raw, RESULT_MAX) });
             break;
           }
           case "session.renamed":
@@ -94,11 +160,33 @@ export default {
             write({ role: "user", kind: "compact", text: d.summary ?? "" });
             break;
           default:
-            if (/^session\.execution\.(succeeded|failed|cancelled|aborted)$/.test(event.type))
-              post({ hook_event_name: "Stop", session_id: session, last_assistant_message: last || d.error?.message || "" });
+            if (/^session\.execution\.(succeeded|failed|cancelled|aborted)$/.test(event.type)) {
+              const failed = event.type !== "session.execution.succeeded";
+              const errMessage = d.error?.message ?? (typeof d.error === "string" ? d.error : "");
+              let lastMessage;
+              if (failed && errMessage) {
+                const prefix = state.lastAssistantMessage
+                  ? `${clip(state.lastAssistantMessage, Math.max(0, LAST_MESSAGE_MAX - errMessage.length - 12))}\n\nError: `
+                  : "";
+                lastMessage = clip(`${prefix}${errMessage}`, LAST_MESSAGE_MAX);
+              } else {
+                lastMessage = clip(state.lastAssistantMessage || errMessage || "", LAST_MESSAGE_MAX);
+              }
+              const payload = {
+                hook_event_name: "Stop",
+                session_id: session,
+                last_assistant_message: lastMessage,
+              };
+              if (failed && errMessage) payload.error = clip(errMessage, 2_000);
+              post(payload);
+            }
         }
       }
-    })().catch(() => {});
+    })().catch((err) => {
+      if (err?.name !== "AbortError") {
+        console.error(`[neopoke-plugin] event stream error: ${err?.message ?? err}`);
+      }
+    });
     return () => controller.abort();
   },
 };

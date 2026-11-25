@@ -7,69 +7,110 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { formatScheduleHistory } from "../scheduler/history.ts";
 
+const DEFAULT_TIMEOUT_MS = 30_000;
+const PROJECTS_SYNC_TIMEOUT_MS = 90_000;
+const SITE_LOGIN_TIMEOUT_MS = 300_000;
+
+function clip(value: unknown, max: number): string {
+  const s = String(value ?? "");
+  if (s.length <= max) return s;
+  return max > 1 ? `${s.slice(0, max - 1)}…` : s.slice(0, max);
+}
+
+function clipHeadTail(raw: string, max: number): string {
+  if (raw.length <= max) return raw;
+  const probe = `\n…[${raw.length} chars omitted]…\n`;
+  const avail = Math.max(0, max - probe.length);
+  const headLen = Math.ceil(avail * 0.6);
+  const tailLen = avail - headLen;
+  const omitted = raw.length - headLen - tailLen;
+  return `${raw.slice(0, headLen)}\n…[${omitted} chars omitted]…\n${raw.slice(raw.length - tailLen)}`;
+}
+
+function capLines(lines: string[], maxChars: number): string {
+  if (!lines.length) return "";
+  const out: string[] = [];
+  let used = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const sep = out.length ? 1 : 0;
+    const remaining = lines.length - i;
+    const footer = `\n(+${remaining} more)`;
+    if (used + sep + line.length + (remaining > 1 ? footer.length : 0) > maxChars) {
+      if (out.length === 0) {
+        out.push(clip(line, Math.max(1, maxChars - footer.length)));
+        if (lines.length > 1) out.push(`(+${lines.length - 1} more)`);
+      } else {
+        out.push(`(+${remaining} more)`);
+      }
+      break;
+    }
+    out.push(line);
+    used += sep + line.length;
+  }
+  return out.join("\n");
+}
+
+function lostNotice(saved: any): string {
+  const lost = saved?.lost;
+  if (!lost || (Array.isArray(lost) && lost.length === 0)) return "";
+  const detail = typeof lost === "string" ? lost : JSON.stringify(lost);
+  return ` (merge conflict: some changes were not auto-merged: ${clip(detail, 300)})`;
+}
+
 export default function managerTools(pi: ExtensionAPI) {
   const base = process.env.NEOPOKE_DAEMON_URL;
   const roomId = process.env.NEOPOKE_ROOM_ID;
   if (!base || !roomId) return;
 
-  async function api(method: string, path: string, body?: unknown): Promise<any> {
+  async function api(method: string, path: string, body?: unknown, opts?: { signal?: AbortSignal; timeoutMs?: number }): Promise<any> {
     const headers: Record<string, string> = {
       authorization: `Bearer ${process.env.NEOPOKE_API_TOKEN ?? ""}`,
       "x-neopoke-room": process.env.NEOPOKE_ROOM_ID ?? "",
     };
-    if (body) headers["content-type"] = "application/json";
-    const res = await fetch(base + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error ?? `${res.status}`);
+    if (body !== undefined) headers["content-type"] = "application/json";
+    const timeoutMs =
+      opts?.timeoutMs ??
+      (path.startsWith("/sites/login")
+        ? SITE_LOGIN_TIMEOUT_MS
+        : path.startsWith("/projects/sync")
+          ? PROJECTS_SYNC_TIMEOUT_MS
+          : DEFAULT_TIMEOUT_MS);
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signal = opts?.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+    const res = await fetch(base + path, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal,
+    });
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error ?? data.message ?? String(res.status));
     return data;
   }
+
   const text = (s: string) => ({ content: [{ type: "text" as const, text: s }], details: {} });
-  // The manager gets exactly these tools. Enforced here (after every extension
-  // and package has registered) because packages can add tools past pi's
-  // --tools/--exclude-tools flags. Also lets the daemon pass `--no-builtin-tools` alone.
-  const MANAGER_TOOLS = [
-    "delegate",
-    "start_task",
-    "tasks",
-    "stop_task",
-    "message_task",
-    "task_shell",
-    "task_keys",
-    "task_dev",
-    "task_screen",
-    "close_task",
-    "projects",
-    "project_create",
-    "schedules",
-    "remember",
-    "recall",
-    "forget",
-    "search_history",
-    "settings",
-    "email_search",
-    "email_read",
-    "email_draft",
-    "calendar_events",
-    "calendar_add",
-    "calendar_update",
-    "calendar_delete",
-    "site_login",
-    "todos",
-    "todo_add",
-    "todo_edit",
-    "todo_run",
-    "notes_search",
-    "note_read",
-    "note_write",
-  ];
+
+  // The manager gets exactly the tools registered here. Enforced after every
+  // extension and package has registered because packages can add tools past
+  // pi's --tools/--exclude-tools flags.
+  const managerToolNames: string[] = [];
+  const registerTool: ExtensionAPI["registerTool"] = (def) => {
+    managerToolNames.push(def.name);
+    pi.registerTool(def);
+  };
   pi.on("session_start", async () => {
     const have = new Set(pi.getAllTools().map((t) => t.name));
-    pi.setActiveTools(MANAGER_TOOLS.filter((n) => have.has(n)));
+    pi.setActiveTools(managerToolNames.filter((n) => have.has(n)));
   });
-  const fmt = (t: any) =>
-    `#${t.id} [${t.status}]${t.kind === "durable" ? ` (${t.agent_name} on ${t.host})` : ""} ${t.goal}${t.progress ? ` — ${t.progress}` : ""}`;
 
-  pi.registerTool({
+  const fmtTaskList = (t: any) => {
+    const summary = t?.title ? clip(t.title, 120) : clip(t?.goal, 120);
+    const prog = t?.progress ? ` — ${clip(t.progress, 100)}` : "";
+    return `#${t?.id} [${t?.status}]${t?.kind === "durable" ? ` (${t.agent_name} on ${t.host})` : ""} ${summary}${prog}`;
+  };
+
+  registerTool({
     name: "delegate",
     label: "Delegate",
     description:
@@ -84,33 +125,53 @@ export default function managerTools(pi: ExtensionAPI) {
       context: Type.Optional(Type.String({ description: "Relevant details from the conversation, file paths, constraints" })),
       kind: Type.Optional(
         StringEnum(["ephemeral", "durable"] as const, {
-          description: "ephemeral: quick cheap worker. durable: a coding agent (Claude Code by default) in Rex for hard/long work. Omit to let the system pick.",
+          description:
+            "ephemeral: quick cheap worker. durable: a coding agent (Claude Code by default) in Rex for hard/long work. Omit to let the system pick.",
         }),
       ),
-      host: Type.Optional(StringEnum(["ec2", "mac"] as const, { description: "durable only: where to run. Default ec2 (the server), or the repo's default host when repo is given." })),
+      host: Type.Optional(
+        StringEnum(["ec2", "mac"] as const, {
+          description: "durable only: where to run. Default ec2 (the server), or the repo's default host when repo is given.",
+        }),
+      ),
       cwd: Type.Optional(Type.String({ description: "durable only: directory to work in when not using repo" })),
-      repo: Type.Optional(Type.String({ description: "durable only: GitHub repository (short name like 'spendy' or 'hanzpo/spendy'). Auto-clones and creates an isolated git worktree." })),
-      backlog: Type.Optional(Type.Boolean({ description: "durable only: save to the project/board backlog instead of starting right away" })),
-      main_checkout: Type.Optional(Type.Boolean({ description: "durable only: run directly in the repo's main checkout instead of an isolated worktree" })),
+      repo: Type.Optional(
+        Type.String({
+          description:
+            "durable only: GitHub repository (short name like 'spendy' or 'hanzpo/spendy'). Auto-clones and creates an isolated git worktree.",
+        }),
+      ),
+      backlog: Type.Optional(
+        Type.Boolean({ description: "durable only: save to the project/board backlog instead of starting right away" }),
+      ),
+      main_checkout: Type.Optional(
+        Type.Boolean({ description: "durable only: run directly in the repo's main checkout instead of an isolated worktree" }),
+      ),
       agent: Type.Optional(
         StringEnum(["claude", "codex", "opencode"] as const, {
-          description: "durable only: which coding agent runs it. Only when Hanz names one; omit for his default. Agents turned off in settings are refused.",
+          description:
+            "durable only: which coding agent runs it. Only when Hanz names one; omit for his default. Agents turned off in settings are refused.",
         }),
       ),
     }),
-    async execute(_id, p) {
-      const t = await api("POST", "/tasks", {
-        roomId,
-        goal: p.goal,
-        context: p.context,
-        kind: p.kind,
-        host: p.host,
-        cwd: p.cwd,
-        repo: p.repo,
-        backlog: p.backlog,
-        main_checkout: p.main_checkout,
-        agent: p.agent,
-      });
+    async execute(_id, p, signal) {
+      const t = await api(
+        "POST",
+        "/tasks",
+        {
+          roomId,
+          goal: p.goal,
+          context: p.context,
+          kind: p.kind,
+          host: p.host,
+          cwd: p.cwd,
+          repo: p.repo,
+          backlog: p.backlog,
+          main_checkout: p.main_checkout,
+          agent: p.agent,
+        },
+        { signal },
+      );
       if (t.status === "backlog")
         return text(`saved task #${t.id} to backlog${t.repo ? ` on ${t.repo}` : ""} (${t.agent_name} on ${t.host}).`);
       if (t.kind === "durable")
@@ -121,19 +182,19 @@ export default function managerTools(pi: ExtensionAPI) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "start_task",
     label: "Start backlog task",
     description: "Move a backlog task to queued so its coding agent starts running.",
     promptSnippet: "Start a saved backlog task",
     parameters: Type.Object({ id: Type.Number() }),
-    async execute(_id, p) {
-      const t = await api("POST", `/tasks/${p.id}/start`);
+    async execute(_id, p, signal) {
+      const t = await api("POST", `/tasks/${p.id}/start`, undefined, { signal });
       return text(`started task #${t.id} (${t.agent_name} on ${t.host}${t.repo ? ` in ${t.repo}` : ""}).`);
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "tasks",
     label: "Tasks",
     description: "List background tasks for this conversation, or get one task's status and recent events.",
@@ -141,112 +202,127 @@ export default function managerTools(pi: ExtensionAPI) {
     parameters: Type.Object({
       id: Type.Optional(Type.Number({ description: "task id for details; omit to list active tasks" })),
     }),
-    async execute(_id, p) {
+    async execute(_id, p, signal) {
       if (p.id !== undefined) {
-        const t = await api("GET", `/tasks/${p.id}`);
+        const t = await api("GET", `/tasks/${p.id}`, undefined, { signal });
+        const header = `#${t.id} [${t.status}]${t.kind === "durable" ? ` (${t.agent_name} on ${t.host})` : ""} ${clip(t.goal, 500)}${t.progress ? ` — ${clip(t.progress, 150)}` : ""}`;
+        const parts = [header];
+        if (t.attach) parts.push(`attach: ${t.attach}`);
+        if (t.result) parts.push(`result: ${clipHeadTail(String(t.result), 3500)}`);
+        if (t.error) parts.push(`error: ${clip(t.error, 1000)}`);
         const ev = (t.events ?? [])
           .slice(-8)
-          .map((e: any) => `  ${e.ts.slice(11, 19)} ${e.kind}: ${e.text}`)
+          .map((e: any) => `  ${String(e?.ts ?? "").slice(11, 19)} ${e?.kind ?? ""}: ${clip(e?.text, 200)}`)
           .join("\n");
-        return text(`${fmt(t)}${t.result ? `\nresult: ${t.result}` : ""}${t.error ? `\nerror: ${t.error}` : ""}\n${ev}`);
+        if (ev) parts.push(ev);
+        return text(clip(parts.join("\n"), 6000));
       }
-      const list = await api("GET", `/tasks?roomId=${encodeURIComponent(roomId)}&active=1`);
-      return text(list.length ? list.map(fmt).join("\n") : "no active tasks");
+      const list: any[] = (await api("GET", `/tasks?roomId=${encodeURIComponent(roomId)}&active=1`, undefined, { signal })) ?? [];
+      if (!list.length) return text("no active tasks");
+      const shown = list.slice(0, 20).map(fmtTaskList);
+      if (list.length > 20) shown.push(`(+${list.length - 20} more)`);
+      return text(shown.join("\n"));
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "stop_task",
     label: "Stop task",
     description: "Stop a running or queued background task.",
     promptSnippet: "Stop a background task",
     promptGuidelines: ["Use stop_task immediately when Hanz says to stop, cancel, or kill something in progress."],
     parameters: Type.Object({ id: Type.Number() }),
-    async execute(_id, p) {
-      const r = await api("POST", `/tasks/${p.id}/stop`);
+    async execute(_id, p, signal) {
+      const r = await api("POST", `/tasks/${p.id}/stop`, undefined, { signal });
       return text(r.message);
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "message_task",
     label: "Message task",
     description: "Send an instruction to a running worker (it changes course mid-task) or answer a blocked worker's question.",
     promptSnippet: "Redirect a running task or answer its question",
     promptGuidelines: ["Use message_task when Hanz changes his mind about work in progress, or answers a question a task asked."],
     parameters: Type.Object({ id: Type.Number(), text: Type.String() }),
-    async execute(_id, p) {
-      const r = await api("POST", `/tasks/${p.id}/message`, { text: p.text });
+    async execute(_id, p, signal) {
+      const r = await api("POST", `/tasks/${p.id}/message`, { text: p.text }, { signal });
       return text(r.message);
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "task_shell",
     label: "Task shell",
     description: "Run a shell command in a durable task's terminal pane (next to its agent, same directory).",
     promptSnippet: "Run a command in a durable task's shell",
     parameters: Type.Object({ id: Type.Number(), command: Type.String() }),
-    async execute(_id, p) {
-      return text((await api("POST", `/tasks/${p.id}/shell`, { command: p.command })).message);
+    async execute(_id, p, signal) {
+      return text((await api("POST", `/tasks/${p.id}/shell`, { command: p.command }, { signal })).message);
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "task_keys",
     label: "Task keys",
     description:
-      "Press keys in a durable task's pane: answer an interactive prompt (\"y\" then \"enter\", arrows to pick an option), interrupt with \"ctrl+c\", dismiss with \"escape\", or type text without submitting it. Each item is a key name (enter, escape, tab, up, down, ctrl+c, alt+x, f5) or literal text typed as it is; keys are pressed in order. Check task_screen first to see the prompt.",
+      'Press keys in a durable task\'s pane: answer an interactive prompt ("y" then "enter", arrows to pick an option), interrupt with "ctrl+c", dismiss with "escape", or type text without submitting it. Each item is a key name (enter, escape, tab, up, down, ctrl+c, alt+x, f5) or literal text typed as it is; keys are pressed in order. Check task_screen first to see the prompt.',
     promptSnippet: "Press keys (Ctrl-C, Enter, arrows, y/n) in a durable task's pane",
     promptGuidelines: [
       "Use task_keys, not message_task, when a durable task's screen shows an interactive prompt (a y/n question, a menu, a permission dialog) or when Hanz asks to press a key or send Ctrl-C to a pane.",
     ],
     parameters: Type.Object({
       id: Type.Number(),
-      keys: Type.Array(Type.String(), { description: "key names and literal text, in order, e.g. [\"y\", \"enter\"] or [\"ctrl+c\"]" }),
+      keys: Type.Array(Type.String(), { description: 'key names and literal text, in order, e.g. ["y", "enter"] or ["ctrl+c"]' }),
       pane: Type.Optional(Type.Number({ description: "0 agent (default), 1 shell, 2 dev" })),
     }),
-    async execute(_id, p) {
-      return text((await api("POST", `/tasks/${p.id}/keys`, { keys: p.keys, pane: p.pane ?? 0 })).message);
+    async execute(_id, p, signal) {
+      return text((await api("POST", `/tasks/${p.id}/keys`, { keys: p.keys, pane: p.pane ?? 0 }, { signal })).message);
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "task_dev",
     label: "Task dev server",
     description:
       "Start a long-running process (e.g. `npm run dev`) in a durable task's dev pane, replacing any running one; omit command to stop it.",
     promptSnippet: "Start or stop a durable task's dev server",
     parameters: Type.Object({ id: Type.Number(), command: Type.Optional(Type.String()) }),
-    async execute(_id, p) {
-      return text((await api("POST", `/tasks/${p.id}/dev`, { command: p.command ?? null })).message);
+    async execute(_id, p, signal) {
+      return text((await api("POST", `/tasks/${p.id}/dev`, { command: p.command ?? null }, { signal })).message);
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "task_screen",
     label: "Task screen",
     description: "Show the current screen of a durable task: its agent (pane 0), its shell (1) or the dev server (2).",
     promptSnippet: "Look at what a durable task is showing",
     parameters: Type.Object({ id: Type.Number(), pane: Type.Optional(Type.Number({ description: "0 agent (default), 1 shell, 2 dev" })) }),
-    async execute(_id, p) {
-      const r = await api("GET", `/tasks/${p.id}/screen?pane=${p.pane ?? 0}`);
-      return text(r.screen?.trim() ? r.screen : "(empty screen)");
+    async execute(_id, p, signal) {
+      const r = await api("GET", `/tasks/${p.id}/screen?pane=${p.pane ?? 0}`, undefined, { signal });
+      const cleaned = String(r?.screen ?? "")
+        .replace(/\r/g, "")
+        .replace(/\n(?:[ \t]*\n){2,}/g, "\n\n")
+        .trim();
+      if (!cleaned) return text("(empty screen)");
+      if (cleaned.length > 8000) return text(`[…earlier screen omitted]\n${cleaned.slice(-8000)}`);
+      return text(cleaned);
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "close_task",
     label: "Close task",
     description: "Mark a durable task done and close its Rex window. Only when Hanz says he is done with it.",
     promptSnippet: "Close a durable task's window",
     parameters: Type.Object({ id: Type.Number() }),
-    async execute(_id, p) {
-      return text((await api("POST", `/tasks/${p.id}/close`)).message);
+    async execute(_id, p, signal) {
+      return text((await api("POST", `/tasks/${p.id}/close`, undefined, { signal })).message);
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "schedules",
     label: "Schedules",
     description:
@@ -257,7 +333,7 @@ export default function managerTools(pi: ExtensionAPI) {
       id: Type.Optional(Type.Number()),
       name: Type.Optional(Type.String()),
       expression: Type.Optional(Type.String()),
-      timezone: Type.Optional(Type.String()),
+      timezone: Type.Optional(Type.String({ description: "IANA timezone, default America/Toronto" })),
       kind: Type.Optional(StringEnum(["script", "agent"] as const)),
       payload: Type.Optional(
         Type.Object({
@@ -270,9 +346,9 @@ export default function managerTools(pi: ExtensionAPI) {
       allowOverlap: Type.Optional(Type.Boolean()),
       timeoutSeconds: Type.Optional(Type.Number()),
     }),
-    async execute(_id, p) {
+    async execute(_id, p, signal) {
       if (p.action === "list") {
-        const x = await api("GET", "/schedules");
+        const x = (await api("GET", "/schedules", undefined, { signal })) ?? [];
         return text(
           x.length
             ? x.map((j: any) => `#${j.id} [${j.enabled ? "on" : "off"}] ${j.name}: ${j.expression} (${j.timezone}) ${j.kind}`).join("\n")
@@ -281,21 +357,29 @@ export default function managerTools(pi: ExtensionAPI) {
       }
       if (p.action === "add") {
         if (!p.name || !p.expression || !p.kind || !p.payload) throw new Error("add requires name, expression, kind and payload");
-        const j = await api("POST", "/schedules", { ...p, roomId });
+        const j = await api("POST", "/schedules", { ...p, timezone: p.timezone ?? "America/Toronto", roomId }, { signal });
         return text(`added schedule #${j.id} ${j.name}`);
       }
       if (p.id === undefined) throw new Error(`${p.action} requires id`);
       if (p.action === "history") {
-        const x = await api("GET", `/schedules/${p.id}/runs`);
+        const x = (await api("GET", `/schedules/${p.id}/runs`, undefined, { signal })) ?? [];
         return text(formatScheduleHistory(x));
       }
-      if (p.action === "remove") return text((await api("DELETE", `/schedules/${p.id}`)).removed ? "removed" : "not found");
-      const r = await api("POST", `/schedules/${p.id}/${p.action}`);
-      return text(JSON.stringify(r));
+      if (p.action === "remove") {
+        return text((await api("DELETE", `/schedules/${p.id}`, undefined, { signal })).removed ? "removed" : "not found");
+      }
+      if (p.action === "run") {
+        const r = await api("POST", `/schedules/${p.id}/run`, undefined, { signal });
+        if (r?.skipped) return text(`schedule #${p.id} skipped: ${r.skipped}`);
+        const bits = [r?.run ? `run #${r.run}` : "", r?.task ? `task #${r.task}` : ""].filter(Boolean);
+        return text(`started schedule #${p.id}${bits.length ? ` (${bits.join(", ")})` : ""}`);
+      }
+      const r = await api("POST", `/schedules/${p.id}/${p.action}`, undefined, { signal });
+      return text(r?.updated ? `${p.action}d schedule #${p.id}` : `schedule #${p.id} not found`);
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "remember",
     label: "Remember",
     description:
@@ -308,38 +392,44 @@ export default function managerTools(pi: ExtensionAPI) {
       text: Type.String({ description: "One self-contained sentence, e.g. 'Hanz prefers spaces over tabs.'" }),
       kind: Type.Optional(StringEnum(["preference", "fact", "goal", "ephemeral"] as const)),
     }),
-    async execute(_id, p) {
-      const f = await api("POST", "/memory", { text: p.text, kind: p.kind ?? "fact" });
-      if (f.skipped === "forgotten") return text(`not saved: Hanz asked you to forget this (it's in agents/neo/forgotten.md)`);
+    async execute(_id, p, signal) {
+      const f = await api("POST", "/memory", { text: p.text, kind: p.kind ?? "fact" }, { signal });
+      if (f.skipped === "forgotten") return text("not saved: Hanz asked you to forget this (it's in agents/neo/forgotten.md)");
       return text(`remembered #${f.id}: ${f.text}`);
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "recall",
     label: "Recall",
     description: "Search stored facts about Hanz, or list recent ones.",
     promptSnippet: "Look up what you know about Hanz",
     parameters: Type.Object({ query: Type.Optional(Type.String({ description: "words to search for; omit to list recent facts" })) }),
-    async execute(_id, p) {
-      const list = await api("GET", p.query ? `/memory?q=${encodeURIComponent(p.query)}` : "/memory");
-      return text(list.length ? list.map((f: any) => `#${f.id} [${f.kind}] ${f.text}`).join("\n") : "nothing stored that matches");
+    async execute(_id, p, signal) {
+      const list: any[] = (await api("GET", p.query ? `/memory?q=${encodeURIComponent(p.query)}` : "/memory", undefined, { signal })) ?? [];
+      if (!list.length) return text("nothing stored that matches");
+      return text(
+        capLines(
+          list.map((f: any) => `#${f.id} [${f.kind}] ${f.text}`),
+          4000,
+        ),
+      );
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "forget",
     label: "Forget",
     description: "Retire a stored fact by id (when Hanz says it's wrong or no longer true).",
     promptSnippet: "Retire a stored fact",
     parameters: Type.Object({ id: Type.Number() }),
-    async execute(_id, p) {
-      const r = await api("POST", `/memory/${p.id}/forget`);
+    async execute(_id, p, signal) {
+      const r = await api("POST", `/memory/${p.id}/forget`, undefined, { signal });
       return text(r.forgotten ? `forgot #${p.id}` : `#${p.id} was not a live fact`);
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "search_history",
     label: "Search history",
     description:
@@ -349,17 +439,17 @@ export default function managerTools(pi: ExtensionAPI) {
       "Use search_history when Hanz asks what was discussed, decided, or done before ('what did we say about X', 'that thing from last week', 'what did the worker do'). Facts in [memory] are summaries; search_history has the actual exchanges.",
     ],
     parameters: Type.Object({ query: Type.String({ description: "topic words to look for; names, tools, files, decisions" }) }),
-    async execute(_id, p) {
-      const r = await api("GET", `/history?q=${encodeURIComponent(p.query)}`);
-      return text(r.text);
+    async execute(_id, p, signal) {
+      const r = await api("GET", `/history?q=${encodeURIComponent(p.query)}`, undefined, { signal });
+      return text(String(r?.text ?? ""));
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "settings",
     label: "Settings",
     description:
-      "Read or change neo's runtime settings (reminder windows, monitored courses, idle timeout, worker limits...). Changes apply immediately; no deploy. `list` shows every key with its description.",
+      "Read or change neo's runtime settings (reminder windows, monitored courses, idle timeout, worker limits...). Changes apply immediately; no deploy. `list` shows keys (pass `query` to filter or `verbose: true` for descriptions).",
     promptSnippet: "View or change a tunable setting (courses, reminder hours, timeouts)",
     promptGuidelines: [
       "Use settings when Hanz wants a behaviour tuned rather than built: 'remind me 48h before', 'add CS 240 to the courses', 'reset after 30 minutes'. Run list first if unsure of the key.",
@@ -368,26 +458,47 @@ export default function managerTools(pi: ExtensionAPI) {
       action: StringEnum(["list", "get", "set", "reset"] as const),
       key: Type.Optional(Type.String()),
       value: Type.Optional(Type.String({ description: "new value; lists as comma-separated" })),
+      query: Type.Optional(Type.String({ description: "filter keys/descriptions on list" })),
+      verbose: Type.Optional(Type.Boolean({ description: "include descriptions when listing all settings" })),
     }),
-    async execute(_id, p) {
+    async execute(_id, p, signal) {
       if (p.action === "list") {
-        const l = await api("GET", "/settings");
+        const list: any[] = (await api("GET", "/settings", undefined, { signal })) ?? [];
+        const q = (p.query ?? "").trim().toLowerCase();
+        const filtered = q
+          ? list.filter((x: any) => `${x.key ?? ""} ${x.label ?? ""} ${x.description ?? ""}`.toLowerCase().includes(q))
+          : list;
+        if (!filtered.length) return text(q ? `no settings matching "${p.query}"` : "no settings");
+        const showDesc = Boolean(p.verbose || q);
         return text(
-          l.map((x: any) => `${x.key} = ${JSON.stringify(x.value)}${x.overridden ? "" : " (default)"} — ${x.description}`).join("\n"),
+          filtered
+            .map((x: any) => {
+              const val = clip(JSON.stringify(x.value), 120);
+              const def = x.overridden ? "" : " (default)";
+              return showDesc && x.description ? `${x.key} = ${val}${def} — ${x.description}` : `${x.key} = ${val}${def}`;
+            })
+            .join("\n"),
         );
       }
       if (!p.key) return text("key required");
-      if (p.action === "get") return text(JSON.stringify((await api("GET", `/settings/${p.key}`)).value));
-      if (p.action === "reset")
-        return text((await api("DELETE", `/settings/${p.key}`)).reset ? `${p.key} reset to default` : `${p.key} was already default`);
-      const r = await api("PUT", `/settings/${p.key}`, { value: p.value });
+      const keyPath = `/settings/${encodeURIComponent(p.key)}`;
+      if (p.action === "get") {
+        const res = await api("GET", keyPath, undefined, { signal });
+        return text(res?.value === undefined ? "(unset)" : JSON.stringify(res.value));
+      }
+      if (p.action === "reset") {
+        const res = await api("DELETE", keyPath, undefined, { signal });
+        return text(res?.reset ? `${p.key} reset to default` : `${p.key} was already default`);
+      }
+      if (p.value === undefined) return text("value required");
+      const r = await api("PUT", keyPath, { value: p.value }, { signal });
       return text(`${r.key} = ${JSON.stringify(r.value)}`);
     },
   });
 
   // ---- email (Hanz's Gmail; read + draft only, never send) ----
-  const fmtMail = (m: any) => `${m.id} | ${m.date} | ${m.from} | ${m.subject}${m.unread ? " (unread)" : ""}\n    ${m.snippet}`;
-  pi.registerTool({
+  const fmtMail = (m: any) => `${m.id} | ${m.date} | ${m.from} | ${m.subject}${m.unread ? " (unread)" : ""}\n    ${clip(m.snippet, 160)}`;
+  registerTool({
     name: "email_search",
     label: "Search email",
     description:
@@ -400,12 +511,13 @@ export default function managerTools(pi: ExtensionAPI) {
       query: Type.String({ description: "Gmail search query" }),
       max: Type.Optional(Type.Number({ description: "max results, default 10, up to 25" })),
     }),
-    async execute(_id, p) {
-      const list = await api("GET", `/email/search?q=${encodeURIComponent(p.query)}&max=${p.max ?? 10}`);
-      return text(list.length ? list.map(fmtMail).join("\n") : "no matching email");
+    async execute(_id, p, signal) {
+      const max = Math.max(1, Math.min(25, Math.floor(p.max ?? 10)));
+      const list: any[] = (await api("GET", `/email/search?q=${encodeURIComponent(p.query)}&max=${max}`, undefined, { signal })) ?? [];
+      return text(list.length ? capLines(list.map(fmtMail), 4000) : "no matching email");
     },
   });
-  pi.registerTool({
+  registerTool({
     name: "email_read",
     label: "Read email",
     description:
@@ -415,18 +527,24 @@ export default function managerTools(pi: ExtensionAPI) {
       id: Type.String({ description: "message id from email_search" }),
       thread: Type.Optional(Type.Boolean({ description: "true to read the entire thread the message belongs to" })),
     }),
-    async execute(_id, p) {
+    async execute(_id, p, signal) {
       if (p.thread) {
-        const t = await api("GET", `/email/threads/${encodeURIComponent(p.id)}`);
-        return text(t.map((m: any) => `--- ${m.date} | ${m.from} -> ${m.to}\nsubject: ${m.subject}\n${m.body}`).join("\n\n"));
+        const t: any[] = (await api("GET", `/email/threads/${encodeURIComponent(p.id)}`, undefined, { signal })) ?? [];
+        if (!t.length) return text("empty thread");
+        return text(
+          t
+            .map((m: any) => `--- ${m?.date ?? ""} | ${m?.from ?? ""} -> ${m?.to ?? ""}\nsubject: ${m?.subject ?? ""}\n${m?.body ?? ""}`)
+            .join("\n\n"),
+        );
       }
-      const m = await api("GET", `/email/messages/${encodeURIComponent(p.id)}`);
+      const m = (await api("GET", `/email/messages/${encodeURIComponent(p.id)}`, undefined, { signal })) ?? {};
+      const attachments: string[] = Array.isArray(m?.attachments) ? m.attachments : [];
       return text(
-        `from: ${m.from}\nto: ${m.to}${m.cc ? `\ncc: ${m.cc}` : ""}\ndate: ${m.date}\nsubject: ${m.subject}${m.attachments.length ? `\nattachments: ${m.attachments.join(", ")}` : ""}\nthread: ${m.threadId}\n\n${m.body}`,
+        `from: ${m?.from ?? ""}\nto: ${m?.to ?? ""}${m?.cc ? `\ncc: ${m.cc}` : ""}\ndate: ${m?.date ?? ""}\nsubject: ${m?.subject ?? ""}${attachments.length ? `\nattachments: ${attachments.join(", ")}` : ""}\nthread: ${m?.threadId ?? ""}\n\n${m?.body ?? ""}`,
       );
     },
   });
-  pi.registerTool({
+  registerTool({
     name: "email_draft",
     label: "Draft email",
     description:
@@ -442,8 +560,8 @@ export default function managerTools(pi: ExtensionAPI) {
       cc: Type.Optional(Type.String()),
       replyToMessageId: Type.Optional(Type.String({ description: "message id to reply to (threads the draft)" })),
     }),
-    async execute(_id, p) {
-      const d = await api("POST", "/email/drafts", p);
+    async execute(_id, p, signal) {
+      const d = await api("POST", "/email/drafts", p, { signal });
       return text(`draft saved in Gmail (not sent): ${d.url}`);
     },
   });
@@ -451,7 +569,7 @@ export default function managerTools(pi: ExtensionAPI) {
   // ---- calendar (Hanz's main Google Calendar) ----
   const fmtEv = (e: any) =>
     `${e.id} | ${e.start}${e.allDay ? " (all day)" : ` – ${e.end}`} | ${e.summary}${e.location ? ` @ ${e.location}` : ""}`;
-  pi.registerTool({
+  registerTool({
     name: "calendar_events",
     label: "Calendar",
     description: "List events on Hanz's calendar in a time window (defaults to the next 7 days), optionally filtered by text.",
@@ -461,17 +579,20 @@ export default function managerTools(pi: ExtensionAPI) {
       from: Type.Optional(Type.String({ description: "ISO datetime or YYYY-MM-DD; default now" })),
       to: Type.Optional(Type.String({ description: "ISO datetime or YYYY-MM-DD; default now + 7 days" })),
       query: Type.Optional(Type.String({ description: "free-text filter" })),
+      max: Type.Optional(Type.Number({ description: "max events (1..50, default 25)" })),
     }),
-    async execute(_id, p) {
+    async execute(_id, p, signal) {
       const qs = new URLSearchParams();
       if (p.from) qs.set("from", p.from);
       if (p.to) qs.set("to", p.to);
       if (p.query) qs.set("q", p.query);
-      const list = await api("GET", `/calendar/events?${qs}`);
-      return text(list.length ? list.map(fmtEv).join("\n") : "nothing on the calendar in that window");
+      const max = Math.max(1, Math.min(50, Math.floor(p.max ?? 25)));
+      qs.set("max", String(max));
+      const list: any[] = (await api("GET", `/calendar/events?${qs}`, undefined, { signal })) ?? [];
+      return text(list.length ? capLines(list.map(fmtEv), 4000) : "nothing on the calendar in that window");
     },
   });
-  pi.registerTool({
+  registerTool({
     name: "calendar_add",
     label: "Add event",
     description: "Create an event on Hanz's main calendar.",
@@ -487,12 +608,12 @@ export default function managerTools(pi: ExtensionAPI) {
       description: Type.Optional(Type.String()),
       reminderMinutes: Type.Optional(Type.Array(Type.Number(), { description: "popup reminders, minutes before start" })),
     }),
-    async execute(_id, p) {
-      const e = await api("POST", "/calendar/events", p);
+    async execute(_id, p, signal) {
+      const e = await api("POST", "/calendar/events", p, { signal });
       return text(`added: ${fmtEv(e)}\n${e.link}`);
     },
   });
-  pi.registerTool({
+  registerTool({
     name: "calendar_update",
     label: "Update event",
     description: "Change fields on an existing event (only the fields given).",
@@ -506,60 +627,94 @@ export default function managerTools(pi: ExtensionAPI) {
       description: Type.Optional(Type.String()),
       reminderMinutes: Type.Optional(Type.Array(Type.Number())),
     }),
-    async execute(_id, p) {
+    async execute(_id, p, signal) {
       const { id, ...patch } = p;
-      const e = await api("PATCH", `/calendar/events/${encodeURIComponent(id)}`, patch);
+      const e = await api("PATCH", `/calendar/events/${encodeURIComponent(id)}`, patch, { signal });
       return text(`updated: ${fmtEv(e)}`);
     },
   });
-  pi.registerTool({
+  registerTool({
     name: "calendar_delete",
     label: "Delete event",
     description: "Delete an event. Only after Hanz has confirmed which one, in this conversation.",
     promptSnippet: "Remove a calendar event (with confirmation)",
     parameters: Type.Object({ id: Type.String() }),
-    async execute(_id, p) {
-      await api("DELETE", `/calendar/events/${encodeURIComponent(p.id)}`);
+    async execute(_id, p, signal) {
+      await api("DELETE", `/calendar/events/${encodeURIComponent(p.id)}`, undefined, { signal });
       return text(`deleted event ${p.id}`);
     },
   });
 
   // ---- site login (neo logs itself into websites; Hanz sends it the Duo passcode) ----
-  pi.registerTool({
+  registerTool({
     name: "site_login",
     label: "Log into site",
     description:
       "Log neo's browser into a configured website (e.g. 'uwaterloo' for the exam schedule or 'learn.uwaterloo.ca' for D2L) using stored credentials. Duo texts Hanz a passcode; when he sends the code in chat, the daemon types it in by itself (you never see it). Only run this when Hanz asks or agrees. Runs even while automatic logins to the site are paused.",
     promptSnippet: "Re-login to a website whose session expired",
     parameters: Type.Object({ site: Type.String({ description: "site name or host, e.g. uwaterloo or learn.uwaterloo.ca" }) }),
-    async execute(_id, p) {
-      const r = await api("POST", "/sites/login", { site: p.site, asked: true }).catch((e: Error) => ({ ok: false, message: e.message }));
+    async execute(_id, p, signal) {
+      const r = await api("POST", "/sites/login", { site: p.site, asked: true }, { signal, timeoutMs: SITE_LOGIN_TIMEOUT_MS }).catch(
+        (e: Error) => ({ ok: false, message: e.message }),
+      );
       return text(r.message ?? JSON.stringify(r));
     },
   });
 
   // ---- Hanz's to-do list (to do.md in his nsync vault) and his notes ----
   const fmtTodo = (t: any) =>
-    `${t.id ? `^${t.id}` : `line ${t.line}`} [${t.done ? "x" : " "}] ${t.text}` +
-    `${t.fields?.due ? ` (due ${t.fields.due})` : ""}` +
-    `${t.task ? ` — task #${t.task.id} ${t.task.status}` : ""}` +
-    `${t.heading?.length ? `  · ${t.heading[t.heading.length - 1]}` : ""}`;
-  pi.registerTool({
+    `${t?.id ? `^${t.id}` : `line ${t?.line}`} [${t?.done ? "x" : " "}] ${clip(t?.text, 200)}` +
+    `${t?.fields?.due ? ` (due ${t.fields.due})` : ""}` +
+    `${t?.task ? ` — task #${t.task.id} ${t.task.status}` : ""}` +
+    `${t?.heading?.length ? `  · ${t.heading[t.heading.length - 1]}` : ""}`;
+  registerTool({
     name: "todos",
     label: "To-do list",
-    description: "Hanz's to-do list (to do.md in his notes), grouped under its headings, with each item's id, due date and linked agent task.",
+    description:
+      "Hanz's to-do list (to do.md in his notes), grouped under its headings, with each item's id, due date and linked agent task.",
     promptSnippet: "Read Hanz's to-do list",
     promptGuidelines: [
       "This list is Hanz's own source of truth for what he has to do. Check it when he asks what's on his plate, and before adding something that may already be there.",
     ],
-    parameters: Type.Object({ done: Type.Optional(Type.Boolean({ description: "include ticked items" })) }),
-    async execute(_id, p) {
-      const d = await api("GET", "/todos");
-      const items = d.items.filter((t: any) => p.done || !t.done);
-      return text(items.length ? `${items.map(fmtTodo).join("\n")}\n\nheadings: ${d.headings.join(", ")}` : "the to-do list is empty");
+    parameters: Type.Object({
+      done: Type.Optional(Type.Boolean({ description: "include ticked items" })),
+      heading: Type.Optional(Type.String({ description: "filter to items under a heading (substring match)" })),
+      limit: Type.Optional(Type.Number({ description: "max items to return (default 50 open, 25 done)" })),
+    }),
+    async execute(_id, p, signal) {
+      const d = (await api("GET", "/todos", undefined, { signal })) ?? {};
+      const allItems: any[] = Array.isArray(d?.items) ? d.items : [];
+      const hq = (p.heading ?? "").trim().toLowerCase();
+      let items = allItems.filter((t: any) => p.done || !t?.done);
+      if (hq) {
+        items = items.filter((t: any) =>
+          (Array.isArray(t?.heading) ? t.heading : []).some((h: unknown) => String(h).toLowerCase().includes(hq)),
+        );
+      }
+      if (!items.length) return text(hq ? `no to-dos under "${p.heading}"` : "the to-do list is empty");
+      let shown: any[];
+      if (p.limit !== undefined) {
+        shown = items.slice(0, Math.max(1, Math.floor(p.limit)));
+      } else {
+        let openLeft = 50;
+        let doneLeft = 25;
+        shown = [];
+        for (const item of items) {
+          if (item?.done) {
+            if (doneLeft-- > 0) shown.push(item);
+          } else {
+            if (openLeft-- > 0) shown.push(item);
+          }
+        }
+      }
+      const lines = shown.map(fmtTodo);
+      const omitted = items.length - shown.length;
+      if (omitted > 0) lines.push(`(+${omitted} more)`);
+      const headings: string[] = Array.isArray(d?.headings) ? d.headings : [];
+      return text(headings.length ? `${lines.join("\n")}\n\nheadings: ${headings.join(", ")}` : lines.join("\n"));
     },
   });
-  pi.registerTool({
+  registerTool({
     name: "todo_add",
     label: "Add to-do",
     description: "Add an item to Hanz's to-do list, under one of its headings, optionally with a due date.",
@@ -572,15 +727,16 @@ export default function managerTools(pi: ExtensionAPI) {
       under: Type.Optional(Type.String({ description: "heading to put it under; default the first list" })),
       due: Type.Optional(Type.String({ description: "YYYY-MM-DD" })),
     }),
-    async execute(_id, p) {
-      const t = await api("POST", "/todos", { text: p.text, under: p.under, fields: p.due ? { due: p.due } : undefined });
+    async execute(_id, p, signal) {
+      const t = await api("POST", "/todos", { text: p.text, under: p.under, fields: p.due ? { due: p.due } : undefined }, { signal });
       return text(`added: ${fmtTodo(t)}`);
     },
   });
-  pi.registerTool({
+  registerTool({
     name: "todo_edit",
     label: "Edit to-do",
-    description: "Change one item on Hanz's to-do list: tick or untick it, reword it, set or clear a field such as due, move it under another heading, or delete it.",
+    description:
+      "Change one item on Hanz's to-do list: tick or untick it, reword it, set or clear a field such as due, move it under another heading, or delete it.",
     promptSnippet: "Tick, reword, move or remove a to-do",
     promptGuidelines: [
       "Address an item by its ^id from `todos`, or by `line N` when it has no id.",
@@ -595,17 +751,23 @@ export default function managerTools(pi: ExtensionAPI) {
       move_under: Type.Optional(Type.String()),
       delete: Type.Optional(Type.Boolean()),
     }),
-    async execute(_id, p) {
+    async execute(_id, p, signal) {
       const target = String(p.target).replace(/^line\s+/i, "");
       const fields = p.due !== undefined ? { due: p.due } : undefined;
-      const t = await api("POST", "/todos/edit", { target, tick: p.tick, untick: p.untick, text: p.text, fields, move_under: p.move_under, delete: p.delete });
+      const t = await api(
+        "POST",
+        "/todos/edit",
+        { target, tick: p.tick, untick: p.untick, text: p.text, fields, move_under: p.move_under, delete: p.delete },
+        { signal },
+      );
       return text(t.ok ? "deleted" : `now: ${fmtTodo(t)}`);
     },
   });
-  pi.registerTool({
+  registerTool({
     name: "todo_run",
     label: "Run to-do",
-    description: "Start a background agent on an item of Hanz's to-do list. The item becomes the goal, the notes under it the context, and the item links to the task and gets ticked when it's done.",
+    description:
+      "Start a background agent on an item of Hanz's to-do list. The item becomes the goal, the notes under it the context, and the item links to the task and gets ticked when it's done.",
     promptSnippet: "Hand a to-do to an agent",
     promptGuidelines: ["Use todo_run instead of delegate when the work is already an item on the list, so the list shows its progress."],
     parameters: Type.Object({
@@ -614,40 +776,72 @@ export default function managerTools(pi: ExtensionAPI) {
       kind: Type.Optional(StringEnum(["ephemeral", "durable"] as const)),
       host: Type.Optional(StringEnum(["ec2", "mac"] as const)),
       cwd: Type.Optional(Type.String()),
+      agent: Type.Optional(
+        StringEnum(["claude", "codex", "opencode"] as const, {
+          description: "durable only: which coding agent runs it. Only when Hanz names one; omit for his default.",
+        }),
+      ),
     }),
-    async execute(_id, p) {
+    async execute(_id, p, signal) {
       const target = String(p.target).replace(/^line\s+/i, "");
-      const d = await api("POST", "/todos/run", { ...p, target });
-      return text(`started ${fmt(d.task)}`);
+      const d = await api("POST", "/todos/run", { ...p, target }, { signal });
+      const attach = d?.task?.attach ? ` Attach: ${d.task.attach}` : "";
+      return text(`started ${fmtTaskList(d?.task ?? {})}${attach}`);
     },
   });
-  pi.registerTool({
+  registerTool({
     name: "notes_search",
     label: "Search notes",
-    description: "Search Hanz's notes vault (school, goals, projects, people, the agents knowledge base) by words. Returns matching notes and lines.",
+    description:
+      "Search Hanz's notes vault (school, goals, projects, people, the agents knowledge base) by words. Returns matching notes and lines.",
     promptSnippet: "Look something up in Hanz's notes",
     promptGuidelines: ["Search his notes before asking Hanz something he may have written down: course details, plans, project notes."],
-    parameters: Type.Object({ query: Type.String(), limit: Type.Optional(Type.Number()) }),
-    async execute(_id, p) {
-      const hits = await api("GET", `/notes/search?q=${encodeURIComponent(p.query)}&limit=${p.limit ?? 30}`);
-      return text(hits.length ? hits.map((h: any) => (h.line ? `${h.path}:${h.line}: ${h.text}` : h.path)).join("\n") : "no matches");
+    parameters: Type.Object({
+      query: Type.String(),
+      limit: Type.Optional(Type.Number({ description: "max hits (1..50, default 20)" })),
+    }),
+    async execute(_id, p, signal) {
+      const limit = Math.max(1, Math.min(50, Math.floor(p.limit ?? 20)));
+      const hits: any[] = (await api("GET", `/notes/search?q=${encodeURIComponent(p.query)}&limit=${limit}`, undefined, { signal })) ?? [];
+      if (!hits.length) return text("no matches");
+      const lines = hits.map((h: any) => (h?.line ? `${h.path}:${h.line}: ${clip(h.text, 200)}` : String(h?.path ?? "")));
+      return text(capLines(lines, 4000));
     },
   });
-  pi.registerTool({
+  registerTool({
     name: "note_read",
     label: "Read note",
-    description: "Read one note from Hanz's vault by its path.",
+    description: "Read one note from Hanz's vault by its path, optionally sliced by start_line/max_lines.",
     promptSnippet: "Open one of Hanz's notes",
-    parameters: Type.Object({ path: Type.String({ description: "vault-relative, e.g. areas/school/cs 241.md" }) }),
-    async execute(_id, p) {
-      const f = await api("GET", `/notes/file?path=${encodeURIComponent(p.path)}`);
-      return text(f.text.length > 30000 ? `${f.text.slice(0, 30000)}\n…(cut)` : f.text);
+    parameters: Type.Object({
+      path: Type.String({ description: "vault-relative, e.g. areas/school/cs 241.md" }),
+      start_line: Type.Optional(Type.Number({ description: "1-based starting line number" })),
+      max_lines: Type.Optional(Type.Number({ description: "maximum number of lines to return" })),
+    }),
+    async execute(_id, p, signal) {
+      const f = await api("GET", `/notes/file?path=${encodeURIComponent(p.path)}`, undefined, { signal });
+      const raw = String(f?.text ?? "");
+      const allLines = raw.split("\n");
+      const totalLines = allLines.length;
+      const totalChars = raw.length;
+      const startIdx = Math.max(0, Math.floor((p.start_line ?? 1) - 1));
+      const endIdx = p.max_lines !== undefined ? Math.min(totalLines, startIdx + Math.max(1, Math.floor(p.max_lines))) : totalLines;
+      let body = allLines.slice(startIdx, endIdx).join("\n");
+      const slicedByLines = startIdx > 0 || endIdx < totalLines;
+      const slicedByChars = body.length > 12_000;
+      if (slicedByChars) body = body.slice(0, 12_000);
+      if (slicedByLines || slicedByChars) {
+        const shownEnd = startIdx + body.split("\n").length;
+        body += `\n…[truncated: showing lines ${startIdx + 1}-${shownEnd} of ${totalLines}, ${body.length}/${totalChars} chars]`;
+      }
+      return text(body);
     },
   });
-  pi.registerTool({
+  registerTool({
     name: "note_write",
     label: "Write note",
-    description: "Create a note in Hanz's vault, or append to one. Use it for research results, briefs and anything Hanz should keep, instead of a long chat message.",
+    description:
+      "Create a note in Hanz's vault, or append to one. Use it for research results, briefs and anything Hanz should keep, instead of a long chat message.",
     promptSnippet: "Save something to Hanz's notes",
     promptGuidelines: [
       "Put long results (comparisons, research, plans) in a note under inbox/ and send Hanz a one-line summary with the note's path.",
@@ -658,19 +852,20 @@ export default function managerTools(pi: ExtensionAPI) {
       text: Type.String(),
       append: Type.Optional(Type.Boolean({ description: "add to the end of an existing note" })),
     }),
-    async execute(_id, p) {
+    async execute(_id, p, signal) {
       if (p.append) {
-        const f = await api("GET", `/notes/file?path=${encodeURIComponent(p.path)}`);
-        const next = `${f.text.replace(/\n*$/, "\n\n")}${p.text.trim()}\n`;
-        await api("POST", "/notes/file", { path: p.path, base: f.text, version: f.version, text: next });
-        return text(`appended to ${p.path}`);
+        const f = await api("GET", `/notes/file?path=${encodeURIComponent(p.path)}`, undefined, { signal });
+        const cur = String(f?.text ?? "");
+        const next = `${cur.replace(/\n*$/, "\n\n")}${p.text.trim()}\n`;
+        const saved = await api("POST", "/notes/file", { path: p.path, base: cur, version: f?.version, text: next }, { signal });
+        return text(`appended to ${p.path}${lostNotice(saved)}`);
       }
-      await api("POST", "/notes/file", { path: p.path, text: p.text.endsWith("\n") ? p.text : `${p.text}\n` });
-      return text(`wrote ${p.path}`);
+      const saved = await api("POST", "/notes/file", { path: p.path, text: p.text.endsWith("\n") ? p.text : `${p.text}\n` }, { signal });
+      return text(`wrote ${p.path}${lostNotice(saved)}`);
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "projects",
     label: "Projects",
     description: "List Hanz's GitHub repos from the project index (optionally filtered by name/description) or refresh them from GitHub.",
@@ -678,30 +873,47 @@ export default function managerTools(pi: ExtensionAPI) {
     parameters: Type.Object({
       query: Type.Optional(Type.String({ description: "filter by repo name or description" })),
       sync: Type.Optional(Type.Boolean({ description: "refresh from GitHub before listing" })),
+      include_archived: Type.Optional(Type.Boolean({ description: "include archived repositories (default false unless query is set)" })),
     }),
-    async execute(_id, p) {
-      const list = p.sync ? await api("POST", "/projects/sync") : await api("GET", "/projects");
+    async execute(_id, p, signal) {
+      const list: any[] =
+        (p.sync
+          ? await api("POST", "/projects/sync", undefined, { signal, timeoutMs: PROJECTS_SYNC_TIMEOUT_MS })
+          : await api("GET", "/projects", undefined, { signal })) ?? [];
       const q = (p.query ?? "").trim().toLowerCase();
-      const filtered = q ? list.filter((r: any) => `${r.full_name} ${r.description}`.toLowerCase().includes(q)) : list;
+      const baseList = p.include_archived || q ? list : list.filter((r: any) => !r?.archived);
+      const filtered = q
+        ? baseList.filter((r: any) => `${r?.full_name ?? ""} ${r?.description ?? ""}`.toLowerCase().includes(q))
+        : baseList;
       if (!filtered.length) return text(q ? `no projects matching "${p.query}"` : "no projects synced yet");
-      return text(
-        filtered
-          .slice(0, 40)
-          .map((r: any) => {
-            const bits = [
-              r.pinned ? "pinned" : "",
-              r.open_prs?.length ? `${r.open_prs.length} PR${r.open_prs.length === 1 ? "" : "s"}` : "",
-              r.hosts?.length ? r.hosts.join(",") : "",
-              r.ci_status ? `ci:${r.ci_status}` : "",
-            ].filter(Boolean);
-            return `${r.full_name}${bits.length ? ` [${bits.join(" · ")}]` : ""}${r.description ? ` — ${r.description}` : ""}`;
-          })
-          .join("\n"),
-      );
+      const limit = 20;
+      const shown = filtered.slice(0, limit);
+      const includePRs = filtered.length <= 5;
+      const lines: string[] = [];
+      for (const r of shown) {
+        const bits = [
+          r.pinned ? "pinned" : "",
+          r.archived ? "archived" : "",
+          r.open_prs?.length ? `${r.open_prs.length} PR${r.open_prs.length === 1 ? "" : "s"}` : "",
+          r.hosts?.length ? r.hosts.join(",") : "",
+          r.ci_status ? `ci:${r.ci_status}` : "",
+        ].filter(Boolean);
+        lines.push(`${r.full_name}${bits.length ? ` [${bits.join(" · ")}]` : ""}${r.description ? ` — ${clip(r.description, 80)}` : ""}`);
+        if (includePRs && Array.isArray(r.open_prs) && r.open_prs.length) {
+          for (const pr of r.open_prs) {
+            const status = pr.checks ? `${pr.state}/${pr.checks}` : pr.state;
+            lines.push(`  #${pr.number} ${clip(pr.title, 80)} (${status})`);
+          }
+        }
+      }
+      if (filtered.length > limit) {
+        lines.push(`(+${filtered.length - limit} more; pass query to narrow)`);
+      }
+      return text(lines.join("\n"));
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "project_create",
     label: "Create project repo",
     description: "Create a new GitHub repository under hanzpo, optionally starting or backlogging a first coding-agent task on it.",
@@ -715,11 +927,15 @@ export default function managerTools(pi: ExtensionAPI) {
       host: Type.Optional(StringEnum(["ec2", "mac"] as const)),
       agent: Type.Optional(StringEnum(["claude", "codex", "opencode"] as const)),
     }),
-    async execute(_id, p) {
-      const r = await api("POST", "/projects", { ...p, roomId });
-      const repo = r.project?.full_name ?? p.name;
-      if (r.task) {
-        return text(`created ${repo} and ${r.task.status === "backlog" ? "saved backlog" : "started"} task #${r.task.id}.`);
+    async execute(_id, p, signal) {
+      const r = await api("POST", "/projects", { ...p, roomId }, { signal });
+      const repo = r?.project?.full_name ?? p.name;
+      if (r?.task) {
+        const attach = r.task.attach ? ` Attach: ${r.task.attach}` : "";
+        return text(`created ${repo} and ${r.task.status === "backlog" ? "saved backlog" : "started"} task #${r.task.id}.${attach}`);
+      }
+      if (r?.task_error) {
+        return text(`created ${repo}, but starting the task failed: ${r.task_error}`);
       }
       return text(`created ${repo}.`);
     },

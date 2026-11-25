@@ -84,7 +84,10 @@ const LISTS = [
   /^\/history/,
   /^\/settings$/,
   /^\/email\/search/,
+  /^\/email\/threads\//,
   /^\/calendar\/events\?/,
+  /^\/projects(?:\?|$)/,
+  /^\/notes\/search/,
 ];
 
 /** A daemon API stand-in: records calls, answers with empty lists or a placeholder object. */
@@ -98,7 +101,7 @@ function startStub(): Promise<{ server: Server; url: string; calls: Map<string, 
       const line = `${req.method} ${req.url}${body ? ` ${body.slice(0, 300)}` : ""}`;
       calls.set(room, [...(calls.get(room) ?? []), line]);
       const path = req.url ?? "";
-      const list = req.method === "GET" && LISTS.some((r) => r.test(path));
+      const list = (req.method === "GET" && LISTS.some((r) => r.test(path))) || (req.method === "POST" && /^\/projects\/sync/.test(path));
       res.setHeader("content-type", "application/json");
       res.end(
         JSON.stringify(
@@ -113,6 +116,10 @@ function startStub(): Promise<{ server: Server; url: string; calls: Map<string, 
                 reset: true,
                 value: null,
                 message: "ok (replay stub)",
+                items: [],
+                headings: [],
+                attachments: [],
+                text: "(replay stub)",
               },
         ),
       );

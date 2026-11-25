@@ -14,33 +14,93 @@ import { buildSessionContext, type ExtensionAPI, type ExtensionContext } from "@
 import { JevClient, DecisionLog } from "@neopoke/jev";
 import { activeProviders, findProvider, loadRegistry, type ProviderEntry, type Registry } from "./registry.ts";
 import { buildQuestions, decide, type Decision, type RouteState } from "./decide.ts";
-import { recentTurns } from "./transcript.ts";
+import { cleanPrompt, recentTurns } from "./transcript.ts";
 import { loadNeopokeEnv } from "./env.ts";
 
 const ENTRY_TYPE = "neopoke-router";
+export const COOLDOWN_MS = 5 * 60 * 1000;
 
-interface RouterState {
-  auto: boolean;
-  pinned?: string;
+export type RouterMode = { kind: "auto" } | { kind: "pinned"; provider: string } | { kind: "manual" };
+
+export interface RouterState {
+  mode: RouterMode;
   disabled: string[];
+  cooldownUntil: Record<string, number>;
   last?: Decision & { at: string; prompt: string; model?: string };
 }
 
-// Workers run under a separate user with no Jev key; they stay on pi's default model.
-const freshState = (): RouterState => ({ auto: process.env.NEOPOKE_ROLE !== "worker", disabled: [] });
+export interface RouterDeps {
+  jev?: JevClient;
+  log?: DecisionLog;
+  loadRegistry?: () => Registry;
+  now?: () => number;
+}
 
-export default function neopokeRouter(pi: ExtensionAPI) {
+// Workers run under a separate user with no Jev key; they stay on pi's default model.
+const freshState = (): RouterState => ({
+  mode: process.env.NEOPOKE_ROLE === "worker" ? { kind: "manual" } : { kind: "auto" },
+  disabled: [],
+  cooldownUntil: {},
+});
+
+function hydrateState(raw: unknown): RouterState {
+  const base = freshState();
+  if (!raw || typeof raw !== "object") return base;
+  const r = raw as Record<string, unknown>;
+  let mode: RouterMode = base.mode;
+  const rawMode = r.mode as Record<string, unknown> | undefined;
+  if (rawMode && typeof rawMode === "object") {
+    if (rawMode.kind === "auto" || rawMode.kind === "manual") {
+      mode = { kind: rawMode.kind };
+    } else if (rawMode.kind === "pinned" && typeof rawMode.provider === "string" && rawMode.provider) {
+      mode = { kind: "pinned", provider: rawMode.provider };
+    }
+  } else if (typeof r.pinned === "string" && r.pinned) {
+    mode = { kind: "pinned", provider: r.pinned };
+  } else if (typeof r.auto === "boolean") {
+    mode = r.auto ? { kind: "auto" } : { kind: "manual" };
+  }
+  const disabled = Array.isArray(r.disabled) ? r.disabled.filter((x): x is string => typeof x === "string") : [];
+  const cooldownUntil: Record<string, number> = {};
+  if (r.cooldownUntil && typeof r.cooldownUntil === "object") {
+    for (const [k, v] of Object.entries(r.cooldownUntil as Record<string, unknown>)) {
+      if (typeof v === "number" && Number.isFinite(v)) cooldownUntil[k] = v;
+    }
+  }
+  return {
+    mode,
+    disabled,
+    cooldownUntil,
+    last: r.last as RouterState["last"],
+  };
+}
+
+export function createRouter(pi: ExtensionAPI, deps: RouterDeps = {}) {
   loadNeopokeEnv();
-  let reg: Registry = loadRegistry();
-  const jev = new JevClient();
-  const log = new DecisionLog(
-    process.env.NEOPOKE_DECISIONS ?? join(process.env.NEOPOKE_HOME ?? join(homedir(), ".neopoke"), "decisions.jsonl"),
-  );
+  const readRegistry = deps.loadRegistry ?? loadRegistry;
+  let reg: Registry = readRegistry();
+  const jev = deps.jev ?? new JevClient({ timeoutMs: 4_000, maxRetries: 1 });
+  const log =
+    deps.log ??
+    new DecisionLog(process.env.NEOPOKE_DECISIONS ?? join(process.env.NEOPOKE_HOME ?? join(homedir(), ".neopoke"), "decisions.jsonl"));
+  const now = deps.now ?? Date.now;
   let state: RouterState = freshState();
-  let applying = false; // true while we call pi.setModel ourselves
+  let expectedModel: string | null = null;
 
   function persist() {
     pi.appendEntry(ENTRY_TYPE, state);
+  }
+
+  function markFailed(providerId: string) {
+    state.cooldownUntil[providerId] = now() + COOLDOWN_MS;
+    persist();
+  }
+
+  function clearCooldown(providerId: string) {
+    if (providerId in state.cooldownUntil) {
+      delete state.cooldownUntil[providerId];
+      persist();
+    }
   }
 
   function currentProviderId(ctx: ExtensionContext): string | null {
@@ -52,37 +112,47 @@ export default function neopokeRouter(pi: ExtensionAPI) {
 
   async function applyProvider(ctx: ExtensionContext, id: string, thinking?: Decision["thinking"]): Promise<string | null> {
     const p = findProvider(reg, id);
-    if (!p) return null;
+    if (!p) {
+      markFailed(id);
+      return null;
+    }
     const model = ctx.modelRegistry.find(...splitModel(p.model));
     if (!model) {
+      markFailed(id);
       notify(ctx, `router: model for "${id}" not found in pi (${p.model})`, "error");
       return null;
     }
-    applying = true;
-    try {
-      const alreadyActive = ctx.model?.provider === model.provider && ctx.model?.id === model.id;
-      dbg(`applyProvider ${id} -> ${model.provider}/${model.id} alreadyActive=${alreadyActive}`);
-      if (!alreadyActive) {
+    const target = `${model.provider}/${model.id}`;
+    const alreadyActive = ctx.model?.provider === model.provider && ctx.model?.id === model.id;
+    dbg(`applyProvider ${id} -> ${target} alreadyActive=${alreadyActive}`);
+    if (!alreadyActive) {
+      expectedModel = target;
+      try {
         const ok = await pi.setModel(model);
         dbg(`setModel returned ${ok}`);
         if (!ok) {
-          notify(ctx, `router: no auth for ${model.provider}/${model.id}`, "error");
+          markFailed(id);
+          notify(ctx, `router: no auth for ${target}`, "error");
           return null;
         }
+      } finally {
+        if (expectedModel === target) expectedModel = null;
       }
-      if (thinking) pi.setThinkingLevel(thinking);
-    } finally {
-      applying = false;
     }
-    return `${model.provider}/${model.id}`;
+    if (thinking) pi.setThinkingLevel(thinking);
+    return target;
+  }
+
+  function formatMode(mode: RouterMode): string {
+    if (mode.kind === "pinned") return `pin:${mode.provider}`;
+    return mode.kind;
   }
 
   function status(ctx: ExtensionContext) {
     if (!ctx.hasUI) return;
     const cur = currentProviderId(ctx) ?? "?";
-    const mode = state.pinned ? `pin:${state.pinned}` : state.auto ? "auto" : "manual";
     const conf = state.last ? ` ${state.last.confidence.toFixed(2)}` : "";
-    ctx.ui.setStatus("router", `router ${mode}→${cur}${conf}`);
+    ctx.ui.setStatus("router", `router ${formatMode(state.mode)}→${cur}${conf}`);
   }
 
   // ---- routing ----------------------------------------------------------------
@@ -90,47 +160,112 @@ export default function neopokeRouter(pi: ExtensionAPI) {
   pi.on("session_start", async (_ev, ctx) => {
     state = freshState();
     for (const e of ctx.sessionManager.getEntries() as any[]) {
-      if (e?.type === "custom" && e.customType === ENTRY_TYPE && e.data) state = { ...freshState(), ...e.data };
+      if (e?.type === "custom" && e.customType === ENTRY_TYPE && e.data) state = hydrateState(e.data);
     }
     status(ctx);
   });
 
   pi.on("model_select", async (ev, ctx) => {
-    if (applying || ev.source !== "set") return;
-    if (state.auto && !state.pinned) {
-      state.auto = false;
+    const selected = ev.model ? `${ev.model.provider}/${ev.model.id}` : ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null;
+    if (expectedModel !== null && selected === expectedModel) {
+      expectedModel = null;
+      status(ctx);
+      return;
+    }
+    if (ev.source !== "set") return;
+    if (state.mode.kind !== "manual") {
+      const wasPinned = state.mode.kind === "pinned";
+      state.mode = { kind: "manual" };
       persist();
-      notify(ctx, "router: auto routing paused because you picked a model. `/router auto on` to resume.", "info");
+      notify(
+        ctx,
+        wasPinned
+          ? "router: pin cleared and switched to manual because you picked a model. `/router auto on` to resume."
+          : "router: auto routing paused because you picked a model. `/router auto on` to resume.",
+        "info",
+      );
     }
     status(ctx);
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
-    dbg(`before_agent_start auto=${state.auto} pinned=${state.pinned} model=${ctx.model?.provider}/${ctx.model?.id}`);
+    dbg(`before_agent_start mode=${formatMode(state.mode)} model=${ctx.model?.provider}/${ctx.model?.id}`);
     const current = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null;
-    const withRuntime = (label: string | null) => ({ systemPrompt: runtimeNote(event.systemPrompt, label ?? current) });
-    if (!state.auto) return withRuntime(current);
-    if (state.pinned) {
-      const label = await applyProvider(ctx, state.pinned);
+    const withRuntime = (label: string | null) =>
+      process.env.NEOPOKE_ROLE === "worker" ? undefined : { systemPrompt: runtimeNote(event.systemPrompt, label ?? current) };
+    if (state.mode.kind === "manual") return withRuntime(current);
+    if (state.mode.kind === "pinned") {
+      const label = await applyProvider(ctx, state.mode.provider);
       status(ctx);
       return withRuntime(label);
     }
 
     const currentId = currentProviderId(ctx);
     const exclude = new Set(state.disabled);
-    if (state.last && (state.last as any).failed) exclude.add(state.last.provider);
+    const t = now();
+    let pruned = false;
+    for (const [id, until] of Object.entries(state.cooldownUntil)) {
+      if (until > t) exclude.add(id);
+      else {
+        delete state.cooldownUntil[id];
+        pruned = true;
+      }
+    }
+    if (pruned) persist();
+
+    const hostProviders = activeProviders(reg);
     const providers = activeProviders(reg, exclude);
     if (providers.length === 0) return withRuntime(current);
     if (providers.length === 1) {
-      // Nothing to choose between: skip the Jev call and just make sure it is active.
-      const label = await applyProvider(ctx, providers[0]!.id);
+      const only = providers[0]!;
+      // True single-provider mode with an explicit --model already active: preserve it so
+      // overrides like SQLite model.gatekeeper aren't overwritten on turn 1.
+      if (hostProviders.length === 1 && current !== null) {
+        state.last = {
+          provider: currentId ?? only.id,
+          switched: false,
+          reason: current === only.model ? "single active provider" : "preserving explicit --model in single-provider mode",
+          newTask: false,
+          background: false,
+          complexity: "moderate",
+          probabilities: { [only.id]: 1 },
+          confidence: 1,
+          model: current,
+          at: new Date(t).toISOString(),
+          prompt: cleanPrompt(event.prompt, 200),
+        };
+        persist();
+        status(ctx);
+        return withRuntime(current);
+      }
+      // Fallback to the sole available provider (e.g. others disabled or in cooldown).
+      const label = await applyProvider(ctx, only.id);
+      state.last = {
+        provider: only.id,
+        switched: only.id !== currentId,
+        reason: "single available provider",
+        newTask: false,
+        background: false,
+        complexity: "moderate",
+        probabilities: { [only.id]: 1 },
+        confidence: 1,
+        model: label ?? undefined,
+        at: new Date(t).toISOString(),
+        prompt: cleanPrompt(event.prompt, 200),
+      };
+      persist();
       status(ctx);
       return withRuntime(label);
     }
 
     const decision = await route(ctx, providers, currentId, event.prompt);
     const label = await applyProvider(ctx, decision.provider, decision.thinking);
-    state.last = { ...decision, model: label ?? undefined, at: new Date().toISOString(), prompt: event.prompt.slice(0, 200) };
+    state.last = {
+      ...decision,
+      model: label ?? undefined,
+      at: new Date(t).toISOString(),
+      prompt: cleanPrompt(event.prompt, 200),
+    };
     persist();
     status(ctx);
 
@@ -138,16 +273,19 @@ export default function neopokeRouter(pi: ExtensionAPI) {
     return withRuntime(label);
   });
 
-  pi.on("agent_end", async (ev: any, _ctx) => {
+  pi.on("agent_end", async (ev: any, ctx) => {
     const msgs: any[] = ev?.messages ?? [];
     const last = [...msgs].reverse().find((m) => m?.role === "assistant");
     if (process.env.NEOPOKE_ROUTER_DEBUG && last)
       console.error(
         `[router] answered by ${last.provider}/${last.model} stop=${last.stopReason} decision=${state.last?.provider ?? "-"} (${state.last?.reason ?? "-"})`,
       );
-    if (last?.stopReason === "error" && state.last) {
-      (state.last as any).failed = true;
-      persist();
+    const providerId = state.last?.provider ?? currentProviderId(ctx);
+    if (!providerId || !last) return;
+    if (last.stopReason === "error") {
+      markFailed(providerId);
+    } else {
+      clearCooldown(providerId);
     }
   });
 
@@ -175,7 +313,11 @@ export default function neopokeRouter(pi: ExtensionAPI) {
     const messages = (buildSessionContext(ctx.sessionManager.getBranch()).messages as any[]).filter(
       (m) => m && ["user", "assistant", "toolResult"].includes(m.role),
     );
-    const jevState: RouteState = { current_provider: current, recent_turns: recentTurns(messages), prompt };
+    const jevState: RouteState = {
+      current_provider: current,
+      recent_turns: recentTurns(messages),
+      prompt: cleanPrompt(prompt, 1500),
+    };
     const questions = buildQuestions(providers, current);
     try {
       const res = await jev.evaluate(jevState, questions);
@@ -196,22 +338,22 @@ export default function neopokeRouter(pi: ExtensionAPI) {
       const say = (m: string) => notify(ctx, m, "info");
       switch (sub) {
         case "auto":
-          state.auto = arg !== "off";
-          if (state.auto) state.pinned = undefined;
+          state.mode = arg === "off" ? { kind: "manual" } : { kind: "auto" };
           persist();
-          say(`router: auto ${state.auto ? "on" : "off"}`);
+          say(`router: auto ${state.mode.kind === "auto" ? "on" : "off"}`);
           break;
         case "pin":
           if (!arg || !findProvider(reg, arg)) return say(`router: unknown provider "${arg ?? ""}"`);
-          state.pinned = arg;
-          state.auto = true;
+          state.mode = { kind: "pinned", provider: arg };
           persist();
           await applyProvider(ctx, arg);
           say(`router: pinned ${arg}`);
           break;
         case "unpin":
-          state.pinned = undefined;
-          persist();
+          if (state.mode.kind === "pinned") {
+            state.mode = { kind: "auto" };
+            persist();
+          }
           say("router: unpinned");
           break;
         case "disable":
@@ -240,12 +382,12 @@ export default function neopokeRouter(pi: ExtensionAPI) {
           );
           break;
         case "reload":
-          reg = loadRegistry();
+          reg = readRegistry();
           say(`router: reloaded ${reg.providers.length} providers from ${reg.source}`);
           break;
         default:
           say(
-            `router: ${state.auto ? "auto" : "manual"}${state.pinned ? ` pin=${state.pinned}` : ""} current=${currentProviderId(ctx) ?? "none"} jev=${jev.configured ? "on" : "off"} host=${reg.host}`,
+            `router: ${formatMode(state.mode)} current=${currentProviderId(ctx) ?? "none"} jev=${jev.configured ? "on" : "off"} host=${reg.host}`,
           );
       }
       status(ctx);
@@ -253,10 +395,16 @@ export default function neopokeRouter(pi: ExtensionAPI) {
   });
 }
 
+export default function neopokeRouter(pi: ExtensionAPI) {
+  return createRouter(pi);
+}
+
 /** Append the actually-selected model so the assistant can report it truthfully instead of guessing. */
-function runtimeNote(systemPrompt: string, label: string | null): string {
-  if (!label) return systemPrompt;
-  return `${systemPrompt}\n\n## Runtime\nThe model producing this reply is \`${label}\` (selected per turn by the neopoke router). If asked which model you are, report exactly that; you cannot know it any other way.`;
+export function runtimeNote(systemPrompt: string, label: string | null): string {
+  if (process.env.NEOPOKE_ROLE === "worker") return systemPrompt;
+  const base = systemPrompt.replace(/\n\n## Runtime\n[\s\S]*$/, "");
+  if (!label) return base;
+  return `${base}\n\n## Runtime\nThe model producing this reply is \`${label}\` (selected per turn by the neopoke router). If asked which model you are, report exactly that; you cannot know it any other way.`;
 }
 
 function dbg(msg: string) {

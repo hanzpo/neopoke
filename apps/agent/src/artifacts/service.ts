@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { mkdir, open, readdir, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, resolve, sep } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { basename, resolve, sep } from "node:path";
 
 export const MAX_ARTIFACT_BYTES = 20 * 1024 * 1024;
 export const ALLOWED_MIME = new Set([
@@ -29,10 +28,6 @@ export interface ArtifactRecord {
   size: number;
 }
 
-export interface LoadedArtifact extends ArtifactRecord {
-  data: Uint8Array;
-}
-
 export function insideRoot(root: string, candidate: string): boolean {
   const r = resolve(root);
   const c = resolve(candidate);
@@ -51,12 +46,34 @@ export function sniffMime(data: Uint8Array, declared = ""): string | undefined {
   )
     return "image/svg+xml";
   if (head.startsWith("%pdf-")) return "application/pdf";
-  if (declared.split(";")[0] === "text/plain") return "text/plain";
+  const normalized = declared.split(";")[0]?.trim().toLowerCase();
+  if (normalized === "text/plain") return "text/plain";
+}
+
+function decodeXmlEntities(s: string): string {
+  return s
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&#(\d+);?/g, (_, dec) => {
+      const cp = parseInt(dec, 10);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&colon;/gi, ":")
+    .replace(/&tab;/gi, "\t")
+    .replace(/&newline;/gi, "\n");
 }
 
 function safeSvg(data: Uint8Array): boolean {
   const svg = Buffer.from(data).toString("utf8");
-  return !/<script\b|<foreignobject\b|\son[a-z]+\s*=|(?:href|src)\s*=\s*["']\s*(?:https?:|data:|javascript:)/i.test(svg);
+  if (/<(?:script|foreignobject|animate|animatemotion|animatetransform|set|use)\b/i.test(svg)) return false;
+  if (/\son[a-z]+\s*=/i.test(svg)) return false;
+  if (/\burl\s*\(/i.test(svg)) return false;
+  if (/(?:href|src)\s*=\s*["']\s*(?:https?:|data:|javascript:)/i.test(svg)) return false;
+  const decoded = decodeXmlEntities(svg).replace(/[\u0000-\u0020]+/g, "");
+  if (/javascript:/i.test(decoded)) return false;
+  return true;
 }
 
 export async function saveArtifact(
@@ -101,60 +118,4 @@ export async function saveArtifact(
   };
   await writeFile(path + ".json", JSON.stringify(record), { mode: 0o640, flag: "wx" });
   return record;
-}
-
-export async function loadArtifacts(root: string): Promise<LoadedArtifact[]> {
-  let names: string[];
-  try {
-    names = await readdir(root);
-  } catch {
-    return [];
-  }
-  const out: LoadedArtifact[] = [];
-  for (const name of names) {
-    if (!name.endsWith(".json")) continue;
-    let manifest;
-    let artifact;
-    try {
-      // O_NOFOLLOW prevents a worker-controlled symlink from making the daemon
-      // read a file outside the per-task artifact directory.
-      manifest = await open(resolve(root, name), constants.O_RDONLY | constants.O_NOFOLLOW);
-      const record = JSON.parse(await manifest.readFile({ encoding: "utf8" })) as ArtifactRecord;
-      if (
-        !record ||
-        typeof record.path !== "string" ||
-        typeof record.name !== "string" ||
-        typeof record.mime !== "string" ||
-        typeof record.caption !== "string" ||
-        typeof record.sha256 !== "string" ||
-        typeof record.size !== "number"
-      )
-        continue;
-      if (!insideRoot(root, record.path) || resolve(record.path + ".json") !== resolve(root, name)) continue;
-      if (record.size <= 0 || record.size > MAX_ARTIFACT_BYTES || !ALLOWED_MIME.has(record.mime)) continue;
-      artifact = await open(record.path, constants.O_RDONLY | constants.O_NOFOLLOW);
-      const s = await artifact.stat();
-      if (!s.isFile() || s.size !== record.size) continue;
-      // Read through the validated descriptor and return those exact bytes. This
-      // closes both checksum-tampering and validate-then-swap races.
-      const data = await artifact.readFile();
-      if (createHash("sha256").update(data).digest("hex") !== record.sha256) continue;
-      if (sniffMime(data, record.mime) !== record.mime) continue;
-      if (record.mime === "image/svg+xml" && !safeSvg(data)) continue;
-      out.push({ ...record, data });
-    } catch {
-      /* malformed manifests and symlinks are ignored */
-    } finally {
-      await artifact?.close().catch(() => {});
-      await manifest?.close().catch(() => {});
-    }
-  }
-  return out;
-}
-
-export async function cleanupArtifacts(root: string): Promise<void> {
-  const r = resolve(root);
-  if (basename(dirname(r)) !== ".artifacts" || !/^task-\d+$/.test(basename(r)))
-    throw new Error("refusing to clean non-task artifact directory");
-  await rm(r, { recursive: true, force: true });
 }

@@ -16,7 +16,7 @@ export interface ScheduleRun {
 }
 
 const OUTPUT_PER_RUN = 2_000;
-const HISTORY_TOTAL = 12_000;
+const HISTORY_TOTAL = 6_000;
 
 /** Render recent runs with bounded captured stdout/stderr, newest first. */
 export function formatScheduleHistory(runs: ScheduleRun[]): string {

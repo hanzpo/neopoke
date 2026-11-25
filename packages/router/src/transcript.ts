@@ -1,4 +1,4 @@
-import type { Context, Message } from "@earendil-works/pi-ai";
+import type { Message } from "@earendil-works/pi-ai";
 import type { TranscriptTurn } from "./decide.ts";
 
 export function messageText(m: Message): string {
@@ -25,35 +25,30 @@ export function messageText(m: Message): string {
   return "";
 }
 
-/** Compact recent turns for Jev state. */
+/** Strip injected context blocks from a prompt and cap length for Jev routing. */
+export function cleanPrompt(prompt: string, maxChars = 1500): string {
+  const stripped = prompt
+    .replace(/\[earlier conversation\][\s\S]*?\[\/earlier conversation\]/gi, "")
+    .replace(/\[memory\][\s\S]*?\[\/memory\]/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (stripped.length <= maxChars) return stripped;
+  return maxChars > 1 ? stripped.slice(0, maxChars - 1) + "…" : stripped.slice(0, maxChars);
+}
+
+/** Compact recent turns for Jev state, prioritizing user/assistant turns over tool results. */
 export function recentTurns(messages: Message[], n = 6, maxChars = 400): TranscriptTurn[] {
-  const out: TranscriptTurn[] = [];
-  for (const m of messages.slice(-n)) {
-    const role = m.role === "toolResult" ? "tool" : m.role;
+  if (n <= 0) return [];
+  const entries: { idx: number; role: TranscriptTurn["role"]; text: string }[] = [];
+  for (let idx = 0; idx < messages.length; idx++) {
+    const m = messages[idx]!;
+    const role: TranscriptTurn["role"] = m.role === "toolResult" ? "tool" : m.role === "assistant" ? "assistant" : "user";
     const text = messageText(m).trim();
     if (!text) continue;
-    out.push({ role, text: text.length > maxChars ? text.slice(0, maxChars) + "…" : text });
+    entries.push({ idx, role, text: text.length > maxChars ? text.slice(0, maxChars) + "…" : text });
   }
-  return out;
-}
-
-export function lastUserText(context: Context): string | undefined {
-  for (let i = context.messages.length - 1; i >= 0; i--) {
-    const m = context.messages[i]!;
-    if (m.role === "user") return messageText(m);
-  }
-  return undefined;
-}
-
-/** Render the whole pi context as one prompt for a harness that has no session yet. */
-export function contextToPrompt(context: Context): string {
-  const msgs = context.messages;
-  const last = lastUserText(context) ?? "";
-  const prior = msgs
-    .slice(0, -1)
-    .map((m) => `${m.role === "toolResult" ? "tool" : m.role}: ${messageText(m)}`)
-    .filter((s) => s.length > 6);
-  if (prior.length === 0) return last;
-  const history = prior.join("\n\n").slice(-12_000);
-  return `Context from the conversation so far (may be truncated):\n\n${history}\n\n---\n\nNow handle this request:\n\n${last}`;
+  const convo = entries.filter((e) => e.role !== "tool").slice(-n);
+  if (convo.length >= n) return convo.map(({ role, text }) => ({ role, text }));
+  const tools = entries.filter((e) => e.role === "tool").slice(-(n - convo.length));
+  return [...convo, ...tools].sort((a, b) => a.idx - b.idx).map(({ role, text }) => ({ role, text }));
 }

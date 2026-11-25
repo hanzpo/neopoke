@@ -55,7 +55,14 @@ export function loadModels(): Models {
   const base = repoModelsPath();
   const user = userModelsPath();
   const override = existsSync(user) ? { text: readFileSync(user, "utf8"), source: user } : undefined;
-  return parseModels(readFileSync(base, "utf8"), override, base);
+  const models = parseModels(readFileSync(base, "utf8"), override, base);
+  const envGatekeeper = process.env.NEOPOKE_MODEL_GATEKEEPER?.trim();
+  if (envGatekeeper) {
+    if (!MODEL_RE.test(envGatekeeper)) throw new Error('NEOPOKE_MODEL_GATEKEEPER must be "provider/model"');
+    models.roles.gatekeeper = envGatekeeper;
+    models.sources.push("env:NEOPOKE_MODEL_GATEKEEPER");
+  }
+  return models;
 }
 
 /** The model for a role. Read fresh each call so an edited file applies to the next spawn. */

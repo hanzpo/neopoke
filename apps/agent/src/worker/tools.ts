@@ -1,12 +1,22 @@
-// pi extension loaded into WORKER sessions only. Gives them a `browse` tool
-// backed by the jev-ultrafast sidecar (Jev picks each click/type; a text
-// model only writes what to type). Activated by NEOPOKE_BROWSER_URL.
+// pi extension loaded into WORKER sessions only. Gives them artifact delivery
+// tools (when NEOPOKE_ARTIFACT_DIR is set) and browser tools backed by the
+// jev-ultrafast sidecar (when NEOPOKE_BROWSER_URL is set).
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { extname } from "node:path";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, isAbsolute, resolve } from "node:path";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { MAX_ARTIFACT_BYTES, saveArtifact } from "../artifacts/service.ts";
+import { insideRoot, MAX_ARTIFACT_BYTES, saveArtifact } from "../artifacts/service.ts";
+
+const REQUEST_TIMEOUT_MS = 30_000;
+const FETCH_INLINE_MAX = 16_000;
+const BROWSE_MAX_STEPS_SHOWN = 15;
+
+function withTimeout(signal: AbortSignal | undefined, ms = REQUEST_TIMEOUT_MS): AbortSignal {
+  const timeout = AbortSignal.timeout(ms);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
 
 function privateAddress(input: string): boolean {
   const ip = input.replace(/^\[|\]$/g, "").toLowerCase();
@@ -48,7 +58,11 @@ async function fetchPublicHttps(url: URL, signal?: AbortSignal): Promise<Respons
   for (let redirects = 0; redirects <= 5; redirects++) {
     if (current.protocol !== "https:") throw new Error("image download and every redirect must use HTTPS");
     await requirePublicHost(current);
-    const res = await fetch(current, { signal, redirect: "manual", headers: { "user-agent": "neopoke-artifact/1.0" } });
+    const res = await fetch(current, {
+      signal: withTimeout(signal),
+      redirect: "manual",
+      headers: { "user-agent": "neopoke-artifact/1.0" },
+    });
     if (![301, 302, 303, 307, 308].includes(res.status)) return res;
     const location = res.headers.get("location");
     if (!location) throw new Error(`redirect ${res.status} omitted Location`);
@@ -159,7 +173,7 @@ export default function workerTools(pi: ExtensionAPI) {
             method: "POST",
             headers: { "content-type": "text/plain" },
             body: p.source,
-            signal,
+            signal: withTimeout(signal),
           });
           if (!res.ok) throw new Error(`Kroki HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
           const rec = await saveArtifact(artifactRoot, {
@@ -172,6 +186,60 @@ export default function workerTools(pi: ExtensionAPI) {
           return text(`queued ${rec.name} (${rec.size} bytes) for Matrix delivery`);
         } catch (e) {
           return text(`Mermaid render failed: ${(e as Error).message}`);
+        }
+      },
+    });
+    pi.registerTool({
+      name: "send_file",
+      label: "Send file",
+      description:
+        "Send a file from the workspace to Hanz in Matrix (image, PDF, SVG, text). This is THE way to deliver anything you produced or downloaded; never reply with a path or spin up a server.",
+      promptSnippet: "Deliver a file you made or fetched to Hanz's chat",
+      promptGuidelines: [
+        "Use send_file for every image, diagram, screenshot, PDF or text file Hanz should see. Paths in a report are not visible to him.",
+      ],
+      parameters: Type.Object({
+        path: Type.String({ description: "absolute path or path relative to the workspace" }),
+        caption: Type.Optional(Type.String({ description: "short caption shown with the file (optional)" })),
+      }),
+      async execute(_id, p) {
+        const abs = isAbsolute(p.path) ? p.path : resolve(process.cwd(), p.path);
+        let data: Uint8Array;
+        try {
+          const info = await stat(abs);
+          if (info.size > MAX_ARTIFACT_BYTES) {
+            return text(`send_file failed: ${basename(abs)} is ${info.size} bytes; limit is ${MAX_ARTIFACT_BYTES}`);
+          }
+          data = new Uint8Array(await readFile(abs));
+        } catch (err) {
+          return text(`send_file failed: cannot read ${abs}: ${(err as Error).message}`);
+        }
+        try {
+          const ext = (abs.split(".").pop() ?? "").toLowerCase();
+          const declared: Record<string, string> = {
+            txt: "text/plain",
+            md: "text/plain",
+            csv: "text/plain",
+            log: "text/plain",
+            json: "text/plain",
+            pdf: "application/pdf",
+            svg: "image/svg+xml",
+            png: "image/png",
+            jpg: "image/jpeg",
+            jpeg: "image/jpeg",
+            gif: "image/gif",
+            webp: "image/webp",
+          };
+          const rec = await saveArtifact(artifactRoot, {
+            data,
+            name: basename(abs),
+            declaredMime: declared[ext],
+            caption: p.caption ?? basename(abs),
+            artifactOnly: true,
+          });
+          return text(`queued ${rec.name} (${rec.mime}, ${rec.size} bytes) for delivery to Hanz; it is sent when this task finishes.`);
+        } catch (err) {
+          return text(`send_file failed: ${(err as Error).message}`);
         }
       },
     });
@@ -195,8 +263,9 @@ export default function workerTools(pi: ExtensionAPI) {
               body: JSON.stringify(p),
               signal,
             });
-            const r: any = await res.json();
+            const r: any = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
             if (!res.ok || r.error) throw new Error(r.error || `HTTP ${res.status}`);
+            if (typeof r.data !== "string" || !r.data) throw new Error("screenshot response missing image data");
             const rec = await saveArtifact(artifactRoot, {
               data: Buffer.from(r.data, "base64"),
               name: "screenshot.png",
@@ -215,61 +284,6 @@ export default function workerTools(pi: ExtensionAPI) {
   if (!base) return;
 
   pi.registerTool({
-    name: "send_file",
-    label: "Send file",
-    description:
-      "Send a file from the workspace to Hanz in Matrix (image, PDF, SVG, text). This is THE way to deliver anything you produced or downloaded; never reply with a path or spin up a server.",
-    promptSnippet: "Deliver a file you made or fetched to Hanz's chat",
-    promptGuidelines: [
-      "Use send_file for every image, diagram, screenshot, PDF or text file Hanz should see. Paths in a report are not visible to him.",
-    ],
-    parameters: Type.Object({
-      path: Type.String({ description: "absolute path or path relative to the workspace" }),
-      caption: Type.Optional(Type.String({ description: "short caption shown with the file (optional)" })),
-    }),
-    async execute(_id, p) {
-      const dir = process.env.NEOPOKE_ARTIFACT_DIR;
-      if (!dir) return text("send_file is unavailable in this session (no artifact directory)");
-      const { readFile } = await import("node:fs/promises");
-      const { isAbsolute, resolve, basename } = await import("node:path");
-      const abs = isAbsolute(p.path) ? p.path : resolve(process.cwd(), p.path);
-      let data: Uint8Array;
-      try {
-        data = new Uint8Array(await readFile(abs));
-      } catch (err) {
-        return text(`send_file failed: cannot read ${abs}: ${(err as Error).message}`);
-      }
-      try {
-        const ext = (abs.split(".").pop() ?? "").toLowerCase();
-        const declared: Record<string, string> = {
-          txt: "text/plain",
-          md: "text/plain",
-          csv: "text/plain",
-          log: "text/plain",
-          json: "text/plain",
-          pdf: "application/pdf",
-          svg: "image/svg+xml",
-          png: "image/png",
-          jpg: "image/jpeg",
-          jpeg: "image/jpeg",
-          gif: "image/gif",
-          webp: "image/webp",
-        };
-        const rec = await saveArtifact(dir, {
-          data,
-          name: basename(abs),
-          declaredMime: declared[ext],
-          caption: p.caption ?? basename(abs),
-          artifactOnly: true,
-        });
-        return text(`queued ${rec.name} (${rec.mime}, ${rec.size} bytes) for delivery to Hanz; it is sent when this task finishes.`);
-      } catch (err) {
-        return text(`send_file failed: ${(err as Error).message}`);
-      }
-    },
-  });
-
-  pi.registerTool({
     name: "browse",
     label: "Browse",
     description:
@@ -286,25 +300,31 @@ export default function workerTools(pi: ExtensionAPI) {
       goal: Type.String({
         description: "what to accomplish on the site and the stopping condition, e.g. 'search for X and stop when results are visible'",
       }),
-      max_steps: Type.Optional(Type.Number({ description: "cap on actions (default 40)" })),
+      max_steps: Type.Optional(Type.Number({ description: "cap on actions (1..50, default 40)" })),
       screenshot: Type.Optional(Type.Boolean({ description: "save a final screenshot and return its path" })),
     }),
     async execute(_id, p, signal) {
+      const maxSteps = p.max_steps !== undefined ? Math.max(1, Math.min(50, Math.floor(p.max_steps))) : undefined;
       const res = await fetch(`${base}/browse`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ url: p.url, goal: p.goal, max_steps: p.max_steps, screenshot: p.screenshot ?? false }),
+        body: JSON.stringify({ url: p.url, goal: p.goal, max_steps: maxSteps, screenshot: p.screenshot ?? false }),
         signal,
       });
       const r: any = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
       // The sidecar reports a crash as {error} with a 4xx/5xx; rendering that as a page
       // turns it into "status: undefined" and an empty body, which reads as a silent failure.
       if (!res.ok || r.error) return text(`browse failed: ${r.error ?? `HTTP ${res.status}`}`);
-      const steps = (r.steps ?? [])
-        .map((s: any, i: number) => `${i + 1}. ${s.action ?? "?"}${s.text ? ` "${String(s.text).slice(0, 40)}"` : ""} -> ${s.url}`)
-        .join("\n");
+      const allSteps: any[] = Array.isArray(r.steps) ? r.steps : [];
+      const omitted = Math.max(0, allSteps.length - BROWSE_MAX_STEPS_SHOWN);
+      const stepLines = allSteps.slice(-BROWSE_MAX_STEPS_SHOWN).map((s: any, i: number) => {
+        const stepUrl = String(s.url ?? "");
+        const shortUrl = stepUrl.length > 100 ? `${stepUrl.slice(0, 100)}…` : stepUrl;
+        return `${omitted + i + 1}. ${s.action ?? "?"}${s.text ? ` "${String(s.text).slice(0, 40)}"` : ""} -> ${shortUrl}`;
+      });
+      const steps = omitted > 0 ? [`(${omitted} earlier steps omitted)`, ...stepLines].join("\n") : stepLines.join("\n");
       return text(
-        `status: ${r.status} (${r.elapsed_ms} ms, ${(r.steps ?? []).length} steps)\nurl: ${r.url}\ntitle: ${r.title}\n` +
+        `status: ${r.status} (${r.elapsed_ms} ms, ${allSteps.length} steps)\nurl: ${r.url}\ntitle: ${r.title}\n` +
           (r.screenshot_path ? `screenshot: ${r.screenshot_path}\n` : "") +
           (r.screenshot_error ? `screenshot failed: ${r.screenshot_error}\n` : "") +
           `\nsteps:\n${steps}\n\npage text:\n${String(r.text ?? "").slice(0, 6000)}`,
@@ -317,7 +337,7 @@ export default function workerTools(pi: ExtensionAPI) {
     label: "Fetch as Hanz",
     description:
       "Fetch a URL from inside Hanz's logged-in browser profile on the server, cookies included. Use for sites and APIs he has logged into " +
-      "(D2L at learn.uwaterloo.ca, etc.). Returns HTTP status, headers and body text. Supports JSON APIs: pass method/body/headers.",
+      "(D2L at learn.uwaterloo.ca, etc.). Returns HTTP status, headers and body text (capped inline; pass save_to to write the full body in the workspace). Supports JSON APIs: pass method/body/headers.",
     promptSnippet: "GET/POST a URL with Hanz's saved logins (D2L and other signed-in sites)",
     promptGuidelines: [
       "Use fetch_as_hanz for pages or APIs behind a login Hanz already has in the server browser (e.g. D2L: https://learn.uwaterloo.ca/d2l/api/...). Prefer a site's JSON API over its HTML when one exists.",
@@ -327,20 +347,35 @@ export default function workerTools(pi: ExtensionAPI) {
       method: Type.Optional(Type.String({ description: "GET (default), POST, PUT..." })),
       body: Type.Optional(Type.String({ description: "request body for POST/PUT (string; JSON.stringify objects)" })),
       headers: Type.Optional(Type.Record(Type.String(), Type.String())),
+      save_to: Type.Optional(Type.String({ description: "optional workspace path to write the full response body" })),
     }),
     async execute(_id, p, signal) {
+      const { save_to: saveTo, ...reqBody } = p;
       const res = await fetch(`${base}/fetch`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(p),
+        body: JSON.stringify(reqBody),
         signal,
       });
       const r: any = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
-      if (r.error) return text(`fetch failed: ${r.error}`);
+      if (!res.ok || r.error) return text(`fetch failed: ${r.error ?? `HTTP ${res.status}`}`);
+      const fullText = String(r.text ?? "");
+      let savedNote = "";
+      if (saveTo) {
+        const dest = isAbsolute(saveTo) ? resolve(saveTo) : resolve(process.cwd(), saveTo);
+        if (!insideRoot(process.cwd(), dest)) {
+          return text(`fetch failed: save_to path escapes workspace (${process.cwd()})`);
+        }
+        await mkdir(dirname(dest), { recursive: true });
+        await writeFile(dest, fullText, "utf8");
+        savedNote = `\nsaved full body (${fullText.length} chars) to: ${dest}`;
+      }
       const moved = r.redirected && r.url && r.url !== p.url ? `\nfinal url: ${r.url}` : "";
-      return text(
-        `HTTP ${r.status}${moved}\ncontent-type: ${r.headers?.["content-type"] ?? "?"}\n\n${String(r.text ?? "").slice(0, 60_000)}`,
-      );
+      const bodyOut =
+        fullText.length > FETCH_INLINE_MAX
+          ? `${fullText.slice(0, FETCH_INLINE_MAX)}\n[truncated: ${fullText.length} chars total]`
+          : fullText;
+      return text(`HTTP ${r.status}${moved}\ncontent-type: ${r.headers?.["content-type"] ?? "?"}${savedNote}\n\n${bodyOut}`);
     },
   });
 }

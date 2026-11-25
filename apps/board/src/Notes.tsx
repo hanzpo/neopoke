@@ -204,7 +204,7 @@ export function NotesView({
   const remove = async (item: Dragged) => {
     const inside = (notes ?? []).filter((n) => remap(n.path, item.path, item.path) !== null);
     const what = item.kind === "note" ? baseName(item.path) : `the folder ${baseName(item.path)} and its ${inside.length === 1 ? "note" : `${inside.length} notes`}`;
-    if (!confirm(`Delete ${what}? nsync keeps its history.`)) return;
+    if (!confirm(`Delete ${what}?`)) return;
     if (path && remap(path, item.path, item.path)) {
       pane.current?.discard();
       onOpen(null);

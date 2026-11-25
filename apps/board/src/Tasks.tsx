@@ -335,7 +335,7 @@ export function TasksView({
                                   onClick={() => {
                                     close();
                                     const n = (data.items ?? []).filter((t) => section(t) === h).length;
-                                    if (!n || confirm(`Delete “${h}” and its ${n} to-do${n === 1 ? "" : "s"}? nsync keeps its history.`))
+                                    if (!n || confirm(`Delete “${h}” and its ${n} to-do${n === 1 ? "" : "s"}?`))
                                       listOp({ op: "delete", name: h });
                                   }}
                                 />

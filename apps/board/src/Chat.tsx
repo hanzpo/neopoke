@@ -12,9 +12,9 @@ import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import type { Api, Channel, ChatTurn } from "./api.ts";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
 import mark from "./logo-mark.svg";
-import { ChatInput, IconButton, Md, StickyScroll, Who, Resizer } from "./ui.tsx";
+import { ChatInput, IconButton, Md, StickyScroll, toast, Who, Resizer } from "./ui.tsx";
 import { shortTime } from "./dates.ts";
-import { usePending, useResource } from "./hooks.ts";
+import { toLoadError, usePending, useResource } from "./hooks.ts";
 
 const ICONS: Record<string, (size: number) => ReactNode> = {
   main: () => <img src={mark} alt="" className="channel-mark" />,
@@ -72,11 +72,11 @@ function initialChannel(): string {
  *  conversation with neo. A list beside the conversation on a desktop; on a phone, the list
  *  first and a tap into one. */
 export function Chat({ api, extra }: { api: Api; extra?: ReactNode }) {
-  const { data: channels, error, refresh } = useResource(() => api.channels(), { key: "channels", every: 5000 });
+  const channelsRes = useResource((signal) => api.channels(signal), { key: "channels", every: 5000 });
+  const { data: channels, error } = channelsRes;
   const [kind, setKind] = useState(initialChannel);
   // Phones show one pane at a time; a channel named in the URL opens straight into it.
   const [open, setOpen] = useState(() => new URLSearchParams(location.search).has("channel"));
-  const [muted, setMuted] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     try {
@@ -97,11 +97,14 @@ export function Chat({ api, extra }: { api: Api; extra?: ReactNode }) {
 
   const all = channels ?? [];
   const current = all.find((c) => c.kind === kind) ?? all[0];
-  const isMuted = (c: Channel) => muted[c.id] ?? c.muted;
   const toggleMute = (c: Channel) => {
-    const next = !isMuted(c);
-    setMuted((m) => ({ ...m, [c.id]: next }));
-    void api.mute(c.id, next).then(refresh, () => setMuted((m) => ({ ...m, [c.id]: !next })));
+    const next = !c.muted;
+    void channelsRes
+      .act(
+        () => api.mute(c.id, next),
+        (list) => list.map((x) => (x.id === c.id ? { ...x, muted: next } : x)),
+      )
+      .catch((e: unknown) => toast(toLoadError(e).message));
   };
   const choose = (c: Channel) => {
     setKind(c.kind);
@@ -121,7 +124,7 @@ export function Chat({ api, extra }: { api: Api; extra?: ReactNode }) {
           {all.map((c) => (
             <div
               key={c.id}
-              className={`channel ${c === current ? "on" : ""} ${isMuted(c) ? "muted" : ""}`}
+              className={`channel ${c === current ? "on" : ""} ${c.muted ? "muted" : ""}`}
               role="option"
               aria-selected={c === current}
               onContextMenu={(e) => (e.preventDefault(), toggleMute(c))}
@@ -131,7 +134,7 @@ export function Chat({ api, extra }: { api: Api; extra?: ReactNode }) {
                 <span className="channel-text">
                   <span className="channel-top">
                     <span className="channel-name">{c.name}</span>
-                    {isMuted(c) && <BellSlash size={12} className="channel-muted" aria-label="Muted" />}
+                    {c.muted && <BellSlash size={12} className="channel-muted" aria-label="Muted" />}
                   </span>
                   <span className="channel-bottom">
                     <span className="channel-preview">
@@ -145,8 +148,8 @@ export function Chat({ api, extra }: { api: Api; extra?: ReactNode }) {
                   </span>
                 </span>
               </button>
-              <IconButton label={isMuted(c) ? "Unmute" : "Mute notifications"} className="channel-mute small" onClick={() => toggleMute(c)}>
-                {isMuted(c) ? <Bell size={13} /> : <BellSlash size={13} />}
+              <IconButton label={c.muted ? "Unmute" : "Mute notifications"} className="channel-mute small" onClick={() => toggleMute(c)}>
+                {c.muted ? <Bell size={13} /> : <BellSlash size={13} />}
               </IconButton>
             </div>
           ))}
@@ -159,7 +162,7 @@ export function Chat({ api, extra }: { api: Api; extra?: ReactNode }) {
           room={current.id}
           name={current.name}
           kind={current.kind}
-          muted={isMuted(current)}
+          muted={current.muted}
           onMute={() => toggleMute(current)}
           onBack={() => setOpen(false)}
         />

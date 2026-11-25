@@ -2,10 +2,11 @@ import { autocompletion, completionKeymap, type Completion, type CompletionConte
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { EditorSelection, EditorState, RangeSetBuilder, StateEffect } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState, RangeSetBuilder, StateEffect } from "@codemirror/state";
 import { Decoration, EditorView, keymap, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { useEffect, useRef } from "react";
+import { useResolvedTheme } from "./prefs.ts";
 
 const look = HighlightStyle.define([
   { tag: t.heading1, fontSize: "1.6em", fontWeight: "590", color: "var(--text-1)", lineHeight: "1.4" },
@@ -23,53 +24,55 @@ const look = HighlightStyle.define([
   { tag: t.list, color: "var(--text-3)" },
 ]);
 
-const theme = EditorView.theme(
-  {
-    "&": { color: "var(--text-2)", backgroundColor: "transparent", fontSize: "15px" },
-    "&.cm-focused": { outline: "none" },
-    ".cm-scroller": { fontFamily: "var(--sans)", lineHeight: "1.65", overflow: "visible" },
-    ".cm-content": { padding: "0 0 40vh", caretColor: "var(--text-1)", fontFeatureSettings: '"cv01", "ss03"' },
-    ".cm-line": { padding: "0" },
-    ".cm-cursor": { borderLeftColor: "var(--text-1)" },
-    "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "rgb(94 106 210 / 0.36) !important" },
-    ".cm-wikilink": { color: "var(--link)", cursor: "pointer" },
-    ".cm-wikilink.cm-missing": { opacity: "0.6" },
-    ".cm-tooltip.cm-tooltip-autocomplete": {
-      background: "var(--pop)",
-      border: "1px solid var(--line-3)",
-      borderRadius: "8px",
-      padding: "4px",
-      boxShadow: "0 8px 24px var(--shadow)",
-    },
-    ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "var(--sans)", maxHeight: "16em", minWidth: "240px" },
-    ".cm-tooltip.cm-tooltip-autocomplete > ul > li": {
-      display: "flex",
-      alignItems: "baseline",
-      gap: "8px",
-      padding: "5px 8px",
-      borderRadius: "5px",
-      color: "var(--text-2)",
-      fontSize: "13px",
-    },
-    ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": { background: "var(--active)", color: "var(--text-1)" },
-    ".cm-completionIcon": { display: "none" },
-    ".cm-completionLabel": { flex: "none" },
-    ".cm-completionMatchedText": { textDecoration: "none", fontWeight: "590", color: "var(--text-1)" },
-    ".cm-completionDetail": { marginLeft: "auto", fontStyle: "normal", color: "var(--text-4)", fontSize: "12px", overflow: "hidden", textOverflow: "ellipsis" },
-    ".cm-codeline": { backgroundColor: "rgb(var(--ink) / 0.03)", fontFamily: "var(--mono)", fontSize: "13px" },
-    ".cm-task": { display: "inline-flex", verticalAlign: "-2px", marginRight: "6px", cursor: "pointer" },
-    ".cm-done": { color: "var(--text-3)", textDecoration: "line-through" },
-    ".cm-meta, .cm-meta *": { color: "var(--text-4) !important", fontSize: "13px" },
-    ".cm-frontmatter, .cm-frontmatter *": {
-      color: "var(--text-4) !important",
-      fontFamily: "var(--mono)",
-      fontSize: "12px !important",
-      fontWeight: "400 !important",
-      lineHeight: "1.6",
-    },
+const themeSpec = {
+  "&": { color: "var(--text-2)", backgroundColor: "transparent", fontSize: "15px" },
+  "&.cm-focused": { outline: "none" },
+  ".cm-scroller": { fontFamily: "var(--sans)", lineHeight: "1.65", overflow: "visible" },
+  ".cm-content": { padding: "0 0 40vh", caretColor: "var(--text-1)", fontFeatureSettings: '"cv01", "ss03"' },
+  ".cm-line": { padding: "0" },
+  ".cm-cursor": { borderLeftColor: "var(--text-1)" },
+  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": {
+    backgroundColor: "color-mix(in srgb, var(--brand) 36%, transparent) !important",
   },
-  { dark: true },
-);
+  ".cm-wikilink": { color: "var(--link)", cursor: "pointer" },
+  ".cm-wikilink.cm-missing": { opacity: "0.6" },
+  ".cm-tooltip.cm-tooltip-autocomplete": {
+    background: "var(--pop)",
+    border: "1px solid var(--line-3)",
+    borderRadius: "8px",
+    padding: "4px",
+    boxShadow: "var(--shadow-popover)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "var(--sans)", maxHeight: "16em", minWidth: "240px" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": {
+    display: "flex",
+    alignItems: "baseline",
+    gap: "8px",
+    padding: "5px 8px",
+    borderRadius: "5px",
+    color: "var(--text-2)",
+    fontSize: "13px",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": { background: "var(--active)", color: "var(--text-1)" },
+  ".cm-completionIcon": { display: "none" },
+  ".cm-completionLabel": { flex: "none" },
+  ".cm-completionMatchedText": { textDecoration: "none", fontWeight: "590", color: "var(--text-1)" },
+  ".cm-completionDetail": { marginLeft: "auto", fontStyle: "normal", color: "var(--text-4)", fontSize: "12px", overflow: "hidden", textOverflow: "ellipsis" },
+  ".cm-codeline": { backgroundColor: "rgb(var(--ink) / 0.03)", fontFamily: "var(--mono)", fontSize: "13px" },
+  ".cm-task": { display: "inline-flex", verticalAlign: "-2px", marginRight: "6px", cursor: "pointer" },
+  ".cm-done": { color: "var(--text-3)", textDecoration: "line-through" },
+  ".cm-meta, .cm-meta *": { color: "var(--text-4) !important", fontSize: "13px" },
+  ".cm-frontmatter, .cm-frontmatter *": {
+    color: "var(--text-4) !important",
+    fontFamily: "var(--mono)",
+    fontSize: "12px !important",
+    fontWeight: "400 !important",
+    lineHeight: "1.6",
+  },
+};
+
+const darkTheme = EditorView.theme(themeSpec, { dark: true });
+const lightTheme = EditorView.theme(themeSpec, { dark: false });
 
 class Box extends WidgetType {
   constructor(readonly on: boolean) {
@@ -249,6 +252,10 @@ export function Editor({
   bind?: (v: EditorView | null) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const themeSlot = useRef(new Compartment());
+  const resolved = useResolvedTheme();
+  const initialDark = useRef(resolved === "dark");
   const cb = useRef({ onChange, onLink, targets, exists });
   cb.current = { onChange, onLink, targets, exists };
   useEffect(() => {
@@ -271,7 +278,7 @@ export function Editor({
           markdown({ base: markdownLanguage }),
           syntaxHighlighting(look),
           EditorView.lineWrapping,
-          theme,
+          themeSlot.current.of(initialDark.current ? darkTheme : lightTheme),
           extras((n) => cb.current.exists(n)),
           EditorView.updateListener.of((u) => {
             if (u.docChanged && !u.transactions.every((tr) => tr.isUserEvent("outside"))) cb.current.onChange(u.state.doc.toString());
@@ -303,11 +310,18 @@ export function Editor({
         ],
       }),
     });
+    viewRef.current = view;
     bind?.(view);
     return () => {
+      viewRef.current = null;
       bind?.(null);
       view.destroy();
     };
   }, []);
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: themeSlot.current.reconfigure(resolved === "dark" ? darkTheme : lightTheme),
+    });
+  }, [resolved]);
   return <div className="editor" ref={host} />;
 }

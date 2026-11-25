@@ -35,26 +35,43 @@ export function LoginsView({ api, data, error, refresh }: { api: Api; data: Logi
   );
 }
 
+type PasscodeStatus = "idle" | "submitting" | "waiting" | "rejected";
+
 function Passcode({ api, site, live, onSent }: { api: Api; site: SiteLogin; live: LiveLogin | null; onSent: () => void }) {
   const [code, setCode] = useState("");
-  const [sent, setSent] = useState(false);
+  const [status, setStatus] = useState<PasscodeStatus>("idle");
+  const sawNonCode = useRef(false);
   const enter = useAction(async (digits: string) => {
-    await api.enterCode(digits);
-    setSent(true);
-    setCode("");
-    onSent();
+    sawNonCode.current = false;
+    setStatus("submitting");
+    try {
+      await api.enterCode(digits);
+      setStatus("waiting");
+      setCode("");
+      onSent();
+    } catch (e) {
+      setStatus("idle");
+      throw e;
+    }
   });
   const { busy, error: err } = enter;
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => field.current?.focus(), []);
+  // Duo showing its code box again after leaving "code" (e.g. "verifying") means it turned that one down.
+  useEffect(() => {
+    if (status !== "waiting" || live?.site !== site.site) return;
+    if (live.phase !== "code") {
+      sawNonCode.current = true;
+    } else if (sawNonCode.current) {
+      setStatus("rejected");
+    }
+  }, [status, live?.site, live?.phase, site.site]);
   const digits = code.replace(/[\s-]/g, "");
   const valid = /^\d{4,10}$/.test(digits);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (valid) void enter.run(digits);
   };
-  // Duo showing its code box again after a code went in means it turned that one down.
-  const again = sent && live?.site === site.site && live.phase === "code";
   return (
     <form className="passcode" onSubmit={submit}>
       <div className="passcode-head">
@@ -62,9 +79,11 @@ function Passcode({ api, site, live, onSent }: { api: Api; site: SiteLogin; live
         <div>
           <h2>Duo passcode for {site.hosts[0] ?? site.site}</h2>
           <p>
-            {sent && !again
+            {status === "submitting" || status === "waiting"
               ? "Code entered. Waiting for Duo to accept it."
-              : `Duo texted you a code${site.running ? ` ${ago(site.running).toLowerCase()}` : ""}. The login waits up to 4 minutes.`}
+              : status === "rejected"
+                ? "Duo didn't accept that code. Enter a new code."
+                : `Duo texted you a code${site.running ? ` ${ago(site.running).toLowerCase()}` : ""}. The login waits up to 4 minutes.`}
           </p>
         </div>
       </div>

@@ -1,6 +1,7 @@
 import { ChatsCircle, Kanban, ListBullets, Selection } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import type { Api, Host, Task, Usage } from "./api.ts";
+import type { LineStore } from "./live.ts";
 import { BoardView } from "./Board.tsx";
 import { CanvasView } from "./Canvas.tsx";
 import { HOSTS } from "./hosts.tsx";
@@ -26,7 +27,7 @@ export function AgentsView(p: {
   loaded: boolean;
   failed: boolean;
   filtered: boolean;
-  lines: Map<number, string>;
+  lines: LineStore;
   host: "all" | Host;
   onHost: (h: "all" | Host) => void;
   onOpen: (id: number) => void;

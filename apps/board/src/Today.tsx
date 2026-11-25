@@ -239,7 +239,15 @@ function ArchiveAccess() {
         {() => (
           <div className="menu-note">
             <p>Archiving needs Gmail's modify permission. Run this on the laptop and approve it in the browser. Until then, the button only removes mail from Home.</p>
-            <button className="code-copy" onClick={() => void navigator.clipboard.writeText(CONSENT).then(() => setCopied(true))}>
+            <button
+              className="code-copy"
+              onClick={() =>
+                void navigator.clipboard.writeText(CONSENT).then(
+                  () => setCopied(true),
+                  () => toast("Couldn't copy the command."),
+                )
+              }
+            >
               <code>{CONSENT}</code>
               <Copy size={13} />
               {copied && <span className="copied">Copied</span>}

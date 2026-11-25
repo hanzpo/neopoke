@@ -1,6 +1,6 @@
 // The board's building blocks for talking to neo and for the keyboard. Every page loads,
 // edits, saves and listens for keys through these, so a fix here fixes every page.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AuthError, UnreachableError } from "./api.ts";
 
 /** Why a load failed. `offline` is shown once, by the shell; `auth` signs out. */
@@ -12,7 +12,17 @@ export function toLoadError(e: unknown): LoadError {
   return { kind: "failed", message: e instanceof Error ? e.message : String(e) };
 }
 
+function isAbortError(e: unknown): boolean {
+  return e instanceof DOMException && e.name === "AbortError";
+}
+
+export type ResourceState<T> =
+  | { key: string; status: "loading"; data: null; error: null }
+  | { key: string; status: "ready"; data: T; error: LoadError | null }
+  | { key: string; status: "error"; data: null; error: LoadError };
+
 export interface Resource<T> {
+  status: "loading" | "ready" | "error";
   /** the last good data for this key, kept while a reload fails */
   data: T | null;
   error: LoadError | null;
@@ -25,38 +35,49 @@ export interface Resource<T> {
 }
 
 /** Data from neo for `key`: loaded once, again when `on` changes, and every `every` ms
- *  while the page is visible. Out-of-order replies are dropped, and "can't reach neo"
- *  waits for three misses in a row, since a dropped request or two is normal. */
-export function useResource<T>(fn: () => Promise<T>, { key, every = 0, on }: { key: string; every?: number; on?: unknown }): Resource<T> {
-  const [slot, setSlot] = useState<{ key: string; data: T | null; error: LoadError | null }>({ key, data: null, error: null });
+ *  while the page is visible. Out-of-order replies are aborted/dropped. While stale-while-revalidate
+ *  (`status === "ready"`), "can't reach neo" waits for three misses in a row; initial loads
+ *  surface offline errors promptly so non-polling views never hang forever on a skeleton. */
+export function useResource<T>(fn: (signal: AbortSignal) => Promise<T>, { key, every = 0, on }: { key: string; every?: number; on?: unknown }): Resource<T> {
+  const [slot, setSlot] = useState<ResourceState<T>>({ key, status: "loading", data: null, error: null });
   const fnRef = useRef(fn);
   fnRef.current = fn;
   const seq = useRef(0);
   const misses = useRef(0);
   const acting = useRef(0);
+  const ctlRef = useRef<AbortController | null>(null);
 
   const refresh = useCallback(() => {
     if (acting.current) return;
+    ctlRef.current?.abort();
+    const ctl = new AbortController();
+    ctlRef.current = ctl;
     const mine = ++seq.current;
-    fnRef.current().then(
+    fnRef.current(ctl.signal).then(
       (data) => {
-        if (mine !== seq.current || acting.current) return;
+        if (ctl.signal.aborted || mine !== seq.current || acting.current) return;
         misses.current = 0;
-        setSlot({ key, data, error: null });
+        setSlot({ key, status: "ready", data, error: null });
       },
       (e: unknown) => {
-        if (mine !== seq.current || acting.current) return;
+        if (ctl.signal.aborted || isAbortError(e) || mine !== seq.current || acting.current) return;
         const error = toLoadError(e);
-        if (error.kind === "offline" && ++misses.current < 3) return;
-        setSlot((s) => ({ key, data: s.key === key ? s.data : null, error }));
+        setSlot((s) => {
+          if (s.key === key && s.status === "ready") {
+            if (error.kind === "offline" && ++misses.current < 3) return s;
+            return { key, status: "ready", data: s.data, error };
+          }
+          return { key, status: "error", data: null, error };
+        });
       },
     );
   }, [key]);
 
   const mutate = useCallback(
     (change: (d: T) => T) => {
+      ctlRef.current?.abort();
       seq.current++;
-      setSlot((s) => (s.key === key && s.data !== null ? { ...s, data: change(s.data) } : s));
+      setSlot((s) => (s.key === key && s.status === "ready" ? { ...s, data: change(s.data) } : s));
     },
     [key],
   );
@@ -65,7 +86,10 @@ export function useResource<T>(fn: () => Promise<T>, { key, every = 0, on }: { k
     async <R>(call: () => Promise<R>, change?: (d: T) => T): Promise<R> => {
       acting.current++;
       if (change) mutate(change);
-      else seq.current++;
+      else {
+        ctlRef.current?.abort();
+        seq.current++;
+      }
       try {
         return await call();
       } finally {
@@ -75,21 +99,38 @@ export function useResource<T>(fn: () => Promise<T>, { key, every = 0, on }: { k
     [mutate, refresh],
   );
 
+  // Initial load + refetch on key/trigger (`on`) change only; changing `every` won't force an extra immediate fetch.
   useEffect(() => {
     refresh();
-    const vis = () => !document.hidden && refresh();
-    const t = every ? setInterval(vis, every) : undefined;
-    if (every) document.addEventListener("visibilitychange", vis);
     return () => {
-      clearInterval(t);
-      document.removeEventListener("visibilitychange", vis);
+      ctlRef.current?.abort();
+      ctlRef.current = null;
       seq.current++;
       misses.current = 0;
     };
-  }, [refresh, every, on]);
+  }, [refresh, on]);
+
+  // Separate polling interval effect so flipping `every` (e.g. SSE reconnect) doesn't double-fetch.
+  useEffect(() => {
+    if (!every) return;
+    const vis = () => !document.hidden && refresh();
+    const t = setInterval(vis, every);
+    document.addEventListener("visibilitychange", vis);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", vis);
+    };
+  }, [refresh, every]);
 
   const fresh = slot.key === key;
-  return { data: fresh ? slot.data : null, error: fresh ? slot.error : null, refresh, mutate, act };
+  return {
+    status: fresh ? slot.status : "loading",
+    data: fresh ? slot.data : null,
+    error: fresh ? slot.error : null,
+    refresh,
+    mutate,
+    act,
+  };
 }
 
 /** A one-off action (a button, a form): one run at a time, the error cleared on retry,
@@ -153,26 +194,31 @@ export function useSaver<T>(save: (v: T) => Promise<T>, onSaved: (v: T) => void,
   );
 }
 
-/** Results of `fn(q)` after `q` has been still for `ms`; null for an empty query. A slow
- *  reply for an older query never replaces a newer one. */
-export function useSearch<T>(fn: (q: string) => Promise<T>, q: string, fallback: T, ms = 150): T | null {
+/** Results of `fn(q, signal)` after `q` has been still for `ms`; null for an empty query.
+ *  Superseded or unmounted requests are aborted so a slow reply never replaces a newer one. */
+export function useSearch<T>(fn: (q: string, signal: AbortSignal) => Promise<T>, q: string, fallback: T, ms = 150): T | null {
   const [hits, setHits] = useState<T | null>(null);
   const fnRef = useRef({ fn, fallback });
   fnRef.current = { fn, fallback };
   useEffect(() => {
     if (!q.trim()) return setHits(null);
     let live = true;
+    const ctl = new AbortController();
     const t = setTimeout(
       () =>
-        void fnRef.current.fn(q).then(
-          (h) => live && setHits(h),
-          () => live && setHits(fnRef.current.fallback),
+        void fnRef.current.fn(q, ctl.signal).then(
+          (h) => live && !ctl.signal.aborted && setHits(h),
+          (e) => {
+            if (!live || ctl.signal.aborted || isAbortError(e)) return;
+            setHits(fnRef.current.fallback);
+          },
         ),
       ms,
     );
     return () => {
       live = false;
       clearTimeout(t);
+      ctl.abort();
     };
   }, [q, ms]);
   return hits;
@@ -200,7 +246,8 @@ export function useStored<T>(name: string, fallback: T, valid: (v: unknown) => b
 
 /** Whether keys typed into this element are text, not shortcuts. */
 export const typing = (t: EventTarget | null) =>
-  t instanceof HTMLElement && (/^(TEXTAREA|INPUT|SELECT)$/.test(t.tagName) || t.isContentEditable || !!t.closest(".cm-editor"));
+  t instanceof HTMLElement &&
+  (/^(TEXTAREA|INPUT|SELECT)$/.test(t.tagName) || t.isContentEditable || !!t.closest(".cm-editor, .term-host"));
 
 // Escape closes the top layer only: a menu over a dialog over a task page. Layers stack
 // in the order they open.
@@ -260,26 +307,108 @@ export function useHotkey(keys: string | string[], handler: (e: KeyboardEvent) =
   }, [list, when]);
 }
 
-/** Messages sent but not yet in the thread, shown at once. Each pending message is taken
- *  off by the first entry it `matches` that no earlier message already claimed, so two
- *  quick sends, or the same text twice, each wait for their own entry. Kept per `key`. */
-export function usePending<P, E>(key: string, entries: readonly E[] | null | undefined, matches: (e: E, p: P) => boolean) {
-  const [state, setState] = useState<{ key: string; list: P[] }>({ key, list: [] });
+type PendingSlot<P> = {
+  id: number;
+  item: P;
+  status: "sending" | "sent";
+  revoked?: boolean;
+};
+
+function revokeItemBlobs(item: unknown) {
+  if (!item || typeof item !== "object" || !("pictures" in item)) return;
+  const pics = (item as { pictures?: unknown }).pictures;
+  if (!Array.isArray(pics)) return;
+  for (const pic of pics) {
+    if (pic && typeof pic === "object" && "preview" in pic) {
+      const url = (pic as { preview?: unknown }).preview;
+      if (typeof url === "string" && url.startsWith("blob:") && typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(url);
+    }
+  }
+}
+
+/** Messages sent but not yet in the thread, shown at once. Each pending message tracks
+ *  explicit lifecycle (`sending` -> `sent` -> evicted once matched in `entries`), revoking
+ *  object blob URLs on eviction/unmount so old messages never leak memory or resurrect. */
+export function usePending<P, E>(
+  key: string,
+  entries: readonly E[] | null | undefined,
+  matches: (e: E, p: P) => boolean,
+  onEvict?: (p: P) => void,
+) {
+  const [state, setState] = useState<{ key: string; list: PendingSlot<P>[] }>({ key, list: [] });
+  const seq = useRef(0);
+  const matchesRef = useRef(matches);
+  matchesRef.current = matches;
+  const onEvictRef = useRef(onEvict);
+  onEvictRef.current = onEvict;
+  const listRef = useRef<PendingSlot<P>[]>([]);
+
   const list = state.key === key ? state.list : [];
-  const claimed = new Set<E>();
-  const shown = list.filter((p) => {
-    const e = entries?.find((x) => !claimed.has(x) && matches(x, p));
-    if (e === undefined) return true;
-    claimed.add(e);
-    return false;
-  });
+  listRef.current = list;
+
+  const evictItem = useCallback((item: P) => {
+    revokeItemBlobs(item);
+    onEvictRef.current?.(item);
+  }, []);
+
+  const { shown, matchedIds } = useMemo(() => {
+    const claimed = new Set<E>();
+    const out: P[] = [];
+    const matched = new Set<number>();
+    for (const slot of list) {
+      const e = entries?.find((x) => !claimed.has(x) && matchesRef.current(x, slot.item));
+      if (e === undefined) {
+        out.push(slot.item);
+      } else {
+        claimed.add(e);
+        matched.add(slot.id);
+      }
+    }
+    return { shown: out, matchedIds: matched };
+  }, [list, entries]);
+
+  // Revoke blob URLs as soon as each sent item is matched; evict the whole burst once every
+  // item in it is sent & matched so an earlier item's entry can't be claimed by a later send.
+  useEffect(() => {
+    if (!list.length) return;
+    const allDone = list.every((s) => s.status === "sent" && matchedIds.has(s.id));
+    if (allDone) {
+      for (const s of list) {
+        if (!s.revoked) evictItem(s.item);
+      }
+      setState((prev) => (prev.key === key ? { key, list: [] } : prev));
+      return;
+    }
+    const newlyMatched = list.filter((s) => s.status === "sent" && !s.revoked && matchedIds.has(s.id));
+    if (!newlyMatched.length) return;
+    const doneIds = new Set(newlyMatched.map((s) => s.id));
+    for (const s of newlyMatched) evictItem(s.item);
+    setState((prev) =>
+      prev.key === key ? { key, list: prev.list.map((s) => (doneIds.has(s.id) ? { ...s, revoked: true } : s)) } : prev,
+    );
+  }, [key, list, matchedIds, evictItem]);
+
+  // Revoke any remaining un-revoked blob URLs when switching keys or unmounting.
+  useEffect(() => {
+    return () => {
+      for (const s of listRef.current) {
+        if (!s.revoked) evictItem(s.item);
+      }
+    };
+  }, [key, evictItem]);
+
   const send = useCallback(
     async (p: P, call: () => Promise<unknown>, onFail: (e: string) => void) => {
-      setState((s) => ({ key, list: [...(s.key === key ? s.list : []), p] }));
+      const id = ++seq.current;
+      setState((s) => ({ key, list: [...(s.key === key ? s.list : []), { id, item: p, status: "sending" }] }));
       try {
         await call();
+        setState((s) =>
+          s.key === key ? { key, list: s.list.map((x) => (x.id === id ? { ...x, status: "sent" } : x)) } : s,
+        );
       } catch (e) {
-        setState((s) => ({ key, list: s.list.filter((x) => x !== p) }));
+        // Failed send: remove from pending without revoking blobs so onFail can restore previews.
+        setState((s) => (s.key === key ? { key, list: s.list.filter((x) => x.id !== id) } : s));
         onFail(toLoadError(e).message);
         throw e;
       }

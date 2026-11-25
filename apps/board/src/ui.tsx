@@ -413,9 +413,9 @@ export function Menu(p: {
   );
 }
 
-export function MenuItem(p: { icon?: ReactNode; label: string; hint?: string; checked?: boolean; onClick: () => void }) {
+export function MenuItem(p: { icon?: ReactNode; label: string; hint?: string; checked?: boolean; active?: boolean; onClick: () => void; onMouseMove?: () => void }) {
   return (
-    <button type="button" role="menuitem" className="menu-item" onClick={p.onClick}>
+    <button type="button" role="menuitem" className={`menu-item ${p.active ? "on" : ""}`} onClick={p.onClick} onMouseMove={p.onMouseMove}>
       {p.icon}
       <span className="menu-label">{p.label}</span>
       {p.hint && <span className="menu-hint">{p.hint}</span>}

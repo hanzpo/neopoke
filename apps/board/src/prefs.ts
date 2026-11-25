@@ -8,6 +8,8 @@ export type Prefs = {
   widths: Record<string, number>;
 };
 
+export type ResolvedTheme = "dark" | "light";
+
 const KEY = "prefs";
 const DEFAULT: Prefs = { theme: "system", sidebar: true, widths: {} };
 
@@ -20,6 +22,20 @@ function read(): Prefs {
   } catch {
     return DEFAULT;
   }
+}
+
+const dark = matchMedia("(prefers-color-scheme: dark)");
+
+export function resolvedTheme(): ResolvedTheme {
+  return current.theme === "system" ? (dark.matches ? "dark" : "light") : current.theme;
+}
+
+export function applyTheme() {
+  const t = resolvedTheme();
+  document.documentElement.dataset.theme = t;
+  const computed = getComputedStyle(document.documentElement).getPropertyValue("--surface-app").trim();
+  const fallback = t === "dark" ? "#090a0b" : "#f4f5f5";
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", computed || fallback);
 }
 
 export function setPrefs(change: Partial<Prefs> | ((p: Prefs) => Partial<Prefs>)) {
@@ -38,12 +54,14 @@ export function usePrefs(): Prefs {
   );
 }
 
-const dark = matchMedia("(prefers-color-scheme: dark)");
-
-export function applyTheme() {
-  const t = current.theme === "system" ? (dark.matches ? "dark" : "light") : current.theme;
-  document.documentElement.dataset.theme = t;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", t === "dark" ? "#090a0b" : "#f4f5f5");
+export function useResolvedTheme(): ResolvedTheme {
+  return useSyncExternalStore(
+    (l) => (listeners.add(l), () => listeners.delete(l)),
+    resolvedTheme,
+  );
 }
 
-dark.addEventListener("change", applyTheme);
+dark.addEventListener("change", () => {
+  applyTheme();
+  listeners.forEach((l) => l());
+});

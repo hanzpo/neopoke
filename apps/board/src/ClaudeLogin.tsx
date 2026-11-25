@@ -2,6 +2,7 @@ import { Copy, SignIn } from "@phosphor-icons/react";
 import { useState } from "react";
 import type { Api, Host } from "./api.ts";
 import { useAction } from "./hooks.ts";
+import { toast } from "./ui.tsx";
 
 /** Hands over the terminal command that signs Claude Code in again where the task runs;
  *  Hanz runs it on his Mac and signs in himself. */
@@ -29,7 +30,15 @@ export function ClaudeLogin({ api, host, onDone, compact }: { api: Api; host?: H
             <li>Pick your Claude account, sign in in the browser, and paste the code back. If Claude opens at its prompt instead, type /login.</li>
             {onDone && <li>Come back and carry on.</li>}
           </ol>
-          <button className="code-copy" onClick={() => void navigator.clipboard.writeText(command).then(() => setCopied(true))}>
+          <button
+            className="code-copy"
+            onClick={() =>
+              void navigator.clipboard.writeText(command).then(
+                () => setCopied(true),
+                () => toast("Couldn't copy the command."),
+              )
+            }
+          >
             <code>{command}</code>
             <Copy size={13} />
             {copied && <span className="copied">Copied</span>}

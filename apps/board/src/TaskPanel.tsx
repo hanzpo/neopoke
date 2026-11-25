@@ -22,9 +22,10 @@ import { HostIcon, hostName } from "./hosts.tsx";
 import { Lightbox, Pictures, usePictures, type Picture } from "./pictures.tsx";
 import { GAP, stamp } from "./Chat.tsx";
 import { PRButton, PRDetails } from "./pr.tsx";
-import { Button, ChatInput, duration, IconButton, Initial, Lozenge, Md, STATUS_WORD, StatusIcon, StickyScroll, toast, Who, Resizer, agentName, askOf } from "./ui.tsx";
+import { Button, ChatInput, duration, IconButton, Initial, isFinished, Lozenge, Md, STATUS_WORD, StatusIcon, StickyScroll, toast, Who, Resizer, agentName, askOf } from "./ui.tsx";
 import { shortTime, shortDateTime } from "./dates.ts";
 import { toLoadError, useAction, useEscape, usePending, useResource, useStored } from "./hooks.ts";
+import { useResolvedTheme } from "./prefs.ts";
 
 type Tab = "conversation" | "terminal" | "activity";
 
@@ -65,7 +66,11 @@ export function TaskPanel({
     }
   });
   const act = (call: () => Promise<{ message: string }>) => void action.run(call);
-  const copy = (text: string, what: string) => void navigator.clipboard.writeText(text).then(() => setNote(`Copied ${what}.`));
+  const copy = (text: string, what: string) =>
+    void navigator.clipboard.writeText(text).then(
+      () => setNote(`Copied ${what}.`),
+      () => setNote(`Couldn't copy ${what}.`),
+    );
   const live = task.status === "running" || task.status === "blocked" || task.status === "queued";
   const tabs: { key: Tab; label: string }[] = durable
     ? [
@@ -367,7 +372,8 @@ function Conversation({
   onChanged: () => void;
   onStop: () => void;
 }) {
-  const { data, error } = useResource(() => api.transcript(task.id), { key: `t${task.id}`, every: 2500 });
+  const active = !!task.window || !isFinished(task.status);
+  const { data, error } = useResource((signal) => api.transcript(task.id, signal), { key: `t${task.id}`, every: active ? 2500 : 0 });
   const pics = usePictures();
   const [viewing, setViewing] = useState<string | null>(null);
   const closeViewer = useCallback(() => setViewing(null), []);
@@ -379,7 +385,7 @@ function Conversation({
   const durable = task.kind === "durable";
   // The transcript only has finished messages; the reply being written comes off the agent's screen.
   const streaming = durable && working;
-  const { data: draftData } = useResource(() => (streaming ? api.draft(task.id) : Promise.resolve({ text: "" })), {
+  const { data: draftData } = useResource((signal) => (streaming ? api.draft(task.id, signal) : Promise.resolve({ text: "" })), {
     key: `d${task.id}-${streaming}`,
     every: streaming ? 1000 : 0,
   });
@@ -651,14 +657,26 @@ function Terminal({ api, task, onNote, onChanged }: { api: Api; task: Task; onNo
   );
 }
 
+type TermState =
+  | { status: "loading" }
+  | { status: "connecting" }
+  | { status: "open" }
+  | { status: "closed" }
+  | { status: "error"; message: string };
+
 function TermView({ api, task, pane }: { api: Api; task: number; pane: number }) {
   const host = useRef<HTMLDivElement>(null);
-  const [error, setError] = useState("");
+  const termRef = useRef<{ options: { theme?: { background?: string; foreground?: string; cursor?: string } } } | null>(null);
+  const [state, setState] = useState<TermState>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  const theme = useResolvedTheme();
+
   useEffect(() => {
     const el = host.current;
     if (!el) return;
     let live = true;
     let cleanup = () => {};
+    setState({ status: "loading" });
     void (async () => {
       const { init, Terminal: Ghostty, FitAddon } = await import("ghostty-web");
       await init();
@@ -672,17 +690,30 @@ function TermView({ api, task, pane }: { api: Api; task: number; pane: number })
         scrollback: 20000,
         theme: { background: css.backgroundColor, foreground: css.color, cursor: css.color },
       });
+      termRef.current = term;
       const fit = new FitAddon();
       term.loadAddon(fit);
       term.open(el);
       fit.fit();
+      setState({ status: "connecting" });
       const conn = api.termConn(task, pane);
       const size = () => conn.send({ t: "resize", cols: term.cols, rows: term.rows });
       conn.onState((open) => {
-        if (open) size();
+        if (!live) return;
+        if (open) {
+          setState({ status: "open" });
+          size();
+        } else {
+          setState((s) => (s.status === "error" ? s : { status: "closed" }));
+        }
+      });
+      conn.onError?.(() => {
+        if (!live) return;
+        setState({ status: "error", message: "Terminal connection failed." });
       });
       conn.onMessage((m) => {
-        if (m.t === "error") return setError(m.error);
+        if (!live) return;
+        if (m.t === "error") return setState({ status: "error", message: m.error });
         if (m.t === "out") return term.write(m.data);
         term.write("\x1bc" + m.vt);
       });
@@ -706,21 +737,47 @@ function TermView({ api, task, pane }: { api: Api; task: number; pane: number })
       const ro = new ResizeObserver(() => fit.fit());
       ro.observe(el);
       cleanup = () => {
+        termRef.current = null;
         ro.disconnect();
         resized.dispose();
         conn.close();
         term.dispose();
       };
-    })().catch((e: Error) => setError(e.message));
+    })().catch((e: unknown) => {
+      if (live) setState({ status: "error", message: toLoadError(e).message });
+    });
     return () => {
       live = false;
       cleanup();
     };
-  }, [api, task, pane]);
+  }, [api, task, pane, attempt]);
+
+  // Re-apply computed theme colours when dark/light theme flips.
+  useEffect(() => {
+    const el = host.current?.parentElement;
+    const term = termRef.current;
+    if (!el || !term) return;
+    const css = getComputedStyle(el);
+    term.options.theme = { background: css.backgroundColor, foreground: css.color, cursor: css.color };
+  }, [theme]);
+
   return (
     <div className="term-view">
       <div className="term-host" ref={host} />
-      {error && <p className="quiet term-error">{error}</p>}
+      {(state.status === "loading" || state.status === "connecting") && (
+        <div className="term-banner" role="status">
+          <span>{state.status === "loading" ? "Loading terminal…" : "Connecting…"}</span>
+        </div>
+      )}
+      {(state.status === "closed" || state.status === "error") && (
+        <div className={`term-banner ${state.status === "error" ? "error" : ""}`} role="alert">
+          <span>{state.status === "error" ? state.message : "Disconnected"}</span>
+          <span className="grow" />
+          <Button variant="secondary" className="small" onClick={() => setAttempt((n) => n + 1)}>
+            Reconnect
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -728,29 +785,35 @@ function TermView({ api, task, pane }: { api: Api; task: number; pane: number })
 const EVENT_WORD: Record<string, string> = { status: "Status", progress: "Progress", steer: "You / neo", message: "Note" };
 
 function Activity({ api, task }: { api: Api; task: Task }) {
-  const { data } = useResource(() => api.task(task.id), { key: `a${task.id}`, every: 3000 });
+  const active = !!task.window || !isFinished(task.status);
+  const { data, error } = useResource((signal) => api.task(task.id, signal), { key: `a${task.id}`, every: active ? 3000 : 0 });
   const events = data?.events ?? [];
   return (
     <div className="convo">
       <StickyScroll watch={events.length} className="convo-scroll">
         <div className="thread">
+          {!data && !error && <p className="quiet">Loading…</p>}
+          {error?.kind === "failed" && <p className="quiet">{error.message}</p>}
           {task.context && (
             <div className="comment">
               <div className="comment-who">Context from the chat</div>
               <div className="comment-body">{task.context}</div>
             </div>
           )}
-          <ol className="events">
-            {events.map((e) => (
-              <li key={e.id}>
-                <span className="ev-dot" />
-                <span className="ev-text">
-                  <b>{EVENT_WORD[e.kind] ?? e.kind}</b> {e.kind === "status" ? (STATUS_WORD[e.text as Status] ?? e.text) : e.text}
-                  <span className="ev-ts"> · {shortTime(e.ts)}</span>
-                </span>
-              </li>
-            ))}
-          </ol>
+          {events.length > 0 && (
+            <ol className="events">
+              {events.map((e) => (
+                <li key={e.id}>
+                  <span className="ev-dot" />
+                  <span className="ev-text">
+                    <b>{EVENT_WORD[e.kind] ?? e.kind}</b> {e.kind === "status" ? (STATUS_WORD[e.text as Status] ?? e.text) : e.text}
+                    <span className="ev-ts"> · {shortTime(e.ts)}</span>
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+          {data && !events.length && !task.context && !task.result && !task.error && <p className="quiet">No activity yet.</p>}
           {(task.result || task.error) && (
             <div className="comment">
               <div className={`comment-who ${task.error ? "bad" : ""}`}>{task.error ? "Error" : "Result"}</div>

@@ -16,14 +16,49 @@ export default function App() {
   return <Authed />;
 }
 
+type AuthState =
+  | { status: "checking" }
+  | { status: "ready"; token: string }
+  | { status: "error"; message: string };
+
 function Authed() {
-  const [token, setToken] = useState<string | null>(null);
+  const [state, setState] = useState<AuthState>({ status: "checking" });
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    void appToken().then(setToken);
-  }, []);
+    let live = true;
+    setState({ status: "checking" });
+    appToken().then(
+      (token) => {
+        if (!live || !token) return;
+        setState({ status: "ready", token });
+      },
+      (e: unknown) => {
+        if (!live) return;
+        setState({ status: "error", message: e instanceof Error ? e.message : "Couldn't check sign-in status." });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [attempt]);
+  const token = state.status === "ready" ? state.token : null;
   const api = useMemo(() => (token ? client(token) : null), [token]);
   const expired = useCallback(() => signIn(), []);
   const pair = new URLSearchParams(location.search).get("pair");
+  if (state.status === "error") {
+    return (
+      <main className="signin">
+        <div className="signin-card">
+          <img src={mark} alt="" className="mark-lg" />
+          <h1>Couldn't sign in</h1>
+          <p>{state.message}</p>
+          <button type="button" className="btn btn-primary" onClick={() => setAttempt((n) => n + 1)}>
+            Try again
+          </button>
+        </div>
+      </main>
+    );
+  }
   if (!api) return <main className="signin" />;
   if (pair) return <Pair api={api} name={pair} />;
   return <Shell api={api} auth={auth} onExpired={expired} />;

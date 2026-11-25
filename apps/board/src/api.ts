@@ -301,6 +301,7 @@ export type TermConn = {
   close: () => void;
   onMessage: (fn: (m: TermIn) => void) => void;
   onState: (fn: (open: boolean) => void) => void;
+  onError?: (fn: () => void) => void;
 };
 export type LiveTab = {
   send: (m: Record<string, unknown>) => void;
@@ -317,15 +318,17 @@ export type Pushed =
   | { type: "todos"; version: string };
 
 export function client(token: string) {
-  async function call<T>(method: string, path: string, body?: unknown, type = "application/json"): Promise<T> {
+  async function call<T>(method: string, path: string, body?: unknown, type = "application/json", signal?: AbortSignal): Promise<T> {
     let res: Response;
     try {
       res = await fetch(API + path, {
         method,
         headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": type } : {}) },
         body: body ? (typeof body === "string" ? body : JSON.stringify(body)) : undefined,
+        signal,
       });
-    } catch {
+    } catch (e) {
+      if (signal?.aborted || (e instanceof DOMException && e.name === "AbortError")) throw e;
       throw new UnreachableError("Can't reach neo. Is this device on Tailscale?");
     }
     if (res.status === 401) throw new AuthError("signed out");
@@ -341,7 +344,7 @@ export function client(token: string) {
   const readerQuery = (f: ReaderFilter) =>
     new URLSearchParams({ order: "published_at", direction: "desc", limit: "200", ...(f === "unread" ? { status: "unread" } : f === "starred" ? { starred: "true" } : {}) });
   return {
-    readerEntries: (f: ReaderFilter) => call<{ total: number; entries: ReaderEntry[] }>("GET", `/api/reader/entries?${readerQuery(f)}`),
+    readerEntries: (f: ReaderFilter, signal?: AbortSignal) => call<{ total: number; entries: ReaderEntry[] }>("GET", `/api/reader/entries?${readerQuery(f)}`, undefined, undefined, signal),
     readerMark: (ids: number[], status: "read" | "unread") => call<unknown>("PUT", "/api/reader/entries", { entry_ids: ids, status }),
     readerStar: (id: number) => call<unknown>("PUT", `/api/reader/entries/${id}/bookmark`),
     readerFetch: async (e: ReaderEntry) => {
@@ -349,8 +352,8 @@ export function client(token: string) {
       void call<unknown>("PUT", `/api/reader/feeds/${e.feed.id}`, { crawler: true }).catch(() => {});
       return content;
     },
-    readerFeeds: () => call<ReaderFeed[]>("GET", "/api/reader/feeds"),
-    readerCounts: () => call<{ unreads: Record<string, number> }>("GET", "/api/reader/feeds/counters"),
+    readerFeeds: (signal?: AbortSignal) => call<ReaderFeed[]>("GET", "/api/reader/feeds", undefined, undefined, signal),
+    readerCounts: (signal?: AbortSignal) => call<{ unreads: Record<string, number> }>("GET", "/api/reader/feeds/counters", undefined, undefined, signal),
     readerAdd: async (url: string) => {
       if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
       const found = await call<{ url: string }[]>("POST", "/api/reader/discover", { url }).catch((e: Error) => {
@@ -363,12 +366,12 @@ export function client(token: string) {
     readerRemove: (id: number) => call<unknown>("DELETE", `/api/reader/feeds/${id}`),
     readerRefresh: () => call<unknown>("PUT", "/api/reader/feeds/refresh"),
     readerImport: (opml: string) => call<unknown>("POST", "/api/reader/import", opml, "application/xml"),
-    tasks: () => call<Task[]>("GET", "/api/tasks"),
-    task: (id: number) => call<Task & { events: TaskEvent[] }>("GET", `/api/tasks/${id}`),
-    transcript: (id: number) => call<TranscriptEntry[]>("GET", `/api/tasks/${id}/transcript`),
+    tasks: (signal?: AbortSignal) => call<Task[]>("GET", "/api/tasks", undefined, undefined, signal),
+    task: (id: number, signal?: AbortSignal) => call<Task & { events: TaskEvent[] }>("GET", `/api/tasks/${id}`, undefined, undefined, signal),
+    transcript: (id: number, signal?: AbortSignal) => call<TranscriptEntry[]>("GET", `/api/tasks/${id}/transcript`, undefined, undefined, signal),
     /** the reply the agent is writing right now ("" when none) */
-    draft: (id: number) => call<{ text: string }>("GET", `/api/tasks/${id}/draft`),
-    screen: (id: number, pane: number) => call<{ screen: string }>("GET", `/api/tasks/${id}/screen?pane=${pane}`),
+    draft: (id: number, signal?: AbortSignal) => call<{ text: string }>("GET", `/api/tasks/${id}/draft`, undefined, undefined, signal),
+    screen: (id: number, pane: number, signal?: AbortSignal) => call<{ screen: string }>("GET", `/api/tasks/${id}/screen?pane=${pane}`, undefined, undefined, signal),
     create: (b: { goal: string; kind?: string; host?: string; cwd?: string; repo?: string; backlog?: boolean; main_checkout?: boolean; agent?: string; images?: string[] }) =>
       call<Task>("POST", "/api/tasks", b),
     startTask: (id: number) => call<Task>("POST", `/api/tasks/${id}/start`),
@@ -376,7 +379,7 @@ export function client(token: string) {
       call<Task>("POST", `/api/tasks/${id}/edit`, b),
     deleteTask: (id: number) => call<{ ok: boolean }>("POST", `/api/tasks/${id}/delete`),
     removeWorktree: (id: number) => call<{ message: string }>("POST", `/api/tasks/${id}/remove-worktree`),
-    projects: () => call<Project[]>("GET", "/api/projects"),
+    projects: (signal?: AbortSignal) => call<Project[]>("GET", "/api/projects", undefined, undefined, signal),
     syncProjects: () => call<Project[]>("POST", "/api/projects/sync"),
     createProject: (b: {
       name: string;
@@ -396,8 +399,8 @@ export function client(token: string) {
     mergePR: (fullName: string, num: number, method: "squash" | "merge" | "rebase" = "squash") =>
       call<{ ok: boolean; project?: Project }>("POST", `/api/projects/${fullName}/prs/${num}/merge`, { method }),
     closePR: (fullName: string, num: number) => call<{ ok: boolean; project?: Project }>("POST", `/api/projects/${fullName}/prs/${num}/close`),
-    agents: () => call<Agent[]>("GET", "/api/agents"),
-    settings: () => call<Setting[]>("GET", "/api/settings"),
+    agents: (signal?: AbortSignal) => call<Agent[]>("GET", "/api/agents", undefined, undefined, signal),
+    settings: (signal?: AbortSignal) => call<Setting[]>("GET", "/api/settings", undefined, undefined, signal),
     openLogin: (host: string) => call<{ command: string }>("POST", "/api/agents/login", { host }),
     setSetting: (key: string, value: unknown) => call<{ key: string; value: unknown }>("POST", "/api/settings", { key, value }),
     resetSetting: (key: string) => call<{ key: string; value: unknown }>("POST", "/api/settings/reset", { key }),
@@ -409,14 +412,14 @@ export function client(token: string) {
     dev: (id: number, command: string | null) => call<{ message: string }>("POST", `/api/tasks/${id}/dev`, { command }),
     stop: (id: number) => call<{ message: string }>("POST", `/api/tasks/${id}/stop`),
     close: (id: number) => call<{ message: string }>("POST", `/api/tasks/${id}/close`),
-    usage: () => call<Usage>("GET", "/api/usage"),
+    usage: (signal?: AbortSignal) => call<Usage>("GET", "/api/usage", undefined, undefined, signal),
     pairDevice: (name: string) => call<{ id: number; token: string }>("POST", "/api/devices", { name }),
     /** the newest page of turns, or the page before turn id `before`; `more` when older ones exist */
-    chat: (room?: string, before?: number) => {
+    chat: (room?: string, before?: number, signal?: AbortSignal) => {
       const q = new URLSearchParams();
       if (room) q.set("room", room);
       if (before) q.set("before", String(before));
-      return call<{ room: string | null; busy: boolean; turns: ChatTurn[]; more?: boolean }>("GET", `/api/chat${q.size ? `?${q}` : ""}`);
+      return call<{ room: string | null; busy: boolean; turns: ChatTurn[]; more?: boolean }>("GET", `/api/chat${q.size ? `?${q}` : ""}`, undefined, undefined, signal);
     },
     /** `images` are base64 strings, at most four */
     say: (text: string, room?: string, images?: string[]) => call<{ ok: boolean }>("POST", "/api/chat", { text, room, images }),
@@ -426,9 +429,9 @@ export function client(token: string) {
       if (!res.ok) throw new Error(`${res.status}`);
       return res.blob();
     },
-    channels: () => call<Channel[]>("GET", "/api/channels"),
+    channels: (signal?: AbortSignal) => call<Channel[]>("GET", "/api/channels", undefined, undefined, signal),
     mute: (room: string, muted: boolean) => call<{ ok: boolean }>("POST", `/api/channels/${encodeURIComponent(room)}/mute`, { muted }),
-    logins: () => call<Logins>("GET", "/api/logins"),
+    logins: (signal?: AbortSignal) => call<Logins>("GET", "/api/logins", undefined, undefined, signal),
     /** the latest picture of the browser's login tab, null when there is none */
     loginShot: async (): Promise<Blob | null> => {
       const res = await fetch(`${API}/api/logins/shot`, { headers: { authorization: `Bearer ${token}` }, cache: "no-store" });
@@ -442,15 +445,15 @@ export function client(token: string) {
     enterCode: (code: string) => call<{ ok: boolean }>("POST", "/api/logins/code", { code }),
     hide: (id: number, hidden: boolean) => call<{ ok: boolean }>("POST", `/api/tasks/${id}/hide`, { hidden }),
     hideFinished: (kind?: "durable" | "ephemeral") => call<{ hidden: number }>("POST", "/api/tasks/hide-finished", { kind }),
-    notes: () => call<Note[]>("GET", "/api/notes"),
-    note: (path: string) => call<NoteFile>("GET", `/api/notes/file?path=${encodeURIComponent(path)}`),
+    notes: (signal?: AbortSignal) => call<Note[]>("GET", "/api/notes", undefined, undefined, signal),
+    note: (path: string, signal?: AbortSignal) => call<NoteFile>("GET", `/api/notes/file?path=${encodeURIComponent(path)}`, undefined, undefined, signal),
     /** version "" creates the note */
     saveNote: (path: string, base: string, version: string, text: string) => call<Saved>("POST", "/api/notes/file", { path, base, version, text }),
     moveNote: (from: string, to: string) => call<{ path: string }>("POST", "/api/notes/move", { from, to }),
     deleteNote: (path: string) => call<{ ok: boolean }>("POST", "/api/notes/delete", { path }),
-    searchNotes: (q: string) => call<Hit[]>("GET", `/api/notes/search?q=${encodeURIComponent(q)}`),
-    backlinks: (path: string) => call<Hit[]>("GET", `/api/notes/backlinks?path=${encodeURIComponent(path)}`),
-    todos: () => call<Todos>("GET", "/api/todos"),
+    searchNotes: (q: string, signal?: AbortSignal) => call<Hit[]>("GET", `/api/notes/search?q=${encodeURIComponent(q)}`, undefined, undefined, signal),
+    backlinks: (path: string, signal?: AbortSignal) => call<Hit[]>("GET", `/api/notes/backlinks?path=${encodeURIComponent(path)}`, undefined, undefined, signal),
+    todos: (signal?: AbortSignal) => call<Todos>("GET", "/api/todos", undefined, undefined, signal),
     addTodo: (text: string, under?: string, fields?: Record<string, string>) => call<Todo>("POST", "/api/todos", { text, under, fields }),
     editTodo: (target: string, edit: TodoEdit) => call<Todo | { ok: true }>("POST", "/api/todos/edit", { target, ...edit }),
     runTodo: (target: string, b: { kind?: string; host?: string; agent?: string; cwd?: string; note?: string } = {}) =>
@@ -458,19 +461,19 @@ export function client(token: string) {
     moveTodo: (target: string, b: { list?: string; before?: string; version?: string }) => call<{ ok: true }>("POST", "/api/todos/move", { target, ...b }),
     lists: (b: { op: "add" | "rename" | "delete" | "move"; name: string; to?: string; before?: string }) => call<{ headings: string[] }>("POST", "/api/todos/lists", b),
     archiveMail: (id: string) => call<{ dismissed: boolean; archived: boolean }>("POST", "/api/inbox/archive", { id }),
-    canvas: () => call<Layout>("GET", "/api/canvas"),
+    canvas: (signal?: AbortSignal) => call<Layout>("GET", "/api/canvas", undefined, undefined, signal),
     saveCanvas: (l: Layout) => call<Layout>("POST", "/api/canvas", l),
-    today: () => call<Today>("GET", "/api/today"),
-    jobs: () => call<{ jobs: Job[]; stages: string[]; moves: Record<string, string[]> }>("GET", "/api/jobs"),
-    job: (id: number) => call<{ job: Job; history: JobMove[] }>("GET", `/api/jobs/${id}`),
+    today: (signal?: AbortSignal) => call<Today>("GET", "/api/today", undefined, undefined, signal),
+    jobs: (signal?: AbortSignal) => call<{ jobs: Job[]; stages: string[]; moves: Record<string, string[]> }>("GET", "/api/jobs", undefined, undefined, signal),
+    job: (id: number, signal?: AbortSignal) => call<{ job: Job; history: JobMove[] }>("GET", `/api/jobs/${id}`, undefined, undefined, signal),
     addJob: (b: { url: string; company?: string; title?: string; location?: string }) => call<{ job: Job; new: boolean }>("POST", "/api/jobs", b),
     editJob: (id: number, e: Partial<Pick<Job, "company" | "title" | "location" | "notes" | "starred">>) => call<{ job: Job }>("POST", `/api/jobs/${id}`, e),
     moveJob: (id: number, stage: string, note = "") => call<{ job: Job }>("POST", `/api/jobs/${id}/stage`, { stage, note }),
     fillJob: (id: number) => call<{ job: Job }>("POST", `/api/jobs/${id}/fill`),
-    jobProfile: () => call<{ profile: JobProfile; accounts: JobAccount[] }>("GET", "/api/jobs/profile"),
+    jobProfile: (signal?: AbortSignal) => call<{ profile: JobProfile; accounts: JobAccount[] }>("GET", "/api/jobs/profile", undefined, undefined, signal),
     saveJobProfile: (p: JobProfile) => call<{ profile: JobProfile }>("POST", "/api/jobs/profile", p),
-    browserTabs: () => call<BrowserTab[]>("GET", "/api/browser/tabs"),
-    nekoLogin: () => call<{ port: number; user: string; password: string }>("GET", "/api/browser/neko"),
+    browserTabs: (signal?: AbortSignal) => call<BrowserTab[]>("GET", "/api/browser/tabs", undefined, undefined, signal),
+    nekoLogin: (signal?: AbortSignal) => call<{ port: number; user: string; password: string }>("GET", "/api/browser/neko", undefined, undefined, signal),
     activateTab: (id: string) => call<{ ok: boolean }>("POST", `/api/browser/tabs/${encodeURIComponent(id)}/activate`),
     openTab: (url: string) => call<BrowserTab>("POST", "/api/browser/tabs", { url }),
     closeTab: (id: string) => call<{ ok: boolean }>("POST", `/api/browser/tabs/${encodeURIComponent(id)}/close`),
@@ -482,6 +485,7 @@ export function client(token: string) {
       ws.binaryType = "arraybuffer";
       let onMsg: (m: TermIn) => void = () => {};
       let onState: (open: boolean) => void = () => {};
+      let onErr: () => void = () => {};
       ws.onmessage = (e) => {
         if (e.data instanceof ArrayBuffer) return onMsg({ t: "out", data: new Uint8Array(e.data) });
         try {
@@ -490,11 +494,13 @@ export function client(token: string) {
       };
       ws.onopen = () => onState(true);
       ws.onclose = () => onState(false);
+      ws.onerror = () => onErr();
       return {
         send: (m) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(m)),
         close: () => ws.close(),
         onMessage: (fn) => (onMsg = fn),
         onState: (fn) => (onState = fn),
+        onError: (fn) => (onErr = fn),
       };
     },
     liveTab: (id: string): LiveTab => {

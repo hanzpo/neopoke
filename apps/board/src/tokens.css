@@ -1,0 +1,266 @@
+@import "tailwindcss";
+
+/* Tier 1: Theme-scoped runtime semantic tokens.
+   Dark is the default; data-theme="light" selects light; before applyTheme() runs,
+   prefers-color-scheme: light applies light automatically so there is no dark flash.
+   Future themes (e.g. [data-skin="paper"]) only need to override Tier 1 variables. */
+:root {
+  color-scheme: dark;
+  --ink: 255 255 255;
+
+  /* Surfaces */
+  --surface-app: #090a0b;
+  --surface-panel: rgb(var(--ink) / 0.01);
+  --surface-1: #0f1011;
+  --surface-2: #141516;
+  --surface-3: #191a1b;
+  --surface-popover: #1b1c1e;
+  --surface-subtle: rgb(var(--ink) / 0.02);
+  --surface-hover: rgb(var(--ink) / 0.03);
+  --surface-active: rgb(var(--ink) / 0.05);
+  --surface-strong: rgb(var(--ink) / 0.08);
+  --surface-scrim: rgb(0 0 0 / 0.5);
+  --surface-lightbox: rgb(0 0 0 / 0.85);
+
+  /* Foreground / ink */
+  --fg-primary: #f7f8f8;
+  --fg-secondary: #d0d6e0;
+  --fg-muted: #8a8f98;
+  --fg-subtle: #62666d;
+  --fg-on-brand: #ffffff;
+  --fg-on-inverse: #08090a;
+  --fg-glyph: #0f1011;
+
+  /* Borders */
+  --border-subtle: rgb(var(--ink) / 0.05);
+  --border-default: rgb(var(--ink) / 0.08);
+  --border-strong: rgb(var(--ink) / 0.12);
+
+  /* Brand & semantic status */
+  --brand: #5e6ad2;
+  --brand-hover: #6b77dc;
+  --accent: #7170ff;
+  --link: #828fff;
+  --danger: #eb5757;
+  --warning: #fc7840;
+  --caution: #f2c94c;
+  --success: #27a644;
+  --info: #4ea7fc;
+  --accent-teal: #00b8cc;
+
+  /* Inverse actions */
+  --inverse-bg: #e5e5e6;
+  --inverse-bg-hover: #ffffff;
+  --inverse-fg: #08090a;
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 9px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-pill: 9999px;
+
+  /* Shadows */
+  --shadow-color: rgb(0 0 0 / 0.5);
+  --shadow-popover: 0 8px 24px var(--shadow-color);
+  --shadow-elevated: 0 12px 32px var(--shadow-color);
+  --shadow-shell: 0 0 0 2px rgb(0 0 0 / 0.2);
+
+  /* Z-index scale */
+  --z-sticky: 2;
+  --z-resizer: 5;
+  --z-sidebar-toggle: 6;
+  --z-tabbar: 20;
+  --z-toast: 30;
+  --z-scrim: 40;
+  --z-modal: 41;
+  --z-menu: 50;
+  --z-popover: 60;
+  --z-settings-scrim: 69;
+  --z-settings: 70;
+  --z-maximized: 80;
+  --z-lightbox: 100;
+
+  /* Typography & motion */
+  --sans: "Inter Variable", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --mono: "Berkeley Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --medium: 510;
+  --semibold: 590;
+  /* Emil Kowalski's rules: ease-out for anything entering or leaving, ease-in-out for
+     things moving on screen, under 300ms, never from scale(0), and no motion at all
+     for what's opened from the keyboard or used all day. */
+  --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-move: cubic-bezier(0.77, 0, 0.175, 1);
+
+  /* Legacy aliases so existing component classes keep working seamlessly */
+  --primary-bg: var(--inverse-bg);
+  --primary-fg: var(--inverse-fg);
+  --glyph: var(--fg-glyph);
+  --shadow: var(--shadow-color);
+  --bg: var(--surface-app);
+  --panel: var(--surface-panel);
+  --bg-1: var(--surface-1);
+  --bg-2: var(--surface-2);
+  --bg-3: var(--surface-3);
+  --pop: var(--surface-popover);
+  --hover: var(--surface-hover);
+  --active: var(--surface-active);
+  --line: var(--border-subtle);
+  --line-2: var(--border-default);
+  --line-3: var(--border-strong);
+  --text-1: var(--fg-primary);
+  --text-2: var(--fg-secondary);
+  --text-3: var(--fg-muted);
+  --text-4: var(--fg-subtle);
+  --red: var(--danger);
+  --orange: var(--warning);
+  --yellow: var(--caution);
+  --green: var(--success);
+  --blue: var(--info);
+  --teal: var(--accent-teal);
+  --indigo: var(--brand);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --ink: 0 0 0;
+
+  --surface-app: #f4f5f5;
+  --surface-panel: #ffffff;
+  --surface-1: #fbfbfb;
+  --surface-2: #f4f5f5;
+  --surface-3: #ffffff;
+  --surface-popover: #ffffff;
+  --surface-subtle: rgb(0 0 0 / 0.02);
+  --surface-hover: rgb(0 0 0 / 0.035);
+  --surface-active: rgb(0 0 0 / 0.055);
+  --surface-strong: rgb(0 0 0 / 0.08);
+  --surface-scrim: rgb(0 0 0 / 0.5);
+  --surface-lightbox: rgb(0 0 0 / 0.85);
+
+  --fg-primary: #1b1c1e;
+  --fg-secondary: #3c4149;
+  --fg-muted: #6b6f76;
+  --fg-subtle: #8a8f98;
+  --fg-on-brand: #ffffff;
+  --fg-on-inverse: #ffffff;
+  --fg-glyph: #ffffff;
+
+  --border-subtle: rgb(0 0 0 / 0.06);
+  --border-default: rgb(0 0 0 / 0.09);
+  --border-strong: rgb(0 0 0 / 0.14);
+
+  --brand-hover: #525ec7;
+  --accent: #5e6ad2;
+  --link: #5e6ad2;
+
+  --inverse-bg: #1b1c1e;
+  --inverse-bg-hover: #000000;
+  --inverse-fg: #ffffff;
+
+  --shadow-color: rgb(0 0 0 / 0.12);
+  --shadow-shell: 0 0 0 2px rgb(0 0 0 / 0.05);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --ink: 0 0 0;
+
+    --surface-app: #f4f5f5;
+    --surface-panel: #ffffff;
+    --surface-1: #fbfbfb;
+    --surface-2: #f4f5f5;
+    --surface-3: #ffffff;
+    --surface-popover: #ffffff;
+    --surface-subtle: rgb(0 0 0 / 0.02);
+    --surface-hover: rgb(0 0 0 / 0.035);
+    --surface-active: rgb(0 0 0 / 0.055);
+    --surface-strong: rgb(0 0 0 / 0.08);
+    --surface-scrim: rgb(0 0 0 / 0.5);
+    --surface-lightbox: rgb(0 0 0 / 0.85);
+
+    --fg-primary: #1b1c1e;
+    --fg-secondary: #3c4149;
+    --fg-muted: #6b6f76;
+    --fg-subtle: #8a8f98;
+    --fg-on-brand: #ffffff;
+    --fg-on-inverse: #ffffff;
+    --fg-glyph: #ffffff;
+
+    --border-subtle: rgb(0 0 0 / 0.06);
+    --border-default: rgb(0 0 0 / 0.09);
+    --border-strong: rgb(0 0 0 / 0.14);
+
+    --brand-hover: #525ec7;
+    --accent: #5e6ad2;
+    --link: #5e6ad2;
+
+    --inverse-bg: #1b1c1e;
+    --inverse-bg-hover: #000000;
+    --inverse-fg: #ffffff;
+
+    --shadow-color: rgb(0 0 0 / 0.12);
+    --shadow-shell: 0 0 0 2px rgb(0 0 0 / 0.05);
+  }
+}
+
+/* Tier 2: Semantic Tailwind v4 utility mappings referencing Tier 1 CSS variables */
+@theme inline {
+  --color-app: var(--surface-app);
+  --color-panel: var(--surface-panel);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-popover: var(--surface-popover);
+  --color-subtle: var(--surface-subtle);
+  --color-hover: var(--surface-hover);
+  --color-active: var(--surface-active);
+  --color-strong: var(--surface-strong);
+  --color-scrim: var(--surface-scrim);
+  --color-lightbox: var(--surface-lightbox);
+
+  --color-ink-1: var(--fg-primary);
+  --color-ink-2: var(--fg-secondary);
+  --color-ink-3: var(--fg-muted);
+  --color-ink-4: var(--fg-subtle);
+  --color-on-brand: var(--fg-on-brand);
+  --color-on-inverse: var(--fg-on-inverse);
+  --color-glyph: var(--fg-glyph);
+
+  --color-border-1: var(--border-subtle);
+  --color-border-2: var(--border-default);
+  --color-border-3: var(--border-strong);
+
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-accent: var(--accent);
+  --color-link: var(--link);
+  --color-danger: var(--danger);
+  --color-warning: var(--warning);
+  --color-caution: var(--caution);
+  --color-success: var(--success);
+  --color-info: var(--info);
+  --color-accent-teal: var(--accent-teal);
+
+  --color-inverse-bg: var(--inverse-bg);
+  --color-inverse-bg-hover: var(--inverse-bg-hover);
+  --color-inverse-fg: var(--inverse-fg);
+
+  --font-sans: var(--sans);
+  --font-mono: var(--mono);
+
+  --radius-xs: var(--radius-xs);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
+  --radius-2xl: var(--radius-2xl);
+  --radius-pill: var(--radius-pill);
+
+  --shadow-popover: var(--shadow-popover);
+  --shadow-elevated: var(--shadow-elevated);
+  --shadow-shell: var(--shadow-shell);
+}

@@ -20,10 +20,10 @@ const STALE = 6 * 3600_000;
 /** An agent with no reading for this long isn't in use; only the default one still shows. */
 const IDLE = 3 * 86400_000;
 
-type Row = { label: string; pct: number | null; resets?: number; at?: string };
+type Row = { key: string; label: string; pct: number | null; resets?: number; at?: string };
 
 /** Each agent's rate-limit windows, for the agents in use. A window that has reset since
- *  its last reading shows no number, since the old one no longer says anything. */
+ *  its last reading shows "Reset" instead of a stale percentage. */
 export function UsageCard({ usage, names = {}, main }: { usage: Usage | null; names?: Record<string, string>; main?: string }) {
   const now = Date.now();
   const fmt = (ms: number) => new Date(ms).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
@@ -33,22 +33,30 @@ export function UsageCard({ usage, names = {}, main }: { usage: Usage | null; na
     const limits = l as AgentLimits;
     const at = limits.at as string | undefined;
     if (id !== main && (!at || now - Date.parse(at) > IDLE)) continue;
-    for (const w of windows(limits)) {
+    const who = names[id] ?? KNOWN[id] ?? id;
+    windows(limits).forEach((w, i) => {
       const resets = w.resets_at * 1000;
       const reset = !!resets && resets < now;
-      rows.push({ label: `${names[id] ?? KNOWN[id] ?? id} · ${span(w.window_minutes)}`, pct: reset ? null : w.used_percentage, resets, at });
-    }
+      const win = span(w.window_minutes);
+      rows.push({
+        key: `${id}-${w.window_minutes ?? i}`,
+        label: win ? `${who} · ${win}` : who,
+        pct: reset ? null : w.used_percentage,
+        resets,
+        at,
+      });
+    });
   }
   const g = usage?.go;
-  for (const [label, w] of [
-    ["OpenCode Go · 5 hours", g?.rolling],
-    ["OpenCode Go · week", g?.weekly],
-    ["OpenCode Go · month", g?.monthly],
+  for (const [key, label, w] of [
+    ["go-rolling", "OpenCode Go · 5 hours", g?.rolling],
+    ["go-weekly", "OpenCode Go · week", g?.weekly],
+    ["go-monthly", "OpenCode Go · month", g?.monthly],
   ] as const) {
     if (!w) continue;
     const resets = Date.parse(w.resetsAt);
     if (resets && resets < now) continue;
-    rows.push({ label, pct: w.percent, resets });
+    rows.push({ key, label, pct: w.percent, resets });
   }
   if (!rows.length) return null;
   return (
@@ -60,11 +68,13 @@ export function UsageCard({ usage, names = {}, main }: { usage: Usage | null; na
           r.pct === null
             ? `Reset ${r.resets ? fmt(r.resets) : ""}; no reading since. It updates while a task runs.`
             : [r.at && `As of ${ago(r.at).toLowerCase()}`, r.resets && `Resets ${fmt(r.resets)}`].filter(Boolean).join(" · ");
+        const readout =
+          r.pct === null ? "Reset" : stale && r.at ? `${Math.round(r.pct)}% · ${ago(r.at).toLowerCase()}` : `${Math.round(r.pct)}%`;
         return (
-          <div className={`meter ${stale ? "stale" : ""}`} key={r.label} title={title || undefined}>
+          <div className={`meter ${stale ? "stale" : ""}`} key={r.key} title={title || undefined}>
             <div className="meter-row">
               <span>{r.label}</span>
-              <span className="meter-num">{r.pct === null ? "–" : `${Math.round(r.pct)}%`}</span>
+              <span className="meter-num">{readout}</span>
             </div>
             <div className="meter-track">
               <div className={`meter-fill ${(r.pct ?? 0) >= 80 ? "hot" : ""}`} style={{ width: `${Math.min(100, r.pct ?? 0)}%` }} />

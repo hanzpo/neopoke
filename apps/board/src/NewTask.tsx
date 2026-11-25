@@ -1,6 +1,6 @@
 import { CaretRight, FolderSimple, GitBranch, MagnifyingGlass, Robot, X } from "@phosphor-icons/react";
 import { HOSTS, HostIcon, hostName } from "./hosts.tsx";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Api, Host, Project, Task } from "./api.ts";
 import mark from "./logo-mark.svg";
 import { imageFiles, usePictures } from "./pictures.tsx";
@@ -31,23 +31,27 @@ export function NewTask({
   const [cwd, setCwd] = useState("");
   const [repo, setRepo] = useState(initialRepo);
   const [repoFilter, setRepoFilter] = useState("");
+  const [repoIdx, setRepoIdx] = useState(0);
   const [mainCheckout, setMainCheckout] = useState(false);
-  const agents = useResource(() => api.agents(), { key: "agents" }).data ?? [];
-  const projects = useResource(() => api.projects(), { key: "projects" }).data ?? [];
+  const agents = useResource((signal) => api.agents(signal), { key: "agents" }).data ?? [];
+  const projects = useResource((signal) => api.projects(signal), { key: "projects" }).data ?? [];
   const [picked, setAgent] = useState<string | null>(null);
   const agent = picked ?? agents.find((x) => x.default)?.id ?? null;
   const pics = usePictures();
+  const appliedDefaults = useRef(false);
 
-  // Apply a repo's saved defaults when opened pre-bound to a project.
+  // Apply a repo's saved defaults once when opened pre-bound to a project; late loads won't clobber user picks.
   useEffect(() => {
-    if (!initialRepo || !projects.length) return;
+    if (appliedDefaults.current || !initialRepo || !projects.length) return;
     const p = projects.find((x) => x.full_name.toLowerCase() === initialRepo.toLowerCase() || x.name.toLowerCase() === initialRepo.toLowerCase());
     if (!p) return;
+    appliedDefaults.current = true;
     if (p.default_host) setHost(p.default_host);
     if (p.default_agent) setAgent(p.default_agent);
   }, [initialRepo, projects]);
 
   const pickRepo = (p: Project | null) => {
+    appliedDefaults.current = true;
     if (!p) {
       setRepo("");
       setMainCheckout(false);
@@ -65,6 +69,8 @@ export function NewTask({
     if (!q) return list.slice(0, 20);
     return list.filter((p) => `${p.full_name} ${p.description}`.toLowerCase().includes(q)).slice(0, 25);
   }, [projects, repoFilter]);
+
+  useEffect(() => setRepoIdx(0), [repoFilter]);
 
   const create = useAction(async (asBacklog: boolean) =>
     onCreated(
@@ -115,7 +121,7 @@ export function NewTask({
           rows={4}
           value={goal}
           onChange={(e) => setGoal(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && (e.preventDefault(), void submit())}
+          onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (e.preventDefault(), void submit())}
           onPaste={(e) => {
             const files = imageFiles(e.clipboardData.files);
             if (!files.length) return;
@@ -142,7 +148,7 @@ export function NewTask({
                     icon={<Robot size={14} />}
                     label={a.name}
                     checked={a.id === agent}
-                    onClick={() => (setAgent(a.id), close())}
+                    onClick={() => ((appliedDefaults.current = true), setAgent(a.id), close())}
                   />
                 ))
               }
@@ -163,7 +169,7 @@ export function NewTask({
                   icon={<HostIcon host={h.id} size={14} />}
                   label={h.name}
                   checked={h.id === host}
-                  onClick={() => (setHost(h.id), close())}
+                  onClick={() => ((appliedDefaults.current = true), setHost(h.id), close())}
                 />
               ))
             }
@@ -176,33 +182,60 @@ export function NewTask({
               </button>
             )}
           >
-            {(close) => (
-              <div className="repo-menu">
-                <label className="repo-menu-search">
-                  <MagnifyingGlass size={13} />
-                  <input
-                    autoFocus
-                    value={repoFilter}
-                    onChange={(e) => setRepoFilter(e.target.value)}
-                    placeholder="Filter repos…"
-                    onClick={(e) => e.stopPropagation()}
-                  />
-                </label>
-                <div className="repo-menu-list">
-                  <MenuItem label="No repo (custom folder)" checked={!repo} onClick={() => (pickRepo(null), setRepoFilter(""), close())} />
-                  {filteredRepos.map((p) => (
-                    <MenuItem
-                      key={p.full_name}
-                      icon={<FolderSimple size={14} />}
-                      label={p.name}
-                      hint={p.pinned ? "Pinned" : undefined}
-                      checked={repo.toLowerCase() === p.full_name.toLowerCase()}
-                      onClick={() => (pickRepo(p), setRepoFilter(""), close())}
+            {(close) => {
+              const choices: (Project | null)[] = [null, ...filteredRepos];
+              return (
+                <div className="repo-menu">
+                  <label className="repo-menu-search">
+                    <MagnifyingGlass size={13} />
+                    <input
+                      autoFocus
+                      value={repoFilter}
+                      onChange={(e) => setRepoFilter(e.target.value)}
+                      placeholder="Filter repos…"
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing) return;
+                        if (e.key === "ArrowDown") {
+                          e.preventDefault();
+                          setRepoIdx((i) => Math.min(choices.length - 1, i + 1));
+                        } else if (e.key === "ArrowUp") {
+                          e.preventDefault();
+                          setRepoIdx((i) => Math.max(0, i - 1));
+                        } else if (e.key === "Enter") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          pickRepo(choices[repoIdx] ?? null);
+                          setRepoFilter("");
+                          close();
+                        }
+                      }}
                     />
-                  ))}
+                  </label>
+                  <div className="repo-menu-list">
+                    <MenuItem
+                      label="No repo (custom folder)"
+                      checked={!repo}
+                      active={repoIdx === 0}
+                      onMouseMove={() => setRepoIdx(0)}
+                      onClick={() => (pickRepo(null), setRepoFilter(""), close())}
+                    />
+                    {filteredRepos.map((p, i) => (
+                      <MenuItem
+                        key={p.full_name}
+                        icon={<FolderSimple size={14} />}
+                        label={p.name}
+                        hint={p.pinned ? "Pinned" : undefined}
+                        checked={repo.toLowerCase() === p.full_name.toLowerCase()}
+                        active={repoIdx === i + 1}
+                        onMouseMove={() => setRepoIdx(i + 1)}
+                        onClick={() => (pickRepo(p), setRepoFilter(""), close())}
+                      />
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            }}
           </Menu>
           {repo ? (
             <button

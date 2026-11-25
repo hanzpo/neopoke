@@ -39,7 +39,7 @@ export function watchForNewBuild() {
   });
   let stale = false;
   const check = async () => {
-    if (stale) return;
+    if (stale || document.hidden) return;
     const now = await latest();
     stale = !!now && now !== mine;
     if (stale && document.hidden && !typing()) location.reload();

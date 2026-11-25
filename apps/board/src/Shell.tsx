@@ -77,6 +77,7 @@ export const ICONS: Record<View, (size: number, on?: boolean) => ReactNode> = {
   browsers: (s, on) => <Globe size={s} weight={on ? "fill" : "regular"} />,
 };
 const TABBAR: View[] = ["home", "agents", "todos", "chat"];
+const MOBILE_MORE: View[] = VIEWS.filter((v) => !TABBAR.includes(v));
 export const PRODUCT = "HQ";
 type HostFilter = "all" | Host;
 
@@ -98,11 +99,19 @@ function initialMode(params: URLSearchParams): AgentsMode {
 /** The signed-in app: sidebar (or the phone tab bar), the current view or an open task, the new-task dialog and ⌘K. */
 export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpired: () => void }) {
   const live = useLive(api);
-  const { data: polled, error, refresh } = useResource(() => api.tasks(), { key: "tasks", every: live.connected ? 30_000 : 3000 });
+  const { data: polled, error, refresh } = useResource(
+    async (signal) => {
+      const rev = live.patchRev();
+      const data = await api.tasks(signal);
+      live.prunePatches(rev);
+      return data;
+    },
+    { key: "tasks", every: live.connected ? 30_000 : 3000 },
+  );
   const tasks = useMergedTasks(polled, live.patches);
-  const { data: usage } = useResource(() => api.usage(), { key: "usage", every: 60_000 });
-  const { data: agents, refresh: refreshAgents } = useResource(() => api.agents(), { key: "agents", every: 600_000 });
-  const { data: jobList } = useResource(() => api.jobs(), { key: "jobs-count", every: 60_000 });
+  const { data: usage } = useResource((signal) => api.usage(signal), { key: "usage", every: 60_000 });
+  const { data: agents, refresh: refreshAgents } = useResource((signal) => api.agents(signal), { key: "agents", every: 600_000 });
+  const { data: jobList } = useResource((signal) => api.jobs(signal), { key: "jobs-count", every: 60_000 });
   const reviewing = jobList?.jobs.filter((j) => j.stage === "review").length ?? 0;
   const [settings, setSettings] = useState(false);
   const prefs = usePrefs();
@@ -119,7 +128,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   const [project, setProject] = useState<string | null>(() => params.get("project"));
   // Polled everywhere so the tab can say when Duo is waiting on a passcode; fast while a login runs.
   const [loginsFast, setLoginsFast] = useState(false);
-  const logins = useResource(() => api.logins(), { key: "logins", every: loginsFast ? 1000 : view === "browsers" ? 4000 : 10_000 });
+  const logins = useResource((signal) => api.logins(signal), { key: "logins", every: loginsFast ? 1000 : view === "browsers" ? 4000 : 10_000 });
   const loginRunning = !!logins.data?.live?.running || !!logins.data?.sites.some((s) => s.running);
   useEffect(() => setLoginsFast(loginRunning), [loginRunning]);
   const codeWanted = logins.data?.sites.filter((s) => s.waitingForCode).length ?? 0;
@@ -221,7 +230,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   useHotkey("mod+\\", () => setPrefs((p) => ({ sidebar: !p.sidebar })));
   useHotkey("mod+k", () => setPalette((p) => !p));
   useHotkey("c", () => setCreating({}));
-  useHotkey("/", () => (setView("agents"), setFiltering(true)));
+  useHotkey("/", () => setFiltering(true), open === null && view === "agents" && mode !== "chats");
 
   const q = query.trim().toLowerCase();
   const matches = (t: Task) =>
@@ -247,7 +256,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   const title = alerts ? `(${alerts}) ${PRODUCT}` : PRODUCT;
   const problem = error ?? (view === "browsers" ? logins.error : null);
   const current = all.find((t) => t.id === open) ?? null;
-  const modal = usePresence(creating !== false);
+  const modal = usePresence(creating);
   const badges: Partial<Record<View, { n?: number; warn?: boolean }>> = {
     agents: { n: waitingAgents || undefined, warn: true },
     quick: { n: waiting - waitingAgents || undefined, warn: true },
@@ -256,7 +265,6 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
   };
   const signOut = () => {
     auth?.signOut();
-    location.reload();
   };
   const more = (
     <Menu
@@ -270,8 +278,14 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
       {(close) => (
         <>
           <MenuItem icon={<MagnifyingGlass size={14} />} label="Search" onClick={() => (setPalette(true), close())} />
-          {["projects", "focus", "notes", "reader", ...EXTRA].map((v) => (
-            <MenuItem key={v} icon={ICONS[v as View](14)} label={TITLES[v as View]} onClick={() => (go(v as View), close())} />
+          {MOBILE_MORE.map((v) => (
+            <MenuItem
+              key={v}
+              icon={ICONS[v](14)}
+              label={TITLES[v]}
+              hint={badges[v]?.n ? String(badges[v]?.n) : undefined}
+              onClick={() => (go(v), close())}
+            />
           ))}
           <MenuItem icon={<GearSix size={14} />} label="Settings" onClick={() => (setSettings(true), close())} />
           <MenuItem icon={<SignOut size={14} />} label="Sign out" onClick={signOut} />
@@ -514,19 +528,28 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           <Menu
             align="end"
             up
-            button={(_o, toggle) => (
-              <button className={!TABBAR.includes(view) ? "on" : ""} onClick={toggle} aria-label="More">
-                {TABBAR.includes(view) ? <DotsThree size={22} weight="bold" /> : ICONS[view](22, true)}
-                {EXTRA.some((v) => badges[v]?.n) && (
-                  <span className="tab-badge warn">{EXTRA.reduce((n, v) => n + (badges[v]?.n ?? 0), 0)}</span>
-                )}
-              </button>
-            )}
+            button={(_o, toggle) => {
+              const moreBadge = MOBILE_MORE.reduce((n, v) => n + (badges[v]?.n ?? 0), 0);
+              const moreWarn = MOBILE_MORE.some((v) => badges[v]?.n && badges[v]?.warn);
+              return (
+                <button className={!TABBAR.includes(view) ? "on" : ""} onClick={toggle} aria-label="More">
+                  {TABBAR.includes(view) ? <DotsThree size={22} weight="bold" /> : ICONS[view](22, true)}
+                  {moreBadge > 0 && <span className={`tab-badge ${moreWarn ? "warn" : ""}`}>{moreBadge}</span>}
+                </button>
+              );
+            }}
           >
             {(close) => (
               <>
-                {(["projects", "focus", "notes", "reader", ...EXTRA] as View[]).map((v) => (
-                  <MenuItem key={v} icon={ICONS[v](16)} label={TITLES[v]} checked={view === v} onClick={() => (close(), go(v))} />
+                {MOBILE_MORE.map((v) => (
+                  <MenuItem
+                    key={v}
+                    icon={ICONS[v](16)}
+                    label={TITLES[v]}
+                    hint={badges[v]?.n ? String(badges[v]?.n) : undefined}
+                    checked={view === v}
+                    onClick={() => (close(), go(v))}
+                  />
                 ))}
                 <MenuItem icon={<GearSix size={16} />} label="Settings" onClick={() => (close(), setSettings(true))} />
               </>
@@ -542,9 +565,9 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
         <NewTask
           leaving={modal.leaving}
           api={api}
-          goal={creating ? creating.goal ?? "" : ""}
-          repo={creating ? creating.repo ?? "" : ""}
-          backlog={creating ? !!creating.backlog : false}
+          goal={modal.value.goal ?? ""}
+          repo={modal.value.repo ?? ""}
+          backlog={!!modal.value.backlog}
           onClose={() => setCreating(false)}
           onCreated={(t) => {
             setCreating(false);

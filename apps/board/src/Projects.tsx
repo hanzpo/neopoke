@@ -5,6 +5,7 @@ import {
   CaretRight,
   Check,
   Clock,
+  DotsThreeVertical,
   FolderSimple,
   GitBranch,
   GitMerge,
@@ -85,19 +86,17 @@ export function ProjectsView({
   onTasksChanged: () => void;
   extra: ReactNode;
 }) {
-  const res = useResource(() => api.projects(), { key: "projects", every: 120_000, on: live });
+  const res = useResource((signal) => api.projects(signal), { key: "projects", every: 120_000, on: live });
   const [tab, setTab] = useStored<Tab>("projects-tab", "active");
   const [allFilter, setAllFilter] = useState<AllFilter>("all");
   const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const modal = usePresence(creating);
 
   const sync = useAction(async () => {
     const next = await api.syncProjects();
-    await res.act(
-      () => Promise.resolve(next),
-      () => next,
-    );
+    res.mutate(() => next);
     toast({ text: `Synced ${next.length} repos` });
   });
 
@@ -177,12 +176,7 @@ export function ProjectsView({
         onOpenTask={onOpenTask}
         onNewTask={onNewTask}
         onTasksChanged={onTasksChanged}
-        onProjectUpdated={(updated) =>
-          void res.act(
-            () => Promise.resolve(updated),
-            (list) => list.map((x) => (x.full_name === updated.full_name ? updated : x)),
-          )
-        }
+        onProjectUpdated={(updated) => res.mutate((list) => list.map((x) => (x.full_name === updated.full_name ? updated : x)))}
         extra={extra}
       />
     );
@@ -192,7 +186,7 @@ export function ProjectsView({
     <>
       <header className="view-head">
         <h1 className="view-title">Projects</h1>
-        <div className="tabs" role="tablist" aria-label="Projects view">
+        <div className="tabs proj-tabs" role="tablist" aria-label="Projects view">
           <button role="tab" aria-selected={tab === "active"} className={tab === "active" ? "on" : ""} onClick={() => setTab("active")}>
             Active
             {res.data && <span className="tab-count">{activeList.length}</span>}
@@ -203,14 +197,21 @@ export function ProjectsView({
           </button>
         </div>
         <span className="grow" />
-        <label className="search proj-search">
+        <IconButton
+          label="Search repos"
+          className={`mobile-only ${searchOpen || query ? "on" : ""}`}
+          onClick={() => setSearchOpen((o) => !o)}
+        >
+          <MagnifyingGlass size={15} />
+        </IconButton>
+        <label className={`search proj-search ${searchOpen || query ? "open" : ""}`}>
           <MagnifyingGlass size={14} />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search repos"
             aria-label="Search repos"
-            onKeyDown={(e) => e.key === "Escape" && (setQuery(""), e.currentTarget.blur())}
+            onKeyDown={(e) => e.key === "Escape" && (setQuery(""), setSearchOpen(false), e.currentTarget.blur())}
           />
           {query && (
             <IconButton label="Clear search" className="small" onClick={() => setQuery("")}>
@@ -221,6 +222,22 @@ export function ProjectsView({
         <IconButton label="Sync from GitHub" className="hide-sm" disabled={sync.busy} onClick={() => void sync.run()}>
           <ArrowClockwise size={15} className={sync.busy ? "spin" : ""} />
         </IconButton>
+        <Menu
+          align="end"
+          button={(_o, toggle) => (
+            <IconButton label="Repository actions" className="mobile-only" onClick={toggle}>
+              <DotsThreeVertical size={16} weight="bold" />
+            </IconButton>
+          )}
+        >
+          {(close) => (
+            <MenuItem
+              icon={<ArrowClockwise size={14} className={sync.busy ? "spin" : ""} />}
+              label={sync.busy ? "Syncing…" : "Sync from GitHub"}
+              onClick={() => (close(), !sync.busy && void sync.run())}
+            />
+          )}
+        </Menu>
         <button className="btn btn-secondary" onClick={() => setCreating(true)}>
           <Plus size={14} />
           <span className="btn-label">New repo</span>
@@ -372,77 +389,94 @@ function ProjectDetail({
   extra: ReactNode;
 }) {
   useEscape(onBack, true, { page: true });
-  const agents = useResource(() => api.agents(), { key: "agents" }).data ?? [];
+  const agents = useResource((signal) => api.agents(signal), { key: "agents" }).data ?? [];
   const [draft, setDraft] = useState("");
   const [showDone, setShowDone] = useState(false);
+  const [busyItems, setBusyItems] = useState<Set<string>>(() => new Set());
+
+  const runItem = (key: string, fn: () => Promise<void>) => {
+    if (busyItems.has(key)) return;
+    setBusyItems((s) => new Set(s).add(key));
+    void fn()
+      .catch((e) => toast(toLoadError(e).message))
+      .finally(() =>
+        setBusyItems((s) => {
+          const next = new Set(s);
+          next.delete(key);
+          return next;
+        }),
+      );
+  };
 
   const refreshOne = useAction(async () => {
-    const updated = await api.refreshProject(p.full_name);
-    onProjectUpdated(updated);
-    toast({ text: `Refreshed ${p.name}` });
+    try {
+      const updated = await api.refreshProject(p.full_name);
+      onProjectUpdated(updated);
+      toast({ text: `Refreshed ${p.name}` });
+    } catch (e) {
+      toast(toLoadError(e).message);
+      throw e;
+    }
   });
 
   const addBacklog = useAction(async () => {
     const goal = draft.trim();
     if (!goal) return;
-    setDraft("");
-    await api.create({ goal, kind: "durable", repo: p.full_name, backlog: true });
-    onTasksChanged();
+    try {
+      await api.create({ goal, kind: "durable", repo: p.full_name, backlog: true });
+      setDraft("");
+      onTasksChanged();
+    } catch (e) {
+      toast(toLoadError(e).message);
+      throw e;
+    }
   });
 
   const updatePref = (patch: { pinned?: boolean; default_host?: string; default_agent?: string }) =>
     void api.updateProject(p.full_name, patch).then(onProjectUpdated, (e) => toast(toLoadError(e).message));
 
   const startBacklog = (id: number) =>
-    void api
-      .startTask(id)
-      .then(() => {
-        onTasksChanged();
-        toast({ text: `Started task #${id}` });
-      })
-      .catch((e) => toast(toLoadError(e).message));
+    runItem(`task:${id}`, async () => {
+      await api.startTask(id);
+      onTasksChanged();
+      toast({ text: `Started task #${id}` });
+    });
 
-  const deleteBacklog = (id: number) =>
-    void api
-      .deleteTask(id)
-      .then(() => {
-        onTasksChanged();
-        toast({ text: `Deleted #${id}` });
-      })
-      .catch((e) => toast(toLoadError(e).message));
+  const deleteBacklog = (id: number) => {
+    if (!confirm(`Delete backlog task #${id}?`)) return;
+    runItem(`task:${id}`, async () => {
+      await api.deleteTask(id);
+      onTasksChanged();
+      toast({ text: `Deleted #${id}` });
+    });
+  };
 
   const mergePR = (pr: ProjectPR) => {
     if (!confirm(`Squash and merge ${p.name}#${pr.number} (${pr.title})?`)) return;
-    void api
-      .mergePR(p.full_name, pr.number, "squash")
-      .then((r) => {
-        if (r.project) onProjectUpdated(r.project);
-        onTasksChanged();
-        toast({ text: `Merged #${pr.number}` });
-      })
-      .catch((e) => toast(toLoadError(e).message));
+    runItem(`pr:${pr.number}`, async () => {
+      const r = await api.mergePR(p.full_name, pr.number, "squash");
+      if (r.project) onProjectUpdated(r.project);
+      onTasksChanged();
+      toast({ text: `Merged #${pr.number}` });
+    });
   };
 
   const closePR = (pr: ProjectPR) => {
     if (!confirm(`Close PR #${pr.number} without merging?`)) return;
-    void api
-      .closePR(p.full_name, pr.number)
-      .then((r) => {
-        if (r.project) onProjectUpdated(r.project);
-        toast({ text: `Closed #${pr.number}` });
-      })
-      .catch((e) => toast(toLoadError(e).message));
+    runItem(`pr:${pr.number}`, async () => {
+      const r = await api.closePR(p.full_name, pr.number);
+      if (r.project) onProjectUpdated(r.project);
+      toast({ text: `Closed #${pr.number}` });
+    });
   };
 
   const removeWorktree = (t: Task) => {
     if (!confirm(`Remove kept worktree for #${t.id}? Unpushed changes will be lost.`)) return;
-    void api
-      .removeWorktree(t.id)
-      .then((r) => {
-        onTasksChanged();
-        toast({ text: r.message });
-      })
-      .catch((e) => toast(toLoadError(e).message));
+    runItem(`wt:${t.id}`, async () => {
+      const r = await api.removeWorktree(t.id);
+      onTasksChanged();
+      toast({ text: r.message });
+    });
   };
 
   const githubURL = `https://github.com/${p.full_name}`;
@@ -474,6 +508,36 @@ function ProjectDetail({
             <Globe size={15} />
           </a>
         )}
+        <Menu
+          align="end"
+          button={(_o, toggle) => (
+            <IconButton label="Repository actions" className="mobile-only" onClick={toggle}>
+              <DotsThreeVertical size={16} weight="bold" />
+            </IconButton>
+          )}
+        >
+          {(close) => (
+            <>
+              <MenuItem
+                icon={<ArrowClockwise size={14} className={refreshOne.busy ? "spin" : ""} />}
+                label={refreshOne.busy ? "Refreshing…" : "Refresh from GitHub"}
+                onClick={() => (close(), !refreshOne.busy && void refreshOne.run())}
+              />
+              <MenuItem
+                icon={<ArrowSquareOut size={14} />}
+                label="Open on GitHub"
+                onClick={() => (close(), window.open(githubURL, "_blank", "noreferrer"))}
+              />
+              {p.homepage && (
+                <MenuItem
+                  icon={<Globe size={14} />}
+                  label="Open homepage"
+                  onClick={() => (close(), window.open(p.homepage, "_blank", "noreferrer"))}
+                />
+              )}
+            </>
+          )}
+        </Menu>
         <Button variant="primary" onClick={() => onNewTask({ repo: p.full_name })}>
           <Plus size={14} />
           <span className="btn-label">New agent</span>
@@ -587,11 +651,11 @@ function ProjectDetail({
                     <span className="row-sub mono">{pr.branch}</span>
                   </a>
                   {prChecksIcon(pr)}
-                  <Button variant="secondary" className="small" onClick={() => mergePR(pr)}>
+                  <Button variant="secondary" className="small" disabled={busyItems.has(`pr:${pr.number}`)} onClick={() => mergePR(pr)}>
                     <GitMerge size={13} />
                     <span className="btn-label">Merge</span>
                   </Button>
-                  <IconButton label="Close PR" className="small" onClick={() => closePR(pr)}>
+                  <IconButton label="Close PR" className="small" disabled={busyItems.has(`pr:${pr.number}`)} onClick={() => closePR(pr)}>
                     <X size={13} />
                   </IconButton>
                 </div>
@@ -648,6 +712,7 @@ function ProjectDetail({
                 <Button
                   variant="secondary"
                   className="small"
+                  disabled={busyItems.has(`task:${t.id}`)}
                   onClick={(e) => {
                     e.stopPropagation();
                     startBacklog(t.id);
@@ -659,6 +724,7 @@ function ProjectDetail({
                 <IconButton
                   label="Delete backlog task"
                   className="small"
+                  disabled={busyItems.has(`task:${t.id}`)}
                   onClick={(e) => {
                     e.stopPropagation();
                     deleteBacklog(t.id);
@@ -700,6 +766,7 @@ function ProjectDetail({
                       <Button
                         variant="secondary"
                         className="small"
+                        disabled={busyItems.has(`wt:${t.id}`)}
                         onClick={(e) => {
                           e.stopPropagation();
                           removeWorktree(t);

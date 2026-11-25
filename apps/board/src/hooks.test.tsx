@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UnreachableError } from "./api.ts";
-import { useAction, useEscape, useHotkey, usePending, useResource, useSaver } from "./hooks.ts";
+import { typing, useAction, useEscape, useHotkey, usePending, useResource, useSaver } from "./hooks.ts";
 import { InlineEdit } from "./ui.tsx";
 
 vi.hoisted(() => {
@@ -21,27 +21,66 @@ function deferred<T>() {
 const flush = () => act(() => new Promise((r) => setTimeout(r, 0)));
 
 describe("useResource", () => {
-  it("drops a reply that lands after a newer one", async () => {
-    const calls: ReturnType<typeof deferred<number>>[] = [];
-    const { result } = renderHook(() => useResource(() => (calls.push(deferred<number>()), calls.at(-1)!.promise), { key: "k" }));
+  it("drops a reply that lands after a newer one and aborts the superseded signal", async () => {
+    const calls: { d: ReturnType<typeof deferred<number>>; signal: AbortSignal }[] = [];
+    const { result } = renderHook(() =>
+      useResource(
+        (signal) => {
+          const d = deferred<number>();
+          calls.push({ d, signal });
+          return d.promise;
+        },
+        { key: "k" },
+      ),
+    );
     act(() => result.current.refresh());
-    calls[1]!.resolve(2);
+    expect(calls[0]!.signal.aborted).toBe(true);
+    expect(calls[1]!.signal.aborted).toBe(false);
+    calls[1]!.d.resolve(2);
     await flush();
-    calls[0]!.resolve(1);
+    calls[0]!.d.resolve(1);
     await flush();
+    expect(result.current.status).toBe("ready");
     expect(result.current.data).toBe(2);
   });
 
-  it("waits for three misses before saying neo is unreachable", async () => {
+  it("surfaces initial-load offline errors promptly instead of hanging on a skeleton", async () => {
     const fn = vi.fn(() => Promise.reject(new UnreachableError("offline")));
     const { result } = renderHook(() => useResource(fn, { key: "k" }));
+    await flush();
+    expect(result.current.status).toBe("error");
+    expect(result.current.error?.kind).toBe("offline");
+  });
+
+  it("waits for three offline misses while ready (stale-while-revalidate)", async () => {
+    let ok = true;
+    const fn = vi.fn(() => (ok ? Promise.resolve("good") : Promise.reject(new UnreachableError("offline"))));
+    const { result } = renderHook(() => useResource(fn, { key: "k" }));
+    await flush();
+    expect(result.current.status).toBe("ready");
+    expect(result.current.data).toBe("good");
+    ok = false;
+    act(() => result.current.refresh());
     await flush();
     act(() => result.current.refresh());
     await flush();
     expect(result.current.error).toBeNull();
+    expect(result.current.data).toBe("good");
     act(() => result.current.refresh());
     await flush();
+    expect(result.current.status).toBe("ready");
+    expect(result.current.data).toBe("good");
     expect(result.current.error?.kind).toBe("offline");
+  });
+
+  it("does not trigger an extra immediate refresh when `every` changes", async () => {
+    const fn = vi.fn(() => Promise.resolve(1));
+    const { rerender } = renderHook(({ every }) => useResource(fn, { key: "k", every }), { initialProps: { every: 3000 } });
+    await flush();
+    expect(fn).toHaveBeenCalledTimes(1);
+    rerender({ every: 30_000 });
+    await flush();
+    expect(fn).toHaveBeenCalledTimes(1);
   });
 
   it("keeps an optimistic change over loads that land while the call runs, then reloads", async () => {
@@ -118,16 +157,46 @@ describe("useSaver", () => {
 });
 
 describe("usePending", () => {
-  it("lets each send wait for its own entry", () => {
-    const matches = (e: { id: number }, p: { after: number }) => e.id > p.after;
-    const { result, rerender } = renderHook(({ entries }) => usePending("k", entries, matches), { initialProps: { entries: [{ id: 1 }] } });
-    act(() => void result.current.send({ after: 1 }, () => new Promise(() => {}), () => {}));
-    act(() => void result.current.send({ after: 1 }, () => new Promise(() => {}), () => {}));
-    expect(result.current.shown).toHaveLength(2);
-    rerender({ entries: [{ id: 1 }, { id: 2 }] });
-    expect(result.current.shown).toHaveLength(1);
-    rerender({ entries: [{ id: 1 }, { id: 2 }, { id: 3 }] });
-    expect(result.current.shown).toHaveLength(0);
+  it("lets each send wait for its own entry, evicts once sent & matched, and revokes blob URLs without resurrecting", async () => {
+    const origRevoke = URL.revokeObjectURL;
+    const revoke = vi.fn();
+    URL.revokeObjectURL = revoke;
+    try {
+      const matches = (e: { id: number }, p: { after: number; pictures?: { preview: string }[] }) => e.id > p.after;
+      const { result, rerender } = renderHook(({ entries }) => usePending("k", entries, matches), { initialProps: { entries: [{ id: 1 }] } });
+      const d1 = deferred<void>();
+      const d2 = deferred<void>();
+      act(() => void result.current.send({ after: 1, pictures: [{ preview: "blob:one" }] }, () => d1.promise, () => {}));
+      act(() => void result.current.send({ after: 1, pictures: [{ preview: "blob:two" }] }, () => d2.promise, () => {}));
+      expect(result.current.shown).toHaveLength(2);
+      d1.resolve();
+      await flush();
+      rerender({ entries: [{ id: 1 }, { id: 2 }] });
+      expect(result.current.shown).toHaveLength(1);
+      expect(revoke).toHaveBeenCalledWith("blob:one");
+      d2.resolve();
+      await flush();
+      rerender({ entries: [{ id: 1 }, { id: 2 }, { id: 3 }] });
+      expect(result.current.shown).toHaveLength(0);
+      expect(revoke).toHaveBeenCalledWith("blob:two");
+      // Even if entries later slide/clear, evicted messages never resurrect.
+      rerender({ entries: [] });
+      expect(result.current.shown).toHaveLength(0);
+    } finally {
+      URL.revokeObjectURL = origRevoke;
+    }
+  });
+});
+
+describe("typing", () => {
+  it("treats Ghostty terminal hosts as typing surfaces", () => {
+    const host = document.createElement("div");
+    host.className = "term-host";
+    const child = document.createElement("canvas");
+    host.appendChild(child);
+    document.body.appendChild(host);
+    expect(typing(child)).toBe(true);
+    host.remove();
   });
 });
 

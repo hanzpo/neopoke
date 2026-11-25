@@ -95,11 +95,11 @@ export function NotesView({
   live: number;
   extra: ReactNode;
 }) {
-  const list = useResource(() => api.notes(), { key: "notes", on: live });
+  const list = useResource((signal) => api.notes(signal), { key: "notes", on: live });
   const notes = list.data;
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
-  const hits = useSearch((q) => api.searchNotes(q), q, [] as Hit[]);
+  const hits = useSearch((q, signal) => api.searchNotes(q, signal), q, [] as Hit[]);
   const [sort, setSort] = useStored<Sort>("notes-sort", "name", (v) => SORTS.some((s) => s.id === v));
   const [folders, setFolders] = useStored<string[]>(OPEN, [], Array.isArray);
   const openFolders = useMemo(() => new Set(folders), [folders]);
@@ -631,28 +631,41 @@ function NotePane({
   const view = useRef<EditorView | null>(null);
   const base = useRef({ text: "", version: "" });
   const pending = useRef<string | null>(null);
+  const failed = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const saving = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
-    api.note(path).then(
+    const ctl = new AbortController();
+    api.note(path, ctl.signal).then(
       (f) => {
+        if (ctl.signal.aborted) return;
         base.current = { text: f.text, version: f.version };
         setFile(f);
       },
-      (e: Error) => setError(e.message),
+      (e: unknown) => {
+        if (ctl.signal.aborted) return;
+        setError(toLoadError(e).message);
+      },
     );
-    api.backlinks(path).then(setLinks, () => setLinks([]));
+    api.backlinks(path, ctl.signal).then(
+      (b) => !ctl.signal.aborted && setLinks(b),
+      () => !ctl.signal.aborted && setLinks([]),
+    );
+    return () => ctl.abort();
   }, [api, path]);
 
   // One save at a time. flush resolves once nothing typed before the call is left unsaved,
-  // so a rename or close after it can't race a save to the old path.
+  // so a rename or close after it can't race a save to the old path. Failed saves stay in
+  // error state until the next edit, Cmd+S, reconnect, or explicit Retry (no 600ms storm).
   const flush = useCallback(async (): Promise<void> => {
     while (saving.current) await saving.current;
     if (pending.current === null) return;
     const text = pending.current;
     pending.current = null;
+    failed.current = false;
     setState("saving");
+    let ok = false;
     const done = (async () => {
       try {
         const s = await api.saveNote(path, base.current.text, base.current.version, text);
@@ -660,8 +673,10 @@ function NotePane({
         if (s.text !== text && view.current && pending.current === null) replaceText(view.current, s.text);
         setState(pending.current !== null ? "unsaved" : s.merged ? "merged" : "saved");
         setError(null);
+        ok = true;
       } catch (e) {
         pending.current ??= text;
+        failed.current = true;
         setState("error");
         setError(toLoadError(e).message);
       }
@@ -669,11 +684,19 @@ function NotePane({
     saving.current = done;
     await done;
     saving.current = null;
-    if (pending.current !== null) {
+    if (ok && pending.current !== null) {
       clearTimeout(timer.current);
       timer.current = setTimeout(() => void flush(), 600);
     }
   }, [api, path]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      if (failed.current && pending.current !== null) void flush();
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [flush]);
 
   useEffect(() => {
     const h: PaneHandle = {
@@ -725,6 +748,7 @@ function NotePane({
 
   const onChange = (text: string) => {
     pending.current = text;
+    failed.current = false;
     setState("unsaved");
     clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), 800);
@@ -785,6 +809,18 @@ function NotePane({
         </span>
         <span className="grow" />
         <span className={`save-state ${state}`}>{words[state]}</span>
+        {state === "error" && (
+          <button
+            type="button"
+            className="btn btn-secondary small save-retry"
+            onClick={() => {
+              clearTimeout(timer.current);
+              void flush();
+            }}
+          >
+            Retry
+          </button>
+        )}
         <IconButton label={mode === "edit" ? "Read (⌘E)" : "Edit (⌘E)"} onClick={() => setMode(mode === "edit" ? "read" : "edit")}>
           {mode === "edit" ? <BookOpen size={15} /> : <PencilSimple size={15} />}
         </IconButton>

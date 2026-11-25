@@ -54,7 +54,18 @@ export function TaskMenu({ api, t, onOpen, onChanged, className = "" }: { api: A
               <MenuItem icon={t.hidden ? <Eye size={14} /> : <EyeSlash size={14} />} label={t.hidden ? "Unhide" : "Hide"} onClick={act(() => run(api.hide(t.id, !t.hidden)))} />
             )}
             {t.pr && <MenuItem icon={<GitPullRequest size={14} />} label={`Open pull request #${t.pr.number}`} onClick={act(() => window.open(t.pr!.url, "_blank", "noreferrer"))} />}
-            {t.attach && t.status !== "backlog" && <MenuItem icon={<Copy size={14} />} label="Copy attach command" onClick={act(() => void navigator.clipboard.writeText(t.attach!))} />}
+            {t.attach && t.status !== "backlog" && (
+              <MenuItem
+                icon={<Copy size={14} />}
+                label="Copy attach command"
+                onClick={act(() =>
+                  void navigator.clipboard.writeText(t.attach!).then(
+                    () => toast("Copied the attach command."),
+                    () => toast("Couldn't copy the attach command."),
+                  ),
+                )}
+              />
+            )}
           </>
         );
       }}

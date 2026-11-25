@@ -1,9 +1,9 @@
 import { ArrowsIn, ArrowsOut, Globe, Plus } from "@phosphor-icons/react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { API, type Api, type Logins } from "./api.ts";
 import { LoginsView } from "./Logins.tsx";
-import { IconButton, Resizer } from "./ui.tsx";
-import { useResource } from "./hooks.ts";
+import { Button, IconButton, Resizer } from "./ui.tsx";
+import { toLoadError, useResource } from "./hooks.ts";
 
 type Mode = "tabs" | "logins";
 
@@ -23,19 +23,9 @@ export function BrowsersView({
   extra: ReactNode;
 }) {
   const [mode, setMode] = useState<Mode>("tabs");
-  const tabs = useResource(() => api.browserTabs(), { key: "browser-tabs", every: 3000 });
+  const tabs = useResource((signal) => api.browserTabs(signal), { key: "browser-tabs", every: mode === "tabs" ? 3000 : 0 });
   const [open, setOpen] = useState<string | null>(() => new URLSearchParams(location.search).get("tab"));
   const list = tabs.data ?? [];
-  // A link or button that opens a new tab: follow it, as a browser would.
-  const lastInput = useRef(0);
-  const known = useRef<Set<string> | null>(null);
-  useEffect(() => {
-    if (!tabs.data) return;
-    const ids = new Set(tabs.data.map((t) => t.id));
-    const fresh = known.current ? tabs.data.find((t) => !known.current!.has(t.id)) : undefined;
-    known.current = ids;
-    if (fresh && Date.now() - lastInput.current < 8000) setOpen(fresh.id);
-  }, [tabs.data]);
   // Arriving to take over a tab (from a job): bring it to the front in the browser.
   useEffect(() => {
     if (open) void api.activateTab(open).catch(() => {});
@@ -45,11 +35,12 @@ export function BrowsersView({
   const [showBackground, setShowBackground] = useState(false);
   const current = list.find((t) => t.id === open) ?? yours[0] ?? null;
   useEffect(() => {
+    if (!tabs.data) return;
     const u = new URL(location.href);
     if (current) u.searchParams.set("tab", current.id);
     else u.searchParams.delete("tab");
     history.replaceState(history.state, "", u);
-  }, [current]);
+  }, [tabs.data, current]);
   const newTab = () =>
     api.openTab("").then((t) => {
       tabs.refresh();
@@ -122,19 +113,33 @@ const host = (u: string) => {
   }
 };
 
+type NekoState =
+  | { status: "loading" }
+  | { status: "ready"; src: string }
+  | { status: "error"; message: string };
+
 /** The box's Chrome through Neko (github.com/m1k1o/neko): a WebRTC stream of the real
  *  browser, its own tabs and address bar, with the keyboard, mouse, scrolling and clipboard
  *  of a local one. Inside its frame, keys go to the browser and never to this app. */
 function Neko({ api }: { api: Api }) {
-  const [src, setSrc] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState<NekoState>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
   const [full, setFull] = useState(false);
   useEffect(() => {
-    api.nekoLogin().then(
-      (n) => setSrc(`${API.replace(/\/$/, "")}:${n.port}/?${new URLSearchParams({ usr: n.user, pwd: n.password, embed: "1" })}`),
-      (e: Error) => setError(e.message),
+    const ctl = new AbortController();
+    setState({ status: "loading" });
+    api.nekoLogin(ctl.signal).then(
+      (n) => {
+        if (ctl.signal.aborted) return;
+        setState({ status: "ready", src: `${API.replace(/\/$/, "")}:${n.port}/?${new URLSearchParams({ usr: n.user, pwd: n.password, embed: "1" })}` });
+      },
+      (e: unknown) => {
+        if (ctl.signal.aborted) return;
+        setState({ status: "error", message: toLoadError(e).message });
+      },
     );
-  }, [api]);
+    return () => ctl.abort();
+  }, [api, attempt]);
   return (
     <div className={`viewer neko ${full ? "maximized" : ""}`}>
       <div className="neko-bar">
@@ -143,8 +148,19 @@ function Neko({ api }: { api: Api }) {
           {full ? <ArrowsIn size={14} /> : <ArrowsOut size={14} />}
         </IconButton>
       </div>
-      {error && <div className="viewer-status">{error}</div>}
-      {src && <iframe className="neko-frame" src={src} title="Browser" allow="autoplay; fullscreen; clipboard-read; clipboard-write" />}
+      {state.status === "loading" && <div className="neko-status">Connecting to browser…</div>}
+      {state.status === "error" && (
+        <div className="neko-status" role="alert">
+          <span>{state.message}</span>
+          <span className="grow" />
+          <Button variant="secondary" className="small" onClick={() => setAttempt((n) => n + 1)}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {state.status === "ready" && (
+        <iframe className="neko-frame" src={state.src} title="Browser" allow="autoplay; fullscreen; clipboard-read; clipboard-write" />
+      )}
     </div>
   );
 }

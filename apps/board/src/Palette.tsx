@@ -29,8 +29,8 @@ export function Palette({
 }) {
   const [q, setQ] = useState("");
   const [at, setAt] = useState(0);
-  const hits = (useSearch((q) => api.searchNotes(q), q, [] as Hit[], 120) ?? []).slice(0, 8);
-  const projects = useResource(() => api.projects(), { key: "projects" }).data ?? [];
+  const hits = (useSearch((q, signal) => api.searchNotes(q, signal), q, [] as Hit[], 120) ?? []).slice(0, 8);
+  const projects = useResource((signal) => api.projects(signal), { key: "projects" }).data ?? [];
   const [note, setNote] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   useEscape(onClose);
@@ -99,7 +99,7 @@ export function Palette({
             placeholder="Search tasks and notes, or type a task or to-do"
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "ArrowDown") (e.preventDefault(), setAt((a) => Math.min(items.length - 1, a + 1)));
+              if (e.key === "ArrowDown") (e.preventDefault(), setAt((a) => (items.length ? Math.min(items.length - 1, a + 1) : 0)));
               if (e.key === "ArrowUp") (e.preventDefault(), setAt((a) => Math.max(0, a - 1)));
               if (e.key === "Enter") (e.preventDefault(), items[at]?.run());
             }}

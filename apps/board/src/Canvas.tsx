@@ -1,6 +1,7 @@
 import { ArrowsIn, Eye, EyeSlash, Minus, Plus, Rectangle, SquaresFour, X } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import type { Api, Layout, Task } from "./api.ts";
+import { useLiveLine, type LineStore } from "./live.ts";
 import { HostIcon, hostName } from "./hosts.tsx";
 import { PRChip } from "./pr.tsx";
 import { HOSTS } from "./hosts.tsx";
@@ -30,7 +31,7 @@ export function CanvasView({
 }: {
   api: Api;
   tasks: Task[];
-  lines: Map<number, string>;
+  lines: LineStore;
   onOpen: (id: number) => void;
   hidden: HiddenControls;
   onChanged: () => void;
@@ -217,7 +218,6 @@ export function CanvasView({
         {tasks.map((t) => {
           const p = placed[String(t.id)];
           if (!p) return null;
-          const line = t.status === "blocked" ? askOf(t) : t.status === "running" ? (lines.get(t.id) ?? t.progress) : t.status === "awaiting" ? t.result : null;
           return (
             <article
               key={t.id}
@@ -238,7 +238,7 @@ export function CanvasView({
                 <span className="card-key">#{t.id}</span>
               </div>
               <p className="card-title">{t.title ?? t.goal}</p>
-              {line && <p className={`canvas-line ${t.status === "running" ? "mono" : ""}`}>{line}</p>}
+              <CanvasCardLine store={lines} task={t} />
               <div className="card-meta">
                 <span className="pill" title={hostName(t.host)}>
                   <HostIcon host={t.host} size={12} />
@@ -311,6 +311,14 @@ export function CanvasView({
       </div>
     </div>
   );
+}
+
+/** Subscribes only this card to SSE `line` events for its task id. */
+function CanvasCardLine({ store, task: t }: { store: LineStore; task: Task }) {
+  const live = useLiveLine(store, t.id);
+  const line = t.status === "blocked" ? askOf(t) : t.status === "running" ? (live ?? t.progress) : t.status === "awaiting" ? t.result : null;
+  if (!line) return null;
+  return <p className={`canvas-line ${t.status === "running" ? "mono" : ""}`}>{line}</p>;
 }
 
 /** A spot for each new card: the first grid cells, row by row, that overlap no card or group. */

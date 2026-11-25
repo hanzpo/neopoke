@@ -5,7 +5,7 @@ import type { Api, Status, Task, Usage } from "./api.ts";
 import { TaskMenu } from "./TaskMenu.tsx";
 import { PRChip } from "./pr.tsx";
 import { toLoadError } from "./hooks.ts";
-import { IconButton, isFinished, Menu, MenuItem, repoShort, StatusIcon, toast, type HiddenControls, agentName, askOf } from "./ui.tsx";
+import { Button, IconButton, isFinished, Menu, MenuItem, repoShort, StatusIcon, toast, type HiddenControls, agentName, askOf } from "./ui.tsx";
 import { UsageCard } from "./UsageCard.tsx";
 
 const COLUMNS: { key: Status; title: string; match: (s: Status) => boolean }[] = [
@@ -92,6 +92,17 @@ export function BoardView(p: {
           );
         })}
       </section>
+      {loaded && tasks.length === 0 && (
+        <div className="board-empty">
+          <p>{p.filtered ? "No matching agents" : "No agents yet"}</p>
+          {!p.filtered && (
+            <Button variant="secondary" onClick={() => onNew()}>
+              <Plus size={14} />
+              New agent
+            </Button>
+          )}
+        </div>
+      )}
       <div className="mobile-only usage-mobile">
         <UsageCard usage={usage} names={names} main={main} />
       </div>

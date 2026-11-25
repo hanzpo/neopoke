@@ -15,41 +15,59 @@ extension Color {
         self.init(dark: UIColor(hex: dark), light: UIColor(hex: light))
     }
 
-    /// White on dark, black on light, at `alpha`.
+    /// Warm parchment on dark, warm sepia ink on light, at `alpha`.
     static func ink(_ alpha: CGFloat) -> Color {
-        Color(dark: UIColor(white: 1, alpha: alpha), light: UIColor(white: 0, alpha: alpha))
+        Color(
+            dark: UIColor(red: 235 / 255, green: 224 / 255, blue: 206 / 255, alpha: alpha),
+            light: UIColor(red: 54 / 255, green: 47 / 255, blue: 40 / 255, alpha: alpha)
+        )
     }
 
-    static let bg = Color(dark: 0x090A0B, light: 0xF4F5F5)
-    static let bg1 = Color(dark: 0x0F1011, light: 0xFBFBFB)
-    static let bg2 = Color(dark: 0x141516, light: 0xF4F5F5)
-    static let bg3 = Color(dark: 0x191A1B, light: 0xFFFFFF)
-    static let pop = Color(dark: 0x1B1C1E, light: 0xFFFFFF)
-    static let termBg = Color(dark: 0x08090A, light: 0xFBFBFB)
-    static let hover = Color(dark: UIColor(white: 1, alpha: 0.03), light: UIColor(white: 0, alpha: 0.035))
-    static let active = Color(dark: UIColor(white: 1, alpha: 0.07), light: UIColor(white: 0, alpha: 0.055))
+    static let bg = Color(dark: 0x100F0D, light: 0xEBE2CF)
+    static let bg1 = Color(dark: 0x161412, light: 0xF3EAD8)
+    static let bg2 = Color(dark: 0x1C1916, light: 0xE8DEC9)
+    static let bg3 = Color(dark: 0x221F1B, light: 0xFBF6EB)
+    static let pop = Color(dark: 0x24201C, light: 0xFBF6EB)
+    static let termBg = Color(dark: 0x0E0D0B, light: 0xF6EFE0)
+    static let hover = Color(
+        dark: UIColor(red: 235 / 255, green: 224 / 255, blue: 206 / 255, alpha: 0.04),
+        light: UIColor(red: 54 / 255, green: 47 / 255, blue: 40 / 255, alpha: 0.045)
+    )
+    static let active = Color(
+        dark: UIColor(red: 235 / 255, green: 224 / 255, blue: 206 / 255, alpha: 0.075),
+        light: UIColor(red: 54 / 255, green: 47 / 255, blue: 40 / 255, alpha: 0.08)
+    )
 
-    static let line = Color(dark: UIColor(white: 1, alpha: 0.05), light: UIColor(white: 0, alpha: 0.06))
-    static let line2 = Color(dark: UIColor(white: 1, alpha: 0.08), light: UIColor(white: 0, alpha: 0.09))
-    static let line3 = Color(dark: UIColor(white: 1, alpha: 0.12), light: UIColor(white: 0, alpha: 0.14))
+    static let line = Color(
+        dark: UIColor(red: 235 / 255, green: 224 / 255, blue: 206 / 255, alpha: 0.055),
+        light: UIColor(red: 54 / 255, green: 47 / 255, blue: 40 / 255, alpha: 0.08)
+    )
+    static let line2 = Color(
+        dark: UIColor(red: 235 / 255, green: 224 / 255, blue: 206 / 255, alpha: 0.09),
+        light: UIColor(red: 54 / 255, green: 47 / 255, blue: 40 / 255, alpha: 0.12)
+    )
+    static let line3 = Color(
+        dark: UIColor(red: 235 / 255, green: 224 / 255, blue: 206 / 255, alpha: 0.14),
+        light: UIColor(red: 54 / 255, green: 47 / 255, blue: 40 / 255, alpha: 0.18)
+    )
 
-    static let text1 = Color(dark: 0xF7F8F8, light: 0x1B1C1E)
-    static let text2 = Color(dark: 0xD0D6E0, light: 0x3C4149)
-    static let text3 = Color(dark: 0x8A8F98, light: 0x6B6F76)
-    static let text4 = Color(dark: 0x62666D, light: 0x8A8F98)
+    static let text1 = Color(dark: 0xF2ECE1, light: 0x2E2822)
+    static let text2 = Color(dark: 0xCFC5B6, light: 0x4A4138)
+    static let text3 = Color(dark: 0x93897B, light: 0x736657)
+    static let text4 = Color(dark: 0x665E53, light: 0x948675)
 
-    static let tRed = Color(hex: 0xEB5757)
-    static let tOrange = Color(hex: 0xFC7840)
-    static let tYellow = Color(hex: 0xF2C94C)
-    static let tGreen = Color(hex: 0x27A644)
-    static let tBlue = Color(hex: 0x4EA7FC)
-    static let tTeal = Color(hex: 0x00B8CC)
-    static let tIndigo = Color(hex: 0x5E6AD2)
-    static let accent = Color(dark: 0x7170FF, light: 0x5E6AD2)
-    static let link = Color(dark: 0x828FFF, light: 0x5E6AD2)
-    /// The filled primary button: near white on dark, near black on light.
-    static let sendFill = Color(dark: 0xE5E5E6, light: 0x1B1C1E)
-    static let onSend = Color(dark: 0x08090A, light: 0xFFFFFF)
+    static let tRed = Color(dark: 0xD96657, light: 0xB53A2E)
+    static let tOrange = Color(dark: 0xDF8A4D, light: 0xC26A26)
+    static let tYellow = Color(dark: 0xE0B758, light: 0xA4701C)
+    static let tGreen = Color(dark: 0x7EA868, light: 0x4D6E3C)
+    static let tBlue = Color(dark: 0x6FA3AD, light: 0x3A6B73)
+    static let tTeal = Color(dark: 0x66A69C, light: 0x3C7A74)
+    static let tIndigo = Color(dark: 0xD49A5A, light: 0x9E4D2A)
+    static let accent = Color(dark: 0xD49A5A, light: 0x9E4D2A)
+    static let link = Color(dark: 0xE0AD72, light: 0x8F4626)
+    /// The filled primary button: warm ivory on dark, deep sepia ink on light.
+    static let sendFill = Color(dark: 0xE6DFD2, light: 0x2E2822)
+    static let onSend = Color(dark: 0x100F0D, light: 0xF6EFE0)
     /// Neutral swipe action tint with legible contrast behind white text/icons in both light and dark modes.
     static let swipeNeutral = Color.text3
 }

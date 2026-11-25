@@ -3,8 +3,8 @@
   "short_name": "HQ",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#090a0b",
-  "theme_color": "#090a0b",
+  "background_color": "#100f0d",
+  "theme_color": "#100f0d",
   "icons": [
     { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
     { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }

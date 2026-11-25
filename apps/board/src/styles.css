@@ -3658,14 +3658,15 @@ a.row {
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: var(--fg-on-brand);
-  transition: transform 0.15s var(--ease);
+  background: var(--fg-primary);
+  transition: transform 0.15s var(--ease), background 0.15s var(--ease);
 }
 .switch.on {
   background: var(--brand);
 }
 .switch.on::after {
   transform: translateX(12px);
+  background: var(--fg-on-brand);
 }
 @media (max-width: 860px) {
   .settings-scrim {

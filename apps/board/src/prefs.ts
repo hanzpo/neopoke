@@ -34,7 +34,7 @@ export function applyTheme() {
   const t = resolvedTheme();
   document.documentElement.dataset.theme = t;
   const computed = getComputedStyle(document.documentElement).getPropertyValue("--surface-app").trim();
-  const fallback = t === "dark" ? "#090a0b" : "#f4f5f5";
+  const fallback = t === "dark" ? "#100f0d" : "#ebe2cf";
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", computed || fallback);
 }
 

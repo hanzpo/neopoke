@@ -4,6 +4,7 @@ import WebKit
 /// The box's Chrome through Neko, over the tabs Hanz cares about; and the sites neo logs itself into.
 struct BrowsersView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
     @State private var mode: String = {
         #if DEBUG
         // Simulator testing: `-browsersMode Logins` opens Site logins.
@@ -53,7 +54,7 @@ struct BrowsersView: View {
                         if !full { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.line2) }
                     }
                     .frame(maxWidth: .infinity, maxHeight: full ? .infinity : nil)
-                    .frame(height: full ? nil : (width - 16) * 10 / 16)
+                    .frame(height: full ? nil : max(0, width - 16) * 10 / 16)
                     .padding(.horizontal, full ? 0 : 8)
                     .ignoresSafeArea(edges: full ? .all : [])
                     .overlay(alignment: .topTrailing) {
@@ -80,7 +81,8 @@ struct BrowsersView: View {
             current = id
             try? await model.api?.activateTab(id)
         }
-        .task {
+        .task(id: "\(phase == .active)-\(model.tab == "browsers")-\(mode == "Tabs")") {
+            guard phase == .active, model.tab == "browsers", mode == "Tabs" else { return }
             while !Task.isCancelled {
                 await load()
                 try? await Task.sleep(for: .seconds(3))
@@ -144,8 +146,12 @@ struct BrowsersView: View {
         .swipeActions {
             Button("Close", systemImage: "xmark", role: .destructive) {
                 Task {
-                    try? await model.api?.closeTab(t.id)
-                    await load()
+                    do {
+                        try await model.api?.closeTab(t.id)
+                        await load()
+                    } catch {
+                        if let msg = model.handleError(error) { model.show(msg) }
+                    }
                 }
             }
         }
@@ -157,7 +163,10 @@ struct BrowsersView: View {
             tabs = try await api.browserTabs()
             error = nil
             health.ok()
+        } catch APIError.signedOut {
+            model.signOut()
         } catch {
+            if API.isCancellation(error) { return }
             self.error = health.failed(error) ?? self.error
         }
     }
@@ -165,7 +174,9 @@ struct BrowsersView: View {
     private func activate(_ id: String) {
         current = id
         Task {
-            do { try await model.api?.activateTab(id) } catch { model.show(error.localizedDescription) }
+            do { try await model.api?.activateTab(id) } catch {
+                if let msg = model.handleError(error) { model.show(msg) }
+            }
         }
     }
 
@@ -176,7 +187,7 @@ struct BrowsersView: View {
                 current = t.id
                 await load()
             } catch {
-                model.show(error.localizedDescription)
+                if let msg = model.handleError(error) { model.show(msg) }
             }
         }
     }
@@ -224,7 +235,9 @@ private struct NekoViewer: View {
                 c.queryItems = [URLQueryItem(name: "usr", value: n.user), URLQueryItem(name: "pwd", value: n.password), URLQueryItem(name: "embed", value: "1")]
                 url = c.url
             } catch {
-                note = error.localizedDescription
+                if let msg = model.handleError(error) {
+                    note = msg
+                }
             }
         }
     }
@@ -255,6 +268,7 @@ private struct NekoWeb: UIViewRepresentable {
 /// passcode box, so the code never goes through chat.
 struct LoginsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
     @State private var data: Logins?
     @State private var error: String?
     @State private var health = FetchHealth()
@@ -282,7 +296,8 @@ struct LoginsView: View {
         .plainList()
         .scrollDismissesKeyboard(.interactively)
         .refreshable { await load() }
-        .task {
+        .task(id: "\(phase == .active)-\(model.tab == "browsers")") {
+            guard phase == .active, model.tab == "browsers" else { return }
             while !Task.isCancelled {
                 await load()
                 let running = data?.live?.running == true || data?.sites.contains { $0.running != nil } == true
@@ -303,7 +318,10 @@ struct LoginsView: View {
                 shotAt = at
                 shot = UIImage(data: bytes)
             }
+        } catch APIError.signedOut {
+            model.signOut()
         } catch {
+            if API.isCancellation(error) { return }
             self.error = health.failed(error) ?? self.error
         }
     }
@@ -415,7 +433,9 @@ private struct Passcode: View {
                 code = ""
                 await sent()
             } catch {
-                self.error = error.localizedDescription
+                if let msg = model.handleError(error) {
+                    self.error = msg
+                }
             }
             busy = false
         }
@@ -478,7 +498,9 @@ private struct SiteRow: View {
                 if what == "login" { try await model.api?.startLogin(site.site) } else { try await model.api?.checkLogin(site.site) }
                 await changed()
             } catch {
-                self.error = error.localizedDescription
+                if let msg = model.handleError(error) {
+                    self.error = msg
+                }
             }
             busy = nil
         }

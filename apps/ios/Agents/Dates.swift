@@ -15,7 +15,7 @@ func todayISO() -> String { isoString(Date()) }
 private let days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
 private let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 private let monthNames = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
-private let dayWords = ["mon": 1, "tue": 2, "tues": 2, "wed": 3, "thu": 4, "thur": 4, "thurs": 4, "fri": 5]
+private let dayWords = ["sun": 0, "mon": 1, "tue": 2, "tues": 2, "wed": 3, "thu": 4, "thur": 4, "thurs": 4, "fri": 5, "sat": 6]
 
 private func addDays(_ d: Date, _ n: Int) -> Date {
     let cal = Calendar.current

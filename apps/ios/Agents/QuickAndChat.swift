@@ -36,6 +36,7 @@ struct TaskRow: View {
 struct ChatView: View {
     let channel: ChannelRef
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
     @State private var chat: ChatState?
 
     init(channel: ChannelRef) {
@@ -126,13 +127,19 @@ struct ChatView: View {
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { model.channelOnScreen = channel.id }
         .onDisappear { if model.channelOnScreen == channel.id { model.channelOnScreen = nil } }
-        .task(id: channel.id) {
+        .task(id: "\(channel.id)-\(phase == .active)-\(model.tab == "chat")") {
+            guard phase == .active, model.tab == "chat" else { return }
             while !Task.isCancelled {
-                if let api = model.api, let c = try? await api.chat(room: channel.id) {
-                    let changed = chat?.turns.count != c.turns.count || chat?.turns.last?.id != c.turns.last?.id
-                    chat = c
-                    if changed { LastSeen.save(c, "chat.\(channel.id)") }
-                    pending.removeAll { !$0.failed && Self.matches($0, in: c.turns) > $0.seen }
+                if let api = model.api {
+                    do {
+                        let c = try await api.chat(room: channel.id)
+                        let changed = chat?.turns.count != c.turns.count || chat?.turns.last?.id != c.turns.last?.id
+                        chat = c
+                        if changed { LastSeen.save(c, "chat.\(channel.id)") }
+                        pending.removeAll { !$0.failed && Self.matches($0, in: c.turns) > $0.seen }
+                    } catch {
+                        model.handleError(error)
+                    }
                 }
                 try? await Task.sleep(for: .seconds(2.5))
             }
@@ -197,7 +204,7 @@ struct ChatView: View {
         pending.append(out)
         let sent = out
         Task {
-            if await model.run({ try await $0.say(sent.text, room: channel.id, images: sent.photos.map(\.data)) }) != nil,
+            if await model.run(refreshTasks: false, { try await $0.say(sent.text, room: channel.id, images: sent.photos.map(\.data)) }) != nil,
                let i = pending.firstIndex(where: { $0.id == sent.id }) {
                 pending[i].failed = true
             }
@@ -461,9 +468,27 @@ struct PhotoTray: View {
     }
 }
 
-/// Fetched pictures for the app's lifetime; their bytes never change.
+/// Fetched pictures held in an NSCache so iOS can evict them under memory pressure.
 @MainActor enum PictureCache {
-    static var images: [String: UIImage] = [:]
+    private static let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 60
+        c.totalCostLimit = 64 * 1024 * 1024
+        return c
+    }()
+
+    static func image(for id: String) -> UIImage? {
+        cache.object(forKey: id as NSString)
+    }
+
+    static func set(_ image: UIImage, for id: String) {
+        let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+        cache.setObject(image, forKey: id as NSString, cost: cost)
+    }
+
+    static func clear() {
+        cache.removeAllObjects()
+    }
 }
 
 /// A picture in the conversation: one you just sent (still local) or one stored by the daemon.
@@ -516,16 +541,26 @@ struct ChatPicture: View {
         case .local(let i):
             image = i
         case .remote(let id):
-            if let cached = PictureCache.images[id] {
+            if let cached = PictureCache.image(for: id) {
                 image = cached
                 return
             }
-            guard let api = model.api, let data = try? await api.media(id), let i = UIImage(data: data) else {
+            guard let api = model.api else {
                 failed = true
                 return
             }
-            PictureCache.images[id] = i
-            image = i
+            do {
+                let data = try await api.media(id)
+                guard let i = UIImage(data: data) else {
+                    failed = true
+                    return
+                }
+                PictureCache.set(i, for: id)
+                image = i
+            } catch {
+                model.handleError(error)
+                if !API.isCancellation(error) { failed = true }
+            }
         }
     }
 }

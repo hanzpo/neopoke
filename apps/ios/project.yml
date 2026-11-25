@@ -10,7 +10,20 @@ settings:
     DEVELOPMENT_TEAM: RJ86S4S435
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "9"
+    CURRENT_PROJECT_VERSION: "10"
+schemes:
+  Agents:
+    build:
+      targets:
+        Agents: all
+    run:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
 targets:
   Agents:
     type: application
@@ -20,6 +33,8 @@ targets:
       path: Agents/Info.plist
       properties:
         CFBundleDisplayName: Neopoke
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen:
           UIColorName: AccentColor
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeRight]
@@ -39,3 +54,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.hanzpo.agents
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
+      configs:
+        Debug:
+          CODE_SIGN_IDENTITY: "Apple Development"
+        Release:
+          CODE_SIGN_IDENTITY: ""

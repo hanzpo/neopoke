@@ -19,7 +19,7 @@ extension Demo {
         switch (method, route) {
         case ("POST", "agents/login"):
             let host = req["host"] as? String ?? "ec2"
-            return ["attach": host == "mac" ? "claude /login" : "ssh -t neopoke claude-login"]
+            return ["command": host == "mac" ? "claude /login" : "ssh -t neopoke claude-login"]
         case ("GET", "jobs"):
             return ["jobs": jobs, "stages": Array(moves.keys), "moves": moves]
         case ("POST", "jobs"):

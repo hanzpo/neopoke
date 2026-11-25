@@ -55,29 +55,40 @@ enum TaskLine: Identifiable {
 /// them, tick, edit, date, sort and hand to an agent.
 struct TasksView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
     @State private var filter = "Open"
     @State private var adding: String?
     @State private var draft = ""
     @State private var renaming: String?
     @State private var newName = ""
     @State private var deleting: String?
-    @AppStorage("todoCollapsed") private var collapsedRaw = "[]"
-    @AppStorage("todoSorts") private var sortsRaw = "{}"
+    @State private var collapsed: Set<String>
+    @State private var sorts: [String: TodoSort]
 
-    private var collapsed: [String] { (try? JSONDecoder().decode([String].self, from: Data(collapsedRaw.utf8))) ?? [] }
-    private var sorts: [String: TodoSort] { (try? JSONDecoder().decode([String: TodoSort].self, from: Data(sortsRaw.utf8))) ?? [:] }
+    init() {
+        let collapsedRaw = UserDefaults.standard.string(forKey: "todoCollapsed") ?? "[]"
+        let sortsRaw = UserDefaults.standard.string(forKey: "todoSorts") ?? "{}"
+        let dec = JSONDecoder()
+        let c = (try? dec.decode([String].self, from: Data(collapsedRaw.utf8))) ?? []
+        let s = (try? dec.decode([String: TodoSort].self, from: Data(sortsRaw.utf8))) ?? [:]
+        _collapsed = State(initialValue: Set(c))
+        _sorts = State(initialValue: s)
+    }
+
     private func sort(_ h: String) -> TodoSort { sorts[h] ?? .manual }
 
     private func setSort(_ h: String, _ s: TodoSort) {
-        var all = sorts
-        all[h] = s
-        if let d = try? JSONEncoder().encode(all) { sortsRaw = String(decoding: d, as: UTF8.self) }
+        sorts[h] = s
+        if let d = try? JSONEncoder().encode(sorts) {
+            UserDefaults.standard.set(String(decoding: d, as: UTF8.self), forKey: "todoSorts")
+        }
     }
 
     private func toggle(_ h: String) {
-        var c = collapsed
-        if let i = c.firstIndex(of: h) { c.remove(at: i) } else { c.append(h) }
-        if let d = try? JSONEncoder().encode(c) { collapsedRaw = String(decoding: d, as: UTF8.self) }
+        if collapsed.contains(h) { collapsed.remove(h) } else { collapsed.insert(h) }
+        if let d = try? JSONEncoder().encode(Array(collapsed).sorted()) {
+            UserDefaults.standard.set(String(decoding: d, as: UTF8.self), forKey: "todoCollapsed")
+        }
     }
 
     private var headings: [String] { model.todos?.headings ?? [] }
@@ -122,7 +133,7 @@ struct TasksView: View {
                     .padding(.top, -4)
                     .padding(.bottom, 6)
                 List {
-                    if let e = model.todoError {
+                    if let e = model.todosError {
                         ErrorRow(e)
                     }
                     ForEach(lines) { line in
@@ -136,11 +147,14 @@ struct TasksView: View {
             }
             .background(Color.bg)
             .toolbar(.hidden, for: .navigationBar)
+            .enableInteractivePop()
             .navigationDestination(for: Int.self) { TaskDetailView(id: $0) }
             .task(id: model.todosEpoch) { await model.loadTodos() }
-            .task {
+            .task(id: "\(phase == .active)-\(model.tab == "todos")") {
+                guard phase == .active, model.tab == "todos" else { return }
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(model.connected ? 60 : 20))
+                    if Task.isCancelled { break }
                     await model.loadTodos()
                 }
             }
@@ -487,7 +501,7 @@ struct TodoRow: View {
         }
         .swipeActions(edge: .trailing) {
             if !todo.done && todo.task == nil {
-                Button("Run", systemImage: "play") { model.runTodo(todo) }.tint(.bg3)
+                Button("Run", systemImage: "play") { model.runTodo(todo) }.tint(.swipeNeutral)
             }
         }
         .sheet(isPresented: $dating) { DueSheet(todo: todo) }

@@ -38,6 +38,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             if let id = (info["task"] as? NSNumber)?.intValue {
                 model.tab = "agents"
                 model.openTask = id
+            } else if let id = (info["job"] as? NSNumber)?.intValue {
+                model.tab = "jobs"
+                model.jobsPath = [id]
             } else if info["chat"] as? Bool == true {
                 model.tab = "chat"
                 model.openChannel = info["room"] as? String

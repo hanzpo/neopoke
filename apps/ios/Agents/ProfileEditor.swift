@@ -155,7 +155,9 @@ struct ProfileEditor: View {
                 p = r.profile
                 accounts = r.accounts ?? []
             } catch {
-                self.error = error.localizedDescription
+                if let msg = model.handleError(error) {
+                    self.error = msg
+                }
             }
         }
         .fileImporter(isPresented: Binding(get: { picking != nil }, set: { if !$0 { picking = nil } }),
@@ -189,7 +191,9 @@ struct ProfileEditor: View {
                     error = nil
                 }
             } catch {
-                self.error = error.localizedDescription
+                if let msg = model.handleError(error) {
+                    self.error = msg
+                }
             }
         }
     }

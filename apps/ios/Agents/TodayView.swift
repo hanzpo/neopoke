@@ -4,7 +4,9 @@ import SwiftUI
 /// calendar, deadlines and mail.
 struct TodayView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
+    private static let angleRegex = try! NSRegularExpression(pattern: #"<.*>"#)
     @State private var archiveHelp: Bool = {
         #if DEBUG
         // Simulator testing: `-sheet archive` opens the Allow archiving sheet.
@@ -29,11 +31,24 @@ struct TodayView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .plainRow(top: 2, bottom: 10, horizontal: 20)
-                    if let e = model.todoError {
-                        Text(e).font(.inter(14)).foregroundStyle(Color.tRed).plainRow(bottom: 8, horizontal: 20)
+                    if let e = model.todayError {
+                        ErrorRow(e)
+                    }
+                    if data == nil && model.todayError == nil {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                            Spacer()
+                        }
+                        .plainRow(top: 32, horizontal: 20)
                     }
                     if let data {
                         let waiting = waitingTasks(data)
+                        let activeEvents = data.events.filter { (eventDate($0.end) ?? .distantFuture) > Date() }
+                        if waiting.isEmpty && data.todos.isEmpty && activeEvents.isEmpty && data.eventsError == nil && data.deadlines.isEmpty && data.inbox.isEmpty {
+                            Text("All clear for today.").font(.inter(15)).foregroundStyle(Color.text3)
+                                .plainRow(top: 20, horizontal: 20)
+                        }
                         if !waiting.isEmpty {
                             SectionHead(title: "Needs you", count: waiting.count) {
                                 StatusIcon(status: .blocked, size: 14)
@@ -120,6 +135,7 @@ struct TodayView: View {
             }
             .background(Color.bg)
             .toolbar(.hidden, for: .navigationBar)
+            .enableInteractivePop()
             .navigationDestination(for: Int.self) { TaskDetailView(id: $0) }
             .sheet(isPresented: $archiveHelp) { ArchiveHelp().presentationDetents([.height(290)]) }
             .task(id: model.todosEpoch) { await model.loadToday() }
@@ -131,9 +147,11 @@ struct TodayView: View {
                 model.archiveMail(id)
             }
             #endif
-            .task {
+            .task(id: "\(phase == .active)-\(model.tab == "home")") {
+                guard phase == .active, model.tab == "home" else { return }
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(30))
+                    if Task.isCancelled { break }
                     await model.loadToday()
                 }
             }
@@ -197,8 +215,9 @@ struct TodayView: View {
     }
 
     private func sender(_ from: String) -> String {
-        let name = from.replacingOccurrences(of: #"<.*>"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+        let range = NSRange(from.startIndex..., in: from)
+        let stripped = Self.angleRegex.stringByReplacingMatches(in: from, range: range, withTemplate: "")
+        let name = stripped.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
         return name.isEmpty ? from : name
     }
 

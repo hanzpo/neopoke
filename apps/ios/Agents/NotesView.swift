@@ -5,6 +5,7 @@ import UIKit
 struct NotesView: View {
     @Environment(AppModel.self) private var model
     @State private var notes: [Note] = LastSeen.load("notes") ?? []
+    @State private var loaded = LastSeen.load("notes", as: [Note].self) != nil
     @State private var query: String = {
         #if DEBUG
         // Simulator testing: `-search goals` opens on those results.
@@ -41,6 +42,10 @@ struct NotesView: View {
                         ErrorRow(error)
                     }
                     if let hits {
+                        if hits.isEmpty {
+                            Text("No matching notes").font(.inter(15)).foregroundStyle(Color.text3)
+                                .plainRow(top: 20, horizontal: 20)
+                        }
                         ForEach(hits, id: \.self) { h in
                             Button { model.notesPath.append(h.path) } label: {
                                 HStack(alignment: .top, spacing: 12) {
@@ -60,6 +65,17 @@ struct NotesView: View {
                             .plainRow(top: 8, bottom: 8, horizontal: 20)
                         }
                     } else {
+                        if !loaded && notes.isEmpty && error == nil {
+                            HStack {
+                                Spacer()
+                                ProgressView()
+                                Spacer()
+                            }
+                            .plainRow(top: 32, horizontal: 20)
+                        } else if loaded && entries.isEmpty && error == nil {
+                            Text("No notes yet.").font(.inter(15)).foregroundStyle(Color.text3)
+                                .plainRow(top: 20, horizontal: 20)
+                        }
                         ForEach(entries, id: \.self) { e in
                             Button {
                                 if e.folder { toggle(e.path) } else { model.notesPath.append(e.path) }
@@ -75,15 +91,22 @@ struct NotesView: View {
             }
             .background(Color.bg)
             .toolbar(.hidden, for: .navigationBar)
+            .enableInteractivePop()
             .navigationDestination(for: String.self) { NoteView(path: $0) }
             .task(id: model.notesEpoch) { await load() }
             .task(id: query) {
                 let q = query.trimmingCharacters(in: .whitespaces)
                 guard !q.isEmpty else { hits = nil; return }
                 try? await Task.sleep(for: .milliseconds(150))
-                guard !Task.isCancelled else { return }
-                let found = (try? await model.api?.searchNotes(q)) ?? []
-                if !Task.isCancelled { hits = found }
+                guard !Task.isCancelled, let api = model.api else { return }
+                do {
+                    let found = try await api.searchNotes(q)
+                    if !Task.isCancelled { hits = found }
+                } catch {
+                    if let msg = model.handleError(error) {
+                        self.error = msg
+                    }
+                }
             }
         }
     }
@@ -167,10 +190,14 @@ struct NotesView: View {
         do {
             let n = try await api.notes()
             notes = n
+            loaded = true
             LastSeen.save(n, "notes")
             error = nil
         } catch {
-            self.error = error.localizedDescription
+            if let msg = model.handleError(error) {
+                self.error = msg
+                loaded = true
+            }
         }
     }
 
@@ -188,106 +215,160 @@ struct NotesView: View {
                 await load()
                 model.notesPath.append(path)
             } catch {
-                self.error = error.localizedDescription
+                if let msg = model.handleError(error) {
+                    self.error = msg
+                }
             }
         }
     }
 }
 
-/// One open note. Saves 1s after typing stops and on leaving, sending what it was based on
-/// so the daemon can merge edits made elsewhere.
+/// One open note with an explicit load/save state machine.
+/// Saves 1s after typing stops and on leaving, sending what it was based on so the daemon can merge.
 @MainActor @Observable
 final class NoteDoc {
-    let path: String
-    var loaded = false
-    var error: String?
-    var state = "Saved"
-    var links: [Hit] = []
-    private var base = (text: "", version: "")
-    private var pending: String?
-    private var saving = false
-    private var timer: Task<Void, Never>?
-    private let api: API?
-    @ObservationIgnored weak var view: UITextView?
-    @ObservationIgnored var initial = ""
-
-    init(path: String, api: API?) {
-        self.path = path
-        self.api = api
+    enum DocState {
+        case loading
+        case failed(String)
+        case ready(base: NoteFile, dirty: String?, saving: Bool)
     }
+
+    let path: String
+    var docState: DocState = .loading
+    var saveError: String?
+    var merged = false
+    var links: [Hit] = []
+    @ObservationIgnored nonisolated(unsafe) private var timer: Task<Void, Never>?
+    private weak var model: AppModel?
+    @ObservationIgnored weak var view: UITextView?
+
+    init(path: String, model: AppModel) {
+        self.path = path
+        self.model = model
+    }
+
+    deinit {
+        timer?.cancel()
+    }
+
+    private var api: API? { model?.api }
 
     var name: String { String(path.split(separator: "/").last ?? "").replacingOccurrences(of: ".md", with: "") }
 
+    var isReady: Bool {
+        if case .ready = docState { return true }
+        return false
+    }
+
+    var initialText: String {
+        if case .ready(let base, let dirty, _) = docState { return dirty ?? base.text }
+        return ""
+    }
+
+    var statusText: String {
+        switch docState {
+        case .loading, .failed:
+            return ""
+        case .ready(_, let dirty, let saving):
+            if saving { return "Saving…" }
+            if saveError != nil { return "Not saved" }
+            if dirty != nil { return "Edited" }
+            if merged { return "Merged" }
+            return "Saved"
+        }
+    }
+
     func load() async {
         guard let api else { return }
+        docState = .loading
+        saveError = nil
+        merged = false
         do {
             let f = try await api.note(path)
-            base = (f.text, f.version)
-            initial = f.text
+            docState = .ready(base: f, dirty: nil, saving: false)
             if let view { NoteText.replace(view, with: f.text) }
-            loaded = true
         } catch {
-            self.error = error.localizedDescription
+            if let msg = model?.handleError(error) {
+                docState = .failed(msg)
+            }
+            return
         }
         links = (try? await api.backlinks(path)) ?? []
     }
 
     /// The stream says a note changed: take the new text when nothing here is unsaved.
     func reload() async {
-        guard let api, loaded, pending == nil, !saving, let f = try? await api.note(path) else { return }
-        guard f.version != base.version, pending == nil, !saving else { return }
-        base = (f.text, f.version)
-        if let view { NoteText.replace(view, with: f.text) }
+        guard let api, case .ready(_, nil, false) = docState else { return }
+        do {
+            let f = try await api.note(path)
+            guard case .ready(let currentBase, nil, false) = docState, f.version != currentBase.version else { return }
+            docState = .ready(base: f, dirty: nil, saving: false)
+            if let view { NoteText.replace(view, with: f.text) }
+        } catch {
+            model?.handleError(error)
+        }
     }
 
     func edited(_ text: String) {
-        pending = text
-        state = "Edited"
+        guard case .ready(let base, _, let saving) = docState else { return }
+        docState = .ready(base: base, dirty: text, saving: saving)
+        saveError = nil
+        merged = false
         timer?.cancel()
-        timer = Task {
+        timer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
-            if !Task.isCancelled { await flush() }
+            if !Task.isCancelled { await self?.flush() }
         }
     }
 
     func flush() async {
-        guard let api, !saving, let text = pending else { return }
-        saving = true
-        pending = nil
-        state = "Saving…"
+        timer?.cancel()
+        timer = nil
+        guard let api, case .ready(let base, let text?, false) = docState else { return }
+        docState = .ready(base: base, dirty: nil, saving: true)
+        saveError = nil
         do {
             let s = try await api.saveNote(path, base: base.text, version: base.version, text: text)
-            base = (s.text, s.version)
-            if s.text != text, pending == nil, let view { NoteText.replace(view, with: s.text) }
-            state = pending != nil ? "Edited" : s.merged ? "Merged" : "Saved"
-            error = nil
+            let newerDirty: String? = if case .ready(_, let d, _) = docState { d } else { nil }
+            let nextBase = NoteFile(path: s.path, text: s.text, version: s.version, mtime: base.mtime)
+            docState = .ready(base: nextBase, dirty: newerDirty, saving: false)
+            merged = newerDirty == nil && s.merged
+            if s.text != text, newerDirty == nil, let view { NoteText.replace(view, with: s.text) }
+            if newerDirty != nil {
+                timer = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(600))
+                    if !Task.isCancelled { await self?.flush() }
+                }
+            }
         } catch {
-            if pending == nil { pending = text }
-            state = "Not saved"
-            self.error = error.localizedDescription
-        }
-        saving = false
-        if pending != nil {
-            timer = Task {
-                try? await Task.sleep(for: .milliseconds(600))
-                if !Task.isCancelled { await flush() }
+            let newerDirty: String? = if case .ready(_, let d, _) = docState { d } else { nil }
+            docState = .ready(base: base, dirty: newerDirty ?? text, saving: false)
+            if let msg = model?.handleError(error) {
+                saveError = msg
             }
         }
+    }
+
+    private static func stripMD(_ s: String) -> String {
+        let lower = s.lowercased()
+        return lower.hasSuffix(".md") ? String(lower.dropLast(3)) : lower
     }
 
     /// A wikilink's note: the exact path without .md first, then a note whose file name matches.
     func resolve(_ name: String) async -> String? {
         guard let api, let all = try? await api.notes() else { return nil }
-        let n = name.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: #"\.md$"#, with: "", options: .regularExpression)
-        let bare = { (p: String) in p.lowercased().replacingOccurrences(of: #"\.md$"#, with: "", options: .regularExpression) }
-        if let hit = all.first(where: { bare($0.path) == n }) { return hit.path }
+        let n = Self.stripMD(name.trimmingCharacters(in: .whitespaces))
+        if let hit = all.first(where: { Self.stripMD($0.path) == n }) { return hit.path }
         let last = String(n.split(separator: "/").last ?? Substring(n))
-        return all.first { String(bare($0.path).split(separator: "/").last ?? "") == last }?.path
+        return all.first { String(Self.stripMD($0.path).split(separator: "/").last ?? "") == last }?.path
     }
 
     func discard() {
         timer?.cancel()
-        pending = nil
+        timer = nil
+        if case .ready(let base, _, _) = docState {
+            docState = .ready(base: base, dirty: nil, saving: false)
+        }
     }
 }
 
@@ -304,8 +385,8 @@ struct NoteView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: doc?.name ?? "") {
-                if let doc, doc.state != "Saved" {
-                    Text(doc.state).font(.inter(13)).foregroundStyle(doc.state == "Not saved" ? Color.tRed : Color.text4)
+                if let doc, !doc.statusText.isEmpty && doc.statusText != "Saved" {
+                    Text(doc.statusText).font(.inter(13)).foregroundStyle(doc.statusText == "Not saved" ? Color.tRed : Color.text4)
                         .lineLimit(1)
                 }
                 HeaderButtons {
@@ -324,31 +405,53 @@ struct NoteView: View {
                     .accessibilityLabel("More")
                 }
             }
-            if let e = doc?.error {
-                Text(e).font(.inter(14)).foregroundStyle(Color.tRed)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20).padding(.bottom, 8)
-            }
             if let doc {
-                NoteText(doc: doc) { name in
-                    Task {
-                        if let to = await doc.resolve(name) { model.notesPath.append(to) }
+                switch doc.docState {
+                case .loading:
+                    Spacer()
+                    ProgressView()
+                    Spacer()
+                case .failed(let msg):
+                    VStack(spacing: 12) {
+                        Text(msg).font(.inter(14)).foregroundStyle(Color.tRed).multilineTextAlignment(.center)
+                        LinearButton(title: "Retry", icon: "arrow.clockwise") {
+                            Task { await doc.load() }
+                        }
                     }
-                }
-                    .opacity(doc.loaded ? 1 : 0)
+                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                case .ready:
+                    if let saveErr = doc.saveError {
+                        HStack(spacing: 10) {
+                            Text(saveErr).font(.inter(13)).foregroundStyle(Color.tRed)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button("Retry") {
+                                Task { await doc.flush() }
+                            }
+                            .buttonStyle(.plain)
+                            .font(.inter(13, .semibold))
+                            .foregroundStyle(Color.link)
+                        }
+                        .padding(.horizontal, 20).padding(.bottom, 8)
+                    }
+                    NoteText(doc: doc) { name in
+                        Task {
+                            if let to = await doc.resolve(name) { model.notesPath.append(to) }
+                        }
+                    }
+                    .id(path)
                     .ignoresSafeArea(.container, edges: .bottom)
+                }
             } else {
                 Spacer()
             }
         }
         .background { Color.bg.ignoresSafeArea() }
         .toolbar(.hidden, for: .navigationBar)
-        .task {
-            if doc == nil {
-                let d = NoteDoc(path: path, api: model.api)
-                doc = d
-                await d.load()
-            }
+        .task(id: path) {
+            let d = NoteDoc(path: path, model: model)
+            doc = d
+            await d.load()
         }
         .onChange(of: model.notesEpoch) { Task { await doc?.reload() } }
         .onChange(of: phase) { if phase != .active { Task { await doc?.flush() } } }
@@ -405,7 +508,9 @@ struct NoteView: View {
                 try await model.api?.moveNote(path, to: next)
                 if let i = model.notesPath.lastIndex(of: path) { model.notesPath[i] = next }
             } catch {
-                doc.error = error.localizedDescription
+                if let msg = model.handleError(error) {
+                    doc.saveError = msg
+                }
             }
         }
     }
@@ -418,7 +523,9 @@ struct NoteView: View {
                 try await model.api?.deleteNote(path)
                 model.notesPath.removeAll { $0 == path }
             } catch {
-                doc.error = error.localizedDescription
+                if let msg = model.handleError(error) {
+                    doc.saveError = msg
+                }
             }
         }
     }
@@ -434,16 +541,16 @@ struct NoteText: UIViewRepresentable {
         let v = UITextView()
         v.backgroundColor = UIColor(Color.bg)
         v.tintColor = UIColor(Color.accent)
-        v.keyboardAppearance = .dark
         v.alwaysBounceVertical = true
         v.keyboardDismissMode = .interactive
         v.textContainerInset = UIEdgeInsets(top: 8, left: 15, bottom: 120, right: 15)
         v.autocapitalizationType = .sentences
         v.smartDashesType = .no
         v.smartQuotesType = .no
+        v.isEditable = doc.isReady
         v.delegate = context.coordinator
         v.typingAttributes = Self.base
-        v.attributedText = Self.styled(doc.initial)
+        v.attributedText = Self.styled(doc.initialText)
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
         tap.delegate = context.coordinator
         v.addGestureRecognizer(tap)
@@ -456,6 +563,7 @@ struct NoteText: UIViewRepresentable {
 
     func updateUIView(_ v: UITextView, context: Context) {
         context.coordinator.openLink = openLink
+        v.isEditable = doc.isReady
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(doc: doc, openLink: openLink) }
@@ -477,7 +585,7 @@ struct NoteText: UIViewRepresentable {
 
         func textViewShouldBeginEditing(_ v: UITextView) -> Bool {
             defer { linkTapped = false }
-            return !linkTapped
+            return !linkTapped && MainActor.assumeIsolated { doc.isReady }
         }
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }

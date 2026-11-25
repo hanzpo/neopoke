@@ -4,8 +4,11 @@ import SwiftUI
 /// conversation with neo.
 struct ChannelsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
     @State private var channels: [Channel] = LastSeen.load("channels") ?? []
     @State private var loaded = LastSeen.load("channels", as: [Channel].self) != nil
+    @State private var error: String?
+    @State private var health = FetchHealth()
 
     var body: some View {
         @Bindable var model = model
@@ -13,6 +16,20 @@ struct ChannelsView: View {
             VStack(spacing: 0) {
                 ScreenHeader(title: "Chat") { EmptyView() }
                 List {
+                    if let error {
+                        ErrorRow(error)
+                    }
+                    if !loaded && channels.isEmpty && error == nil {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                            Spacer()
+                        }
+                        .plainRow(top: 36, horizontal: 20)
+                    } else if loaded && channels.isEmpty && error == nil {
+                        Text("No channels yet.").font(.inter(15)).foregroundStyle(Color.text3)
+                            .plainRow(top: 24, horizontal: 20)
+                    }
                     ForEach(channels) { c in
                         Button { model.chatPath.append(c.ref) } label: { ChannelRow(channel: c) }
                             .buttonStyle(.plain)
@@ -27,9 +44,11 @@ struct ChannelsView: View {
             }
             .background(Color.bg)
             .toolbar(.hidden, for: .navigationBar)
+            .enableInteractivePop()
             .navigationDestination(for: ChannelRef.self) { ChatView(channel: $0) }
-            // Polls only while the list is on screen; a pushed conversation polls itself.
-            .task {
+            // Polls only while the list is on screen and active; a pushed conversation polls itself.
+            .task(id: "\(phase == .active)-\(model.tab == "chat")-\(model.chatPath.isEmpty)") {
+                guard phase == .active, model.tab == "chat", model.chatPath.isEmpty else { return }
                 while !Task.isCancelled {
                     await load()
                     try? await Task.sleep(for: .seconds(4))
@@ -41,20 +60,31 @@ struct ChannelsView: View {
     }
 
     private func load() async {
-        guard let api = model.api, let c = try? await api.channels() else { return }
-        // The first fetch replaces the cached list in place; only later changes animate.
-        var t = Transaction()
-        t.disablesAnimations = !loaded
-        withTransaction(t) { channels = c }
-        LastSeen.save(c, "channels")
-        loaded = true
-        await prefetch(c, api: api)
+        guard let api = model.api else { return }
+        do {
+            let c = try await api.channels()
+            // The first fetch replaces the cached list in place; only later changes animate.
+            var t = Transaction()
+            t.disablesAnimations = !loaded
+            withTransaction(t) { channels = c }
+            LastSeen.save(c, "channels")
+            loaded = true
+            error = nil
+            health.ok()
+            await prefetch(c, api: api)
+        } catch APIError.signedOut {
+            model.signOut()
+        } catch {
+            if API.isCancellation(error) { return }
+            self.error = health.failed(error) ?? self.error
+        }
     }
 
     /// Keeps every conversation's messages cached while the list is up, so tapping into one
     /// opens on its messages, never an empty screen. Only conversations with something new.
     private func prefetch(_ list: [Channel], api: API) async {
         for c in list {
+            if Task.isCancelled { return }
             let cached = LastSeen.load("chat.\(c.id)", as: ChatState.self)
             guard cached == nil || cached?.turns.last?.ts != c.last?.ts else { continue }
             if let chat = try? await api.chat(room: c.id) { LastSeen.save(chat, "chat.\(c.id)") }
@@ -81,16 +111,22 @@ struct ChannelsView: View {
     private func muteButton(_ c: Channel) -> some View {
         Button(c.muted ? "Unmute" : "Mute", systemImage: c.muted ? "bell" : "bell.slash") {
             Task {
-                _ = try? await model.api?.mute(c.id, !c.muted)
-                await load()
+                do {
+                    try await model.api?.mute(c.id, !c.muted)
+                    await load()
+                } catch {
+                    if let msg = model.handleError(error) { model.show(msg) }
+                }
             }
         }
-        .tint(.bg3)
+        .tint(.swipeNeutral)
     }
 }
 
 private struct ChannelRow: View {
     let channel: Channel
+
+    private static let tagRegex = try! NSRegularExpression(pattern: #"^\[[^\]]+\]\s*"#)
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -120,7 +156,10 @@ private struct ChannelRow: View {
     private var preview: String {
         guard let last = channel.last else { return "" }
         var text = String(markdown(last.text).characters)
-        if let tag = text.range(of: #"^\[[^\]]+\]\s*"#, options: .regularExpression) { text.removeSubrange(tag) }
+        let range = NSRange(text.startIndex..., in: text)
+        if let m = Self.tagRegex.firstMatch(in: text, range: range), let r = Range(m.range, in: text) {
+            text.removeSubrange(r)
+        }
         text = text.split(whereSeparator: \.isNewline).joined(separator: " ")
         return last.role == "user" ? "You: \(text)" : text
     }

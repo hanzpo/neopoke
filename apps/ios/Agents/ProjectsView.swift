@@ -39,13 +39,25 @@ struct ProjectsView: View {
             VStack(spacing: 0) {
                 ScreenHeader(title: "Projects") {
                     HStack(spacing: 8) {
-                        RoundButton(icon: "arrow.clockwise", label: "Sync") {
-                            guard !syncing else { return }
-                            syncing = true
-                            Task {
-                                error = await model.syncProjects()
-                                syncing = false
+                        HeaderButtons {
+                            Button {
+                                guard !syncing else { return }
+                                syncing = true
+                                Task {
+                                    let err = await model.syncProjects()
+                                    error = err
+                                    syncing = false
+                                    model.show(err ?? "Synced projects")
+                                }
+                            } label: {
+                                if syncing {
+                                    ProgressView().controlSize(.small).frame(width: 44, height: 44)
+                                } else {
+                                    HeaderIcon(name: "arrow.clockwise")
+                                }
                             }
+                            .disabled(syncing)
+                            .accessibilityLabel(syncing ? "Syncing projects" : "Sync")
                         }
                         RoundButton(icon: "plus", label: "New repo") { creating = true }
                     }
@@ -92,7 +104,7 @@ struct ProjectsView: View {
                         let mine = tasks(for: p)
                         let live = mine.filter { $0.status.live || $0.status == .awaiting }.count
                         let backlog = mine.filter { $0.status == .backlog }.count
-                        Button { model.projectsPath.append(p.fullName) } label: {
+                        Button { model.projectsPath.append(.repo(p.fullName)) } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: p.private ? "lock.fill" : "folder.fill")
                                     .font(.system(size: 14)).foregroundStyle(Color.text3)
@@ -116,7 +128,9 @@ struct ProjectsView: View {
                                 Spacer(minLength: 8)
                                 HStack(spacing: 4) {
                                     if live > 0 { Pill(text: "\(live)") { PillDot(color: .tYellow) } }
-                                    if !p.openPrs.isEmpty { Pill(text: "\(p.openPrs.count) PR") { EmptyView() } }
+                                    if !p.openPrs.isEmpty {
+                                        Pill(text: "\(p.openPrs.count) PR\(p.openPrs.count == 1 ? "" : "s")") { EmptyView() }
+                                    }
                                     if backlog > 0 { Pill(text: "\(backlog)") { StatusIcon(status: .backlog, size: 10) } }
                                 }
                             }
@@ -128,8 +142,9 @@ struct ProjectsView: View {
                         .swipeActions {
                             Button(p.pinned ? "Unpin" : "Pin") {
                                 Task {
-                                    _ = await model.run { _ = try await $0.updateProject(p.fullName, pinned: !p.pinned) }
+                                    let err = await model.run(refreshTasks: false) { _ = try await $0.updateProject(p.fullName, pinned: !p.pinned) }
                                     await model.loadProjects()
+                                    if let err { model.show(err) }
                                 }
                             }
                             .tint(.tIndigo)
@@ -137,12 +152,22 @@ struct ProjectsView: View {
                     }
                 }
                 .plainList()
-                .refreshable { error = await model.syncProjects() }
+                .scrollDismissesKeyboard(.interactively)
+                .refreshable {
+                    let err = await model.syncProjects()
+                    error = err
+                    if let err { model.show(err) }
+                }
             }
             .background(Color.bg)
             .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: String.self) { ProjectDetailView(fullName: $0) }
-            .navigationDestination(for: Int.self) { TaskDetailView(id: $0) }
+            .enableInteractivePop()
+            .navigationDestination(for: ProjectRoute.self) { route in
+                switch route {
+                case .repo(let fullName): ProjectDetailView(fullName: fullName)
+                case .task(let id): TaskDetailView(id: id)
+                }
+            }
             .sheet(isPresented: $creating) { NewRepoSheet() }
             .task(id: model.projectsEpoch) { await model.loadProjects() }
         }
@@ -152,10 +177,19 @@ struct ProjectsView: View {
 struct ProjectDetailView: View {
     let fullName: String
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     @State private var draft = ""
     @State private var busy = false
     @State private var newTaskSheet = false
     @State private var showDone = false
+    @State private var prBusy: Int?
+    @State private var confirmPR: PendingPRAction?
+    @State private var deletingBacklog: AgentTask?
+
+    private struct PendingPRAction {
+        let pr: ProjectPR
+        let action: String // "merge" or "close"
+    }
 
     private var project: Project? {
         model.projects.first { $0.fullName.lowercased() == fullName.lowercased() }
@@ -177,8 +211,9 @@ struct ProjectDetailView: View {
                     HeaderButtons {
                         Button {
                             Task {
-                                _ = await model.run { _ = try await $0.updateProject(p.fullName, pinned: !p.pinned) }
+                                let err = await model.run(refreshTasks: false) { _ = try await $0.updateProject(p.fullName, pinned: !p.pinned) }
                                 await model.loadProjects()
+                                if let err { model.show(err) }
                             }
                         } label: {
                             HeaderIcon(name: p.pinned ? "pin.fill" : "pin")
@@ -193,10 +228,15 @@ struct ProjectDetailView: View {
                                 Button("Auto (EC2)") { setDefault(host: "") }
                                 ForEach(Host.all) { h in Button(h.name) { setDefault(host: h.id) } }
                             }
+                            Menu("Default agent: \(p.defaultAgent.isEmpty ? "Default" : model.agentName(p.defaultAgent))") {
+                                Button("Default") { setDefault(agent: "") }
+                                ForEach(model.agents) { a in Button(a.name) { setDefault(agent: a.id) } }
+                            }
                             Button("Refresh from GitHub", systemImage: "arrow.clockwise") {
                                 Task {
-                                    _ = await model.run { _ = try await $0.refreshProject(p.fullName) }
+                                    let err = await model.run(refreshTasks: false) { _ = try await $0.refreshProject(p.fullName) }
                                     await model.loadProjects()
+                                    model.show(err ?? "Refreshed \(p.name)")
                                 }
                             }
                         } label: {
@@ -216,7 +256,7 @@ struct ProjectDetailView: View {
                         if !p.description.isEmpty {
                             Text(p.description).font(.inter(14)).foregroundStyle(Color.text3)
                         }
-                        HStack(spacing: 6) {
+                        FlowLayout(spacing: 6) {
                             Pill(text: p.defaultBranch, mono: true) { Image(systemName: "arrow.triangle.branch").font(.system(size: 10)) }
                             ForEach(p.hosts, id: \.self) { h in
                                 let place = Host.all.first { $0.id == h }
@@ -230,7 +270,7 @@ struct ProjectDetailView: View {
                     if !live.isEmpty {
                         SectionLabel("Active agents").plainRow(top: 10, bottom: 4, horizontal: 20)
                         ForEach(live) { t in
-                            NavigationLink(value: t.id) { TaskCard(task: t) }
+                            NavigationLink(value: ProjectRoute.task(t.id)) { TaskCard(task: t) }
                                 .buttonStyle(.plain)
                                 .plainRow(top: 4, bottom: 4)
                         }
@@ -240,33 +280,46 @@ struct ProjectDetailView: View {
                         SectionLabel("Open pull requests").plainRow(top: 12, bottom: 4, horizontal: 20)
                         ForEach(p.openPrs) { pr in
                             HStack(spacing: 10) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("#\(pr.number) \(pr.title)").font(.inter(15, .medium)).foregroundStyle(Color.text1).lineLimit(2)
-                                    if let b = pr.branch {
-                                        Text(b).font(.mono(12)).foregroundStyle(Color.text3).lineLimit(1)
+                                Button {
+                                    if let url = URL(string: pr.url) { openURL(url) }
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("#\(pr.number) \(pr.title)").font(.inter(15, .medium)).foregroundStyle(Color.text1).lineLimit(2).multilineTextAlignment(.leading)
+                                        HStack(spacing: 6) {
+                                            if pr.state == "draft" {
+                                                Text("Draft")
+                                                    .font(.inter(11, .medium))
+                                                    .foregroundStyle(Color.text3)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(Color.ink(0.08), in: Capsule())
+                                            }
+                                            if let checks = pr.checks {
+                                                prCheckBadge(checks)
+                                            }
+                                            if let b = pr.branch {
+                                                Text(b).font(.mono(12)).foregroundStyle(Color.text3).lineLimit(1)
+                                            }
+                                        }
                                     }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
                                 }
-                                Spacer(minLength: 8)
-                                Button("Merge") {
-                                    Task {
-                                        let err = await model.run { _ = try await $0.mergePR(p.fullName, number: pr.number) }
-                                        await model.loadProjects()
-                                        model.show(err ?? "Merged #\(pr.number)")
-                                    }
+                                .buttonStyle(.plain)
+                                Button(prBusy == pr.number ? "…" : "Merge") {
+                                    confirmPR = PendingPRAction(pr: pr, action: "merge")
                                 }
                                 .buttonStyle(.bordered)
                                 .font(.inter(13, .medium))
+                                .disabled(prBusy != nil || pr.state == "draft")
                             }
                             .padding(.vertical, 6)
                             .plainRow(top: 4, bottom: 4, horizontal: 20)
                             .swipeActions {
                                 Button("Close", role: .destructive) {
-                                    Task {
-                                        let err = await model.run { _ = try await $0.closePR(p.fullName, number: pr.number) }
-                                        await model.loadProjects()
-                                        model.show(err ?? "Closed #\(pr.number)")
-                                    }
+                                    confirmPR = PendingPRAction(pr: pr, action: "close")
                                 }
+                                .disabled(prBusy != nil)
                             }
                         }
                     }
@@ -287,7 +340,7 @@ struct ProjectDetailView: View {
 
                     ForEach(backlog) { t in
                         HStack(spacing: 10) {
-                            NavigationLink(value: t.id) {
+                            NavigationLink(value: ProjectRoute.task(t.id)) {
                                 HStack(spacing: 10) {
                                     StatusIcon(status: .backlog, size: 15)
                                     Text(t.heading).font(.inter(15)).foregroundStyle(Color.text1).lineLimit(2)
@@ -311,12 +364,7 @@ struct ProjectDetailView: View {
                         .padding(.vertical, 4)
                         .plainRow(top: 4, bottom: 4, horizontal: 20)
                         .swipeActions {
-                            Button("Delete", role: .destructive) {
-                                Task {
-                                    let err = await model.run { try await $0.deleteTask(t.id) }
-                                    model.show(err ?? "Deleted #\(t.id)")
-                                }
-                            }
+                            Button("Delete", role: .destructive) { deletingBacklog = t }
                         }
                     }
 
@@ -332,7 +380,7 @@ struct ProjectDetailView: View {
                         .plainRow(top: 12, bottom: 4, horizontal: 20)
                         if showDone {
                             ForEach(done.prefix(15)) { t in
-                                NavigationLink(value: t.id) {
+                                NavigationLink(value: ProjectRoute.task(t.id)) {
                                     HStack(spacing: 10) {
                                         StatusIcon(status: t.status, size: 14)
                                         Text(t.heading).font(.inter(14)).foregroundStyle(Color.text2).lineLimit(1)
@@ -348,6 +396,13 @@ struct ProjectDetailView: View {
                     }
                 }
                 .plainList()
+                .scrollDismissesKeyboard(.interactively)
+                .refreshable {
+                    let err = await model.run(refreshTasks: false) { _ = try await $0.refreshProject(p.fullName) }
+                    await model.loadProjects()
+                    await model.refresh()
+                    if let err { model.show(err) }
+                }
             } else {
                 Text("Project not found").font(.inter(15)).foregroundStyle(Color.text3)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -355,16 +410,74 @@ struct ProjectDetailView: View {
         }
         .background(Color.bg)
         .toolbar(.hidden, for: .navigationBar)
+        .task { await model.loadAgents() }
         .sheet(isPresented: $newTaskSheet) {
             NewTaskView(initialRepo: project?.fullName)
         }
+        .confirmationDialog(
+            confirmPR.map { $0.action == "merge" ? "Squash and merge PR #\($0.pr.number)?" : "Close PR #\($0.pr.number) without merging?" } ?? "",
+            isPresented: Binding(get: { confirmPR != nil }, set: { if !$0 { confirmPR = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let pending = confirmPR, let p = project {
+                Button(pending.action == "merge" ? "Merge PR" : "Close PR", role: pending.action == "close" ? .destructive : nil) {
+                    confirmPR = nil
+                    runPRAction(p, pending)
+                }
+            }
+        }
+        .confirmationDialog(
+            deletingBacklog.map { "Delete backlog task #\($0.id)?" } ?? "",
+            isPresented: Binding(get: { deletingBacklog != nil }, set: { if !$0 { deletingBacklog = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                guard let t = deletingBacklog else { return }
+                deletingBacklog = nil
+                Task {
+                    let err = await model.run { try await $0.deleteTask(t.id) }
+                    model.show(err ?? "Deleted #\(t.id)")
+                }
+            }
+        }
     }
 
-    private func setDefault(host: String) {
+    @ViewBuilder private func prCheckBadge(_ checks: String) -> some View {
+        switch checks {
+        case "passing":
+            Label("Passing", systemImage: "checkmark.circle.fill").font(.inter(11, .medium)).foregroundStyle(Color.tGreen).labelStyle(.iconOnly)
+        case "failing":
+            Label("Failing", systemImage: "xmark.circle.fill").font(.inter(11, .medium)).foregroundStyle(Color.tRed).labelStyle(.iconOnly)
+        case "pending":
+            Label("Pending", systemImage: "clock.fill").font(.inter(11, .medium)).foregroundStyle(Color.tYellow).labelStyle(.iconOnly)
+        default:
+            EmptyView()
+        }
+    }
+
+    private func runPRAction(_ p: Project, _ pending: PendingPRAction) {
+        guard prBusy == nil else { return }
+        prBusy = pending.pr.number
+        Task {
+            let err = await model.run(refreshTasks: false) { api in
+                if pending.action == "merge" {
+                    _ = try await api.mergePR(p.fullName, number: pending.pr.number)
+                } else {
+                    _ = try await api.closePR(p.fullName, number: pending.pr.number)
+                }
+            }
+            await model.loadProjects()
+            prBusy = nil
+            model.show(err ?? (pending.action == "merge" ? "Merged #\(pending.pr.number)" : "Closed #\(pending.pr.number)"))
+        }
+    }
+
+    private func setDefault(host: String? = nil, agent: String? = nil) {
         guard let p = project else { return }
         Task {
-            _ = await model.run { _ = try await $0.updateProject(p.fullName, defaultHost: host) }
+            let err = await model.run(refreshTasks: false) { _ = try await $0.updateProject(p.fullName, defaultHost: host, defaultAgent: agent) }
             await model.loadProjects()
+            if let err { model.show(err) }
         }
     }
 
@@ -372,13 +485,17 @@ struct ProjectDetailView: View {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !busy else { return }
         busy = true
-        draft = ""
         Task {
             let err = await model.run {
                 _ = try await $0.create(goal: text, kind: "durable", host: p.defaultHost.isEmpty ? "ec2" : p.defaultHost, cwd: nil, agent: p.defaultAgent.isEmpty ? nil : p.defaultAgent, repo: p.fullName, backlog: true)
             }
             busy = false
-            if let err { model.show(err) }
+            if let err {
+                model.show(err)
+            } else {
+                draft = ""
+                model.show("Added to backlog")
+            }
         }
     }
 }
@@ -433,9 +550,15 @@ struct NewRepoSheet: View {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !n.isEmpty, !busy else { return }
         busy = true
+        error = nil
         Task {
-            let err = await model.run { api in
-                _ = try await api.createProject(
+            guard let api = model.api else {
+                busy = false
+                error = "Signed out"
+                return
+            }
+            do {
+                let res = try await api.createProject(
                     name: n,
                     description: desc.trimmingCharacters(in: .whitespacesAndNewlines),
                     isPrivate: isPrivate,
@@ -443,10 +566,24 @@ struct NewRepoSheet: View {
                     goal: goal.trimmingCharacters(in: .whitespacesAndNewlines),
                     backlog: backlog
                 )
+                await model.loadProjects()
+                if res.task != nil { await model.refresh() }
+                busy = false
+                if let taskErr = res.taskError, !taskErr.isEmpty {
+                    model.show(taskErr)
+                }
+                dismiss()
+                if let createdTask = res.task {
+                    model.projectsPath = [.repo(res.project.fullName), .task(createdTask.id)]
+                } else {
+                    model.projectsPath = [.repo(res.project.fullName)]
+                }
+            } catch {
+                busy = false
+                if let msg = model.handleError(error) {
+                    self.error = msg
+                }
             }
-            await model.loadProjects()
-            busy = false
-            if let err { error = err } else { dismiss() }
         }
     }
 }

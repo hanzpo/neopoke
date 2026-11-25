@@ -5,6 +5,19 @@ import Security
 import SwiftUI
 import UIKit
 
+/// Routes pushed inside the Projects tab's NavigationStack.
+enum ProjectRoute: Hashable {
+    case repo(String)
+    case task(Int)
+}
+
+/// Explicit authentication state machine for device-token pairing.
+enum AuthState: Equatable {
+    case signedOut(error: String?)
+    case signingIn
+    case signedIn(token: String)
+}
+
 /// The device token lives in the Keychain. Signing in opens the board's pairing page in a
 /// Safari sheet: Hanz signs in with Google there, the daemon mints a token for this device,
 /// and the page hands it back through agents://auth.
@@ -34,21 +47,42 @@ enum Keychain {
 
 final class AuthPresenter: NSObject, ASWebAuthenticationPresentationContextProviding {
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? ASPresentationAnchor()
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let window = scenes.compactMap(\.keyWindow).first ?? scenes.first?.windows.first {
+            return window
+        }
+        return UIWindow(windowScene: scenes[0])
     }
 }
 
 @MainActor @Observable
 final class AppModel {
-    var token: String? = {
+    var authState: AuthState = {
         #if DEBUG
         // Simulator testing: `-demo YES` shows sample data with no daemon.
-        if Demo.on { return "dev_demo" }
+        if Demo.on { return .signedIn(token: "dev_demo") }
         // Simulator testing: `simctl launch ... -deviceToken dev_...` skips the Safari sign-in.
-        if let t = UserDefaults.standard.string(forKey: "deviceToken"), t.hasPrefix("dev_") { return t }
+        if let t = UserDefaults.standard.string(forKey: "deviceToken"), t.hasPrefix("dev_") { return .signedIn(token: t) }
         #endif
-        return Keychain.read()
+        if let t = Keychain.read() { return .signedIn(token: t) }
+        return .signedOut(error: nil)
     }()
+
+    var token: String? {
+        if case .signedIn(let t) = authState { return t }
+        return nil
+    }
+
+    var isSigningIn: Bool {
+        if case .signingIn = authState { return true }
+        return false
+    }
+
+    var authError: String? {
+        if case .signedOut(let e) = authState { return e }
+        return nil
+    }
+
     /// The last tasks fetched, kept on the phone so a launch shows the board at once
     /// instead of an empty list that fills in a moment later.
     var tasks: [AgentTask] = LastSeen.load("tasks") ?? []
@@ -58,7 +92,7 @@ final class AppModel {
     /// Synced GitHub repositories from the project index.
     var projects: [Project] = LastSeen.load("projects") ?? []
     var projectsEpoch = 0
-    var projectsPath: [String] = []
+    var projectsPath: [ProjectRoute] = []
     var error: String?
     var loaded = LastSeen.load("tasks", as: [AgentTask].self) != nil
     /// the selected tab; a notification tap can switch it
@@ -172,7 +206,8 @@ final class AppModel {
     /// to do.md, shared by Today and Tasks
     var todos: Todos? = LastSeen.load("todos")
     var today: Today? = LastSeen.load("today")
-    var todoError: String?
+    var todosError: String?
+    var todayError: String?
     /// the daemon is pushing changes, so polls slow down
     var connected = false
     /// each running agent's latest line of output, from the stream
@@ -183,6 +218,7 @@ final class AppModel {
     var notesEpoch = 0
     var lastRefresh = Date.distantPast
     private var streamRetry = 0
+    private var tasksSeq = 0
     /// each feed counts its own misses, so one feed recovering can't hide another's outage
     private var tasksHealth = FetchHealth()
     private var todosHealth = FetchHealth()
@@ -192,49 +228,101 @@ final class AppModel {
 
     var api: API? { token.map(API.init) }
 
+    /// Central API error handler: signs out on 401, suppresses cancellation noise, returns message otherwise.
+    @discardableResult
+    func handleError(_ error: Error) -> String? {
+        if let e = error as? APIError, case .signedOut = e {
+            signOut()
+            return nil
+        }
+        if API.isCancellation(error) { return nil }
+        return error.localizedDescription
+    }
+
     func signIn() {
+        guard case .signedOut = authState else { return }
+        authState = .signingIn
         var url = URLComponents(url: Config.board, resolvingAgainstBaseURL: false)!
         url.queryItems = [URLQueryItem(name: "pair", value: UIDevice.current.name)]
         let session = ASWebAuthenticationSession(url: url.url!, callback: .customScheme("agents")) { [weak self] callback, err in
             Task { @MainActor in
                 guard let self else { return }
+                self.authSession = nil
                 if let callback, let token = URLComponents(url: callback, resolvingAgainstBaseURL: false)?
                     .queryItems?.first(where: { $0.name == "token" })?.value, token.hasPrefix("dev_") {
                     Keychain.write(token)
-                    self.token = token
+                    self.authState = .signedIn(token: token)
                     self.error = nil
-                    await self.refresh()
-                } else if let err, (err as? ASWebAuthenticationSessionError)?.code != .canceledLogin {
-                    self.error = err.localizedDescription
+                } else if let err {
+                    if (err as? ASWebAuthenticationSessionError)?.code == .canceledLogin {
+                        self.authState = .signedOut(error: nil)
+                    } else {
+                        self.authState = .signedOut(error: err.localizedDescription)
+                    }
+                } else {
+                    self.authState = .signedOut(error: "Sign-in returned an invalid callback. Please try again.")
                 }
             }
         }
         session.presentationContextProvider = presenter
         session.prefersEphemeralWebBrowserSession = false
         authSession = session
-        session.start()
+        if !session.start() {
+            authSession = nil
+            authState = .signedOut(error: "Couldn't open the sign-in page.")
+        }
     }
 
     func signOut() {
         Keychain.write(nil)
-        token = nil
+        authSession?.cancel()
+        authSession = nil
+        authState = .signedOut(error: nil)
         tasks = []
+        projects = []
         todos = nil
         today = nil
         usage = nil
         agents = []
+        lines = [:]
+        connected = false
+        streamRetry = 0
+        jobsReview = 0
+        codeWanted = 0
         loaded = false
+        toast = nil
+        error = nil
+        todosError = nil
+        todayError = nil
+        boardPath = []
+        projectsPath = []
+        todayPath = []
+        tasksPath = []
+        notesPath = []
+        chatPath = []
+        jobsPath = []
+        settingsPath = []
+        openTask = nil
+        openChannel = nil
+        browserTab = nil
+        browserFull = false
+        channelOnScreen = nil
+        lastRefresh = .distantPast
+        tasksSeq += 1
         tasksHealth = FetchHealth()
         todosHealth = FetchHealth()
         todayHealth = FetchHealth()
         LastSeen.clear()
+        PictureCache.clear()
     }
 
     func refresh() async {
         guard let api else { return }
-        lastRefresh = Date()
+        tasksSeq += 1
+        let seq = tasksSeq
         do {
             let fetched = try await api.tasks()
+            guard seq == tasksSeq, token != nil else { return }
             // The first fetch replaces what was cached in place; only later changes animate.
             var t = Transaction()
             t.disablesAnimations = !loaded
@@ -243,23 +331,44 @@ final class AppModel {
             error = nil
             tasksHealth.ok()
             loaded = true
+            lastRefresh = Date()
         } catch APIError.signedOut {
             signOut()
+            return
         } catch {
+            if API.isCancellation(error) { return }
             self.error = tasksHealth.failed(error) ?? self.error
         }
-        usage = try? await api.usage()
+    }
+
+    func loadUsage() async -> String? {
+        guard let api else { return "Signed out" }
+        do {
+            usage = try await api.usage()
+            return nil
+        } catch {
+            return handleError(error)
+        }
     }
 
     func loadAgents() async {
-        guard agents.isEmpty, let api, let a = try? await api.agents() else { return }
-        agents = a
+        guard agents.isEmpty, let api else { return }
+        do {
+            agents = try await api.agents()
+        } catch {
+            handleError(error)
+        }
     }
 
     func loadProjects() async {
-        guard let api, let p = try? await api.projects() else { return }
-        projects = p
-        LastSeen.save(p, "projects")
+        guard let api else { return }
+        do {
+            let p = try await api.projects()
+            projects = p
+            LastSeen.save(p, "projects")
+        } catch {
+            handleError(error)
+        }
     }
 
     func syncProjects() async -> String? {
@@ -270,7 +379,7 @@ final class AppModel {
             LastSeen.save(p, "projects")
             return nil
         } catch {
-            return error.localizedDescription
+            return handleError(error)
         }
     }
 
@@ -278,15 +387,15 @@ final class AppModel {
         agents.first { $0.id == id }?.name ?? ["claude": "Claude", "codex": "Codex", "opencode": "OpenCode"][id] ?? id.capitalized
     }
 
-    /// Run `body` and refresh; returns the error text, if any, for a toast.
-    func run(_ body: (API) async throws -> Void) async -> String? {
+    /// Run `body` and optionally refresh tasks; returns the error text, if any, for a toast.
+    func run(refreshTasks: Bool = true, _ body: (API) async throws -> Void) async -> String? {
         guard let api else { return "Signed out" }
         do {
             try await body(api)
-            await refresh()
+            if refreshTasks { await refresh() }
             return nil
         } catch {
-            return error.localizedDescription
+            return handleError(error)
         }
     }
 
@@ -299,10 +408,24 @@ final class AppModel {
         var tick = 0
         while !Task.isCancelled {
             guard let api else { return }
-            if tick % 6 == 0, let j = try? await api.jobs() { jobsReview = j.jobs.filter { $0.stage == "review" }.count }
-            if let l = try? await api.logins() { codeWanted = l.sites.filter(\.waitingForCode).count }
+            if tick % 2 == 0 {
+                do {
+                    let j = try await api.jobs()
+                    jobsReview = j.jobs.filter { $0.stage == "review" }.count
+                } catch {
+                    handleError(error)
+                    if token == nil { return }
+                }
+            }
+            do {
+                let l = try await api.logins()
+                codeWanted = l.sites.filter(\.waitingForCode).count
+            } catch {
+                handleError(error)
+                if token == nil { return }
+            }
             tick += 1
-            try? await Task.sleep(for: .seconds(10))
+            try? await Task.sleep(for: .seconds(30))
         }
     }
 
@@ -340,6 +463,7 @@ final class AppModel {
             Task { await refresh() }
             todosEpoch += 1
         case "tasks":
+            tasksSeq += 1
             var byId = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             for t in p.tasks ?? [] { byId[t.id] = t }
             tasks = byId.values.sorted { $0.id > $1.id }
@@ -351,7 +475,6 @@ final class AppModel {
             notesEpoch += 1
         case "projects":
             projectsEpoch += 1
-            Task { await loadProjects() }
         default:
             break
         }
@@ -363,12 +486,13 @@ final class AppModel {
             let t = try await api.todos()
             todos = t
             LastSeen.save(t, "todos")
-            todoError = nil
+            todosError = nil
             todosHealth.ok()
         } catch APIError.signedOut {
             signOut()
         } catch {
-            todoError = todosHealth.failed(error) ?? todoError
+            if API.isCancellation(error) { return }
+            todosError = todosHealth.failed(error) ?? todosError
         }
     }
 
@@ -378,13 +502,14 @@ final class AppModel {
             let t = try await api.today()
             today = t
             LastSeen.save(t, "today")
-            todoError = nil
+            todayError = nil
             todayHealth.ok()
         } catch APIError.signedOut {
             signOut()
             return
         } catch {
-            todoError = todayHealth.failed(error) ?? todoError
+            if API.isCancellation(error) { return }
+            todayError = todayHealth.failed(error) ?? todayError
         }
         if todos == nil { await loadTodos() }
     }
@@ -409,13 +534,22 @@ final class AppModel {
 
     func editTodo(_ t: Todo, _ edit: [String: Any], optimistic: ((inout Todo) -> Void)? = nil) {
         if edit["delete"] as? Bool == true { return deleteTodo(t) }
+        let ticking = edit["tick"] as? Bool == true
         if let optimistic { withAnimation(.smooth(duration: 0.25)) { patch(t, optimistic) } }
-        Task {
-            do { try await api?.editTodo(t.target, edit) } catch { todoError = error.localizedDescription }
-            await reloadTodos()
-        }
-        if edit["tick"] as? Bool == true {
-            show("Done") { [weak self] in self?.editTodo(t, ["untick": true]) { $0.done = false } }
+        Task { [weak self] in
+            guard let self, let api = self.api else { return }
+            do {
+                try await api.editTodo(t.target, edit)
+                if ticking {
+                    self.show("Done") { [weak self] in self?.editTodo(t, ["untick": true]) { $0.done = false } }
+                }
+            } catch {
+                if let msg = self.handleError(error) {
+                    self.todosError = msg
+                    self.show(msg)
+                }
+            }
+            await self.reloadTodos()
         }
     }
 
@@ -425,21 +559,27 @@ final class AppModel {
             todos?.items.removeAll { $0.key == t.key }
             today?.todos.removeAll { $0.key == t.key }
         }
-        Task {
-            guard let api else { return }
+        Task { [weak self] in
+            guard let self, let api = self.api else { return }
             let before = try? await api.note(t.path)
             do { try await api.editTodo(t.target, ["delete": true]) } catch {
-                todoError = error.localizedDescription
-                await reloadTodos()
+                if let msg = self.handleError(error) {
+                    self.todosError = msg
+                    self.show(msg)
+                }
+                await self.reloadTodos()
                 return
             }
-            await reloadTodos()
+            await self.reloadTodos()
             let after = try? await api.note(t.path)
-            guard let before, let after else { return show("Deleted") }
-            show("Deleted") { [weak self] in
+            guard let before, let after else { return self.show("Deleted") }
+            self.show("Deleted") { [weak self] in
                 Task {
                     do { _ = try await api.saveNote(t.path, base: after.text, version: after.version, text: before.text) } catch {
-                        self?.todoError = error.localizedDescription
+                        if let msg = self?.handleError(error) {
+                            self?.todosError = msg
+                            self?.show(msg)
+                        }
                     }
                     await self?.reloadTodos()
                 }
@@ -483,10 +623,12 @@ final class AppModel {
                 if let fresh = same(t) {
                     do {
                         try await api.moveTodo(fresh.target, list: list, before: before.flatMap(same)?.target, version: todos?.version)
-                    } catch { todoError = error.localizedDescription }
+                    } catch {
+                        if let msg = handleError(error) { todosError = msg }
+                    }
                 }
             } catch {
-                todoError = error.localizedDescription
+                if let msg = handleError(error) { todosError = msg }
             }
             await reloadTodos()
         }
@@ -500,7 +642,9 @@ final class AppModel {
             todos?.items = Self.relocated(d.items, t, to: list, before: nil)
         }
         Task {
-            do { try await api?.editTodo(t.target, ["move_under": list]) } catch { todoError = error.localizedDescription }
+            do { try await api?.editTodo(t.target, ["move_under": list]) } catch {
+                if let msg = handleError(error) { todosError = msg }
+            }
             await reloadTodos()
         }
     }
@@ -531,7 +675,9 @@ final class AppModel {
             todos = d
         }
         Task {
-            do { _ = try await api?.lists(op, name: name, to: to, before: before) } catch { todoError = error.localizedDescription }
+            do { _ = try await api?.lists(op, name: name, to: to, before: before) } catch {
+                if let msg = handleError(error) { todosError = msg }
+            }
             await reloadTodos()
         }
     }
@@ -544,7 +690,10 @@ final class AppModel {
                 let archived = try await api?.archiveMail(id) ?? false
                 show(archived ? "Archived" : "Removed from Home")
             } catch {
-                todoError = error.localizedDescription
+                if let msg = handleError(error) {
+                    todayError = msg
+                    show(msg)
+                }
                 await loadToday()
             }
         }
@@ -553,7 +702,12 @@ final class AppModel {
     func runTodo(_ t: Todo) {
         patch(t) { $0.task = LinkedTask(id: 0, status: .queued, kind: nil, title: nil, progress: nil) }
         Task {
-            do { try await api?.runTodo(t.target) } catch { todoError = error.localizedDescription }
+            do { try await api?.runTodo(t.target) } catch {
+                if let msg = handleError(error) {
+                    todosError = msg
+                    show(msg)
+                }
+            }
             await reloadTodos()
             await refresh()
         }
@@ -564,7 +718,10 @@ final class AppModel {
         guard !text.isEmpty else { return }
         Task {
             do { try await api?.addTodo(text, under: under.isEmpty ? nil : under, fields: due.map { ["due": $0] }) } catch {
-                todoError = error.localizedDescription
+                if let msg = handleError(error) {
+                    todosError = msg
+                    show(msg)
+                }
             }
             await reloadTodos()
         }
@@ -576,22 +733,63 @@ final class AppModel {
     }
 }
 
-/// What the app last showed, kept in UserDefaults so the next launch opens on it while
-/// fresh data loads. Cleared on sign-out.
+/// What the app last showed, cached as JSON files in `cachesDirectory/LastSeen` with an LRU
+/// cap of 20 entries so UserDefaults stays small. Cleared on sign-out.
 enum LastSeen {
-    private static let prefix = "lastSeen."
+    private static let legacyPrefix = "lastSeen."
+    private static let maxEntries = 20
+    private static let decoder = JSONDecoder()
+    private static let encoder = JSONEncoder()
+
+    private static var dir: URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("LastSeen", isDirectory: true)
+    }
+
+    private static func fileURL(for key: String) -> URL {
+        let safe = key.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: ".-_")))
+            ?? String(key.hashValue)
+        return dir.appendingPathComponent("\(safe).json")
+    }
 
     static func load<T: Decodable>(_ key: String, as type: T.Type = T.self) -> T? {
-        guard let data = UserDefaults.standard.data(forKey: prefix + key) else { return nil }
-        return try? JSONDecoder().decode(T.self, from: data)
+        let url = fileURL(for: key)
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        return try? decoder.decode(T.self, from: data)
     }
 
     static func save<T: Encodable>(_ value: T, _ key: String) {
-        if let data = try? JSONEncoder().encode(value) { UserDefaults.standard.set(data, forKey: prefix + key) }
+        guard let data = try? encoder.encode(value) else { return }
+        let fm = FileManager.default
+        let folder = dir
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = fileURL(for: key)
+        try? data.write(to: url, options: .atomic)
+        prune(in: folder)
+    }
+
+    private static func prune(in folder: URL) {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: folder,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ), urls.count > maxEntries else { return }
+        let sorted = urls.sorted { a, b in
+            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return da > db
+        }
+        for stale in sorted.dropFirst(maxEntries) {
+            try? fm.removeItem(at: stale)
+        }
     }
 
     static func clear() {
-        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+        try? FileManager.default.removeItem(at: dir)
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(legacyPrefix) {
             UserDefaults.standard.removeObject(forKey: key)
         }
     }
@@ -606,6 +804,7 @@ struct FetchHealth {
 
     /// The text to show for this failure, or nil to stay quiet for now.
     mutating func failed(_ error: Error) -> String? {
+        if API.isCancellation(error) { return nil }
         guard let e = error as? APIError, case .unreachable = e else { return error.localizedDescription }
         misses += 1
         return misses >= 3 ? error.localizedDescription : nil

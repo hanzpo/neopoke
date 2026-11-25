@@ -22,6 +22,7 @@ struct SettingsView: View {
     @State private var list: [Setting]?
     @State private var error: String?
     @State private var errors: [String: String] = [:]
+    @State private var confirmSignOut = false
 
     var body: some View {
         @Bindable var model = model
@@ -43,12 +44,29 @@ struct SettingsView: View {
                         .buttonStyle(.plain)
                         .plainRow(horizontal: 20)
                     }
+                    Button { confirmSignOut = true } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "rectangle.portrait.and.arrow.right").font(.system(size: 15, weight: .medium))
+                            Text("Sign out").font(.inter(16, .medium))
+                            Spacer(minLength: 0)
+                        }
+                        .foregroundStyle(Color.tRed)
+                        .frame(height: 48)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .plainRow(top: 16, horizontal: 20)
                 }
                 .plainList()
+                .refreshable { await load() }
             }
             .background(Color.bg)
             .toolbar(.hidden, for: .navigationBar)
+            .enableInteractivePop()
             .navigationDestination(for: String.self) { name in page(name) }
+            .confirmationDialog("Sign out of Neopoke?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                Button("Sign out", role: .destructive) { model.signOut() }
+            }
         }
         .task { await load() }
     }
@@ -59,7 +77,9 @@ struct SettingsView: View {
             list = try await api.settings()
             error = nil
         } catch {
-            self.error = error.localizedDescription
+            if let msg = model.handleError(error) {
+                self.error = msg
+            }
         }
     }
 
@@ -75,6 +95,7 @@ struct SettingsView: View {
         return VStack(spacing: 0) {
             PageHeader(title: name) { EmptyView() }
             List {
+                if let error { ErrorRow(error) }
                 if name == "Appearance" {
                     row(label: "Theme", description: nil, inline: false) {
                         FilterPills(items: ["System", "Dark", "Light"], selection: Binding(get: { model.theme }, set: { model.theme = $0 }), compact: true)
@@ -85,6 +106,17 @@ struct SettingsView: View {
                         ClaudeLogin()
                     }
                 }
+                if name != "Appearance" && list == nil && error == nil {
+                    HStack {
+                        Spacer()
+                        ProgressView()
+                        Spacer()
+                    }
+                    .plainRow(top: 32, horizontal: 20)
+                } else if name != "Appearance" && name != "Agents" && list != nil && shown.isEmpty && error == nil {
+                    Text("No settings in this section.").font(.inter(15)).foregroundStyle(Color.text3)
+                        .plainRow(top: 20, horizontal: 20)
+                }
                 ForEach(shown) { s in
                     row(label: s.label ?? s.key, description: s.description, error: errors[s.key], inline: s.type == "boolean",
                         reset: s.overridden ? { reset(s) } : nil, resetTo: s.default?.shown) {
@@ -94,6 +126,7 @@ struct SettingsView: View {
             }
             .plainList()
             .scrollDismissesKeyboard(.interactively)
+            .refreshable { await load() }
         }
         .background { Color.bg.ignoresSafeArea() }
         .toolbar(.hidden, for: .navigationBar)
@@ -206,7 +239,9 @@ struct SettingsView: View {
                     await model.loadAgents()
                 }
             } catch {
-                errors[key] = error.localizedDescription
+                if let msg = model.handleError(error) {
+                    errors[key] = msg
+                }
             }
         }
     }

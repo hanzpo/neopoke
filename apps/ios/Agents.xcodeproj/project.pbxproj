@@ -8,11 +8,11 @@
 
 /* Begin PBXBuildFile section */
 		00DDE633AECC1F00E01BE029 /* JobsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBEC2F04C420FFB9C43E0A1B /* JobsView.swift */; };
-		4A1B2C3D4E5F60718293A4B5 /* ProjectsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B2C3D4E5F60718293A4B5C6 /* ProjectsView.swift */; };
 		1612BD8018A2B35B80EA3950 /* NewTaskView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D268B828FC21EEFB98F0272 /* NewTaskView.swift */; };
 		3C99BFA531A554EE354CD214 /* ProfileEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 321EE5D1313319DA560C7CFA /* ProfileEditor.swift */; };
 		425EF8076A6CA280B4231441 /* ChannelsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 059379DC30BD0EB8A95DF165 /* ChannelsView.swift */; };
 		474E8023F80A1672041AE414 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4EAA6CDC24B90D3F909261A /* Session.swift */; };
+		4FDBA319BF2D8974573B956A /* ProjectsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0FA20396AFEF634BC0C459C /* ProjectsView.swift */; };
 		584050FA9E089B07D8BEAED7 /* Demo.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF715CA4BC7296C9226B79E4 /* Demo.swift */; };
 		61A8B9B2E148D4DA6814AE53 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3780A3B96484ACA196E6BF06 /* API.swift */; };
 		6594F6B10435012EBC98F3A5 /* NotesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5192D2195781BA428C4879AA /* NotesView.swift */; };
@@ -58,8 +58,8 @@
 		B12732B9D5FBA15739C08E0E /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		D0C3B03AF9992EFD5017E022 /* DemoMore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoMore.swift; sourceTree = "<group>"; };
 		D4EAA6CDC24B90D3F909261A /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
+		E0FA20396AFEF634BC0C459C /* ProjectsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectsView.swift; sourceTree = "<group>"; };
 		EBEC2F04C420FFB9C43E0A1B /* JobsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JobsView.swift; sourceTree = "<group>"; };
-		5B2C3D4E5F60718293A4B5C6 /* ProjectsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectsView.swift; sourceTree = "<group>"; };
 		ED28B8AB68C64FC39758EB5A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		F26267A959EE55CB7795FF7A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		FF715CA4BC7296C9226B79E4 /* Demo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Demo.swift; sourceTree = "<group>"; };
@@ -94,7 +94,7 @@
 				2D268B828FC21EEFB98F0272 /* NewTaskView.swift */,
 				5192D2195781BA428C4879AA /* NotesView.swift */,
 				321EE5D1313319DA560C7CFA /* ProfileEditor.swift */,
-				5B2C3D4E5F60718293A4B5C6 /* ProjectsView.swift */,
+				E0FA20396AFEF634BC0C459C /* ProjectsView.swift */,
 				AEEA5FBC15604943564661CA /* Push.swift */,
 				90C402FB029411E07DA108B4 /* QuickAndChat.swift */,
 				D4EAA6CDC24B90D3F909261A /* Session.swift */,
@@ -210,7 +210,7 @@
 				1612BD8018A2B35B80EA3950 /* NewTaskView.swift in Sources */,
 				6594F6B10435012EBC98F3A5 /* NotesView.swift in Sources */,
 				3C99BFA531A554EE354CD214 /* ProfileEditor.swift in Sources */,
-				4A1B2C3D4E5F60718293A4B5 /* ProjectsView.swift in Sources */,
+				4FDBA319BF2D8974573B956A /* ProjectsView.swift in Sources */,
 				B29BAB35213FF7439EDD1565 /* Push.swift in Sources */,
 				96E22B10A7475E2BE4DE2067 /* QuickAndChat.swift in Sources */,
 				474E8023F80A1672041AE414 /* Session.swift in Sources */,
@@ -260,7 +260,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = RJ86S4S435;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -290,7 +290,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Agents/Agents.entitlements;
-				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_IDENTITY = "Apple Development";
 				INFOPLIST_FILE = Agents/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -337,7 +337,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = RJ86S4S435;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -374,7 +374,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Agents/Agents.entitlements;
-				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_IDENTITY = "";
 				INFOPLIST_FILE = Agents/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

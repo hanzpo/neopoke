@@ -348,21 +348,29 @@ struct SignInView: View {
             Button {
                 model.signIn()
             } label: {
-                Text("Continue with Google").font(.inter(15, .medium)).foregroundStyle(Color.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 44)
-                    .background(Color.tIndigo, in: Capsule())
+                HStack(spacing: 8) {
+                    if model.isSigningIn {
+                        ProgressView().tint(.white).controlSize(.small)
+                    }
+                    Text(model.isSigningIn ? "Signing in…" : "Continue with Google")
+                        .font(.inter(15, .medium)).foregroundStyle(Color.white)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background(Color.tIndigo.opacity(model.isSigningIn ? 0.6 : 1), in: Capsule())
             }
             .buttonStyle(.plain)
+            .disabled(model.isSigningIn)
             .padding(.top, 28)
-            if let e = model.error {
+            if let e = model.authError {
                 Text(e).font(.inter(13)).foregroundStyle(Color.tRed).multilineTextAlignment(.center)
                     .padding(.top, 14)
                     .transition(.opacity)
             }
         }
         .frame(maxWidth: 300)
-        .animation(.smooth, value: model.error)
+        .animation(.smooth, value: model.authError)
+        .animation(.smooth, value: model.isSigningIn)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.bg)
     }

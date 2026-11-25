@@ -95,8 +95,9 @@ struct Job: Codable, Identifiable, Hashable {
         case fillReport = "fill_report", fillError = "fill_error"
     }
 
+    private static let reportDecoder = JSONDecoder()
     var found: String { postedAt ?? foundAt }
-    var report: FillReport? { fillReport.isEmpty ? nil : try? JSONDecoder().decode(FillReport.self, from: Data(fillReport.utf8)) }
+    var report: FillReport? { fillReport.isEmpty ? nil : try? Self.reportDecoder.decode(FillReport.self, from: Data(fillReport.utf8)) }
 }
 
 struct FillRow: Codable, Hashable {
@@ -252,19 +253,23 @@ struct Project: Codable, Hashable, Identifiable {
     var homepageURL: URL? { homepage.isEmpty ? nil : URL(string: homepage) }
 }
 
+struct CreateProjectResponse: Decodable {
+    let project: Project
+    let task: AgentTask?
+    let taskError: String?
+}
+
 extension API {
     func jobs() async throws -> JobList { try await call("GET", "api/jobs", plain: true) }
     func projects() async throws -> [Project] { try await call("GET", "api/projects") }
     func syncProjects() async throws -> [Project] { try await call("POST", "api/projects/sync", [:], timeout: 60) }
-    func createProject(name: String, description: String?, isPrivate: Bool, defaultHost: String?, goal: String?, backlog: Bool) async throws -> Project {
-        struct R: Decodable { let project: Project }
+    func createProject(name: String, description: String?, isPrivate: Bool, defaultHost: String?, goal: String?, backlog: Bool) async throws -> CreateProjectResponse {
         var body: [String: Any?] = ["name": name, "description": description, "private": isPrivate, "pinned": true, "default_host": defaultHost, "host": defaultHost]
         if let goal, !goal.isEmpty {
             body["goal"] = goal
             body["backlog"] = backlog
         }
-        let r: R = try await call("POST", "api/projects", body, timeout: 45)
-        return r.project
+        return try await call("POST", "api/projects", body, timeout: 45)
     }
     func updateProject(_ fullName: String, pinned: Bool? = nil, defaultHost: String? = nil, defaultAgent: String? = nil) async throws -> Project {
         var body: [String: Any?] = [:]
@@ -332,9 +337,9 @@ extension API {
     }
     /// Opens Claude Code's login in a window on `host`; returns the command that attaches to it.
     func openLogin(_ host: String) async throws -> String {
-        struct R: Decodable { let attach: String }
+        struct R: Decodable { let command: String }
         let r: R = try await call("POST", "api/agents/login", ["host": host], timeout: 60)
-        return r.attach
+        return r.command
     }
 
     func browserTabs() async throws -> [BrowserTab] { try await call("GET", "api/browser/tabs", plain: true) }
@@ -356,7 +361,12 @@ extension API {
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let data: Data, res: URLResponse
-        do { (data, res) = try await URLSession.shared.data(for: req) } catch { throw APIError.unreachable }
+        do {
+            (data, res) = try await URLSession.shared.data(for: req)
+        } catch {
+            if Self.isCancellation(error) { throw error }
+            throw APIError.unreachable
+        }
         let code = (res as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 { throw APIError.signedOut }
         if code == 404 { return nil }

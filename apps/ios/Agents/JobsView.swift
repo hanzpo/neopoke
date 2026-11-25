@@ -39,6 +39,8 @@ final class JobsStore {
     var error: String?
     weak var model: AppModel?
     private var health = FetchHealth()
+    /// Jobs with an in-flight local mutation; background polls preserve their local copy.
+    private var inFlight: [Int: Int] = [:]
 
     func next(_ j: Job) -> [String] { moves[j.stage] ?? [] }
 
@@ -46,12 +48,19 @@ final class JobsStore {
         guard let api = model?.api else { return }
         do {
             let r = try await api.jobs()
-            jobs = r.jobs
+            let existing = Dictionary((jobs ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            jobs = r.jobs.map { fetched in
+                if (inFlight[fetched.id] ?? 0) > 0, let local = existing[fetched.id] { return local }
+                return fetched
+            }
             moves = r.moves
-            model?.jobsReview = r.jobs.filter { $0.stage == "review" }.count
+            model?.jobsReview = (jobs ?? r.jobs).filter { $0.stage == "review" }.count
             error = nil
             health.ok()
+        } catch APIError.signedOut {
+            model?.signOut()
         } catch {
+            if API.isCancellation(error) { return }
             self.error = health.failed(error) ?? self.error
         }
     }
@@ -60,23 +69,35 @@ final class JobsStore {
         if let i = jobs?.firstIndex(where: { $0.id == j.id }) { jobs?[i] = j }
     }
 
+    private func beginMutation(_ id: Int) {
+        inFlight[id, default: 0] += 1
+    }
+
+    private func endMutation(_ id: Int) {
+        let next = (inFlight[id] ?? 1) - 1
+        if next <= 0 { inFlight.removeValue(forKey: id) } else { inFlight[id] = next }
+    }
+
     func move(_ j: Job, _ stage: String) {
         let before = j.stage
         var moved = j
         moved.stage = stage
+        beginMutation(j.id)
         withAnimation(.smooth(duration: 0.25)) { patch(moved) }
-        Task {
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.endMutation(j.id) }
             do {
-                guard let api = model?.api else { return }
-                patch(try await api.moveJob(j.id, stage))
-                let undo: (() -> Void)? = (moves[stage] ?? []).contains(before) ? { [weak self] in
+                guard let api = self.model?.api else { return }
+                self.patch(try await api.moveJob(j.id, stage))
+                let undo: (() -> Void)? = (self.moves[stage] ?? []).contains(before) ? { [weak self] in
                     guard let self, let now = self.jobs?.first(where: { $0.id == j.id }) else { return }
                     self.move(now, before)
                 } : nil
-                model?.show("\(j.company): \(stageName(stage))", undo: undo)
+                self.model?.show("\(j.company): \(stageName(stage))", undo: undo)
             } catch {
-                patch(j)
-                model?.show(error.localizedDescription)
+                self.patch(j)
+                if let msg = self.model?.handleError(error) { self.model?.show(msg) }
             }
         }
     }
@@ -84,14 +105,16 @@ final class JobsStore {
     func fill(_ j: Job) {
         var f = j
         f.stage = "filling"
+        beginMutation(j.id)
         patch(f)
         Task {
+            defer { endMutation(j.id) }
             do {
                 guard let api = model?.api else { return }
                 patch(try await api.fillJob(j.id))
             } catch {
                 patch(j)
-                model?.show(error.localizedDescription)
+                if let msg = model?.handleError(error) { model?.show(msg) }
             }
         }
     }
@@ -99,14 +122,16 @@ final class JobsStore {
     func edit(_ j: Job, _ change: [String: Any], optimistic: (inout Job) -> Void) {
         var e = j
         optimistic(&e)
+        beginMutation(j.id)
         patch(e)
         Task {
+            defer { endMutation(j.id) }
             do {
                 guard let api = model?.api else { return }
                 patch(try await api.editJob(j.id, change))
             } catch {
                 patch(j)
-                model?.show(error.localizedDescription)
+                if let msg = model?.handleError(error) { model?.show(msg) }
             }
         }
     }
@@ -114,6 +139,7 @@ final class JobsStore {
 
 struct JobsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
     @State private var store = JobsStore()
     @State private var tab: String = {
         #if DEBUG
@@ -167,6 +193,7 @@ struct JobsView: View {
             }
             .background(Color.bg)
             .toolbar(.hidden, for: .navigationBar)
+            .enableInteractivePop()
             .navigationDestination(for: Int.self) { JobDetail(id: $0, store: store) }
             .sheet(isPresented: $adding) {
                 AddJob { job, made in
@@ -178,8 +205,9 @@ struct JobsView: View {
                 }
             }
         }
-        .task {
+        .task(id: "\(phase == .active)-\(model.tab == "jobs")-\(tab == "Pipeline" || !model.jobsPath.isEmpty)") {
             store.model = model
+            guard phase == .active, model.tab == "jobs", (tab == "Pipeline" || !model.jobsPath.isEmpty) else { return }
             while !Task.isCancelled {
                 await store.load()
                 try? await Task.sleep(for: .seconds(5))
@@ -370,7 +398,9 @@ struct AddJob: View {
                 let (j, made) = try await api.addJob(url: url.trimmingCharacters(in: .whitespaces), title: title.isEmpty ? nil : title)
                 added(j, made)
             } catch {
-                self.error = error.localizedDescription
+                if let msg = model.handleError(error) {
+                    self.error = msg
+                }
             }
         }
     }
@@ -395,20 +425,33 @@ struct JobDetail: View {
             .toolbar(.hidden, for: .navigationBar)
             .task(id: job?.stage) { await load() }
             .onAppear { notes = job?.notes ?? "" }
+            .onChange(of: job?.id) {
+                if !editingNotes, notes.isEmpty, let n = job?.notes { notes = n }
+            }
             .onChange(of: editingNotes) { saveNotes() }
+            .onDisappear { saveNotes(force: true) }
             .sensoryFeedback(.success, trigger: job?.stage ?? "") { _, new in ["review", "applied"].contains(new) }
     }
 
     private func load() async {
         guard let api = model.api else { return }
-        history = (try? await api.job(id)) ?? []
-        if let j = job, j.ats == "workday", let p = try? await api.jobProfile() {
-            account = p.accounts?.first { j.url.contains($0.host) }
+        do {
+            history = try await api.job(id)
+        } catch {
+            model.handleError(error)
+        }
+        if let j = job, j.ats == "workday" {
+            do {
+                let p = try await api.jobProfile()
+                account = p.accounts?.first { j.url.contains($0.host) }
+            } catch {
+                model.handleError(error)
+            }
         }
     }
 
-    private func saveNotes() {
-        guard !editingNotes, let j = job, notes != j.notes else { return }
+    private func saveNotes(force: Bool = false) {
+        guard (force || !editingNotes), let j = job, notes != j.notes else { return }
         let n = notes
         store.edit(j, ["notes": n]) { $0.notes = n }
     }

@@ -176,22 +176,24 @@ struct AgentKind: Codable, Identifiable, Hashable {
 struct Usage: Decodable {
     struct Window: Decodable {
         let usedPercentage: Double
-        let resetsAt: Double
-        let windowMinutes: Int
+        let resetsAt: Double?
+        let windowMinutes: Double?
 
         var label: String {
-            switch windowMinutes {
-            case 1440: "Day"
-            case 10080: "Week"
-            case 43200: "Month"
-            case let m where m % 1440 == 0: "\(m / 1440) days"
-            case let m where m >= 60: "\(Int((Double(m) / 60).rounded())) hours"
-            case let m: "\(m) minutes"
+            let m = Int((windowMinutes ?? 0).rounded())
+            switch m {
+            case ..<1: return "Window"
+            case 1440: return "Day"
+            case 10080: return "Week"
+            case 43200: return "Month"
+            case let m where m % 1440 == 0: return "\(m / 1440) days"
+            case let m where m >= 60: return "\(Int((Double(m) / 60).rounded())) hours"
+            default: return "\(m) minutes"
             }
         }
     }
     struct Agent { let id: String; let windows: [Window]; let at: String? }
-    struct GoWindow: Codable { let percent: Double; let resetsAt: String }
+    struct GoWindow: Codable { let percent: Double; let resetsAt: String? }
     struct Go: Codable { let rolling: GoWindow?; let weekly: GoWindow?; let monthly: GoWindow? }
     let agents: [Agent]
     let go: Go?
@@ -208,7 +210,8 @@ struct Usage: Decodable {
         go = try? c.decodeIfPresent(Go.self, forKey: Key(stringValue: "go"))
         agents = c.allKeys.filter { $0.stringValue != "go" }.compactMap { key in
             guard let a = try? c.nestedContainer(keyedBy: Key.self, forKey: key) else { return nil }
-            let windows = a.allKeys.compactMap { try? a.decode(Window.self, forKey: $0) }.sorted { $0.windowMinutes < $1.windowMinutes }
+            let windows = a.allKeys.compactMap { try? a.decode(Window.self, forKey: $0) }
+                .sorted { ($0.windowMinutes ?? .greatestFiniteMagnitude) < ($1.windowMinutes ?? .greatestFiniteMagnitude) }
             return Agent(id: key.stringValue, windows: windows, at: try? a.decode(String.self, forKey: Key(stringValue: "at")))
         }
     }
@@ -353,6 +356,12 @@ struct API {
 
     private static let plainDecoder = JSONDecoder()
 
+    static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let u = error as? URLError, u.code == .cancelled { return true }
+        return false
+    }
+
     /// `plain` keeps snake_case keys as they are, for replies with free-form dictionaries.
     func call<T: Decodable>(_ method: String, _ path: String, _ body: [String: Any?]? = nil, plain: Bool = false, timeout: TimeInterval = 20) async throws -> T {
         let decoder = plain ? Self.plainDecoder : Self.decoder
@@ -372,7 +381,12 @@ struct API {
             req.httpBody = try JSONSerialization.data(withJSONObject: body.compactMapValues { $0 })
         }
         let data: Data, res: URLResponse
-        do { (data, res) = try await URLSession.shared.data(for: req) } catch { throw APIError.unreachable }
+        do {
+            (data, res) = try await URLSession.shared.data(for: req)
+        } catch {
+            if Self.isCancellation(error) { throw error }
+            throw APIError.unreachable
+        }
         let code = (res as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 { throw APIError.signedOut }
         guard (200..<300).contains(code) else {
@@ -411,7 +425,12 @@ struct API {
         var req = URLRequest(url: URL(string: "api/chat/media/\(Self.escape(id))", relativeTo: Config.api)!)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let data: Data, res: URLResponse
-        do { (data, res) = try await URLSession.shared.data(for: req) } catch { throw APIError.unreachable }
+        do {
+            (data, res) = try await URLSession.shared.data(for: req)
+        } catch {
+            if Self.isCancellation(error) { throw error }
+            throw APIError.unreachable
+        }
         let code = (res as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 { throw APIError.signedOut }
         guard (200..<300).contains(code) else { throw APIError.server("Error \(code)") }

@@ -136,8 +136,10 @@ struct NewChat: View {
                         await model.refresh()
                         created(t.id)
                     } catch {
-                        self.error = error.localizedDescription
-                        text = goal
+                        if let msg = model.handleError(error) {
+                            self.error = msg
+                            text = goal
+                        }
                     }
                 }
             }
@@ -205,7 +207,9 @@ struct ClaudeLogin: View {
                 attach = a
                 UIPasteboard.general.string = a
             } catch {
-                self.error = error.localizedDescription
+                if let msg = model.handleError(error) {
+                    self.error = msg
+                }
             }
             busy = false
         }

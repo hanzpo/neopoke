@@ -11,20 +11,12 @@ struct BoardView: View {
         return false
         #endif
     }()
+    @State private var deletingTask: AgentTask?
 
     private let sections: [(String, [Status])] = [
         ("Needs you", [.blocked]),
         ("Awaiting instructions", [.awaiting]),
         ("Working", [.running]),
-        ("Queued", [.queued]),
-        ("Backlog", [.backlog]),
-        ("Finished", [.done, .failed, .stopped]),
-    ]
-
-    private let groups: [(String, [Status])] = [
-        ("Needs you", [.blocked]),
-        ("Working", [.running]),
-        ("Awaiting instructions", [.awaiting]),
         ("Queued", [.queued]),
         ("Backlog", [.backlog]),
         ("Finished", [.done, .failed, .stopped]),
@@ -47,54 +39,86 @@ struct BoardView: View {
                 if model.agentsMode == "Chats" {
                     ChatsList()
                 } else {
-                List {
-                    if let e = model.error {
-                        ErrorRow(e)
-                    }
-                    ForEach(list ? groups : sections, id: \.0) { title, statuses in
-                        let items = shown.filter { statuses.contains($0.status) }
-                        if !items.isEmpty {
-                            GroupHead(status: statuses[0], title: title, count: items.count) {
-                                if title == "Finished" {
-                                    Button("Hide all") { Task { _ = await model.run { try await $0.hideFinished(kind: list ? nil : "durable") } } }
+                    List {
+                        if let e = model.error {
+                            ErrorRow(e)
+                        }
+                        if !model.loaded && shown.isEmpty && model.error == nil {
+                            HStack {
+                                Spacer()
+                                ProgressView()
+                                Spacer()
+                            }
+                            .plainRow(top: 36, bottom: 24, horizontal: 20)
+                        } else if model.loaded && shown.isEmpty && model.error == nil {
+                            Text(list ? "No tasks yet." : "No active agent tasks.")
+                                .font(.inter(15)).foregroundStyle(Color.text3)
+                                .plainRow(top: 24, bottom: 24, horizontal: 20)
+                        }
+                        ForEach(sections, id: \.0) { title, statuses in
+                            let items = shown.filter { statuses.contains($0.status) }
+                            if !items.isEmpty {
+                                GroupHead(status: statuses[0], title: title, count: items.count) {
+                                    if title == "Finished" {
+                                        Button("Hide all") {
+                                            Task {
+                                                if let err = await model.run({ try await $0.hideFinished(kind: list ? nil : "durable") }) {
+                                                    model.show(err)
+                                                }
+                                            }
+                                        }
                                         .buttonStyle(.plain)
                                         .font(.inter(13, .medium))
                                         .foregroundStyle(Color.text3)
-                                }
-                            }
-                            .plainRow(top: 8, bottom: 4, horizontal: 20)
-                            ForEach(items.prefix(title == "Finished" ? (list ? 50 : 30) : 200)) { t in
-                                Group {
-                                    if list {
-                                        Button { model.boardPath.append(t.id) } label: { TaskRow(task: t, line: model.lines[t.id]) }
-                                            .plainRow(top: 8, bottom: 8, horizontal: 20)
-                                    } else {
-                                        Button { model.boardPath.append(t.id) } label: { TaskCard(task: t) }
-                                            .plainRow(top: 4, bottom: 4)
                                     }
                                 }
-                                .buttonStyle(.plain)
-                                .swipeActions {
-                                    if t.status == .backlog {
-                                        Button("Start") { Task { _ = await model.run { _ = try await $0.startTask(t.id) } } }.tint(.tIndigo)
-                                        Button("Delete", role: .destructive) { Task { _ = await model.run { try await $0.deleteTask(t.id) } } }
+                                .plainRow(top: 8, bottom: 4, horizontal: 20)
+                                ForEach(items.prefix(title == "Finished" ? (list ? 50 : 30) : 200)) { t in
+                                    Group {
+                                        if list {
+                                            Button { model.boardPath.append(t.id) } label: { TaskRow(task: t, line: model.lines[t.id]) }
+                                                .plainRow(top: 8, bottom: 8, horizontal: 20)
+                                        } else {
+                                            Button { model.boardPath.append(t.id) } label: { TaskCard(task: t) }
+                                                .plainRow(top: 4, bottom: 4)
+                                        }
                                     }
-                                    if t.status.finished {
-                                        Button("Hide") { Task { _ = await model.run { try await $0.hide(t.id, true) } } }.tint(.bg3)
+                                    .buttonStyle(.plain)
+                                    .swipeActions {
+                                        if t.status == .backlog {
+                                            Button("Start") {
+                                                Task {
+                                                    let err = await model.run { _ = try await $0.startTask(t.id) }
+                                                    model.show(err ?? "Started #\(t.id)")
+                                                }
+                                            }
+                                            .tint(.tIndigo)
+                                            Button("Delete", role: .destructive) { deletingTask = t }
+                                        }
+                                        if t.status.finished {
+                                            Button("Hide") {
+                                                Task {
+                                                    if let err = await model.run({ try await $0.hide(t.id, true) }) {
+                                                        model.show(err)
+                                                    }
+                                                }
+                                            }
+                                            .tint(.swipeNeutral)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                .plainList()
-                // Tasks glide between sections as their status changes instead of jumping.
-                .animation(.smooth(duration: 0.4), value: shown.map { "\($0.id)\($0.status.rawValue)" })
-                .refreshable { await model.refresh() }
+                    .plainList()
+                    // Tasks glide between sections as their status changes instead of jumping.
+                    .animation(.smooth(duration: 0.4), value: shown.map { "\($0.id)\($0.status.rawValue)" })
+                    .refreshable { await model.refresh() }
                 }
             }
             .background(Color.bg)
             .toolbar(.hidden, for: .navigationBar)
+            .enableInteractivePop()
             .navigationDestination(for: Int.self) { TaskDetailView(id: $0) }
             // A tapped "needs you" notification opens its task.
             .onChange(of: model.openTask, initial: true) {
@@ -109,6 +133,20 @@ struct BoardView: View {
                 }
                 #endif
                 model.boardPath = [id]
+            }
+            .confirmationDialog(
+                deletingTask.map { "Delete backlog task #\($0.id)?" } ?? "",
+                isPresented: Binding(get: { deletingTask != nil }, set: { if !$0 { deletingTask = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("Delete", role: .destructive) {
+                    guard let t = deletingTask else { return }
+                    deletingTask = nil
+                    Task {
+                        let err = await model.run { try await $0.deleteTask(t.id) }
+                        model.show(err ?? "Deleted #\(t.id)")
+                    }
+                }
             }
             .sheet(isPresented: $showUsage) {
                 UsageView().presentationDetents([.medium, .large])
@@ -140,7 +178,7 @@ struct TaskCard: View {
                 Text(q).font(.inter(14)).foregroundStyle(Color.text3).lineLimit(2).lineSpacing(2)
             }
             if task.durable {
-                HStack(spacing: 4) {
+                FlowLayout(spacing: 4) {
                     PillIcon(name: task.place.icon)
                         .foregroundStyle(Color.text3)
                         .frame(width: 24, height: 24)
@@ -165,6 +203,8 @@ struct TaskCard: View {
 struct UsageView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @State private var loading = false
+    @State private var error: String?
 
     /// Agents in use: a reading in the last 3 days, or the default agent.
     private var agents: [Usage.Agent] {
@@ -180,37 +220,53 @@ struct UsageView: View {
         }
     }
 
+    private var goWindows: [(label: String, window: Usage.GoWindow)] {
+        guard let g = model.usage?.go else { return [] }
+        let now = Date()
+        let all: [(String, Usage.GoWindow?)] = [("5 hours", g.rolling), ("Week", g.weekly), ("Month", g.monthly)]
+        return all.compactMap { label, w in
+            guard let w else { return nil }
+            if let d = w.resetsAt?.date, d <= now { return nil }
+            return (label, w)
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             SheetHeader(title: "Usage", close: { dismiss() }) { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let error {
+                        Text(error).font(.inter(14)).foregroundStyle(Color.tRed)
+                            .padding(.top, 12)
+                    }
+                    if loading && agents.isEmpty && goWindows.isEmpty {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                            Spacer()
+                        }
+                        .padding(.vertical, 36)
+                    } else if !loading && error == nil && agents.isEmpty && goWindows.isEmpty {
+                        Text("No usage data yet.")
+                            .font(.inter(15)).foregroundStyle(Color.text3)
+                            .padding(.top, 20)
+                    }
                     ForEach(agents, id: \.id) { a in
                         SectionLabel(model.agentName(a.id)).padding(.top, 16).padding(.bottom, 4)
                         ForEach(Array(a.windows.enumerated()), id: \.offset) { _, w in
-                            let resets = Date(timeIntervalSince1970: w.resetsAt)
-                            let reset = w.resetsAt > 0 && resets < Date()
+                            let rawReset = w.resetsAt ?? 0
+                            let resets: Date? = rawReset > 0 ? Date(timeIntervalSince1970: rawReset) : nil
+                            let reset = resets.map { $0 < Date() } ?? false
                             meter(w.label, reset ? nil : w.usedPercentage, reset ? nil : resets, at: a.at)
                         }
                     }
-                    if let g = model.usage?.go {
+                    if !goWindows.isEmpty {
                         SectionLabel("OpenCode Go").padding(.top, 16).padding(.bottom, 4)
-                        goMeter("5 hours", g.rolling)
-                        goMeter("Week", g.weekly)
-                        goMeter("Month", g.monthly)
-                    }
-                    Button { model.signOut() } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "rectangle.portrait.and.arrow.right").font(.system(size: 14, weight: .medium))
-                            Text("Sign out").font(.inter(15, .medium))
-                            Spacer(minLength: 0)
+                        ForEach(goWindows, id: \.label) { item in
+                            meter(item.label, item.window.percent, item.window.resetsAt?.date, at: nil)
                         }
-                        .foregroundStyle(Color.text2)
-                        .frame(height: 44)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .padding(.top, 20)
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 24)
@@ -219,12 +275,11 @@ struct UsageView: View {
         .background(Color.bg1)
         .presentationBackground(Color.bg1)
         .presentationDragIndicator(.hidden)
-        .task { await model.loadAgents() }
-    }
-
-    @ViewBuilder private func goMeter(_ label: String, _ w: Usage.GoWindow?) -> some View {
-        if let w, (w.resetsAt.date ?? .distantFuture) > Date() {
-            meter(label, w.percent, w.resetsAt.date, at: nil)
+        .task {
+            loading = model.usage == nil
+            await model.loadAgents()
+            error = await model.loadUsage()
+            loading = false
         }
     }
 
@@ -238,7 +293,10 @@ struct UsageView: View {
                     Text("Resets \(resets.formatted(.relative(presentation: .named)))").font(.inter(13)).foregroundStyle(Color.text4)
                 }
                 Spacer(minLength: 0)
-                Text(pct.map { "\(Int($0.rounded()))%" } ?? "–").font(.inter(15)).monospacedDigit().foregroundStyle(Color.text2)
+                Text(pct.map { "\(Int($0.rounded()))%" } ?? "Reset")
+                    .font(.inter(pct == nil ? 13 : 15, pct == nil ? .medium : .regular))
+                    .monospacedDigit()
+                    .foregroundStyle(pct == nil ? Color.text4 : Color.text2)
             }
             GeometryReader { g in
                 ZStack(alignment: .leading) {

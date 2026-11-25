@@ -13,6 +13,7 @@ struct NewTaskView: View {
     @State private var repo = ""
     @State private var cwd = ""
     @State private var mainCheckout = false
+    @State private var pickingRepo = false
     @State private var error: String?
     @State private var busy = false
     @FocusState private var focused: Bool
@@ -30,8 +31,8 @@ struct NewTaskView: View {
         VStack(spacing: 0) {
             SheetHeader(title: initialBacklog ? "New backlog task" : "New task", mark: true, close: { dismiss() }) {
                 HStack(spacing: 8) {
-                    Button { start(backlog: true) } label: {
-                        Text("Backlog")
+                    Button { start(backlog: !initialBacklog) } label: {
+                        Text(initialBacklog ? "Start" : "Backlog")
                             .font(.inter(13, .medium))
                             .foregroundStyle(ready ? Color.text1 : Color.text4)
                             .padding(.horizontal, 12)
@@ -41,9 +42,9 @@ struct NewTaskView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!ready)
-                    Button { start(backlog: false) } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 16, weight: .semibold))
+                    Button { start(backlog: initialBacklog) } label: {
+                        Image(systemName: initialBacklog ? "tray.and.arrow.down" : "arrow.up")
+                            .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(ready ? Color.white : Color.text4)
                             .frame(width: 40, height: 40)
                             .background(ready ? Color.tIndigo : Color.pop, in: Circle())
@@ -51,7 +52,7 @@ struct NewTaskView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!ready)
-                    .accessibilityLabel("Start")
+                    .accessibilityLabel(initialBacklog ? "Add to backlog" : "Start")
                 }
             }
             ScrollView {
@@ -97,23 +98,10 @@ struct NewTaskView: View {
                             option(place.name, icon: place.icon)
                         }
                         .accessibilityLabel("Host")
-                        Menu {
-                            Button("No repo (custom folder)") {
-                                repo = ""
-                                mainCheckout = false
-                            }
-                            ForEach(model.projects.filter { !$0.archived }.prefix(40)) { p in
-                                Button(p.name) {
-                                    repo = p.fullName
-                                    cwd = ""
-                                    kind = "durable"
-                                    if !p.defaultHost.isEmpty { host = p.defaultHost }
-                                    if !p.defaultAgent.isEmpty { agent = p.defaultAgent }
-                                }
-                            }
-                        } label: {
+                        Button { pickingRepo = true } label: {
                             option(repoLabel, icon: "folder")
                         }
+                        .buttonStyle(.plain)
                         .accessibilityLabel("Repository")
                         if !repo.isEmpty {
                             Button { mainCheckout.toggle() } label: {
@@ -147,6 +135,11 @@ struct NewTaskView: View {
         .background(Color.bg1)
         .presentationBackground(Color.bg1)
         .presentationDragIndicator(.hidden)
+        .sheet(isPresented: $pickingRepo) {
+            RepoPickerSheet(projects: model.projects.filter { !$0.archived }, selected: repo) { picked in
+                applyRepo(picked)
+            }
+        }
         .onAppear {
             focused = true
             if let r = initialRepo, !r.isEmpty {
@@ -157,11 +150,29 @@ struct NewTaskView: View {
         .task {
             await model.loadAgents()
             await model.loadProjects()
-            if agent == nil { agent = model.agents.first { $0.default }?.id }
+            if agent == nil { agent = defaultAgentId }
             if !repo.isEmpty, let p = model.projects.first(where: { $0.fullName.lowercased() == repo.lowercased() }) {
-                if !p.defaultHost.isEmpty { host = p.defaultHost }
-                if !p.defaultAgent.isEmpty { agent = p.defaultAgent }
+                applyRepo(p)
             }
+        }
+    }
+
+    private var defaultAgentId: String? {
+        model.agents.first { $0.default }?.id ?? model.agents.first?.id
+    }
+
+    private func applyRepo(_ p: Project?) {
+        if let p {
+            repo = p.fullName
+            cwd = ""
+            kind = "durable"
+            host = p.defaultHost.isEmpty ? "ec2" : p.defaultHost
+            agent = p.defaultAgent.isEmpty ? defaultAgentId : p.defaultAgent
+        } else {
+            repo = ""
+            mainCheckout = false
+            host = "ec2"
+            agent = defaultAgentId
         }
     }
 
@@ -179,6 +190,7 @@ struct NewTaskView: View {
 
     private func start(backlog: Bool) {
         busy = true
+        error = nil
         Task {
             let err = await model.run { api in
                 _ = try await api.create(
@@ -193,7 +205,105 @@ struct NewTaskView: View {
                 )
             }
             busy = false
-            if let err { error = err } else { dismiss() }
+            if let err {
+                error = err
+            } else {
+                if backlog { model.show("Added to backlog") }
+                dismiss()
+            }
         }
+    }
+}
+
+private struct RepoPickerSheet: View {
+    let projects: [Project]
+    let selected: String
+    let pick: (Project?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private var filtered: [Project] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return projects }
+        return projects.filter { "\($0.fullName) \($0.description)".lowercased().contains(q) }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SheetHeader(title: "Repository", close: { dismiss() }) { EmptyView() }
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .medium)).foregroundStyle(Color.text3)
+                TextField("", text: $query, prompt: Text("Search all repos").foregroundStyle(Color.text4))
+                    .font(.inter(15)).foregroundStyle(Color.text1)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.text4) }
+                        .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+            .background(Color.bg2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.line2))
+            .padding(.horizontal, 20)
+            .padding(.bottom, 8)
+            List {
+                Button {
+                    pick(nil)
+                    dismiss()
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "folder").font(.system(size: 14)).foregroundStyle(Color.text3).frame(width: 20)
+                        Text("No repo (custom folder)").font(.inter(15, .medium)).foregroundStyle(Color.text1)
+                        Spacer(minLength: 0)
+                        if selected.isEmpty {
+                            Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.accent)
+                        }
+                    }
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.bg1)
+
+                ForEach(filtered) { p in
+                    Button {
+                        pick(p)
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: p.private ? "lock.fill" : "folder.fill")
+                                .font(.system(size: 14)).foregroundStyle(Color.text3).frame(width: 20)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(p.name).font(.inter(15, .medium)).foregroundStyle(Color.text1).lineLimit(1)
+                                if !p.description.isEmpty {
+                                    Text(p.description).font(.inter(13)).foregroundStyle(Color.text3).lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 8)
+                            if selected.lowercased() == p.fullName.lowercased() {
+                                Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.accent)
+                            }
+                        }
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.bg1)
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .background(Color.bg1)
+        .presentationBackground(Color.bg1)
+        .presentationDragIndicator(.hidden)
+        .presentationDetents([.medium, .large])
     }
 }

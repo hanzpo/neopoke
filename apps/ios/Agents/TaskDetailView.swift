@@ -4,6 +4,7 @@ import UIKit
 struct TaskDetailView: View {
     let id: Int
     @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
     @State private var tab: String = {
         #if DEBUG
         // Simulator testing: `-taskTab Terminal` opens a task on that tab.
@@ -13,7 +14,9 @@ struct TaskDetailView: View {
     }()
     @State private var toast: String?
     @State private var confirmClose = false
+    @State private var confirmDelete = false
     @State private var showPrompt = false
+    @State private var actionBusy = false
     /// The model the agent is answering with, read off its transcript (the cached one at first).
     @State private var modelName: String?
 
@@ -46,11 +49,13 @@ struct TaskDetailView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20)
-                FilterPills(items: t.durable ? ["Chat", "Terminal", "Activity"] : ["Chat", "Activity"], selection: $tab)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 14)
-                    .padding(.bottom, 10)
+                if t.status != .backlog {
+                    FilterPills(items: t.durable ? ["Chat", "Terminal", "Activity"] : ["Chat", "Activity"], selection: $tab)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 14)
+                        .padding(.bottom, 10)
+                }
                 // A blocked agent task's question is its last message, already in view; only a
                 // quick job's question isn't in the conversation.
                 if t.loggedOut {
@@ -94,6 +99,14 @@ struct TaskDetailView: View {
             .confirmationDialog("Mark #\(t.id) done and close its window?", isPresented: $confirmClose, titleVisibility: .visible) {
                 Button("Mark done", role: .destructive) { act { try await $0.close(t.id) } }
             }
+            .confirmationDialog("Delete backlog task #\(t.id)?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete", role: .destructive) {
+                    act(onSuccess: { dismiss() }) {
+                        try await $0.deleteTask(t.id)
+                        return "Deleted #\(t.id)"
+                    }
+                }
+            }
         } else {
             VStack(spacing: 0) {
                 PageHeader { EmptyView() }
@@ -107,34 +120,42 @@ struct TaskDetailView: View {
         HeaderButtons {
             if t.durable && t.status == .backlog {
                 Button { act { _ = try await $0.startTask(t.id); return "Started #\(t.id)" } } label: { HeaderIcon(name: "play.fill") }
+                    .disabled(actionBusy)
                     .accessibilityLabel("Start agent")
             }
             if t.durable && t.status == .awaiting {
                 Button { confirmClose = true } label: { HeaderIcon(name: "checkmark") }
+                    .disabled(actionBusy)
                     .accessibilityLabel("Mark done")
             }
             Menu {
                 Button("Show prompt", systemImage: "text.quote") { showPrompt = true }
                 if t.status == .backlog {
                     Button("Start agent", systemImage: "play.fill") { act { _ = try await $0.startTask(t.id); return "Started #\(t.id)" } }
-                    Button("Delete", systemImage: "trash", role: .destructive) { act { try await $0.deleteTask(t.id); return "Deleted #\(t.id)" } }
+                        .disabled(actionBusy)
+                    Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                        .disabled(actionBusy)
                 }
                 if t.worktreeState == "kept" {
                     Button("Remove worktree", systemImage: "trash", role: .destructive) { act { try await $0.removeWorktree(t.id) } }
+                        .disabled(actionBusy)
                 }
                 if let pr = t.pr {
                     Link(destination: pr.url) { Label("Open pull request", systemImage: "arrow.triangle.pull") }
                 }
                 if t.status.live {
                     Button(t.durable ? "Interrupt \(t.agentLabel)" : "Stop", systemImage: "stop") { act { try await $0.stop(t.id) } }
+                        .disabled(actionBusy)
                 }
                 if t.durable && t.window != nil {
                     Button(t.status == .done ? "Close window" : "Mark done", systemImage: "checkmark.circle") { confirmClose = true }
+                        .disabled(actionBusy)
                 }
                 if t.status.finished {
                     Button(t.hidden == 1 ? "Unhide" : "Hide", systemImage: t.hidden == 1 ? "eye" : "eye.slash") {
                         act { try await $0.hide(t.id, t.hidden == 0); return t.hidden == 1 ? "Shown again." : "Hidden from the board." }
                     }
+                    .disabled(actionBusy)
                 }
                 if let attach = t.attach {
                     Button("Copy attach command", systemImage: "doc.on.doc") { UIPasteboard.general.string = attach; toast = "Copied." }
@@ -146,11 +167,19 @@ struct TaskDetailView: View {
         }
     }
 
-    private func act(_ body: @escaping (API) async throws -> String) {
+    private func act(onSuccess: (() -> Void)? = nil, _ body: @escaping (API) async throws -> String) {
+        guard !actionBusy else { return }
+        actionBusy = true
         Task {
+            defer { actionBusy = false }
             var msg = ""
             let err = await model.run { msg = try await body($0) }
-            toast = err ?? msg
+            if let err {
+                toast = err
+            } else {
+                if !msg.isEmpty { model.show(msg) }
+                onSuccess?()
+            }
         }
     }
 
@@ -227,7 +256,10 @@ struct ConversationView: View {
     let task: AgentTask
     @Binding var modelName: String?
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
     @State private var entries: [TranscriptEntry]
+    @State private var loaded: Bool
+    @State private var loadError: String?
     @State private var draft = ""
     @State private var pending: [Sent] = []
     /// Photos attached in the composer, waiting to go with the next message.
@@ -242,7 +274,9 @@ struct ConversationView: View {
         self.task = task
         _modelName = modelName
         // Opens on the transcript it last showed rather than an empty page that fills in.
-        _entries = State(initialValue: LastSeen.load("transcript.\(task.id)", as: [TranscriptEntry].self) ?? [])
+        let cached = LastSeen.load("transcript.\(task.id)", as: [TranscriptEntry].self)
+        _entries = State(initialValue: cached ?? [])
+        _loaded = State(initialValue: cached != nil)
     }
 
     /// A message on its way: shown until the transcript has one more of your messages than
@@ -265,6 +299,20 @@ struct ConversationView: View {
                 // Not lazy: animating to the bottom of a lazy stack lands on rows it hasn't
                 // built yet and shows blank until the next scroll. The transcript is capped.
                 VStack(alignment: .leading, spacing: 16) {
+                    if let loadError {
+                        Text(loadError).font(.inter(14)).foregroundStyle(Color.tRed)
+                    }
+                    if !loaded && entries.isEmpty && loadError == nil {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                            Spacer()
+                        }
+                        .padding(.vertical, 32)
+                    } else if loaded && entries.isEmpty && pending.isEmpty && loadError == nil && task.status != .running {
+                        Text("No messages yet.").font(.inter(15)).foregroundStyle(Color.text3)
+                            .padding(.top, 12)
+                    }
                     let all = blocks(entries)
                     ForEach(Array(all.enumerated()), id: \.offset) { i, b in
                         if b.agent && (i == 0 || !all[i - 1].agent) {
@@ -327,6 +375,7 @@ struct ConversationView: View {
                     Task {
                         if let error = await model.run({ _ = try await $0.message(task.id, sent.text, images: sent.photos.map(\.data)) }) {
                             pending.removeAll { $0.id == sent.id }
+                            if draft.isEmpty { draft = sent.text }
                             if photos.isEmpty { photos = sent.photos }
                             toast = "Not sent: \(error)"
                         }
@@ -336,16 +385,32 @@ struct ConversationView: View {
         }
         .toast($toast)
         .fullScreenCover(item: $viewing) { PictureViewer(image: $0.image) }
-        .task(id: task.id) {
+        .task(id: "\(task.id)-\(phase == .active)-\(task.status.rawValue)-\(task.window ?? "")") {
+            guard phase == .active else { return }
+            await fetchTranscript()
+            guard !(task.status.finished && task.window == nil) else { return }
             while !Task.isCancelled {
-                if let api = model.api, let e = try? await api.transcript(task.id) {
-                    if e.count != entries.count || e.last?.ts != entries.last?.ts { LastSeen.save(e, "transcript.\(task.id)") }
-                    entries = e
-                    if let m = e.last(where: { $0.model != nil })?.model { modelName = prettyModel(m) }
-                    let said = e.filter { $0.role == "user" && $0.kind == "text" }.count
-                    pending.removeAll { said > $0.base }
-                }
                 try? await Task.sleep(for: .seconds(2.5))
+                if Task.isCancelled { break }
+                await fetchTranscript()
+            }
+        }
+    }
+
+    private func fetchTranscript() async {
+        guard let api = model.api else { return }
+        do {
+            let e = try await api.transcript(task.id)
+            if e.count != entries.count || e.last?.ts != entries.last?.ts { LastSeen.save(e, "transcript.\(task.id)") }
+            entries = e
+            loaded = true
+            loadError = nil
+            if let m = e.last(where: { $0.model != nil })?.model { modelName = prettyModel(m) }
+            let said = e.filter { $0.role == "user" && $0.kind == "text" }.count
+            pending.removeAll { said > $0.base }
+        } catch {
+            if let msg = model.handleError(error), entries.isEmpty {
+                loadError = msg
             }
         }
     }
@@ -454,6 +519,7 @@ struct TerminalView: View {
     let task: AgentTask
     @Binding var toast: String?
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
     @State private var pane = 0
     @State private var screen = ""
     @State private var draft = ""
@@ -476,6 +542,7 @@ struct TerminalView: View {
                         .padding(12)
                     Color.clear.frame(height: 1).id("end")
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .background(Color.termBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.line2))
                 .padding(.horizontal, 16)
@@ -485,30 +552,47 @@ struct TerminalView: View {
                 KeyBar(draft: $draft) { keys in
                     Task {
                         var msg = ""
-                        let err = await model.run { api in msg = try await api.keys(task.id, pane: pane, keys) }
+                        let err = await model.run(refreshTasks: false) { api in msg = try await api.keys(task.id, pane: pane, keys) }
                         if let err { toast = err } else if keys.count > 1 || !isKeyName(keys[0]) { toast = msg }
                     }
                 }
                 Composer(placeholder: ["Message \(task.agentLabel)…", "Run a command…", "Start a dev server, e.g. npm run dev…"][pane], text: $draft, mono: pane != 0) { text in
                     Task {
                         var msg = ""
-                        let err = await model.run { api in
+                        let err = await model.run(refreshTasks: pane == 0) { api in
                             msg = pane == 0 ? try await api.message(task.id, text) : pane == 1 ? try await api.shell(task.id, text) : try await api.dev(task.id, text)
                         }
-                        toast = err ?? msg
+                        if let err {
+                            if draft.isEmpty { draft = text }
+                            toast = err
+                        } else {
+                            toast = msg
+                        }
                     }
                 }
             } else {
                 Color.clear.frame(height: 8)
             }
         }
-        .task(id: "\(task.id)-\(pane)") {
+        .task(id: "\(task.id)-\(pane)-\(phase == .active)-\(task.status.rawValue)-\(task.window ?? "")") {
+            guard phase == .active else { return }
+            await fetchScreen()
+            guard !(task.status.finished && task.window == nil) else { return }
             while !Task.isCancelled {
-                if let api = model.api, let s = try? await api.screen(task.id, pane: pane) {
-                    screen = s.trimmingCharacters(in: .whitespacesAndNewlines)
-                }
                 try? await Task.sleep(for: .seconds(1.5))
+                if Task.isCancelled { break }
+                await fetchScreen()
             }
+        }
+    }
+
+    private func fetchScreen() async {
+        guard let api = model.api else { return }
+        do {
+            let s = try await api.screen(task.id, pane: pane)
+            screen = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch {
+            model.handleError(error)
         }
     }
 }
@@ -575,7 +659,10 @@ struct ActivityView: View {
     let modelName: String?
     @Binding var toast: String?
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
     @State private var events: [TaskEvent] = []
+    @State private var loaded = false
+    @State private var loadError: String?
 
     var body: some View {
         ScrollView {
@@ -651,8 +738,14 @@ struct ActivityView: View {
                     SectionLabel("Context").padding(.top, 24).padding(.bottom, 8)
                     Text(c).font(.inter(15)).lineSpacing(3).foregroundStyle(Color.text2)
                 }
-                if !events.isEmpty {
-                    SectionLabel("Activity").padding(.top, 24).padding(.bottom, 6)
+                SectionLabel("Activity").padding(.top, 24).padding(.bottom, 6)
+                if let loadError {
+                    Text(loadError).font(.inter(14)).foregroundStyle(Color.tRed).padding(.vertical, 6)
+                } else if !loaded {
+                    ProgressView().controlSize(.small).padding(.vertical, 8)
+                } else if events.isEmpty {
+                    Text("No activity yet.").font(.inter(14)).foregroundStyle(Color.text3).padding(.vertical, 6)
+                } else {
                     ForEach(events) { e in
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
                             Text(e.ts.date?.formatted(date: .omitted, time: .shortened) ?? "")
@@ -675,10 +768,30 @@ struct ActivityView: View {
             .padding(.top, 6)
             .padding(.bottom, 32)
         }
-        .task(id: task.id) {
+        .scrollDismissesKeyboard(.interactively)
+        .task(id: "\(task.id)-\(phase == .active)-\(task.status.rawValue)-\(task.window ?? "")") {
+            guard phase == .active else { return }
+            await fetchDetail()
+            guard !(task.status.finished && task.window == nil) else { return }
             while !Task.isCancelled {
-                if let api = model.api, let d = try? await api.detail(task.id) { events = d.events }
                 try? await Task.sleep(for: .seconds(3))
+                if Task.isCancelled { break }
+                await fetchDetail()
+            }
+        }
+    }
+
+    private func fetchDetail() async {
+        guard let api = model.api else { return }
+        do {
+            let d = try await api.detail(task.id)
+            events = d.events
+            loaded = true
+            loadError = nil
+        } catch {
+            if let msg = model.handleError(error) {
+                loadError = msg
+                loaded = true
             }
         }
     }
@@ -737,6 +850,7 @@ private struct BacklogEditView: View {
             }
             .padding(20)
         }
+        .scrollDismissesKeyboard(.interactively)
         .onAppear { draft = task.goal }
     }
 

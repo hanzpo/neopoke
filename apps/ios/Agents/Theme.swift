@@ -50,6 +50,8 @@ extension Color {
     /// The filled primary button: near white on dark, near black on light.
     static let sendFill = Color(dark: 0xE5E5E6, light: 0x1B1C1E)
     static let onSend = Color(dark: 0x08090A, light: 0xFFFFFF)
+    /// Neutral swipe action tint with legible contrast behind white text/icons in both light and dark modes.
+    static let swipeNeutral = Color.text3
 }
 
 extension UIColor {
@@ -480,21 +482,25 @@ struct SheetHeader<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        ZStack {
+        HStack(spacing: 8) {
+            RoundButton(icon: "xmark", label: "Close", size: 40, action: close)
+            Spacer(minLength: 0)
             HStack(spacing: 7) {
                 if mark {
                     Image("Mark").resizable().frame(width: 16, height: 16).clipShape(.rect(cornerRadius: 4))
                 }
-                Text(title).font(.inter(15, .medium)).foregroundStyle(Color.text1)
+                Text(title).font(.inter(15, .medium)).foregroundStyle(Color.text1).lineLimit(1).truncationMode(.tail)
             }
             .padding(.horizontal, 14)
             .frame(height: 40)
             .background(Color.pop, in: Capsule())
             .overlay(Capsule().strokeBorder(Color.line2))
-            HStack {
-                RoundButton(icon: "xmark", label: "Close", size: 40, action: close)
-                Spacer()
-                trailing
+            .layoutPriority(0)
+            Spacer(minLength: 0)
+            if Trailing.self == EmptyView.self {
+                Color.clear.frame(width: 40, height: 40)
+            } else {
+                trailing.layoutPriority(1)
             }
         }
         .padding(.horizontal, 20)
@@ -592,15 +598,37 @@ struct LinearButton: View {
     }
 }
 
-// The navigation bar is hidden everywhere, which switches the edge swipe back off; this keeps it.
-extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
-    override open func viewDidLoad() {
-        super.viewDidLoad()
-        interactivePopGestureRecognizer?.delegate = self
+// Scoped edge-swipe back enabler for NavigationStacks whose navigation bar is hidden.
+// Checks transitionCoordinator == nil so mid-transition gestures never freeze navigation.
+private struct InteractivePopEnabler: UIViewControllerRepresentable {
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIViewController(context: Context) -> UIViewController { UIViewController() }
+
+    func updateUIViewController(_ vc: UIViewController, context: Context) {
+        DispatchQueue.main.async {
+            guard let nav = vc.navigationController else { return }
+            context.coordinator.attach(to: nav)
+        }
     }
 
-    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        viewControllers.count > 1
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private weak var nav: UINavigationController?
+
+        func attach(to nav: UINavigationController) {
+            self.nav = nav
+            nav.interactivePopGestureRecognizer?.delegate = self
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let nav else { return false }
+            return nav.viewControllers.count > 1 && nav.transitionCoordinator == nil
+        }
+    }
+}
+
+extension View {
+    func enableInteractivePop() -> some View {
+        background(InteractivePopEnabler().frame(width: 0, height: 0))
     }
 }
 

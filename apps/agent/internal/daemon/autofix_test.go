@@ -149,6 +149,7 @@ func TestRunCutOffByARestartIsNotAFailure(t *testing.T) {
 	// hours away, so the cut-off run stays the latest long past the grace.
 	a.run(t, j.ID, "succeeded", 3*time.Hour+10*time.Minute, "")
 	a.run(t, j.ID, "failed", 10*time.Minute+time.Second, "daemon restarted")
+	a.run(t, j.ID, "failed", 10*time.Minute+2*time.Second, "daemon stopped before it finished")
 	a.checkSchedules()
 	if o, _ := a.results(); len(o) != 0 {
 		t.Fatalf("a run cut off by a restart opened %v", o)
@@ -181,6 +182,17 @@ func TestFailedCIOnMainOpensAFixTask(t *testing.T) {
 	}
 	if !strings.Contains(calls[0], "--branch main --workflow deploy") {
 		t.Fatal(calls)
+	}
+	// Calling checkCI again while the same failed run stays red must not re-fetch logs.
+	a.checkCI()
+	views := 0
+	for _, c := range calls {
+		if strings.Contains(c, "run view") {
+			views++
+		}
+	}
+	if views != 1 {
+		t.Fatalf("expected 1 gh run view call for cached failed run, got %d (%v)", views, calls)
 	}
 	conclusion = "success"
 	a.checkCI()

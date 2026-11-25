@@ -364,3 +364,41 @@ func TestDraftKeepsExistingRePrefix(t *testing.T) {
 		t.Fatalf("%q", dec)
 	}
 }
+
+func TestThreadCapsTotalCharsAndStripsQuotedReplies(t *testing.T) {
+	mkMsg := func(id, body string) map[string]any {
+		return map[string]any{
+			"id": id, "threadId": "th1",
+			"payload": map[string]any{"mimeType": "text/plain", "headers": []any{}, "body": map[string]any{"data": b64(body)}},
+		}
+	}
+	msgs := []any{
+		mkMsg("m1", strings.Repeat("a", 3000)),
+		mkMsg("m2", strings.Repeat("b", 3000)),
+		mkMsg("m3", strings.Repeat("c", 3000)),
+		mkMsg("m4", strings.Repeat("d", 3000)),
+		mkMsg("m5", strings.Repeat("e", 3000)),
+		mkMsg("m6", "Latest reply!\n\nOn Tue, Nov 24, 2026 at 5:00 PM Alice wrote:\n> old quoted text\n> more quote"),
+	}
+	auth, srv := fakeAuth(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"messages": msgs})
+	}))
+	g := NewGmail(auth)
+	g.Base = srv.URL
+	th, err := g.Thread(context.Background(), "th1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(th) != 4 {
+		t.Fatalf("expected 4 newest messages within 12k budget, got %d", len(th))
+	}
+	if th[0].ID != "m3" || th[3].ID != "m6" {
+		t.Fatalf("unexpected ids: %s .. %s", th[0].ID, th[len(th)-1].ID)
+	}
+	if strings.Contains(th[3].Body, "old quoted text") || strings.Contains(th[3].Body, "Alice wrote:") {
+		t.Fatalf("quoted reply was not stripped: %q", th[3].Body)
+	}
+	if !strings.Contains(th[3].Body, "Latest reply!") || !strings.Contains(th[3].Body, "2 older message(s) omitted") {
+		t.Fatalf("expected newest body and omission footer, got %q", th[3].Body)
+	}
+}

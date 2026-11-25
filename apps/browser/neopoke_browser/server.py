@@ -149,7 +149,7 @@ def js(session, expr, **kw):
     return r.get("result", {}).get("value")
 
 
-def sweep_our_tabs(startup=False):
+def sweep_our_tabs(startup=False, before=None):
     """Close tabs this process opened and no longer uses.
 
     At startup that includes what a previous sidecar process left (its warm tabs, or a
@@ -157,7 +157,8 @@ def sweep_our_tabs(startup=False):
     such as the ones the daemon fills job applications in for Hanz, are left alone.
     Extra blank tabs go, keeping one so Chrome always has a page."""
     warm = {t for t, _ in ORIGIN_TABS.values()}
-    before = owned_before() if startup else set()
+    if before is None:
+        before = owned_before() if startup else set()
     closed, blanks = 0, []
     for t in cdp("Target.getTargets").get("targetInfos", []):
         tid, url = t["targetId"], t.get("url", "")
@@ -171,7 +172,22 @@ def sweep_our_tabs(startup=False):
     for tid in blanks[1:]:  # one blank tab stays, so Chrome is never left with none
         close_tab(tid)
         closed += 1
+    if startup and before:
+        # Persist the cleaned set even if prior targets were already gone from Chrome.
+        with _tabs_lock:
+            try:
+                TABS_FILE.parent.mkdir(parents=True, exist_ok=True)
+                TABS_FILE.write_text(json.dumps(sorted(OUR_TABS)))
+            except OSError:
+                pass
     return closed
+
+
+def clear_origin_tabs():
+    """Close and forget all cached warm origin tabs."""
+    for target, _ in list(ORIGIN_TABS.values()):
+        close_tab(target)
+    ORIGIN_TABS.clear()
 
 
 # ---- cookies ----------------------------------------------------------------------
@@ -246,25 +262,28 @@ def origin_tab(origin, warm_url):
         except Exception:  # noqa: BLE001  (tab died)
             pass
         ORIGIN_TABS.pop(origin, None)
+        close_tab(hit[0])
 
     ensure_daemon()
     target = cdp("Target.createTarget", url="about:blank", background=True)["targetId"]
     own(target)
-    session = cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
-    cdp("Page.navigate", url=warm_url, session_id=session)
-    deadline, seen = time.time() + 20, ""
-    while time.time() < deadline:
-        seen = str(js(session, "location.origin + ' ' + document.readyState") or "")
-        if seen.startswith(origin) and seen.endswith("complete"):
-            ORIGIN_TABS[origin] = (target, session)
-            return session
-        settled_elsewhere = seen.endswith("complete") and not seen.startswith((origin, "null", "about"))
-        if settled_elsewhere:
-            close_tab(target)
-            raise SessionExpired(f"{origin} redirected to {seen.split()[0]}")
-        time.sleep(0.1)
-    close_tab(target)
-    raise RuntimeError(f"tab never settled on {origin} (last: {seen!r})")
+    try:
+        session = cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+        cdp("Page.navigate", url=warm_url, session_id=session)
+        deadline, seen = time.time() + 20, ""
+        while time.time() < deadline:
+            seen = str(js(session, "location.origin + ' ' + document.readyState") or "")
+            if seen.startswith(origin) and seen.endswith("complete"):
+                ORIGIN_TABS[origin] = (target, session)
+                return session
+            settled_elsewhere = seen.endswith("complete") and not seen.startswith((origin, "null", "about"))
+            if settled_elsewhere:
+                raise SessionExpired(f"{origin} redirected to {seen.split()[0]}")
+            time.sleep(0.1)
+        raise RuntimeError(f"tab never settled on {origin} (last: {seen!r})")
+    except Exception:
+        close_tab(target)
+        raise
 
 
 def fetch_as_me(url, method="GET", body=None, headers=None):
@@ -281,7 +300,9 @@ def fetch_as_me(url, method="GET", body=None, headers=None):
     try:
         return js(session, expr, awaitPromise=True, _response_timeout=60)
     except Exception:
-        ORIGIN_TABS.pop(origin, None)  # poisoned tab; next call opens a fresh one
+        evicted = ORIGIN_TABS.pop(origin, None)  # poisoned tab; next call opens a fresh one
+        if evicted:
+            close_tab(evicted[0])
         raise
 
 
@@ -337,7 +358,7 @@ def fetch_healing(url, method="GET", body=None, headers=None, allow_relogin=True
             raise SessionExpired(f"not logged in to {host} and re-login failed")
         return result
     with LOCK:
-        ORIGIN_TABS.clear()  # warm tabs predate the new session
+        clear_origin_tabs()  # warm tabs predate the new session
         return fetch_as_me(url, method, body, headers)
 
 
@@ -684,7 +705,7 @@ def login_site(start_url, username, password, done_origin, timeout_s=240):
                 if landed:
                     trail.append(f"landed on {page['href']}")
                     live_shot(session)
-                    ORIGIN_TABS.clear()  # warm tabs belong to the previous session
+                    clear_origin_tabs()  # warm tabs belong to the previous session
                     save_cookies()
                     PROGRESS.step(f"Signed in, on {where(page['href'])}")
                     PROGRESS.finish(True)
@@ -942,7 +963,12 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     port = int(os.environ.get("NEOPOKE_BROWSER_PORT", "7332"))
-    for what, fn in (("cookie restore", restore_cookies), ("tab sweep", lambda: sweep_our_tabs(startup=True))):
+    # Snapshot previous process's tabs BEFORE any own() call (restore_cookies opens a tab).
+    prior_tabs = owned_before()
+    for what, fn in (
+        ("tab sweep", lambda: sweep_our_tabs(startup=True, before=prior_tabs)),
+        ("cookie restore", restore_cookies),
+    ):
         try:
             n = fn()
             if n:

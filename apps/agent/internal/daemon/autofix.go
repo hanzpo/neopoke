@@ -54,7 +54,7 @@ func failingStreak(runs []*scheduler.Run, since time.Time) (n int, first time.Ti
 		}
 		switch r.Status {
 		case "failed":
-			if tasks.Str(r.Error) == "daemon restarted" {
+			if e := tasks.Str(r.Error); e == "daemon restarted" || e == "daemon stopped before it finished" {
 				continue
 			}
 			n++
@@ -124,9 +124,25 @@ func (d *Daemon) checkCI() {
 	}
 	r := runs[0]
 	if r.Status != "completed" || (r.Conclusion != "failure" && r.Conclusion != "timed_out") {
+		if r.Status == "completed" && r.Conclusion == "success" {
+			d.ciMu.Lock()
+			d.lastFailedCI.runID = 0
+			d.lastFailedCI.sha = ""
+			d.ciMu.Unlock()
+		}
+		return
+	}
+	d.ciMu.Lock()
+	alreadySeen := d.lastFailedCI.runID == r.DatabaseID && d.lastFailedCI.sha == r.HeadSha
+	d.ciMu.Unlock()
+	if alreadySeen {
 		return
 	}
 	logs, _ := ghCommand(ctx, "run", "view", fmt.Sprint(r.DatabaseID), "--repo", repo, "--log-failed")
+	d.ciMu.Lock()
+	d.lastFailedCI.runID = r.DatabaseID
+	d.lastFailedCI.sha = r.HeadSha
+	d.ciMu.Unlock()
 	sha := r.HeadSha
 	if len(sha) > 7 {
 		sha = sha[:7]

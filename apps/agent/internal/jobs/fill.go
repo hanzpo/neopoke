@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/cdp"
@@ -54,7 +55,8 @@ type Filler struct {
 	// NoAccounts stops at a Workday sign-up instead of making an account.
 	NoAccounts bool
 
-	slots chan struct{}
+	slotsOnce sync.Once
+	slots     chan struct{}
 }
 
 // Report is what a fill did, saved on the job.
@@ -96,9 +98,11 @@ func (f *Filler) Start(id int64) (*Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	if f.slots == nil {
-		f.slots = make(chan struct{}, 2)
-	}
+	f.slotsOnce.Do(func() {
+		if f.slots == nil {
+			f.slots = make(chan struct{}, 2)
+		}
+	})
 	go func() {
 		f.slots <- struct{}{}
 		defer func() { <-f.slots }()

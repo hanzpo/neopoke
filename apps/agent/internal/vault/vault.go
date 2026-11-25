@@ -312,6 +312,11 @@ type Hit struct {
 // Search is notes whose name holds every word of q, then lines that do once the
 // note's own name counts, so "midterm 241" finds "midterm is Oct 30" in cs 241.md.
 func (v *Vault) Search(q string, limit int) []Hit {
+	if limit < 1 {
+		limit = 1
+	} else if limit > 50 {
+		limit = 50
+	}
 	words := strings.Fields(strings.ToLower(q))
 	if len(words) == 0 {
 		return nil

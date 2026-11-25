@@ -102,19 +102,29 @@ type result struct {
 	err   error
 }
 
+type piState int
+
+const (
+	piIdle piState = iota
+	piRunning
+	piDrainingAbort
+	piClosed
+)
+
 // Pi is one running pi process.
 type Pi struct {
 	opts    Options
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
+	writeMu sync.Mutex
 	mu      sync.Mutex
 	queue   []*pending
 	current *pending
-	closed  bool
-	// stopping: a turn timed out and pi was told to abort it. Until pi settles, its events
-	// belong to that turn, so the next prompt waits.
-	stopping bool
-	exited   chan struct{}
+	state   piState
+	// stopTimer bounds how long piDrainingAbort waits for agent_settled after a timeout abort.
+	stopTimer *time.Timer
+	stopGen   uint64
+	exited    chan struct{}
 	// steers are messages steered into the current prompt that pi has not delivered yet.
 	steers []*steered
 	// queued is pi's steering queue as of its last queue_update.
@@ -250,7 +260,11 @@ func (p *Pi) read(stdout io.Reader) {
 	_ = waitErr
 	err := fmt.Errorf("pi exited with code %s", exitCode(code))
 	p.mu.Lock()
-	p.closed = true
+	p.state = piClosed
+	if p.stopTimer != nil {
+		p.stopTimer.Stop()
+		p.stopTimer = nil
+	}
 	cur := p.current
 	p.current = nil
 	q := p.queue
@@ -280,9 +294,13 @@ func exitCode(c int) string {
 func (p *Pi) onEvent(ev map[string]any, line string) {
 	p.mu.Lock()
 	cur := p.current
-	settledOld := cur == nil && p.stopping && ev["type"] == "agent_settled"
+	settledOld := cur == nil && p.state == piDrainingAbort && ev["type"] == "agent_settled"
 	if settledOld {
-		p.stopping = false
+		if p.stopTimer != nil {
+			p.stopTimer.Stop()
+			p.stopTimer = nil
+		}
+		p.state = piIdle
 	}
 	p.mu.Unlock()
 	if settledOld {
@@ -518,19 +536,21 @@ func (p *Pi) reconcile() {
 	p.steers = nil
 	p.queued = nil
 	cur.settled = false
+	p.writeMu.Lock()
 	p.mu.Unlock()
-	p.send(map[string]any{"type": "clear_queue"})
+	p.writeLocked(map[string]any{"type": "clear_queue"})
 	msg := map[string]any{"type": "prompt", "message": strings.Join(texts, "\n\n")}
 	if len(images) > 0 {
 		msg["images"] = images
 	}
-	p.send(msg)
+	p.writeLocked(msg)
+	p.writeMu.Unlock()
 }
 
 func (p *Pi) finish(err error) { p.end(nil, err, false) }
 
 // end finishes turn x (the current one when nil), if it is still the one running, and
-// says whether it did. stop marks pi as still busy with it, so the next prompt waits.
+// says whether it did. stop marks pi as draining an abort, so the next prompt waits.
 func (p *Pi) end(x *pending, err error, stop bool) bool {
 	p.mu.Lock()
 	cur := p.current
@@ -538,13 +558,29 @@ func (p *Pi) end(x *pending, err error, stop bool) bool {
 		p.mu.Unlock()
 		return false
 	}
-	if stop {
-		p.stopping = true
-	}
 	p.current = nil
 	p.steers = nil
 	if cur.timer != nil {
 		cur.timer.Stop()
+	}
+	if p.state != piClosed {
+		if stop {
+			p.state = piDrainingAbort
+			if p.stopTimer != nil {
+				p.stopTimer.Stop()
+			}
+			wait := p.opts.StopWait
+			if wait == 0 {
+				wait = 10 * time.Second
+			}
+			p.stopGen++
+			gen := p.stopGen
+			p.stopTimer = time.AfterFunc(wait, func() {
+				p.onStopTimeout(gen)
+			})
+		} else {
+			p.state = piIdle
+		}
 	}
 	var r result
 	switch {
@@ -570,6 +606,18 @@ func (p *Pi) end(x *pending, err error, stop bool) bool {
 	return true
 }
 
+func (p *Pi) onStopTimeout(gen uint64) {
+	p.mu.Lock()
+	if p.state != piDrainingAbort || p.stopGen != gen {
+		p.mu.Unlock()
+		return
+	}
+	p.stopTimer = nil
+	p.state = piIdle
+	p.mu.Unlock()
+	p.pump()
+}
+
 // modelError shortens pi's "401: {json}" provider errors to "model call failed (401): message".
 func modelError(s string) error {
 	status, body, ok := strings.Cut(s, ": ")
@@ -589,13 +637,14 @@ func modelError(s string) error {
 
 func (p *Pi) pump() {
 	p.mu.Lock()
-	if p.current != nil || p.closed || p.stopping || len(p.queue) == 0 {
+	if p.state != piIdle || len(p.queue) == 0 {
 		p.mu.Unlock()
 		return
 	}
 	next := p.queue[0]
 	p.queue = p.queue[1:]
 	p.current = next
+	p.state = piRunning
 	next.timer = time.AfterFunc(next.timeout, func() {
 		// pi is still working on it: end the turn here first (so the settle the abort brings
 		// can't be taken for it), then stop pi, and hold the next prompt until it has, or
@@ -604,23 +653,15 @@ func (p *Pi) pump() {
 			return
 		}
 		p.send(map[string]any{"type": "abort"})
-		wait := p.opts.StopWait
-		if wait == 0 {
-			wait = 10 * time.Second
-		}
-		time.AfterFunc(wait, func() {
-			p.mu.Lock()
-			p.stopping = false
-			p.mu.Unlock()
-			p.pump()
-		})
 	})
+	p.writeMu.Lock()
 	p.mu.Unlock()
 	msg := map[string]any{"type": "prompt", "message": next.message}
 	if len(next.images) > 0 {
 		msg["images"] = next.images
 	}
-	p.send(msg)
+	p.writeLocked(msg)
+	p.writeMu.Unlock()
 }
 
 // ErrClosed is returned when prompting a closed process.
@@ -652,7 +693,7 @@ func (p *Pi) Start(message string, timeout time.Duration, images []Image, onRepl
 		timeout = DefaultTimeout
 	}
 	p.mu.Lock()
-	if p.closed {
+	if p.state == piClosed {
 		p.mu.Unlock()
 		return nil, ErrClosed
 	}
@@ -697,7 +738,7 @@ func (p *Pi) Steer(message string, images []Image) bool {
 
 func (p *Pi) steer(x *pending, message string, images []Image) bool {
 	p.mu.Lock()
-	ok := !p.closed && p.current != nil && (x == nil || p.current == x)
+	ok := p.state == piRunning && p.current != nil && (x == nil || p.current == x)
 	if ok {
 		p.steers = append(p.steers, &steered{message: message, images: images})
 	}
@@ -716,7 +757,7 @@ func (p *Pi) steer(x *pending, message string, images []Image) bool {
 // Abort stops the current run; the in-flight prompt resolves with whatever text exists.
 func (p *Pi) Abort() bool {
 	p.mu.Lock()
-	ok := !p.closed && p.current != nil
+	ok := p.state == piRunning && p.current != nil
 	if ok {
 		p.current.aborted = true
 	}
@@ -732,10 +773,16 @@ func (p *Pi) Abort() bool {
 func (p *Pi) Busy() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.current != nil
+	return p.state == piRunning
 }
 
 func (p *Pi) send(obj any) {
+	p.writeMu.Lock()
+	p.writeLocked(obj)
+	p.writeMu.Unlock()
+}
+
+func (p *Pi) writeLocked(obj any) {
 	b, err := json.Marshal(obj)
 	if err != nil {
 		return
@@ -746,11 +793,15 @@ func (p *Pi) send(obj any) {
 // Close asks pi to exit and terminates it.
 func (p *Pi) Close() {
 	p.mu.Lock()
-	if p.closed {
+	if p.state == piClosed {
 		p.mu.Unlock()
 		return
 	}
-	p.closed = true
+	p.state = piClosed
+	if p.stopTimer != nil {
+		p.stopTimer.Stop()
+		p.stopTimer = nil
+	}
 	p.mu.Unlock()
 	p.send(map[string]any{"type": "exit"})
 	if p.cmd.Process != nil {

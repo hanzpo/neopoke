@@ -33,6 +33,13 @@ const (
 	Durable   = "durable"
 )
 
+// Durable running substates, replacing magic progress-string checks.
+const (
+	SubstateNone       = ""
+	SubstateWrappingUp = "wrapping_up"
+	SubstateContinuing = "continuing"
+)
+
 // Task is one row of the tasks table. JSON field names are the column names; the
 // board and the apps read them as is, nulls included.
 type Task struct {
@@ -81,6 +88,10 @@ type Task struct {
 	WorktreeState *string `json:"worktree_state"`
 	// MainCheckout is 1 when Hanz opted out of automatic worktree isolation.
 	MainCheckout int `json:"main_checkout"`
+	// Substate is "", "wrapping_up", or "continuing" while status is running.
+	Substate *string `json:"substate,omitempty"`
+	// StaleNotifiedAt is set once when an awaiting task has been flagged stale.
+	StaleNotifiedAt *string `json:"stale_notified_at,omitempty"`
 }
 
 // Str dereferences a nullable column ("" for null).
@@ -119,7 +130,7 @@ type CreateOptions struct {
 	MainCheckout bool
 }
 
-const columns = "id, room_id, goal, context, status, created_at, started_at, finished_at, result, error, progress, kind, host, window, cwd, agent_session, transcript, hook_token, last_hook_at, hidden, title, summary, agent, pr, repo, worktree, branch, worktree_state, main_checkout"
+const columns = "id, room_id, goal, context, status, created_at, started_at, finished_at, result, error, progress, kind, host, window, cwd, agent_session, transcript, hook_token, last_hook_at, hidden, title, summary, agent, pr, repo, worktree, branch, worktree_state, main_checkout, substate, stale_notified_at"
 
 var laterColumns = []struct{ name, def string }{
 	{"kind", "text not null default 'ephemeral'"},
@@ -140,6 +151,8 @@ var laterColumns = []struct{ name, def string }{
 	{"branch", "text"},
 	{"worktree_state", "text"},
 	{"main_checkout", "integer not null default 0"},
+	{"substate", "text"},
+	{"stale_notified_at", "text"},
 }
 
 var active = []string{Queued, Running, Blocked, Awaiting}
@@ -236,6 +249,13 @@ func NewStore(d *sql.DB) (*Store, error) {
 			}
 		}
 	}
+	if !have["substate"] {
+		_, _ = d.Exec(`update tasks set substate = 'wrapping_up' where status = 'running' and progress = 'Wrapping up' and substate is null`)
+		_, _ = d.Exec(`update tasks set substate = 'continuing' where status = 'running' and progress = 'Continuing in the background' and substate is null`)
+	}
+	if !have["stale_notified_at"] {
+		_, _ = d.Exec(`update tasks set stale_notified_at = coalesce(last_hook_at, started_at, created_at) where status = 'awaiting' and progress like 'Waiting a day for instructions%' and stale_notified_at is null`)
+	}
 	if _, err := d.Exec(`update tasks set title = null where title like '%<tool_call>%' or title like '%<function=%' or title like '<%'`); err != nil {
 		return nil, err
 	}
@@ -249,7 +269,7 @@ func scanTask(r scanner) (*Task, error) {
 	var pr sql.NullString
 	err := r.Scan(&t.ID, &t.RoomID, &t.Goal, &t.Context, &t.Status, &t.CreatedAt, &t.StartedAt, &t.FinishedAt, &t.Result, &t.Error,
 		&t.Progress, &t.Kind, &t.Host, &t.Window, &t.Cwd, &t.AgentSession, &t.Transcript, &t.HookToken, &t.LastHookAt, &t.Hidden, &t.Title, &t.Summary, &t.Agent, &pr,
-		&t.Repo, &t.Worktree, &t.Branch, &t.WorktreeState, &t.MainCheckout)
+		&t.Repo, &t.Worktree, &t.Branch, &t.WorktreeState, &t.MainCheckout, &t.Substate, &t.StaleNotifiedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -333,10 +353,10 @@ func (s *Store) Create(roomID, goal, context string, o CreateOptions) (*Task, er
 // DurableFields are the durable bookkeeping columns SetDurable may write. A nil
 // field is left alone; a pointer to "" writes NULL.
 type DurableFields struct {
-	Window, AgentSession, Transcript, HookToken, LastHookAt, Cwd, Worktree, Branch, WorktreeState *string
+	Window, AgentSession, Transcript, HookToken, LastHookAt, Cwd, Worktree, Branch, WorktreeState, Substate, StaleNotifiedAt *string
 }
 
-// SetDurable writes window, agent session, hook token, last hook time and worktree fields.
+// SetDurable writes window, agent session, hook token, last hook time, worktree and substate fields.
 func (s *Store) SetDurable(id int64, f DurableFields) {
 	var sets []string
 	var args []any
@@ -353,6 +373,8 @@ func (s *Store) SetDurable(id int64, f DurableFields) {
 		{"worktree", f.Worktree},
 		{"branch", f.Branch},
 		{"worktree_state", f.WorktreeState},
+		{"substate", f.Substate},
+		{"stale_notified_at", f.StaleNotifiedAt},
 	} {
 		if c.v != nil {
 			sets = append(sets, c.col+" = ?")
@@ -363,6 +385,43 @@ func (s *Store) SetDurable(id int64, f DurableFields) {
 		return
 	}
 	s.db.Exec("update tasks set "+strings.Join(sets, ", ")+" where id = ?", append(args, id)...)
+}
+
+// MoveWorktree transitions a task's worktree_state according to WorktreeLifecycle.
+func (s *Store) MoveWorktree(id int64, to, note string) bool {
+	for range 3 {
+		var cur sql.NullString
+		if err := s.db.QueryRow("select worktree_state from tasks where id = ?", id).Scan(&cur); err != nil {
+			return false
+		}
+		from := cur.String
+		if !WorktreeLifecycle.Can(from, to) {
+			if from != to {
+				s.Event(id, "status", fmt.Sprintf("worktree kept %s; %s isn't allowed from it", from, to))
+			}
+			return false
+		}
+		var (
+			r   sql.Result
+			err error
+		)
+		if cur.Valid {
+			r, err = s.db.Exec("update tasks set worktree_state = ? where id = ? and worktree_state = ?", to, id, cur.String)
+		} else {
+			r, err = s.db.Exec("update tasks set worktree_state = ? where id = ? and worktree_state is null", to, id)
+		}
+		if err != nil {
+			return false
+		}
+		if n, _ := r.RowsAffected(); n == 0 {
+			continue
+		}
+		if note != "" {
+			s.Event(id, "status", note)
+		}
+		return true
+	}
+	return false
 }
 
 // BacklogUpdate holds optional edits to a backlog task before it starts.
@@ -640,9 +699,11 @@ func (s *Store) Move(id int64, to string, f StatusFields, from ...string) bool {
 		stamp := ""
 		switch to {
 		case Running:
-			stamp = ", started_at = coalesce(started_at, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+			stamp = ", started_at = coalesce(started_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')), substate = null, stale_notified_at = null"
 		case Done, Failed, Stopped:
-			stamp = ", finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')"
+			stamp = ", finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), substate = null"
+		default:
+			stamp = ", substate = null"
 		}
 		r, err := s.db.Exec("update tasks set status = ?, result = coalesce(?, result), error = coalesce(?, error), progress = coalesce(?, progress)"+stamp+
 			" where id = ? and status = ?", to, db.NullString(f.Result), db.NullString(f.Error), db.NullString(f.Progress), id, cur)

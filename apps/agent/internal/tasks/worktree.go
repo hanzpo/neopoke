@@ -5,6 +5,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/hanzpo/neopoke/apps/agent/internal/fsm"
 )
 
 const (
@@ -17,6 +19,17 @@ const (
 	wtRemoved = "__NEOPOKE_WT_REMOVED__"
 	wtKept    = "__NEOPOKE_WT_KEPT__"
 )
+
+// WorktreeLifecycle are the allowed worktree_state transitions.
+var WorktreeLifecycle = fsm.Machine{
+	Table:  "tasks",
+	Column: "worktree_state",
+	Moves: map[string][]string{
+		"":             {WorktreeActive},
+		WorktreeActive: {WorktreeRemoved, WorktreeKept},
+		WorktreeKept:   {WorktreeRemoved},
+	},
+}
 
 // RepoShortName returns the repo name without owner ("hanzpo/spendy" -> "spendy").
 func RepoShortName(repo string) string {

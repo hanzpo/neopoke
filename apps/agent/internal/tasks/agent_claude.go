@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/jsjson"
 	"github.com/hanzpo/neopoke/apps/agent/internal/usage"
@@ -114,6 +116,33 @@ func (claudeAgent) SignedOut(screen string) bool {
 	return strings.Contains(tail, "Please run /login") || strings.Contains(tail, "OAuth session expired")
 }
 
+func parseResetsAt(v any) float64 {
+	switch x := v.(type) {
+	case float64:
+		if x > 1e12 {
+			return x / 1000
+		}
+		return x
+	case string:
+		s := strings.TrimSpace(x)
+		if s == "" {
+			return 0
+		}
+		for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999-0700", "2006-01-02T15:04:05-0700"} {
+			if t, err := time.Parse(layout, s); err == nil {
+				return float64(t.Unix())
+			}
+		}
+		if n, err := strconv.ParseFloat(s, 64); err == nil {
+			if n > 1e12 {
+				return n / 1000
+			}
+			return n
+		}
+	}
+	return 0
+}
+
 func ClaudeStatusLimits(body []byte) *usage.Limits {
 	var line struct {
 		RateLimits map[string]any `json:"rate_limits"`
@@ -128,10 +157,11 @@ func ClaudeStatusLimits(body []byte) *usage.Limits {
 			continue
 		}
 		used, ok1 := o["used_percentage"].(float64)
-		resets, ok2 := o["resets_at"].(float64)
-		if ok1 && ok2 {
-			l.Windows[name] = usage.Window{UsedPercentage: used, ResetsAt: resets, Minutes: minutes}
+		if !ok1 {
+			continue
 		}
+		resets := parseResetsAt(o["resets_at"])
+		l.Windows[name] = usage.Window{UsedPercentage: used, ResetsAt: resets, Minutes: minutes}
 	}
 	if len(l.Windows) == 0 {
 		return nil

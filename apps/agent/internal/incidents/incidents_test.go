@@ -300,3 +300,27 @@ func TestAnErrorHeldForTheCooldownOpensOnceItEnds(t *testing.T) {
 		t.Fatalf("opened %d after the cooldown", o)
 	}
 }
+
+func TestIsFixTaskRemembersEarlierFixTasksAndDefault24hCooldownSurvivesPump(t *testing.T) {
+	f := setup(t) // default 24h cooldown
+	k := Report{Key: "k", Summary: "k is broken", Detail: "d"}
+	f.s.Report(k)
+	f.finish(1, f.now)
+	// Error recurs 1 minute after fix #1 ends: queued for the 24h cooldown.
+	f.now = f.now.Add(time.Minute)
+	f.s.Report(k)
+	if o, _, _ := f.counts(); o != 1 {
+		t.Fatalf("opened %d inside 24h cooldown", o)
+	}
+	// Right after the 24h cooldown ends (24h+2m after finish, 24h+1m after last_at),
+	// Pump must open fix #2 rather than dropping the queued incident at the 24h mark.
+	f.now = f.now.Add(24*time.Hour + time.Minute)
+	f.s.Pump()
+	if o, _, _ := f.counts(); o != 2 {
+		t.Fatalf("opened %d after 24h cooldown ended", o)
+	}
+	// Both fix task #1 (historical) and fix task #2 (current) must be recognized by IsFixTask.
+	if !f.s.IsFixTask(1) || !f.s.IsFixTask(2) {
+		t.Fatalf("IsFixTask(1)=%v IsFixTask(2)=%v", f.s.IsFixTask(1), f.s.IsFixTask(2))
+	}
+}

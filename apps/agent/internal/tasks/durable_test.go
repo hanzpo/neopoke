@@ -541,9 +541,9 @@ func TestLostSettleTimerIsAnnouncedByWatchdog(t *testing.T) {
 		o.ReadFile = func(string) ReadFile { return func(string) (string, error) { return transcript, nil } }
 	})
 	task, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable})
-	w, tr, at := h.rex.open(), "/t.jsonl", db.ISO(time.Now().Add(-120*time.Second))
-	h.store.SetDurable(task.ID, DurableFields{Window: &w, Transcript: &tr, LastHookAt: &at})
+	w, tr, at, sub := h.rex.open(), "/t.jsonl", db.ISO(time.Now().Add(-120*time.Second)), SubstateWrappingUp
 	h.store.SetStatus(task.ID, Running, StatusFields{Progress: "Wrapping up"})
+	h.store.SetDurable(task.ID, DurableFields{Window: &w, Transcript: &tr, LastHookAt: &at, Substate: &sub})
 	h.d.Tick(time.Now())
 	waitFor(func() bool { return h.store.Get(task.ID).Status == Blocked })
 	if h.store.Get(task.ID).Status != Blocked {
@@ -806,7 +806,7 @@ func TestHostLossAsleepStaysQuietRejectedKeyAnnouncesOnce(t *testing.T) {
 	nLost := func() int { mu.Lock(); defer mu.Unlock(); return len(lost) }
 	task, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable, Host: HostMac})
 	idle := func() {
-		waitFor(func() bool { h.d.mu.Lock(); defer h.d.mu.Unlock(); return len(h.d.starting) == 0 })
+		waitFor(func() bool { return !h.d.isStarting(task.ID) })
 	}
 
 	// The Mac is asleep: time out, wait, and never announce.
@@ -863,7 +863,7 @@ func TestLinkDropMidStartRequeues(t *testing.T) {
 	if len(h.rex.find("window close -s neopoke-agent "+win1)) != 1 {
 		t.Fatal("the half-built window is closed")
 	}
-	waitFor(func() bool { h.d.mu.Lock(); defer h.d.mu.Unlock(); return len(h.d.starting) == 0 })
+	waitFor(func() bool { return !h.d.isStarting(task.ID) })
 	h.d.Pump()
 	waitFor(func() bool { return Str(h.store.Get(task.ID).Progress) == "Claude is working" })
 	if got := h.store.Get(task.ID); got.Status != Running || !strings.HasPrefix(Str(got.Window), "window:") {

@@ -1,11 +1,9 @@
-// Command neopoke is the daemon, the text shim, the recipes and the docker
-// placeholder in one binary:
+// Command neopoke is the daemon, the text shim, and the recipes in one binary:
 //
 //	neopoke daemon                   the Matrix <-> pi bridge (neopoke.service)
 //	neopoke textshim                 OpenAI-compatible text helper (neopoke-textshim.service)
 //	neopoke recipe <name> [args...]  a scheduled recipe: d2l-deadlines, proactive, swejobs, memory-consolidate
 //	neopoke google-consent [flags]   the Google OAuth consent flow (run on the laptop)
-//	neopoke placeholder [--check]    the docker image's health server
 package main
 
 import (
@@ -28,7 +26,7 @@ import (
 // sha is set at build time (-ldflags "-X main.sha=...").
 var sha = "dev"
 
-const usage = "usage: neopoke daemon | textshim | recipe <d2l-deadlines|proactive|swejobs|memory-consolidate> [args] | google-consent [--no-install] | placeholder [--check]"
+const usage = "usage: neopoke daemon | textshim | recipe <d2l-deadlines|proactive|swejobs|memory-consolidate> [args] | google-consent [--no-install]"
 
 func main() {
 	log.SetFlags(log.LstdFlags)
@@ -52,8 +50,6 @@ func main() {
 		err = runRecipe(args[0], args[1:])
 	case "google-consent":
 		err = google.RunConsent(context.Background(), google.ConsentOptions{NoInstall: hasFlag(args, "--no-install")})
-	case "placeholder":
-		err = placeholder(args)
 	case "version":
 		fmt.Println(sha)
 	default:

@@ -208,34 +208,57 @@ func randomHex(n int) string {
 
 type settleTimer struct{ timer *time.Timer }
 
+type taskRuntime struct {
+	starting bool
+	// agents are the subagents this task's agent has running, from SubagentStart/SubagentStop.
+	agents map[string]bool
+	// settling is a stop waiting out the settle period before it is announced.
+	settling *settleTimer
+	// lostNote is the last host-lost note announced for this task, so Hanz is not told repeatedly.
+	lostNote string
+	// reviving is non-nil while the task's agent is being restarted; closed when done.
+	reviving chan struct{}
+	// idle is true when the watchdog last saw this running task idle at its prompt.
+	idle bool
+}
+
 // DurableTasks controls durable tasks.
 type DurableTasks struct {
 	d DurableOptions
 
-	mu       sync.Mutex
-	starting map[int64]bool
-	// agents are the subagents each task's agent has running, from SubagentStart/SubagentStop.
-	agents map[int64]map[string]bool
-	// settling are the stops waiting out the settle period before they are announced.
-	settling map[int64]*settleTimer
-	// lostNotes is the last host-lost note announced per task, so Hanz is not told repeatedly.
-	lostNotes map[int64]string
-	// reviving are the tasks whose agent is being restarted, closed when it is done.
-	reviving map[int64]chan struct{}
-	// idle are the running tasks the watchdog last saw idle at their prompt.
-	idle map[int64]bool
+	mu          sync.Mutex
+	runtime     map[int64]*taskRuntime
+	lastPRCheck time.Time
+	prChecking  bool
 }
 
 // NewDurableTasks makes the durable controller.
 func NewDurableTasks(opts DurableOptions) *DurableTasks {
 	return &DurableTasks{
-		d:         opts,
-		starting:  map[int64]bool{},
-		agents:    map[int64]map[string]bool{},
-		settling:  map[int64]*settleTimer{},
-		lostNotes: map[int64]string{},
-		reviving:  map[int64]chan struct{}{},
-		idle:      map[int64]bool{},
+		d:       opts,
+		runtime: map[int64]*taskRuntime{},
+	}
+}
+
+// rt returns the runtime record for id, creating it if absent. Caller holds d.mu.
+func (d *DurableTasks) rt(id int64) *taskRuntime {
+	r := d.runtime[id]
+	if r == nil {
+		r = &taskRuntime{}
+		d.runtime[id] = r
+	}
+	return r
+}
+
+func (d *DurableTasks) cleanupRuntime(id int64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if r := d.runtime[id]; r != nil {
+		if r.settling != nil {
+			r.settling.timer.Stop()
+			r.settling = nil
+		}
+		delete(d.runtime, id)
 	}
 }
 
@@ -251,42 +274,54 @@ func (d *DurableTasks) jevConfigured() bool { return d.d.Jev != nil && d.d.Jev.C
 func (d *DurableTasks) cancelSettle(id int64) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if s := d.settling[id]; s != nil {
-		s.timer.Stop()
+	if r := d.runtime[id]; r != nil && r.settling != nil {
+		r.settling.timer.Stop()
+		r.settling = nil
 	}
-	delete(d.settling, id)
 }
 
 func (d *DurableTasks) isSettling(id int64) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.settling[id] != nil
+	r := d.runtime[id]
+	return r != nil && r.settling != nil
 }
 
 func (d *DurableTasks) isStarting(id int64) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.starting[id]
+	r := d.runtime[id]
+	return r != nil && r.starting
 }
 
 func (d *DurableTasks) isReviving(id int64) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.reviving[id] != nil
+	r := d.runtime[id]
+	return r != nil && r.reviving != nil
 }
 
 func (d *DurableTasks) agentCount(id int64) int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return len(d.agents[id])
+	r := d.runtime[id]
+	if r == nil {
+		return 0
+	}
+	return len(r.agents)
 }
 
 func (d *DurableTasks) running(id int64, progress string) {
+	d.runningSubstate(id, progress, SubstateNone)
+}
+
+func (d *DurableTasks) runningSubstate(id int64, progress, substate string) {
 	if t := d.d.Store.Get(id); t == nil || t.Status != Running {
 		d.d.Store.SetStatus(id, Running, StatusFields{Progress: progress})
 	} else {
 		d.d.Store.Progress(id, progress)
 	}
+	d.d.Store.SetDurable(id, DurableFields{Substate: &substate})
 }
 
 func (d *DurableTasks) finished(id int64) {
@@ -401,8 +436,9 @@ func (d *DurableTasks) blockOf(t *Task, n int) (string, error) {
 func (d *DurableTasks) Pump() {
 	for _, t := range d.d.Store.Queued(Durable) {
 		d.mu.Lock()
-		busy := d.starting[t.ID]
-		d.starting[t.ID] = true
+		r := d.rt(t.ID)
+		busy := r.starting
+		r.starting = true
 		d.mu.Unlock()
 		if busy {
 			continue
@@ -410,7 +446,9 @@ func (d *DurableTasks) Pump() {
 		go func(t *Task) {
 			defer func() {
 				d.mu.Lock()
-				delete(d.starting, t.ID)
+				if r := d.runtime[t.ID]; r != nil {
+					r.starting = false
+				}
 				d.mu.Unlock()
 			}()
 			d.start(t)
@@ -449,9 +487,10 @@ func (d *DurableTasks) start(t *Task) {
 		// itself: say so once, and keep retrying so the task can start unattended once fixed.
 		if PermanentHostError(err.Error()) && d.d.OnHostLost != nil {
 			d.mu.Lock()
-			announce := d.lostNotes[t.ID] != note
+			r := d.rt(t.ID)
+			announce := r.lostNote != note
 			if announce {
-				d.lostNotes[t.ID] = note
+				r.lostNote = note
 			}
 			d.mu.Unlock()
 			if announce {
@@ -510,12 +549,13 @@ func (d *DurableTasks) start(t *Task) {
 			cwd = newCwd
 			fields := DurableFields{Cwd: &cwd}
 			if wt != "" {
-				st := WorktreeActive
 				fields.Worktree = &wt
 				fields.Branch = &br
-				fields.WorktreeState = &st
 			}
 			d.d.Store.SetDurable(t.ID, fields)
+			if wt != "" {
+				d.d.Store.MoveWorktree(t.ID, WorktreeActive, "")
+			}
 			if d.d.OnRepoCloned != nil {
 				d.d.OnRepoCloned(repo, host)
 			}
@@ -562,6 +602,7 @@ func (d *DurableTasks) start(t *Task) {
 		return
 	}
 	if err != nil && d.d.Store.Move(t.ID, Failed, StatusFields{Error: fmt.Sprintf("could not start %s: %s", a.Name(), err.Error())}, Running) {
+		d.cleanupRuntime(t.ID)
 		d.finished(t.ID)
 	}
 }
@@ -711,21 +752,23 @@ func (d *DurableTasks) Hook(id int64, token string, body HookBody) bool {
 		// the agent resumes on its own after background work finishes. Done stays done.
 		if t.Status != Running {
 			d.d.Store.SetStatus(id, Running, StatusFields{Progress: working(t)})
+		} else {
+			none := SubstateNone
+			d.d.Store.SetDurable(id, DurableFields{Substate: &none})
 		}
 		return true
 	}
 	if ev == "SubagentStart" || ev == "SubagentStop" {
 		d.mu.Lock()
-		set := d.agents[id]
-		if set == nil {
-			set = map[string]bool{}
-			d.agents[id] = set
+		r := d.rt(id)
+		if r.agents == nil {
+			r.agents = map[string]bool{}
 		}
 		if body.AgentID != "" {
 			if ev == "SubagentStart" {
-				set[body.AgentID] = true
+				r.agents[body.AgentID] = true
 			} else {
-				delete(set, body.AgentID)
+				delete(r.agents, body.AgentID)
 			}
 		}
 		d.mu.Unlock()
@@ -792,21 +835,26 @@ func (d *DurableTasks) onStop(t *Task, last string) {
 		verdict = fallback()
 	}
 	if verdict == VerdictContinuing {
-		d.running(t.ID, continuing)
+		d.runningSubstate(t.ID, continuing, SubstateContinuing)
 		return
 	}
 	// Announce only if the stop stands: background work that finishes makes the agent resume
 	// (UserPromptSubmit) within seconds, and that cancels this.
-	d.running(t.ID, wrappingUp)
+	d.runningSubstate(t.ID, wrappingUp, SubstateWrappingUp)
 	s := &settleTimer{}
 	d.mu.Lock()
+	r := d.rt(t.ID)
 	s.timer = time.AfterFunc(orDefault(d.d.Settle, 20*time.Second), func() {
 		d.mu.Lock()
-		mine := d.settling[t.ID] == s
+		rt := d.runtime[t.ID]
+		mine := rt != nil && rt.settling == s
 		if mine {
-			delete(d.settling, t.ID)
+			rt.settling = nil
 		}
-		agents := len(d.agents[t.ID])
+		agents := 0
+		if rt != nil {
+			agents = len(rt.agents)
+		}
 		d.mu.Unlock()
 		if !mine {
 			return
@@ -817,7 +865,7 @@ func (d *DurableTasks) onStop(t *Task, last string) {
 		}
 		d.settleStop(now, last, verdict)
 	})
-	d.settling[t.ID] = s
+	r.settling = s
 	d.mu.Unlock()
 }
 
@@ -831,7 +879,9 @@ func (d *DurableTasks) settleStop(t *Task, last, verdict string) {
 	if result == "" {
 		result = fmt.Sprintf("(%s stopped without a message)", AgentOf(t).Name())
 	}
-	d.d.Store.SetStatus(t.ID, Awaiting, StatusFields{Result: result, Progress: "Finished its turn; awaiting instructions"})
+	if !d.d.Store.SetStatus(t.ID, Awaiting, StatusFields{Result: result, Progress: "Finished its turn; awaiting instructions"}) {
+		return
+	}
 	d.finished(t.ID)
 }
 
@@ -839,7 +889,9 @@ func (d *DurableTasks) block(t *Task, question string) {
 	if cur := d.d.Store.Get(t.ID); cur != nil && cur.Status == Blocked {
 		return
 	}
-	d.d.Store.SetStatus(t.ID, Blocked, StatusFields{Progress: "waiting on Hanz: " + SliceUTF16(question, 200)})
+	if !d.d.Store.SetStatus(t.ID, Blocked, StatusFields{Progress: "waiting on Hanz: " + SliceUTF16(question, 200)}) {
+		return
+	}
 	if d.d.OnBlocked != nil {
 		if cur := d.d.Store.Get(t.ID); cur != nil {
 			d.d.OnBlocked(cur, question)
@@ -881,6 +933,9 @@ func (d *DurableTasks) Message(id int64, text string, pictures []Picture) (strin
 	d.forgetIdle(id)
 	if t.Status != Running {
 		d.d.Store.SetStatus(id, Running, StatusFields{Progress: working(t)})
+	} else {
+		none := SubstateNone
+		d.d.Store.SetDurable(id, DurableFields{Substate: &none})
 	}
 	return fmt.Sprintf("sent to %s in task #%d", AgentOf(t).Name(), id), nil
 }
@@ -998,7 +1053,7 @@ func (d *DurableTasks) Stop(id int64) (string, error) {
 // Close is Hanz's call that he is done with it: kill the window, safely clean up any
 // automatic worktree when clean/merged, and mark the task done.
 func (d *DurableTasks) Close(id int64) string {
-	d.cancelSettle(id)
+	d.cleanupRuntime(id)
 	t := d.d.Store.Get(id)
 	if t == nil {
 		return fmt.Sprintf("no task #%d", id)
@@ -1007,18 +1062,25 @@ func (d *DurableTasks) Close(id int64) string {
 	if Str(t.Window) != "" {
 		if Str(t.Worktree) != "" && Str(t.Repo) != "" && Str(t.WorktreeState) != WorktreeRemoved {
 			rx := d.term(t)
-			if shellBlock, err := blockAt(rx, *t.Window, 1); err == nil && shellBlock != "" {
+			shellBlock, berr := blockAt(rx, *t.Window, 1)
+			if berr != nil || shellBlock == "" {
+				errMsg := "shell block unavailable"
+				if berr != nil {
+					errMsg = berr.Error()
+				}
+				d.d.Store.MoveWorktree(id, WorktreeKept, "worktree kept (cleanup failed: "+errMsg+")")
+				wtNote = " (kept worktree: cleanup failed)"
+			} else {
 				merged := t.PR != nil && t.PR.State == PRMerged
 				removed, err := d.cleanupWorktree(t, hostOf(t), d.d.Hosts[hostOf(t)], rx, shellBlock, merged, false)
-				if err == nil {
-					if removed {
-						st := WorktreeRemoved
-						d.d.Store.SetDurable(id, DurableFields{WorktreeState: &st})
-					} else {
-						st := WorktreeKept
-						d.d.Store.SetDurable(id, DurableFields{WorktreeState: &st})
-						wtNote = " (kept worktree with unpushed changes)"
-					}
+				if err != nil {
+					d.d.Store.MoveWorktree(id, WorktreeKept, "worktree kept (cleanup failed: "+err.Error()+")")
+					wtNote = " (kept worktree: cleanup failed)"
+				} else if removed {
+					d.d.Store.MoveWorktree(id, WorktreeRemoved, "")
+				} else {
+					d.d.Store.MoveWorktree(id, WorktreeKept, "")
+					wtNote = " (kept worktree with unpushed changes)"
 				}
 			}
 		}
@@ -1113,8 +1175,7 @@ func (d *DurableTasks) RemoveWorktree(id int64) (string, error) {
 			if _, err := d.cleanupWorktree(t, host, cfg, rx, shellBlock, true, true); err != nil {
 				return "", err
 			}
-			st := WorktreeRemoved
-			d.d.Store.SetDurable(id, DurableFields{WorktreeState: &st})
+			d.d.Store.MoveWorktree(id, WorktreeRemoved, "worktree removed")
 			return fmt.Sprintf("removed worktree for task #%d", id), nil
 		}
 	}
@@ -1134,8 +1195,7 @@ func (d *DurableTasks) RemoveWorktree(id int64) (string, error) {
 	if _, err := d.cleanupWorktree(t, host, cfg, rx, blk, true, true); err != nil {
 		return "", err
 	}
-	st := WorktreeRemoved
-	d.d.Store.SetDurable(id, DurableFields{WorktreeState: &st})
+	d.d.Store.MoveWorktree(id, WorktreeRemoved, "worktree removed")
 	return fmt.Sprintf("removed worktree for task #%d", id), nil
 }
 
@@ -1167,6 +1227,7 @@ func (d *DurableTasks) Adopt() {
 			if windows[Str(t.Window)] {
 				continue
 			}
+			d.cleanupRuntime(t.ID)
 			none := ""
 			d.d.Store.SetDurable(t.ID, DurableFields{Window: &none})
 			// A task that was only waiting for instructions, or was interrupted and left,
@@ -1189,10 +1250,29 @@ func parseTime(s *string) (time.Time, bool) {
 	return t, err == nil
 }
 
+func (d *DurableTasks) maybeCheckPRs(now time.Time) {
+	d.mu.Lock()
+	if d.prChecking || (!d.lastPRCheck.IsZero() && now.Sub(d.lastPRCheck) < 5*time.Minute) {
+		d.mu.Unlock()
+		return
+	}
+	d.prChecking = true
+	d.lastPRCheck = now
+	d.mu.Unlock()
+	go func() {
+		defer func() {
+			d.mu.Lock()
+			d.prChecking = false
+			d.mu.Unlock()
+		}()
+		d.checkPRs(now)
+	}()
+}
+
 // Tick is the watchdog, every minute: start queued tasks, and look at sessions that went quiet.
 func (d *DurableTasks) Tick(now time.Time) {
 	d.Pump()
-	d.checkPRs(now)
+	d.maybeCheckPRs(now)
 	// Hooks catch nearly every stop; this screen read is the rare fallback, so it only looks
 	// after an hour of silence (each look is a Jev call).
 	quiet := orDefault(d.d.Quiet, time.Hour)
@@ -1204,7 +1284,7 @@ func (d *DurableTasks) Tick(now time.Time) {
 		}
 		// A daemon restart (a deploy) loses the settle timer of a stop it had not announced yet.
 		heard, ok := parseTime(t.LastHookAt)
-		if t.Status == Running && Str(t.Progress) == wrappingUp && !d.isSettling(t.ID) && ok && now.Sub(heard) >= time.Minute {
+		if t.Status == Running && Str(t.Substate) == SubstateWrappingUp && !d.isSettling(t.ID) && ok && now.Sub(heard) >= time.Minute {
 			d.onStop(t, d.lastSaid(t.ID))
 			continue
 		}
@@ -1212,14 +1292,16 @@ func (d *DurableTasks) Tick(now time.Time) {
 		if since == nil {
 			since = t.StartedAt
 		}
-		// Open windows pile up otherwise. Never closed for him: he is asked once, and the
-		// progress line records that he was.
-		if t.Status == Awaiting && !strings.HasPrefix(Str(t.Progress), staleNote) {
+		// Open windows pile up otherwise. Never closed for him: he is asked once, and
+		// stale_notified_at records that he was.
+		if t.Status == Awaiting && t.StaleNotifiedAt == nil {
 			if at, ok := parseTime(since); ok && now.Sub(at) >= stale {
 				note := staleNote + "; still open"
 				if d.d.OnStale != nil {
 					note = staleNote + "; asked whether to close it"
 				}
+				stamp := db.ISO(now)
+				d.d.Store.SetDurable(t.ID, DurableFields{StaleNotifiedAt: &stamp})
 				d.d.Store.Progress(t.ID, note)
 				if d.d.OnStale != nil {
 					if cur := d.d.Store.Get(t.ID); cur != nil {
@@ -1233,8 +1315,11 @@ func (d *DurableTasks) Tick(now time.Time) {
 			continue
 		}
 		last, ok := parseTime(since)
+		var screen string
+		captured := false
 		if ok && now.Sub(last) >= time.Minute {
-			screen, _ := d.Capture(t.ID, 0, 40)
+			screen, _ = d.Capture(t.ID, 0, 40)
+			captured = true
 			if a, can := AgentOf(t).(signedOut); can && a.SignedOut(screen) {
 				d.block(t, a.Name()+" is logged out on "+hostLabel(t)+". Sign it in from this task, then tell it to carry on.")
 				continue
@@ -1251,7 +1336,9 @@ func (d *DurableTasks) Tick(now time.Time) {
 		if !ok || now.Sub(last) < quiet {
 			continue
 		}
-		screen, _ := d.Capture(t.ID, 0, 40)
+		if !captured {
+			screen, _ = d.Capture(t.ID, 0, 40)
+		}
 		if screen == "" {
 			continue
 		}
@@ -1299,12 +1386,13 @@ func (d *DurableTasks) settleIdle(t *Task, screen string, silent time.Duration) 
 		d.forgetIdle(t.ID)
 		return false
 	}
-	if Str(t.Progress) == continuing && silent < orDefault(d.d.Background, 30*time.Minute) {
+	if Str(t.Substate) == SubstateContinuing && silent < orDefault(d.d.Background, 30*time.Minute) {
 		return false
 	}
 	d.mu.Lock()
-	seen := d.idle[t.ID]
-	d.idle[t.ID] = true
+	r := d.rt(t.ID)
+	seen := r.idle
+	r.idle = true
 	d.mu.Unlock()
 	if !seen {
 		return false
@@ -1326,7 +1414,9 @@ func (d *DurableTasks) settleIdle(t *Task, screen string, silent time.Duration) 
 
 func (d *DurableTasks) forgetIdle(id int64) {
 	d.mu.Lock()
-	delete(d.idle, id)
+	if r := d.runtime[id]; r != nil {
+		r.idle = false
+	}
 	d.mu.Unlock()
 }
 
@@ -1359,17 +1449,20 @@ func (d *DurableTasks) agentGone(t *Task) bool {
 // True when it restarted the agent; a second caller waits for the first.
 func (d *DurableTasks) revive(t *Task) (bool, error) {
 	d.mu.Lock()
-	if wait := d.reviving[t.ID]; wait != nil {
+	r := d.rt(t.ID)
+	if wait := r.reviving; wait != nil {
 		d.mu.Unlock()
 		<-wait
 		return false, nil
 	}
 	done := make(chan struct{})
-	d.reviving[t.ID] = done
+	r.reviving = done
 	d.mu.Unlock()
 	defer func() {
 		d.mu.Lock()
-		delete(d.reviving, t.ID)
+		if cur := d.runtime[t.ID]; cur != nil && cur.reviving == done {
+			cur.reviving = nil
+		}
 		d.mu.Unlock()
 		close(done)
 	}()

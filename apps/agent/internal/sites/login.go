@@ -103,6 +103,24 @@ type Options struct {
 	Now       func() time.Time
 }
 
+type sitePhase int
+
+const (
+	siteIdle sitePhase = iota
+	siteLoggingIn
+	siteWaitingDuo
+	sitePaused
+)
+
+type siteState struct {
+	phase       sitePhase
+	inflight    *call
+	pausedUntil time.Time
+	pauseReason string
+	last        *Attempt
+	session     *Session
+}
+
 // Login logs neo into configured sites.
 type Login struct {
 	secretsDir    string
@@ -115,18 +133,8 @@ type Login struct {
 	autoPause     time.Duration
 	now           func() time.Time
 
-	mu       sync.Mutex
-	inflight map[string]*call
-	paused   map[string]pause
-	last     map[string]Attempt
-	session  map[string]Session
-	// texted are the sites whose running login is waiting for the Duo passcode.
-	texted map[string]bool
-}
-
-type pause struct {
-	until  time.Time
-	reason string
+	mu    sync.Mutex
+	sites map[string]*siteState
 }
 
 type call struct {
@@ -150,11 +158,7 @@ func New(o Options) *Login {
 		pushHintAfter: o.PushHintAfter,
 		autoPause:     o.AutoPause,
 		now:           o.Now,
-		inflight:      map[string]*call{},
-		paused:        map[string]pause{},
-		last:          map[string]Attempt{},
-		session:       map[string]Session{},
-		texted:        map[string]bool{},
+		sites:         map[string]*siteState{},
 	}
 	if l.client == nil {
 		l.client = &http.Client{Timeout: time.Duration(loginTimeoutS+30) * time.Second}
@@ -210,6 +214,16 @@ func (l *Login) HasCredentials(site string) bool {
 	return err == nil
 }
 
+// site returns the per-site state, creating it if absent. Caller holds l.mu.
+func (l *Login) site(name string) *siteState {
+	st := l.sites[name]
+	if st == nil {
+		st = &siteState{phase: siteIdle}
+		l.sites[name] = st
+	}
+	return st
+}
+
 // Login logs in because Hanz asked (deduplicated: concurrent requests for the same
 // site share one attempt). The error is only for an unreadable credential file.
 func (l *Login) Login(ctx context.Context, siteOrHost string) (Result, error) {
@@ -220,7 +234,12 @@ func (l *Login) Login(ctx context.Context, siteOrHost string) (Result, error) {
 	res, _, err := l.attempt(ctx, spec, true)
 	if err == nil && res.OK {
 		l.mu.Lock()
-		delete(l.paused, spec.Site)
+		st := l.site(spec.Site)
+		st.pausedUntil = time.Time{}
+		st.pauseReason = ""
+		if st.phase == sitePaused {
+			st.phase = siteIdle
+		}
 		l.mu.Unlock()
 	}
 	return res, err
@@ -235,20 +254,33 @@ func (l *Login) AutoLogin(ctx context.Context, siteOrHost string) (Result, error
 		return Result{OK: false, Message: fmt.Sprintf("no login configured for %s (sites.logins)", siteOrHost)}, nil
 	}
 	l.mu.Lock()
+	st := l.site(spec.Site)
+	now := l.now()
 	// Something found the session gone; that is why an automatic login runs.
-	l.session[spec.Site] = Session{LoggedIn: false, At: l.now(), How: "expired"}
-	p, isPaused := l.paused[spec.Site]
-	l.mu.Unlock()
-	if isPaused && l.now().Before(p.until) {
-		return Result{OK: false, Paused: true, Message: fmt.Sprintf("automatic login to %s is paused until %s after a failed attempt (%s); ask neo to log in", spec.firstHost(), tz.FmtClock(p.until), p.reason)}, nil
+	st.session = &Session{LoggedIn: false, At: now, How: "expired"}
+	if st.phase == sitePaused {
+		if now.Before(st.pausedUntil) {
+			until, reason := st.pausedUntil, st.pauseReason
+			l.mu.Unlock()
+			return Result{OK: false, Paused: true, Message: fmt.Sprintf("automatic login to %s is paused until %s after a failed attempt (%s); ask neo to log in", spec.firstHost(), tz.FmtClock(until), reason)}, nil
+		}
+		st.phase = siteIdle
+		st.pausedUntil = time.Time{}
+		st.pauseReason = ""
 	}
+	l.mu.Unlock()
 	res, reachedSite, err := l.attempt(ctx, spec, false)
 	if err != nil {
 		return res, err
 	}
 	l.mu.Lock()
+	st = l.site(spec.Site)
 	if res.OK {
-		delete(l.paused, spec.Site)
+		st.pausedUntil = time.Time{}
+		st.pauseReason = ""
+		if st.phase == sitePaused {
+			st.phase = siteIdle
+		}
 		l.mu.Unlock()
 		return res, nil
 	}
@@ -259,12 +291,14 @@ func (l *Login) AutoLogin(ctx context.Context, siteOrHost string) (Result, error
 	}
 	// Callers that shared this attempt all see it fail; the first one pauses the site and
 	// tells Hanz.
-	if p, ok := l.paused[spec.Site]; ok && l.now().Before(p.until) {
+	if st.phase == sitePaused && l.now().Before(st.pausedUntil) {
 		l.mu.Unlock()
 		return res, nil
 	}
 	until := l.now().Add(l.autoPause)
-	l.paused[spec.Site] = pause{until: until, reason: res.Message}
+	st.phase = sitePaused
+	st.pausedUntil = until
+	st.pauseReason = res.Message
 	l.mu.Unlock()
 	_ = l.notify(fmt.Sprintf("🔐 %s. neo will not try %s again on its own until %s. Ask neo to log in when you can answer Duo.", res.Message, spec.firstHost(), tz.FmtClock(until)))
 	return res, nil
@@ -274,25 +308,41 @@ func (l *Login) AutoLogin(ctx context.Context, siteOrHost string) (Result, error
 // answered, so the failure is about the site rather than the plumbing.
 func (l *Login) attempt(ctx context.Context, spec Spec, asked bool) (Result, bool, error) {
 	l.mu.Lock()
-	c := l.inflight[spec.Site]
+	st := l.site(spec.Site)
+	c := st.inflight
 	if c != nil && asked {
 		c.asked = true // Hanz asked for the attempt already running
 	}
 	if c == nil {
 		c = &call{started: l.now(), asked: asked, done: make(chan struct{})}
-		l.inflight[spec.Site] = c
+		st.inflight = c
+		st.phase = siteLoggingIn
 		go func() {
 			// Shared by every waiter, so one caller giving up must not cancel it.
 			c.res, c.reached, c.err = l.run(context.WithoutCancel(ctx), spec)
 			l.mu.Lock()
-			delete(l.inflight, spec.Site)
-			a := Attempt{Started: c.started, Finished: l.now(), OK: c.res.OK, Message: c.res.Message, Asked: c.asked}
+			s := l.site(spec.Site)
+			s.inflight = nil
+			finished := l.now()
+			a := Attempt{Started: c.started, Finished: finished, OK: c.res.OK, Message: c.res.Message, Asked: c.asked}
 			if c.err != nil {
 				a.Message = c.err.Error()
 			}
-			l.last[spec.Site] = a
+			s.last = &a
 			if c.reached {
-				l.session[spec.Site] = Session{LoggedIn: c.res.OK, At: a.Finished, How: "login"}
+				se := Session{LoggedIn: c.res.OK, At: a.Finished, How: "login"}
+				s.session = &se
+			}
+			if c.err == nil && c.res.OK {
+				s.pausedUntil = time.Time{}
+				s.pauseReason = ""
+				s.phase = siteIdle
+			} else if !s.pausedUntil.IsZero() && finished.Before(s.pausedUntil) {
+				s.phase = sitePaused
+			} else {
+				s.pausedUntil = time.Time{}
+				s.pauseReason = ""
+				s.phase = siteIdle
 			}
 			l.mu.Unlock()
 			close(c.done)
@@ -381,15 +431,23 @@ func (l *Login) run(ctx context.Context, spec Spec) (Result, bool, error) {
 }
 
 // CodeSent records that Duo texted Hanz a passcode for this host's running login, and
-// asks him for it.
+// asks him for it. Only transitions siteLoggingIn -> siteWaitingDuo so out-of-order calls
+// cannot leave WaitingForCode stuck true.
 func (l *Login) CodeSent(host string) {
 	spec, ok := l.Find(host)
 	if !ok {
 		return
 	}
 	l.mu.Lock()
-	l.texted[spec.Site] = true
+	st := l.sites[spec.Site]
+	transitioned := st != nil && st.phase == siteLoggingIn
+	if transitioned {
+		st.phase = siteWaitingDuo
+	}
 	l.mu.Unlock()
+	if !transitioned {
+		return
+	}
 	where := "Send me the code within 4 minutes."
 	if l.codeLink != "" {
 		where = fmt.Sprintf("Send me the code within 4 minutes, or [enter it on the board](%s).", l.codeLink)
@@ -401,18 +459,26 @@ func (l *Login) CodeSent(host string) {
 func (l *Login) WaitingForCode() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return len(l.texted) > 0
+	for _, st := range l.sites {
+		if st.phase == siteWaitingDuo {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *Login) waitingFor(site string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.texted[site]
+	st := l.sites[site]
+	return st != nil && st.phase == siteWaitingDuo
 }
 
 func (l *Login) stopWaiting(site string) {
 	l.mu.Lock()
-	delete(l.texted, site)
+	if st := l.sites[site]; st != nil && st.phase == siteWaitingDuo {
+		st.phase = siteLoggingIn
+	}
 	l.mu.Unlock()
 }
 

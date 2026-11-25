@@ -203,6 +203,9 @@ func (l *RexLive) Call(ctx context.Context, method string, payload, out any) err
 	l.mu.Unlock()
 	req, _ := json.Marshal(map[string]any{"type": "request", "id": id, "method": method, "payload": payload})
 	if err := l.ctl.Write(ctx, websocket.MessageText, req); err != nil {
+		l.mu.Lock()
+		delete(l.waits, id)
+		l.mu.Unlock()
 		return err
 	}
 	select {

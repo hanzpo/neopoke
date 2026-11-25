@@ -89,13 +89,18 @@ func hostArgv(cfg HostConfig, bin string, args []string) []string {
 // HostRun runs a program on the host as the durable-task user (sudo on EC2, SSH to
 // the Mac). timeout 0 means 15s.
 func HostRun(cfg HostConfig, bin string, args []string, input []byte, timeout time.Duration) (string, error) {
+	return HostRunContext(context.Background(), cfg, bin, args, input, timeout)
+}
+
+// HostRunContext is HostRun bound to parent context ctx so cancellation stops the command.
+func HostRunContext(ctx context.Context, cfg HostConfig, bin string, args []string, input []byte, timeout time.Duration) (string, error) {
 	if timeout == 0 {
 		timeout = 15 * time.Second
 	}
 	argv := hostArgv(cfg, bin, args)
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := exec.CommandContext(runCtx, argv[0], argv[1:]...)
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 2 * time.Second
 	var out, stderr bytes.Buffer

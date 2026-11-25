@@ -6,7 +6,7 @@
 # unhealthy, and once on recovery.
 set -uo pipefail
 DEPLOYING="$HOME/.neopoke/.deploying"
-if [ -f "$DEPLOYING" ] && [ $(( $(date +%s) - $(stat -c %Y "$DEPLOYING") )) -lt 600 ]; then
+if [ -f "$DEPLOYING" ] && [ $(( $(date +%s) - $(stat -c %Y "$DEPLOYING") )) -lt 900 ]; then
   echo "deploy in progress; skipping"; exit 0
 fi
 STATE="$HOME/.neopoke/.watch-state"      # "ok" or "bad"

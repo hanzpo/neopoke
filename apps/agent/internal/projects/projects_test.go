@@ -3,6 +3,8 @@ package projects
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -205,5 +207,31 @@ func TestSyncPaginationAndRetry(t *testing.T) {
 	}
 	if attempts != 3 {
 		t.Fatalf("got %d attempts, want 3 (1 failed + 2 pages)", attempts)
+	}
+}
+
+func TestScanOneHostLocalAndParseDirLines(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "Spendy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, ".hidden"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(Options{Store: openTestStore(t)})
+	got, err := svc.scanOneHost(context.Background(), tasks.HostEC2, tasks.HostConfig{Name: tasks.HostEC2, WorkRoot: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !got["spendy"] {
+		t.Fatalf("local scan = %v", got)
+	}
+
+	parsed := parseDirLines("Spendy/\nneopoke/\nREADME.md\n.worktrees/\n")
+	if len(parsed) != 2 || !parsed["spendy"] || !parsed["neopoke"] {
+		t.Fatalf("parseDirLines = %v", parsed)
 	}
 }

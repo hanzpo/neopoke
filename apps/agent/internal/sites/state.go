@@ -55,19 +55,25 @@ func (l *Login) state(s Spec) State {
 	st := State{Spec: s, Credentials: l.HasCredentials(s.Site)}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if c := l.inflight[s.Site]; c != nil {
-		started := c.started
+	cur := l.sites[s.Site]
+	if cur == nil {
+		return st
+	}
+	if cur.inflight != nil {
+		started := cur.inflight.started
 		st.Running = &started
 	}
-	st.WaitingForCode = l.texted[s.Site]
-	if p, ok := l.paused[s.Site]; ok && l.now().Before(p.until) {
-		until := p.until
-		st.PausedUntil, st.PauseReason = &until, p.reason
+	st.WaitingForCode = cur.phase == siteWaitingDuo
+	if !cur.pausedUntil.IsZero() && l.now().Before(cur.pausedUntil) {
+		until := cur.pausedUntil
+		st.PausedUntil, st.PauseReason = &until, cur.pauseReason
 	}
-	if a, ok := l.last[s.Site]; ok {
+	if cur.last != nil {
+		a := *cur.last
 		st.Last = &a
 	}
-	if se, ok := l.session[s.Site]; ok {
+	if cur.session != nil {
+		se := *cur.session
 		st.Session = &se
 	}
 	return st
@@ -109,7 +115,8 @@ func (l *Login) Check(ctx context.Context, siteOrHost string) (State, error) {
 		return State{}, fmt.Errorf("the browser could not check: %s", out.Error)
 	}
 	l.mu.Lock()
-	l.session[spec.Site] = Session{LoggedIn: out.OK, At: l.now(), How: "check"}
+	se := Session{LoggedIn: out.OK, At: l.now(), How: "check"}
+	l.site(spec.Site).session = &se
 	l.mu.Unlock()
 	return l.state(spec), nil
 }

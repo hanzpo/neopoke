@@ -157,4 +157,22 @@ func TestBoardProjectsAndBacklog(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("merge pr: %d %s", w.Code, w.Body.String())
 	}
+
+	// Optional ?q= and ?limit= query parameters filter without breaking default behavior.
+	w = req("GET", "/api/projects?q=brand", nil)
+	if w.Code != 200 {
+		t.Fatalf("GET /api/projects?q=brand: %d %s", w.Code, w.Body.String())
+	}
+	var filtered []projects.Project
+	if err := json.Unmarshal(w.Body.Bytes(), &filtered); err != nil || len(filtered) != 1 || filtered[0].Name != "newproj" {
+		t.Fatalf("unexpected filtered projects: %s", w.Body.String())
+	}
+	w = req("GET", "/api/projects?limit=1", nil)
+	if w.Code != 200 {
+		t.Fatalf("GET /api/projects?limit=1: %d %s", w.Code, w.Body.String())
+	}
+	var limited []projects.Project
+	if err := json.Unmarshal(w.Body.Bytes(), &limited); err != nil || len(limited) != 1 {
+		t.Fatalf("unexpected limited projects: %s", w.Body.String())
+	}
 }

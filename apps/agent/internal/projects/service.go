@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"regexp"
@@ -331,34 +332,48 @@ func (s *Service) Sync(ctx context.Context) ([]*Project, error) {
 	if err := s.Store.UpsertSynced(all); err != nil {
 		return nil, err
 	}
-	s.scanHosts()
+	s.scanHosts(ctx)
 	return s.Store.List(), nil
 }
 
-func (s *Service) scanHosts() {
+func (s *Service) scanHosts(ctx context.Context) {
 	for host, cfg := range s.hosts {
-		names, err := s.scanOneHost(host, cfg)
+		if ctx.Err() != nil {
+			return
+		}
+		names, err := s.scanOneHost(ctx, host, cfg)
 		if err != nil {
+			log.Printf("[projects] scan %s: %v", host, err)
 			continue
 		}
 		_ = s.Store.SetHostRepos(host, names)
 	}
 }
 
-func (s *Service) scanOneHost(host string, cfg tasks.HostConfig) (map[string]bool, error) {
+func (s *Service) scanOneHost(ctx context.Context, host string, cfg tasks.HostConfig) (map[string]bool, error) {
 	if s.scanHost != nil {
 		return s.scanHost(host, cfg)
 	}
 	if len(cfg.Prefix) > 0 && cfg.Prefix[0] == "ssh" {
-		out, err := tasks.HostRun(cfg, "/bin/sh", []string{"-c", "ls -1 " + tasks.ShPath(cfg.WorkRoot) + " 2>/dev/null"}, nil, 10*time.Second)
+		root := tasks.ShPath(strings.TrimRight(cfg.WorkRoot, "/"))
+		script := fmt.Sprintf(`if [ -d %s ]; then for d in %s/*/; do if [ -d "$d" ]; then basename "$d"; fi; done; fi`, root, root)
+		out, err := tasks.HostRunContext(ctx, cfg, "/bin/sh", []string{"-c", script}, nil, 10*time.Second)
 		if err != nil {
 			return nil, err
 		}
 		return parseLines(out), nil
 	}
-	// Local host (EC2): read WorkRoot directly when readable; otherwise leave untouched.
-	entries, err := os.ReadDir(cfg.WorkRoot)
+	// Local host (EC2): read WorkRoot directly when readable; fall back to sudo ls on permission error.
+	root := strings.TrimRight(cfg.WorkRoot, "/")
+	entries, err := os.ReadDir(root)
 	if err != nil {
+		if os.IsPermission(err) && len(cfg.Prefix) > 0 {
+			out, rerr := tasks.HostRunContext(ctx, cfg, "/usr/bin/ls", []string{"-1p", root}, nil, 10*time.Second)
+			if rerr != nil {
+				return nil, rerr
+			}
+			return parseDirLines(out), nil
+		}
 		return nil, err
 	}
 	out := make(map[string]bool, len(entries))
@@ -368,6 +383,21 @@ func (s *Service) scanOneHost(host string, cfg tasks.HostConfig) (map[string]boo
 		}
 	}
 	return out, nil
+}
+
+func parseDirLines(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasSuffix(line, "/") {
+			continue
+		}
+		name := strings.TrimSuffix(line, "/")
+		if name != "" && !strings.HasPrefix(name, ".") {
+			out[strings.ToLower(name)] = true
+		}
+	}
+	return out
 }
 
 func parseLines(s string) map[string]bool {

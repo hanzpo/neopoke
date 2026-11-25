@@ -157,6 +157,8 @@ type Pictures interface {
 
 // BoardDeps are the board API's dependencies. Usage, Devices, Chat, Pictures and Logins are optional.
 type BoardDeps struct {
+	// Ctx is the daemon lifecycle context; canceling it shuts down background SSE loops.
+	Ctx          context.Context
 	Store        *tasks.Store
 	Runner       Runner
 	Durable      Durable
@@ -341,9 +343,7 @@ func (bd *Board) handle(w http.ResponseWriter, r *http.Request, cors map[string]
 			return nil
 		}
 		b, _ := io.ReadAll(io.LimitReader(r.Body, maxBody))
-		if d.Usage != nil {
-			d.Usage.Report(tasks.AgentClaude, tasks.ClaudeStatusLimits(b))
-		}
+		reportClaudeUsage(d.Usage, id, b)
 		send(200, map[string]bool{"ok": true})
 		return nil
 	}

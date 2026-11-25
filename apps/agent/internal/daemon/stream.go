@@ -7,6 +7,7 @@ package daemon
 // the apps read them with fetch, since EventSource can't send the bearer token.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 
 type streamHub struct {
 	bd       *Board
+	ctx      context.Context
 	mu       sync.Mutex
 	subs     map[chan []byte]struct{}
 	live     bool
@@ -32,7 +34,11 @@ type streamHub struct {
 
 func (bd *Board) hub() *streamHub {
 	bd.hubOnce.Do(func() {
-		bd.streams = &streamHub{bd: bd, subs: map[chan []byte]struct{}{}, poke: make(chan struct{}, 1)}
+		ctx := bd.deps.Ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		bd.streams = &streamHub{bd: bd, ctx: ctx, subs: map[chan []byte]struct{}{}, poke: make(chan struct{}, 1)}
 	})
 	return bd.streams
 }
@@ -84,6 +90,8 @@ func (h *streamHub) serve(w http.ResponseWriter, r *http.Request, cors map[strin
 	defer ping.Stop()
 	for {
 		select {
+		case <-h.ctx.Done():
+			return
 		case <-r.Context().Done():
 			return
 		case b := <-ch:
@@ -129,11 +137,21 @@ func (h *streamHub) broadcast(v any) {
 func (h *streamHub) run() {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	defer func() {
+		h.mu.Lock()
+		h.live = false
+		h.mu.Unlock()
+	}()
 	n := 0
 	for h.keepGoing() {
-		h.scan(n%2 == 0)
+		if h.ctx.Err() != nil {
+			return
+		}
+		h.scan(n%5 == 0)
 		n++
 		select {
+		case <-h.ctx.Done():
+			return
 		case <-tick.C:
 		case <-h.poke:
 		}
@@ -145,9 +163,12 @@ func (h *streamHub) scan(withLines bool) {
 	if h.tasks == nil {
 		h.tasks, h.lines = map[int64]string{}, map[int64]string{}
 	}
+	recent := d.Store.Recent(150)
+	seen := make(map[int64]struct{}, len(recent))
 	var changed []map[string]any
 	var running []*tasks.Task
-	for _, t := range d.Store.Recent(150) {
+	for _, t := range recent {
+		seen[t.ID] = struct{}{}
 		m := boardTask(t, nil)
 		b, _ := json.Marshal(m)
 		if h.tasks[t.ID] != string(b) {
@@ -156,6 +177,16 @@ func (h *streamHub) scan(withLines bool) {
 		}
 		if t.Kind == tasks.Durable && (t.Status == tasks.Running || t.Status == tasks.Blocked) && t.Window != nil {
 			running = append(running, t)
+		}
+	}
+	for id := range h.tasks {
+		if _, ok := seen[id]; !ok {
+			delete(h.tasks, id)
+		}
+	}
+	for id := range h.lines {
+		if _, ok := seen[id]; !ok {
+			delete(h.lines, id)
 		}
 	}
 	if len(changed) > 0 {

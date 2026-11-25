@@ -37,7 +37,25 @@ func handleProjects(
 
 	if rem == 0 {
 		if r.Method == http.MethodGet {
-			send(200, svc.Store.List())
+			list := svc.Store.List()
+			if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
+				ql := strings.ToLower(q)
+				filtered := make([]*projects.Project, 0, len(list))
+				for _, p := range list {
+					if strings.Contains(strings.ToLower(p.FullName), ql) ||
+						strings.Contains(strings.ToLower(p.Name), ql) ||
+						strings.Contains(strings.ToLower(p.Description), ql) {
+						filtered = append(filtered, p)
+					}
+				}
+				list = filtered
+			}
+			if rawLim := strings.TrimSpace(r.URL.Query().Get("limit")); rawLim != "" {
+				if lim, err := strconv.Atoi(rawLim); err == nil && lim > 0 && lim < len(list) {
+					list = list[:lim]
+				}
+			}
+			send(200, list)
 			return nil
 		}
 		if r.Method == http.MethodPost {

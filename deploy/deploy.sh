@@ -8,7 +8,6 @@ REPO_DIR="${REPO_DIR:-/opt/neopoke}"
 STATE_DIR="${STATE_DIR:-/home/neo/.neopoke}"
 BRANCH="${BRANCH:-main}"
 AS_NEO="sudo -u neo -H env HOME=/home/neo PATH=/usr/local/bin:/usr/bin:/bin"
-COMPOSE="docker compose -f $REPO_DIR/deploy/docker-compose.yml"
 
 # Update the checkout (as neo), then re-exec this script from the fresh checkout
 # so a changed deploy.sh takes effect now (bash buffers the running script).
@@ -28,7 +27,6 @@ sudo -u neo mkdir -p "$STATE_DIR" && sudo -u neo touch "$STATE_DIR/.deploying"
 trap 'sudo -u neo rm -f "$STATE_DIR/.deploying"' EXIT
 
 sudo chmod -R o+rX "$REPO_DIR"
-$COMPOSE up -d --build --remove-orphans
 
 # Node deps (host: pi loads the router and the manager/worker extensions) and the browser sidecar venv, as neo.
 $AS_NEO bash -c "cd $REPO_DIR && pnpm install --frozen-lockfile -s" || { echo "pnpm install failed" >&2; exit 1; }
@@ -52,6 +50,8 @@ sudo cp "$REPO_DIR/deploy/logrotate.conf" /etc/logrotate.d/neopoke
 # only restarted when its unit file actually changed.
 CHROME_CHANGED=0
 if ! cmp -s "$REPO_DIR/deploy/systemd/neopoke-chrome.service" /etc/systemd/system/neopoke-chrome.service; then CHROME_CHANGED=1; fi
+NEKO_CHANGED=0
+if ! cmp -s "$REPO_DIR/deploy/systemd/neopoke-neko.service" /etc/systemd/system/neopoke-neko.service; then NEKO_CHANGED=1; fi
 # Same for Rex: restarting it would kill every durable task's agent session.
 if ! /usr/bin/rex server --help >/dev/null 2>&1; then
   curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh && echo "installed rex"
@@ -68,7 +68,7 @@ done
 # umask_override: workers create group-readable files (artifacts) the daemon can deliver.
 # The rex rule is effectively ubuntu's shell (durable tasks run their coding agent as ubuntu);
 # accepted by Hanz 2026-10-05 (see the security model in docs/ARCHITECTURE.md).
-printf 'Defaults:neo umask_override, umask=0007\nneo ALL=(neo-worker) NOPASSWD:SETENV: /usr/local/bin/pi\nneo ALL=(ubuntu) NOPASSWD: /usr/bin/rex, /usr/bin/cat\n' | sudo tee /etc/sudoers.d/neopoke.new >/dev/null
+printf 'Defaults:neo umask_override, umask=0007\nneo ALL=(neo-worker) NOPASSWD:SETENV: /usr/local/bin/pi\nneo ALL=(ubuntu) NOPASSWD: /usr/bin/rex, /usr/bin/cat, /usr/bin/ls -1p /home/ubuntu/projects\n' | sudo tee /etc/sudoers.d/neopoke.new >/dev/null
 sudo chmod 440 /etc/sudoers.d/neopoke.new
 sudo visudo -cf /etc/sudoers.d/neopoke.new >/dev/null && sudo mv /etc/sudoers.d/neopoke.new /etc/sudoers.d/neopoke
 for old in neopoke-tmux neopoke-rex-cloud; do
@@ -118,12 +118,13 @@ kv.update({
 open(path, "w").write("".join(f"{k}={v}\n" for k, v in kv.items()))
 PY
 sudo install -d -o 1000 -g 1000 /home/neo/.neopoke/neko-profile
-sudo docker pull -q ghcr.io/m1k1o/neko/google-chrome:latest >/dev/null && echo "pulled neko"
+if ! sudo docker image inspect ghcr.io/m1k1o/neko/google-chrome:latest >/dev/null 2>&1; then
+  sudo docker pull -q ghcr.io/m1k1o/neko/google-chrome:latest >/dev/null && echo "pulled neko"
+fi
 sudo systemctl enable neopoke-neko >/dev/null 2>&1 || true
-if ! cmp -s "$REPO_DIR/deploy/systemd/neopoke-neko.service" /tmp/neopoke-neko.last 2>/dev/null || [ "$(systemctl is-active neopoke-neko)" != "active" ]; then
+if [ "$NEKO_CHANGED" = "1" ] || [ "$(systemctl is-active neopoke-neko)" != "active" ]; then
   sudo systemctl restart neopoke-neko && echo "restarted neopoke-neko"
 fi
-cp "$REPO_DIR/deploy/systemd/neopoke-neko.service" /tmp/neopoke-neko.last
 sudo tailscale serve --bg --https=8443 http://127.0.0.1:8080 >/dev/null && echo "neko on the tailnet at :8443"
 # Miniflux: the board's Reader, with its own Postgres. Passwords are made once.
 MINIFLUX_ENV=$STATE_DIR/secrets/miniflux.env
@@ -134,7 +135,7 @@ fi
 TS_NAME=$(tailscale status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
 sudo sed -i '/^BASE_URL=/d' "$MINIFLUX_ENV"
 echo "BASE_URL=https://$TS_NAME:8444/" | sudo tee -a "$MINIFLUX_ENV" >/dev/null
-sudo docker compose --env-file "$MINIFLUX_ENV" -f "$REPO_DIR/deploy/miniflux/compose.yml" up -d --pull always --quiet-pull
+sudo docker compose --env-file "$MINIFLUX_ENV" -f "$REPO_DIR/deploy/miniflux/compose.yml" up -d --pull missing --quiet-pull
 sudo tailscale serve --bg --https=8444 http://127.0.0.1:8081 >/dev/null && echo "miniflux on the tailnet at :8444"
 for i in $(seq 1 30); do
   if curl -fsS -m 3 http://127.0.0.1:8081/healthcheck >/dev/null 2>&1; then echo "miniflux healthy"; break; fi
@@ -186,15 +187,5 @@ for i in $(seq 1 20); do
   sleep 2
 done
 
-# Wait for the docker agent image to report healthy.
-for i in $(seq 1 30); do
-  if curl -fsS http://127.0.0.1:3000/health 2>/dev/null | grep -q "\"sha\":\"$GIT_SHA\""; then
-    echo "healthy at $GIT_SHA"
-    docker image prune -f >/dev/null
-    exit 0
-  fi
-  sleep 2
-done
-echo "agent did not become healthy at $GIT_SHA" >&2
-$COMPOSE logs --tail=50 agent >&2
-exit 1
+echo "healthy at $GIT_SHA"
+docker image prune -f >/dev/null || true

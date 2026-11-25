@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -51,6 +52,7 @@ type liveTab struct {
 	id      string
 	conn    *cdp.Conn
 	ws      *websocket.Conn
+	mu      sync.Mutex
 	chooser int64 // backendNodeId of the file input waiting on Hanz, 0 for none
 	w, h    float64
 	dpr     float64
@@ -105,7 +107,10 @@ func (lt *liveTab) write(ctx context.Context) {
 				return
 			}
 		case f := <-lt.frame:
-			b, _ := json.Marshal(map[string]any{"t": "frame", "data": f.data, "w": lt.w, "h": lt.h})
+			lt.mu.Lock()
+			w, h := lt.w, lt.h
+			lt.mu.Unlock()
+			b, _ := json.Marshal(map[string]any{"t": "frame", "data": f.data, "w": w, "h": h})
 			ok := put(b)
 			if f.session != 0 {
 				lt.conn.Call(ctx, "Page.screencastFrameAck", map[string]any{"sessionId": f.session}, nil)
@@ -129,7 +134,7 @@ func (b *Browsers) serveLive(w http.ResponseWriter, r *http.Request, id string) 
 		return nil
 	}
 	ws.SetReadLimit(32 << 20)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	lt := &liveTab{b: b, id: id, conn: conn, ws: ws, w: 1280, h: 800, dpr: 1, out: make(chan []byte, 256), frame: make(chan liveFrame, 1)}
 	defer conn.Close()
@@ -188,8 +193,11 @@ func (lt *liveTab) run(ctx context.Context, m viewMsg) {
 }
 
 func (lt *liveTab) screencast(ctx context.Context) {
+	lt.mu.Lock()
+	w, h, dpr := lt.w, lt.h, lt.dpr
+	lt.mu.Unlock()
 	lt.conn.Call(ctx, "Page.stopScreencast", nil, nil)
-	lt.conn.Call(ctx, "Page.startScreencast", map[string]any{"format": "jpeg", "quality": 80, "maxWidth": int(lt.w * lt.dpr), "maxHeight": int(lt.h * lt.dpr)}, nil)
+	lt.conn.Call(ctx, "Page.startScreencast", map[string]any{"format": "jpeg", "quality": 80, "maxWidth": int(w * dpr), "maxHeight": int(h * dpr)}, nil)
 	if f, err := still(ctx, lt.conn); err == nil {
 		lt.sendFrame(liveFrame{data: f.Data})
 	}
@@ -257,7 +265,9 @@ func (lt *liveTab) events(ctx context.Context, done context.CancelFunc) {
 					Mode          string `json:"mode"`
 				}
 				json.Unmarshal(ev.Params, &f)
+				lt.mu.Lock()
 				lt.chooser = f.BackendNodeID
+				lt.mu.Unlock()
 				lt.send(map[string]any{"t": "files", "multiple": f.Mode == "selectMultiple"})
 			}
 		}
@@ -274,8 +284,11 @@ func (lt *liveTab) handle(ctx context.Context, m viewMsg) error {
 		if m.W < 200 || m.H < 150 {
 			return nil
 		}
-		lt.w, lt.h, lt.dpr = m.W, m.H, min(max(m.DPR, 1), 2)
-		if err := c.Call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": int(m.W), "height": int(m.H), "deviceScaleFactor": lt.dpr, "mobile": false}, nil); err != nil {
+		dpr := min(max(m.DPR, 1), 2)
+		lt.mu.Lock()
+		lt.w, lt.h, lt.dpr = m.W, m.H, dpr
+		lt.mu.Unlock()
+		if err := c.Call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": int(m.W), "height": int(m.H), "deviceScaleFactor": dpr, "mobile": false}, nil); err != nil {
 			return err
 		}
 		lt.screencast(ctx)
@@ -353,7 +366,10 @@ func (lt *liveTab) handle(ctx context.Context, m viewMsg) error {
 	case "dialog":
 		return c.Call(ctx, "Page.handleJavaScriptDialog", map[string]any{"accept": m.Accept, "promptText": m.Text}, nil)
 	case "files":
-		if lt.chooser == 0 {
+		lt.mu.Lock()
+		hasChooser := lt.chooser != 0
+		lt.mu.Unlock()
+		if !hasChooser {
 			return fmt.Errorf("the page isn't asking for a file")
 		}
 		dir, err := os.MkdirTemp("", "neopoke-upload-")
@@ -364,16 +380,24 @@ func (lt *liveTab) handle(ctx context.Context, m viewMsg) error {
 		for _, f := range m.Files {
 			b, err := base64.StdEncoding.DecodeString(f.Data)
 			if err != nil {
+				os.RemoveAll(dir)
 				return fmt.Errorf("%s isn't base64", f.Name)
 			}
 			p := filepath.Join(dir, filepath.Base(strings.ReplaceAll(f.Name, "\x00", "")))
 			if err := os.WriteFile(p, b, 0o644); err != nil {
+				os.RemoveAll(dir)
 				return err
 			}
 			paths = append(paths, p)
 		}
+		lt.mu.Lock()
 		node := lt.chooser
 		lt.chooser = 0
+		lt.mu.Unlock()
+		if node == 0 {
+			os.RemoveAll(dir)
+			return fmt.Errorf("the page isn't asking for a file")
+		}
 		time.AfterFunc(10*time.Minute, func() { os.RemoveAll(dir) })
 		return c.Call(ctx, "DOM.setFileInputFiles", map[string]any{"files": paths, "backendNodeId": node}, nil)
 	default:

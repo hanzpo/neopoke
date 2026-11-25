@@ -393,3 +393,26 @@ func TestAutoLoginsSharingAFailedAttemptTellHanzOnce(t *testing.T) {
 		t.Fatalf("notices = %q", notes)
 	}
 }
+
+func TestOutOfOrderCodeSentDoesNotLeakWaitingForCode(t *testing.T) {
+	var notes []string
+	l, dir := newLogin(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true,"elapsed_s":1}`))
+	}, func(s string) error { notes = append(notes, s); return nil })
+	writeCreds(t, dir, "uwaterloo")
+
+	// Before any login starts (siteIdle): CodeSent must be ignored.
+	l.CodeSent("learn.uwaterloo.ca")
+	if l.WaitingForCode() || len(notes) != 0 {
+		t.Fatalf("idle CodeSent leaked: waiting=%v notes=%v", l.WaitingForCode(), notes)
+	}
+
+	// After a login finishes (back in siteIdle): late CodeSent must be ignored.
+	if r, err := l.Login(context.Background(), "uwaterloo-learn"); err != nil || !r.OK {
+		t.Fatal(r, err)
+	}
+	l.CodeSent("learn.uwaterloo.ca")
+	if l.WaitingForCode() || len(notes) != 0 {
+		t.Fatalf("post-login CodeSent leaked: waiting=%v notes=%v", l.WaitingForCode(), notes)
+	}
+}

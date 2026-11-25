@@ -110,6 +110,9 @@ func TestSearchAndBacklinks(t *testing.T) {
 	if names := v.Search("school 241", 10); len(names) == 0 || names[0].Line != 0 {
 		t.Fatalf("name search = %+v", names)
 	}
+	if clamped := v.Search("midterm 241", 0); len(clamped) != 1 {
+		t.Fatalf("clamped limit=0 -> 1, got %+v", clamped)
+	}
 	back := v.Backlinks("areas/school/cs 241.md")
 	if len(back) != 2 || back[0].Path != "daily.md" || back[0].Line != 1 || back[1].Path != "links.md" {
 		t.Fatalf("Backlinks = %+v", back)

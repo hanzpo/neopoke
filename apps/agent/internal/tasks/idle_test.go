@@ -18,8 +18,13 @@ func runningTask(t *testing.T, screen, said, progress string, silent time.Durati
 	})
 	task, _ := h.store.Create("!r", "g", "", CreateOptions{Kind: Durable})
 	w, tr, at, tok := h.rex.open(), "/t.jsonl", db.ISO(time.Now().Add(-silent)), "tok"
-	h.store.SetDurable(task.ID, DurableFields{Window: &w, Transcript: &tr, LastHookAt: &at, HookToken: &tok})
 	h.store.SetStatus(task.ID, Running, StatusFields{Progress: progress})
+	fields := DurableFields{Window: &w, Transcript: &tr, LastHookAt: &at, HookToken: &tok}
+	if progress == continuing {
+		sub := SubstateContinuing
+		fields.Substate = &sub
+	}
+	h.store.SetDurable(task.ID, fields)
 	return h, h.store.Get(task.ID)
 }
 

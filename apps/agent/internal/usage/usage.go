@@ -6,6 +6,8 @@ package usage
 import (
 	"context"
 	"encoding/json"
+	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -113,12 +115,17 @@ type Service struct {
 	GoURL  string
 	HTTP   *http.Client
 	Getenv func(string) string
+	now    func() time.Time
 
-	mu        sync.Mutex
-	agents    map[string]*Limits
-	goValue   *GoUsage
-	goFetched time.Time
+	mu          sync.Mutex
+	agents      map[string]*Limits
+	goValue     *GoUsage
+	goFetched   time.Time
+	goNextFetch time.Time
+	goInflight  chan struct{}
 }
+
+const goErrorBackoff = 15 * time.Second
 
 // New loads the last reports from home/agent-usage.json.
 func New(home string) *Service {
@@ -127,6 +134,7 @@ func New(home string) *Service {
 		GoURL:  GoUsageURL,
 		HTTP:   &http.Client{Timeout: 8 * time.Second},
 		Getenv: os.Getenv,
+		now:    time.Now,
 		agents: map[string]*Limits{},
 	}
 	if raw, err := os.ReadFile(s.file); err == nil {
@@ -135,46 +143,122 @@ func New(home string) *Service {
 	return s
 }
 
+func (s *Service) nowFn() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+func cloneLimits(l *Limits) *Limits {
+	if l == nil {
+		return nil
+	}
+	return &Limits{
+		Windows: maps.Clone(l.Windows),
+		At:      l.At,
+	}
+}
+
+func cloneGo(g *GoUsage) *GoUsage {
+	if g == nil {
+		return nil
+	}
+	cp := *g
+	return &cp
+}
+
 func (s *Service) Report(agent string, l *Limits) {
 	if l == nil || len(l.Windows) == 0 {
 		return
 	}
-	if l.At == "" {
-		l.At = db.ISO(time.Now())
+	now := s.nowFn()
+	at := l.At
+	if at == "" {
+		at = db.ISO(now)
 	}
+	nowSec := float64(now.Unix())
 	s.mu.Lock()
-	s.agents[agent] = l
+	defer s.mu.Unlock()
+	merged := &Limits{
+		Windows: make(map[string]Window, len(l.Windows)),
+		At:      at,
+	}
+	if prev := s.agents[agent]; prev != nil {
+		for k, w := range prev.Windows {
+			if w.ResetsAt == 0 || w.ResetsAt >= nowSec {
+				merged.Windows[k] = w
+			}
+		}
+	}
+	for k, w := range l.Windows {
+		merged.Windows[k] = w
+	}
+	s.agents[agent] = merged
 	raw, err := json.Marshal(s.agents)
-	s.mu.Unlock()
-	if err == nil {
-		_ = os.WriteFile(s.file, raw, 0o644)
+	if err != nil {
+		log.Printf("[usage] marshal %s: %v", s.file, err)
+		return
+	}
+	tmp := s.file + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		log.Printf("[usage] write %s: %v", tmp, err)
+		return
+	}
+	if err := os.Rename(tmp, s.file); err != nil {
+		_ = os.Remove(tmp)
+		log.Printf("[usage] rename %s: %v", s.file, err)
 	}
 }
 
 func (s *Service) fetchGo(ctx context.Context) *GoUsage {
-	s.mu.Lock()
-	if time.Since(s.goFetched) < time.Minute {
-		v := s.goValue
+	for {
+		s.mu.Lock()
+		if !s.goNextFetch.IsZero() && s.nowFn().Before(s.goNextFetch) {
+			v := cloneGo(s.goValue)
+			s.mu.Unlock()
+			return v
+		}
+		if wait := s.goInflight; wait != nil {
+			s.mu.Unlock()
+			select {
+			case <-wait:
+				continue
+			case <-ctx.Done():
+				s.mu.Lock()
+				v := cloneGo(s.goValue)
+				s.mu.Unlock()
+				return v
+			}
+		}
+		done := make(chan struct{})
+		s.goInflight = done
+		s.mu.Unlock()
+
+		key := GoKey(s.Getenv)
+		var val *GoUsage
+		ok := false
+		if key == "" {
+			ok = true
+		} else {
+			val, ok = s.get(ctx, key)
+		}
+
+		s.mu.Lock()
+		now := s.nowFn()
+		if ok {
+			s.goValue = val
+			s.goFetched = now
+			s.goNextFetch = now.Add(time.Minute)
+		} else {
+			s.goNextFetch = now.Add(goErrorBackoff)
+		}
+		v := cloneGo(s.goValue)
+		s.goInflight = nil
+		close(done)
 		s.mu.Unlock()
 		return v
 	}
-	s.goFetched = time.Now()
-	s.mu.Unlock()
-	key := GoKey(s.Getenv)
-	if key == "" {
-		s.mu.Lock()
-		s.goValue = nil
-		s.mu.Unlock()
-		return nil
-	}
-	if v, ok := s.get(ctx, key); ok {
-		s.mu.Lock()
-		s.goValue = v
-		s.mu.Unlock()
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.goValue
 }
 
 // get fetches Go's usage; ok is false when the cached value should stand.
@@ -207,7 +291,7 @@ func (s *Service) get(ctx context.Context, key string) (*GoUsage, bool) {
 	if body.Usage == nil {
 		return nil, true
 	}
-	return &GoUsage{Rolling: body.Usage.Rolling, Weekly: body.Usage.Weekly, Monthly: body.Usage.Monthly, At: db.ISO(time.Now())}, true
+	return &GoUsage{Rolling: body.Usage.Rolling, Weekly: body.Usage.Weekly, Monthly: body.Usage.Monthly, At: db.ISO(s.nowFn())}, true
 }
 
 // Snapshot is each agent's last report and Go's (cached for a minute).
@@ -217,7 +301,7 @@ func (s *Service) Snapshot(ctx context.Context) Snapshot {
 	defer s.mu.Unlock()
 	agents := make(map[string]*Limits, len(s.agents))
 	for k, l := range s.agents {
-		agents[k] = l
+		agents[k] = cloneLimits(l)
 	}
 	return Snapshot{Agents: agents, Go: g}
 }

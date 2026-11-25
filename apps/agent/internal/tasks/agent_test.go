@@ -176,6 +176,33 @@ func TestClaudeStatusLimits(t *testing.T) {
 	if ClaudeStatusLimits([]byte(`{"rate_limits":{}}`)) != nil || ClaudeStatusLimits([]byte(`not json`)) != nil {
 		t.Fatal("nothing to report")
 	}
+
+	// Milliseconds normalized to seconds, RFC3339 string parsed to epoch seconds.
+	l = ClaudeStatusLimits([]byte(`{"rate_limits":{"five_hour":{"used_percentage":55,"resets_at":1795743608000},"seven_day":{"used_percentage":22,"resets_at":"2026-11-25T05:00:00Z"}}}`))
+	if l == nil || len(l.Windows) != 2 {
+		t.Fatalf("expected 2 windows, got %+v", l)
+	}
+	if w := l.Windows["five_hour"]; w.UsedPercentage != 55 || w.ResetsAt != 1795743608 || w.Minutes != 300 {
+		t.Fatalf("five_hour ms normalization: %+v", w)
+	}
+	if w := l.Windows["seven_day"]; w.UsedPercentage != 22 || w.ResetsAt != 1795582800 || w.Minutes != 10080 {
+		t.Fatalf("seven_day rfc3339: %+v", w)
+	}
+
+	// Null and missing resets_at default to 0 instead of dropping the window.
+	l = ClaudeStatusLimits([]byte(`{"rate_limits":{"five_hour":{"used_percentage":15,"resets_at":null},"seven_day":{"used_percentage":8}}}`))
+	if l == nil || len(l.Windows) != 2 {
+		t.Fatalf("expected null/missing resets_at to keep windows, got %+v", l)
+	}
+	if l.Windows["five_hour"].ResetsAt != 0 || l.Windows["seven_day"].ResetsAt != 0 {
+		t.Fatalf("expected 0 resets_at, got %+v", l.Windows)
+	}
+
+	// Partial window (only seven_day present).
+	l = ClaudeStatusLimits([]byte(`{"rate_limits":{"seven_day":{"used_percentage":90,"resets_at":1795743608}}}`))
+	if l == nil || len(l.Windows) != 1 || l.Windows["seven_day"].UsedPercentage != 90 {
+		t.Fatalf("partial window: %+v", l)
+	}
 }
 
 func TestUsageReportedFromCodexTranscript(t *testing.T) {

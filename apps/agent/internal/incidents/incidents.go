@@ -197,7 +197,7 @@ func (s *Service) load(key string) (cur row, ok bool, err error) {
 // open fix tasks of their own).
 func (s *Service) IsFixTask(id int64) bool {
 	var n int
-	s.db.QueryRow("select count(*) from incidents where task_id = ?", id).Scan(&n)
+	s.db.QueryRow("select count(*) from incident_fixes where task_id = ?", id).Scan(&n)
 	return n > 0
 }
 
@@ -247,35 +247,51 @@ func (s *Service) Report(r Report) {
 }
 
 // Pump opens fix tasks for queued errors while slots are free, oldest first. A
-// queued error that has not recurred for a day has gone away and leaves the queue.
-// Called when a task finishes and every minute.
+// queued error that has not recurred for a day (or past its cooldown grace) has gone
+// away and leaves the queue. Called when a task finishes and every minute.
 func (s *Service) Pump() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.o.Now()
-	s.db.Exec("update incidents set queued_at = null where queued_at is not null and last_at < ?", db.ISO(now.Add(-24*time.Hour)))
-	rows, err := s.db.Query("select key from incidents where queued_at is not null order by queued_at")
+	rows, err := s.db.Query("select key, last_at from incidents where queued_at is not null order by queued_at")
 	if err != nil {
 		log.Printf("[incidents] pump: %v", err)
 		return
 	}
-	var keys []string
+	type queuedItem struct {
+		key    string
+		lastAt time.Time
+	}
+	var items []queuedItem
 	for rows.Next() {
-		var k string
-		if rows.Scan(&k) == nil {
-			keys = append(keys, k)
+		var k, la string
+		if rows.Scan(&k, &la) == nil {
+			items = append(items, queuedItem{key: k, lastAt: parse(la)})
 		}
 	}
 	rows.Close()
-	for _, k := range keys {
-		if len(s.openFixTasks()) >= s.o.MaxOpen {
-			return
-		}
-		cur, ok, err := s.load(k)
+	for _, item := range items {
+		cur, ok, err := s.load(item.key)
 		if err != nil || !ok {
 			continue
 		}
-		s.handle(k, cur, now)
+		if now.Sub(item.lastAt) > 24*time.Hour {
+			keepForCooldown := false
+			if t := s.lastFix(item.key, cur.cause); t != nil {
+				readyAt := parse(tasks.Str(t.FinishedAt)).Add(s.o.Cooldown)
+				if item.lastAt.Before(readyAt) && now.Sub(readyAt) <= time.Hour {
+					keepForCooldown = true
+				}
+			}
+			if !keepForCooldown {
+				s.db.Exec("update incidents set queued_at = null where key = ?", item.key)
+				continue
+			}
+		}
+		if len(s.openFixTasks()) >= s.o.MaxOpen {
+			return
+		}
+		s.handle(item.key, cur, now)
 	}
 }
 
@@ -412,9 +428,18 @@ func (s *Service) taskIDs(where string, args ...any) []int64 {
 
 // openFixTasks is the fix tasks still running, in id order.
 func (s *Service) openFixTasks() []int64 {
+	rows, err := s.db.Query(`select f.task_id from incident_fixes f
+		join tasks t on t.id = f.task_id
+		where t.status in ('queued','running','blocked','awaiting')
+		order by f.task_id`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
 	var open []int64
-	for _, id := range s.taskIDs("1 = 1 order by task_id") {
-		if s.activeTask(sql.NullInt64{Int64: id, Valid: true}) != nil {
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
 			open = append(open, id)
 		}
 	}

@@ -390,7 +390,62 @@ func (g *Gmail) Read(ctx context.Context, id string, maxChars int) (MessageFull,
 // ThreadMaxChars is how much of each message body Thread returns.
 const ThreadMaxChars = 3000
 
-// Thread fetches every message in a thread (each body at most maxCharsPerMessage; 0 means ThreadMaxChars).
+// ThreadTotalMaxChars caps the combined body length returned by Thread.
+const ThreadTotalMaxChars = 12_000
+
+var (
+	reOnWroteSingle = regexp.MustCompile(`(?i)^On .+ wrote:\s*$`)
+	reOnWroteStart  = regexp.MustCompile(`(?i)^On .+$`)
+	reWroteOnly     = regexp.MustCompile(`(?i)^wrote:\s*$`)
+)
+
+// stripQuotedReply removes trailing quoted reply chains ("On ... wrote:" headers and
+// trailing ">" quote blocks) while preserving messages that consist only of quotes.
+func stripQuotedReply(body string) string {
+	lines := strings.Split(body, "\n")
+	cut := len(lines)
+	for i := 0; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if reOnWroteSingle.MatchString(trimmed) {
+			cut = i
+			break
+		}
+		if i+1 < len(lines) && reOnWroteStart.MatchString(trimmed) && reWroteOnly.MatchString(strings.TrimSpace(lines[i+1])) {
+			cut = i
+			break
+		}
+	}
+	if cut < len(lines) && strings.TrimSpace(strings.Join(lines[:cut], "\n")) != "" {
+		lines = lines[:cut]
+	}
+	end := len(lines)
+	for end > 0 {
+		trimmed := strings.TrimSpace(lines[end-1])
+		if trimmed == "" || strings.HasPrefix(trimmed, ">") {
+			end--
+			continue
+		}
+		break
+	}
+	if end > 0 && end < len(lines) {
+		// Only trim if at least one trailing line was actually a ">" quote.
+		hasQuote := false
+		for _, l := range lines[end:] {
+			if strings.HasPrefix(strings.TrimSpace(l), ">") {
+				hasQuote = true
+				break
+			}
+		}
+		if hasQuote {
+			lines = lines[:end]
+		}
+	}
+	return jsTrim(strings.Join(lines, "\n"))
+}
+
+// Thread fetches every message in a thread (each body at most maxCharsPerMessage; 0 means ThreadMaxChars),
+// stripping trailing quoted reply chains and capping total body output to ThreadTotalMaxChars
+// (allocating budget to newest messages first, with an omission footer if older messages were dropped).
 func (g *Gmail) Thread(ctx context.Context, id string, maxCharsPerMessage int) ([]MessageFull, error) {
 	if maxCharsPerMessage == 0 {
 		maxCharsPerMessage = ThreadMaxChars
@@ -401,12 +456,45 @@ func (g *Gmail) Thread(ctx context.Context, id string, maxCharsPerMessage int) (
 	if err := g.auth.API(ctx, "GET", g.Base+"/threads/"+encodeURIComponent(id)+"?format=full", nil, &t); err != nil {
 		return nil, err
 	}
-	out := make([]MessageFull, 0, len(t.Messages))
+	all := make([]MessageFull, 0, len(t.Messages))
 	for _, m := range t.Messages {
 		if m == nil {
 			m = &Message{}
 		}
-		out = append(out, full(m, maxCharsPerMessage, func(int) string { return "…" }))
+		body, attachments := ExtractBody(m.Payload)
+		body = stripQuotedReply(body)
+		all = append(all, MessageFull{
+			MessageSummary: Summarize(m),
+			Cc:             header(m.Payload, "Cc"),
+			Body:           truncate(body, maxCharsPerMessage, func(int) string { return "…" }),
+			Attachments:    attachments,
+		})
+	}
+	// Allocate the 12,000-char total budget newest messages first.
+	keptRev := make([]MessageFull, 0, len(all))
+	total := 0
+	for i := len(all) - 1; i >= 0; i-- {
+		m := all[i]
+		n := utf16Len(m.Body)
+		if len(keptRev) == 0 && n > ThreadTotalMaxChars {
+			m.Body = truncate(m.Body, ThreadTotalMaxChars, func(int) string { return "…" })
+			keptRev = append(keptRev, m)
+			total = ThreadTotalMaxChars
+			continue
+		}
+		if total+n > ThreadTotalMaxChars {
+			break
+		}
+		keptRev = append(keptRev, m)
+		total += n
+	}
+	omitted := len(all) - len(keptRev)
+	out := make([]MessageFull, len(keptRev))
+	for i := range keptRev {
+		out[i] = keptRev[len(keptRev)-1-i]
+	}
+	if omitted > 0 && len(out) > 0 {
+		out[len(out)-1].Body += fmt.Sprintf("\n…[%d older message(s) omitted]", omitted)
 	}
 	return out, nil
 }

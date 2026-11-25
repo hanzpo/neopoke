@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
@@ -164,8 +165,8 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 		if !d.Durable.Authorize(id, r.Header.Get("x-neopoke-hook")) {
 			return errMsg(401, "unauthorized")
 		}
-		b, _ := io.ReadAll(r.Body)
-		d.Usage.Report(tasks.AgentClaude, tasks.ClaudeStatusLimits(b))
+		b, _ := io.ReadAll(io.LimitReader(r.Body, maxBody))
+		reportClaudeUsage(d.Usage, id, b)
 		send(200, map[string]bool{"ok": true})
 		return nil
 	}
@@ -766,6 +767,33 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 		}
 	}
 	return errMsg(404, "not found")
+}
+
+var (
+	usageLogMu sync.Mutex
+	usageLogAt time.Time
+)
+
+func reportClaudeUsage(u Usage, taskID int64, body []byte) {
+	if u == nil {
+		return
+	}
+	limits := tasks.ClaudeStatusLimits(body)
+	if limits == nil {
+		if bytes.Contains(body, []byte(`"rate_limits"`)) {
+			usageLogMu.Lock()
+			shouldLog := time.Since(usageLogAt) >= time.Minute
+			if shouldLog {
+				usageLogAt = time.Now()
+			}
+			usageLogMu.Unlock()
+			if shouldLog {
+				log.Printf("[usage] task #%d payload contained rate_limits but parsed nil: %s", taskID, tasks.SliceUTF16(strings.TrimSpace(string(body)), 240))
+			}
+		}
+		return
+	}
+	u.Report(tasks.AgentClaude, limits)
 }
 
 // unescape decodes a path segment; Node's URL left them encoded, but every caller

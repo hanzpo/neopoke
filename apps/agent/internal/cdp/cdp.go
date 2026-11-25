@@ -229,6 +229,9 @@ func (c *Conn) Call(ctx context.Context, method string, params any, out any) err
 	c.mu.Unlock()
 	msg, _ := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
 	if err := c.ws.Write(ctx, websocket.MessageText, msg); err != nil {
+		c.mu.Lock()
+		delete(c.wait, id)
+		c.mu.Unlock()
 		return err
 	}
 	select {

@@ -212,3 +212,26 @@ func TestAbortDoesNotLeakIntoTheNextTurn(t *testing.T) {
 		t.Fatal("an earlier abort hid the next turn's model error")
 	}
 }
+
+func TestStaleStopTimerDoesNotClearSecondAbort(t *testing.T) {
+	p, _ := fake(t, Options{StopWait: 120 * time.Millisecond})
+	// First turn times out and settles immediately via abort -> cancels its stopTimer.
+	if _, err := p.Prompt("hang", 30*time.Millisecond, nil); err == nil {
+		t.Fatal("expected timeout")
+	}
+	// Second turn is deaf and times out right after: must remain in piDrainingAbort for its own StopWait.
+	if _, err := p.Prompt("deaf", 30*time.Millisecond, nil); err == nil {
+		t.Fatal("expected second timeout")
+	}
+	// Fire a stale generation manually against p.onStopTimeout; it must not clear the active drain.
+	p.mu.Lock()
+	staleGen := p.stopGen - 1
+	p.mu.Unlock()
+	p.onStopTimeout(staleGen)
+	p.mu.Lock()
+	st := p.state
+	p.mu.Unlock()
+	if st != piDrainingAbort {
+		t.Fatalf("stale timer cleared active drain: state=%v", st)
+	}
+}

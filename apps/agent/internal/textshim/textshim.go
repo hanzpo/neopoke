@@ -160,7 +160,8 @@ func (s *Server) runPi(ctx context.Context, system, user string, jsonMode bool) 
 	if timeout == 0 {
 		timeout = 60 * time.Second
 	}
-	cmd := exec.Command(bin, "-p", "--no-tools", "--no-extensions", "--no-session", "--model", s.Model, "--system-prompt", sys, user)
+	cmd := exec.CommandContext(ctx, bin, "-p", "--no-tools", "--no-extensions", "--no-session", "--model", s.Model, "--system-prompt", sys, user)
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	// A grandchild still holding the pipes must not keep us waiting after pi exits.
@@ -168,7 +169,7 @@ func (s *Server) runPi(ctx context.Context, system, user string, jsonMode bool) 
 	if err := cmd.Start(); err != nil {
 		return "", err
 	}
-	timer := time.AfterFunc(timeout, func() { cmd.Process.Signal(syscall.SIGTERM) })
+	timer := time.AfterFunc(timeout, func() { _ = cmd.Process.Signal(syscall.SIGTERM) })
 	err := cmd.Wait()
 	timer.Stop()
 	text := strings.TrimSpace(out.String())

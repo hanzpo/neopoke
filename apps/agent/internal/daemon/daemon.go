@@ -130,6 +130,11 @@ type Daemon struct {
 
 	orphanNotices []struct{ room, text string }
 	titling       sync.Mutex
+	ciMu          sync.Mutex
+	lastFailedCI  struct {
+		runID int64
+		sha   string
+	}
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -541,9 +546,6 @@ func (d *Daemon) startBoard() error {
 	d.mu.Lock()
 	d.devices = devs
 	d.mu.Unlock()
-	if err != nil {
-		return err
-	}
 	d.browsers = NewBrowsers(cdp.New(getenv("NEOPOKE_CHROME_URL", "http://127.0.0.1:9222")))
 	if d.jobs, err = jobs.Open(d.sqlDB); err != nil {
 		return err
@@ -560,6 +562,7 @@ func (d *Daemon) startBoard() error {
 	notes := d.notes
 	port, _ := strconv.Atoi(getenv("NEOPOKE_BOARD_PORT", "7340"))
 	bound, closeFn, err := StartBoard(BoardDeps{
+		Ctx:     d.ctx,
 		Store:   d.store,
 		Runner:  d.runner,
 		Durable: d.durable,
@@ -887,6 +890,7 @@ func (d *Daemon) Run() error {
 	// and so does a previous run that crashed.
 	d.every(time.Minute, d.checkSchedules)
 	d.every(time.Minute, d.incidents.Pump)
+	d.every(time.Minute, d.reapIdleRooms)
 	d.every(5*time.Minute, d.checkCI)
 	d.every(10*time.Minute, func() {
 		if _, err := d.projects.Sync(d.ctx); err != nil {
@@ -1338,6 +1342,16 @@ func (d *Daemon) earlierConversation(roomID string) string {
 }
 
 func (d *Daemon) spawnManager(roomID string) *pirpc.Pi {
+	env := map[string]string{
+		"NEOPOKE_DAEMON_URL": d.apiURL,
+		"NEOPOKE_ROOM_ID":    roomID,
+		"NEOPOKE_API_TOKEN":  d.apiToken,
+	}
+	if d.settings != nil {
+		if m := strings.TrimSpace(d.settings.String("model.gatekeeper")); m != "" {
+			env["NEOPOKE_MODEL_GATEKEEPER"] = m
+		}
+	}
 	p, err := pirpc.Start(pirpc.Options{
 		Cwd:              d.cfg.Workspace,
 		SessionName:      "matrix:" + tasks.SliceUTF16(roomID, 12),
@@ -1348,7 +1362,7 @@ func (d *Daemon) spawnManager(roomID string) *pirpc.Pi {
 		// workers; the manager extension pins its own tool set at session_start, and the
 		// router keeps the model on the gatekeeper.
 		Args:     []string{"--no-builtin-tools", "--model", modelFor("gatekeeper")},
-		Env:      map[string]string{"NEOPOKE_DAEMON_URL": d.apiURL, "NEOPOKE_ROOM_ID": roomID, "NEOPOKE_API_TOKEN": d.apiToken},
+		Env:      env,
 		OnNotice: func(t string) { log.Printf("[neopoke:%s] %s", roomID, t) },
 	})
 	if err != nil {
@@ -1602,6 +1616,42 @@ func (d *Daemon) resetThread(r *room) {
 	r.thread = newThreadID()
 }
 
+// reapIdleRooms closes idle room pi subprocesses after thread.idle_minutes so they don't linger in RAM.
+func (d *Daemon) reapIdleRooms() {
+	idle := session.DefaultPolicy.Idle
+	if d.settings != nil {
+		if mins := d.settings.Number("thread.idle_minutes"); mins > 0 {
+			idle = time.Duration(mins * float64(time.Minute))
+		}
+	}
+	now := time.Now()
+	type entry struct {
+		id string
+		r  *room
+	}
+	d.mu.Lock()
+	rooms := make([]entry, 0, len(d.rooms))
+	for id, r := range d.rooms {
+		rooms = append(rooms, entry{id, r})
+	}
+	d.mu.Unlock()
+	for _, e := range rooms {
+		var toClose *pirpc.Pi
+		e.r.mu.Lock()
+		if e.r.pi != nil && !e.r.busy && e.r.turn == nil && len(e.r.queue) == 0 && !e.r.lastActivity.IsZero() && now.Sub(e.r.lastActivity) >= idle {
+			toClose = e.r.pi
+			e.r.pi = nil
+			e.r.recent = nil
+			e.r.thread = newThreadID()
+		}
+		e.r.mu.Unlock()
+		if toClose != nil {
+			log.Printf("[neopoke:%s] reaped idle pi session", e.id)
+			toClose.Close()
+		}
+	}
+}
+
 func (d *Daemon) freshDecision(roomID string, r *room, prompt string) session.Decision {
 	policy := session.DefaultPolicy
 	policy.Idle = time.Duration(d.settings.Number("thread.idle_minutes") * float64(time.Minute))
@@ -1664,7 +1714,7 @@ func sessionContext(roomID string, cfg *matrix.Config) string {
 	et := time.Now().In(tz.Loc).Format("Monday, January 2, 2006 at 3:04 PM")
 	return strings.Join([]string{
 		"## Session context",
-		"- Session started: " + et + " (America/Toronto). Check the clock with bash if you need the current time later.",
+		"- Session started: " + et + " (America/Toronto).",
 		"- Server: " + host + ". Workers' workspace: " + cfg.Workspace + ". System source: " + getenv("NEOPOKE_REPO", "/opt/neopoke") + ".",
 		"- Matrix room: " + roomID + ". Owner: " + strings.Join(cfg.Owners, ", ") + ".",
 	}, "\n")

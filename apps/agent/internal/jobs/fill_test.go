@@ -30,6 +30,13 @@ func (f *fakeTabs) Hold(tab, by, _ string) bool {
 	f.held[tab] = by
 	return true
 }
+func (f *fakeTabs) Release(tab, by string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.held[tab] == by {
+		delete(f.held, tab)
+	}
+}
 func (f *fakeTabs) HanzHas(tab string) bool { f.mu.Lock(); defer f.mu.Unlock(); return f.hanz[tab] }
 
 const applyForm = `<!doctype html><title>Job Application for Software Engineer Intern at Acme</title>

@@ -110,6 +110,29 @@ func (b *Browser) Open(ctx context.Context, u string) (Tab, error) {
 	return t, nil
 }
 
+// OpenBehind opens a tab loading u without bringing it to the front, so the tab
+// someone is watching stays in view.
+func (b *Browser) OpenBehind(ctx context.Context, u string) (Tab, error) {
+	var v struct {
+		WS string `json:"webSocketDebuggerUrl"`
+	}
+	if err := b.get(ctx, http.MethodGet, "/json/version", &v); err != nil {
+		return Tab{}, err
+	}
+	c, err := dial(ctx, v.WS)
+	if err != nil {
+		return Tab{}, err
+	}
+	defer c.Close()
+	var res struct {
+		TargetID string `json:"targetId"`
+	}
+	if err := c.Call(ctx, "Target.createTarget", map[string]any{"url": u, "background": true}, &res); err != nil {
+		return Tab{}, err
+	}
+	return Tab{ID: res.TargetID, URL: u}, nil
+}
+
 // Activate brings a tab to the front of its window.
 func (b *Browser) Activate(ctx context.Context, id string) error {
 	return b.get(ctx, http.MethodGet, "/json/activate/"+url.PathEscape(id), nil)
@@ -151,7 +174,11 @@ func (b *Browser) Attach(ctx context.Context, id string) (*Conn, error) {
 	if t.WS == "" {
 		return nil, fmt.Errorf("tab %s has another debugger attached", id)
 	}
-	ws, _, err := websocket.Dial(ctx, t.WS, nil)
+	return dial(ctx, t.WS)
+}
+
+func dial(ctx context.Context, u string) (*Conn, error) {
+	ws, _, err := websocket.Dial(ctx, u, nil)
 	if err != nil {
 		return nil, err
 	}

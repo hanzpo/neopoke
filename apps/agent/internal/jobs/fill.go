@@ -39,6 +39,7 @@ func bundle() string {
 // Tabs is what the filler needs of the browser view: who holds a tab.
 type Tabs interface {
 	Hold(tab, by, label string) bool
+	Release(tab, by string)
 	HanzHas(tab string) bool
 }
 
@@ -124,6 +125,9 @@ func (f *Filler) Start(id int64) (*Job, error) {
 			set["fill_report"] = string(b)
 		}
 		if err != nil {
+			if tab != "" {
+				f.Tabs.Release(tab, fmt.Sprintf("job:%d", j.ID))
+			}
 			set["fill_error"] = err.Error()
 			if _, merr := f.Store.Move(j.ID, FillFailed, err.Error(), set); merr != nil {
 				log.Printf("[jobs] #%d: %v (then %v)", j.ID, err, merr)
@@ -168,20 +172,25 @@ func (f *Filler) fill(ctx context.Context, j *Job, p Profile) (*Report, string, 
 	report := &Report{At: time.Now().UTC().Format(time.RFC3339)}
 	step := func(s string, a ...any) { report.Steps = append(report.Steps, fmt.Sprintf(s, a...)) }
 	tab := j.Tab
+	stray := false
 	if tab != "" {
-		if _, err := f.Chrome.Tab(ctx, tab); err != nil {
+		if t, err := f.Chrome.Tab(ctx, tab); err != nil {
 			tab = ""
 		} else if f.Tabs.HanzHas(tab) {
 			return nil, tab, errors.New("you have this tab; hand it back to fill it again")
+		} else {
+			stray = site(t.URL) != site(j.URL) && site(t.URL) != site(applyURL(j))
 		}
 	}
 	if tab == "" {
-		t, err := f.Chrome.Open(ctx, applyURL(j))
+		t, err := f.Chrome.OpenBehind(ctx, applyURL(j))
 		if err != nil {
 			return nil, "", err
 		}
 		tab = t.ID
 		step("opened %s", applyURL(j))
+	} else if stray {
+		step("the tab had left the application; opening %s in it", applyURL(j))
 	} else {
 		step("filling the page the tab is on")
 	}
@@ -191,6 +200,12 @@ func (f *Filler) fill(ctx context.Context, j *Job, p Profile) (*Report, string, 
 		return nil, tab, err
 	}
 	defer conn.Close()
+	if stray {
+		if err := conn.Call(ctx, "Page.navigate", map[string]any{"url": applyURL(j)}, nil); err != nil {
+			return nil, tab, err
+		}
+		time.Sleep(time.Second)
+	}
 	check := func() error {
 		if f.Tabs.HanzHas(tab) {
 			return errors.New("stopped: you took the tab over")
@@ -425,6 +440,20 @@ func (f *Filler) review(ctx context.Context, conn *cdp.Conn, j *Job, p Profile, 
 	if conn.Eval(ctx, "location.href", &where) == nil && where != "" {
 		report.URL = where
 	}
+}
+
+// site is a URL's registrable domain, near enough: boards.greenhouse.io and
+// job-boards.greenhouse.io are one site.
+func site(u string) string {
+	p, err := url.Parse(u)
+	if err != nil {
+		return ""
+	}
+	labels := strings.Split(strings.TrimSuffix(p.Hostname(), "."), ".")
+	if len(labels) > 2 {
+		labels = labels[len(labels)-2:]
+	}
+	return strings.Join(labels, ".")
 }
 
 func jsonOf(v any) string {

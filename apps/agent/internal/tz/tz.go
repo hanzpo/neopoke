@@ -3,12 +3,20 @@
 package tz
 
 import (
+	"os"
 	"regexp"
 	"time"
 )
 
-// Name is the zone every user-facing time is shown in.
-const Name = "America/Toronto"
+// Name is the zone every user-facing time is shown in: $NEOPOKE_TZ, else Toronto.
+var Name = zoneName()
+
+func zoneName() string {
+	if z := os.Getenv("NEOPOKE_TZ"); z != "" {
+		return z
+	}
+	return "America/Toronto"
+}
 
 // Loc is Name, loaded once.
 var Loc = mustLoad(Name)

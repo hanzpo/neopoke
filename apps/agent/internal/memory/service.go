@@ -173,14 +173,14 @@ func (s *Service) Ingest(ctx context.Context, prompt string, recent []Turn, sour
 			Prompt      string `json:"prompt"`
 			RecentTurns []Turn `json:"recent_turns"`
 		}{prompt, nonNil(recent)}
-		res, err := s.jev.Evaluate(ctx, state, GateQuestions)
+		res, err := s.jev.Evaluate(ctx, state, GateQuestions())
 		if err != nil {
 			log.Printf("[memory] gate jev error: %s", err.Error())
 			return []*Fact{}, nil
 		}
 		gate := DecideGate(res.Answers, 0.5)
 		extract = gate.Extract
-		s.log.Record("memory.gate", state, GateQuestions, res, map[string]any{"extract": gate.Extract, "kind": gate.Kind, "p": gate.P})
+		s.log.Record("memory.gate", state, GateQuestions(), res, map[string]any{"extract": gate.Extract, "kind": gate.Kind, "p": gate.P})
 	}
 	if !extract {
 		return []*Fact{}, nil

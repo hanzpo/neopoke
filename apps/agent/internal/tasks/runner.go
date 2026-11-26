@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/media"
+	"github.com/hanzpo/neopoke/apps/agent/internal/owner"
 	"github.com/hanzpo/neopoke/apps/agent/internal/pirpc"
 )
 
@@ -147,7 +148,7 @@ func (r *Runner) run(task *Task) {
 	worker, err := pirpc.Start(pirpc.Options{
 		Cwd:              r.opts.Workspace,
 		SessionName:      fmt.Sprintf("task-%d", id),
-		SystemPromptFile: r.opts.WorkerPromptFile,
+		SystemPromptFile: owner.Prompt(r.opts.WorkerPromptFile),
 		Extensions:       r.opts.WorkerExtensions,
 		Args:             args,
 		Env:              env,
@@ -189,7 +190,7 @@ func (r *Runner) run(task *Task) {
 		first = task.Goal + "\n\n" + Str(task.Context)
 	}
 	r.store.AppendLog(id, "user", "text", first)
-	reply, err := worker.Prompt(`Do the task. When finished, give your final report. If you cannot proceed without an answer from Hanz, reply with a single line starting with "BLOCKED:" followed by the question.`, r.turnTimeout(), nil)
+	reply, err := worker.Prompt(`Do the task. When finished, give your final report. If you cannot proceed without an answer from `+owner.Name()+`, reply with a single line starting with "BLOCKED:" followed by the question.`, r.turnTimeout(), nil)
 	if err != nil {
 		r.failed(id, err)
 		return

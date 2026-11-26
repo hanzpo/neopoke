@@ -23,6 +23,7 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/history"
 	"github.com/hanzpo/neopoke/apps/agent/internal/incidents"
 	"github.com/hanzpo/neopoke/apps/agent/internal/memory"
+	"github.com/hanzpo/neopoke/apps/agent/internal/owner"
 	"github.com/hanzpo/neopoke/apps/agent/internal/projects"
 	"github.com/hanzpo/neopoke/apps/agent/internal/scheduler"
 	"github.com/hanzpo/neopoke/apps/agent/internal/settings"
@@ -482,7 +483,7 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 			return nil
 		}
 		if !d.Google.Configured() {
-			return errMsg(503, "email not connected: Hanz has to run the Google consent script on his laptop first")
+			return errMsg(503, "email not connected: "+owner.Name()+" has to run the Google consent script on their laptop first")
 		}
 		switch {
 		case r.Method == http.MethodGet && p(1) == "search":
@@ -527,7 +528,7 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 		}
 	case "calendar":
 		if !d.Google.Configured() {
-			return errMsg(503, "calendar not connected: Hanz has to run the Google consent script on his laptop first")
+			return errMsg(503, "calendar not connected: "+owner.Name()+" has to run the Google consent script on their laptop first")
 		}
 		switch {
 		case r.Method == http.MethodGet && p(1) == "events" && p(2) == "":

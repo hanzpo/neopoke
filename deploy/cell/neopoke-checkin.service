@@ -1,0 +1,7 @@
+[Unit]
+Description=neopoke check-in: tells hq.hanzpo.com where this cell's tunnel is
+After=neopoke-tunnel.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/neopoke/deploy/cell/checkin

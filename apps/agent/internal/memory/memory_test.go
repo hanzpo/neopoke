@@ -275,7 +275,7 @@ func TestParseFacts(t *testing.T) {
 
 func TestExtractArgsAndRunner(t *testing.T) {
 	args := ExtractArgs("m1", "I moved to Berlin", []Turn{{"user", "hi"}, {"assistant", "hey"}})
-	if !reflect.DeepEqual(args[:8], []string{"-p", "--no-tools", "--no-extensions", "--no-session", "--model", "m1", "--system-prompt", ExtractSystem}) {
+	if !reflect.DeepEqual(args[:8], []string{"-p", "--no-tools", "--no-extensions", "--no-session", "--model", "m1", "--system-prompt", ExtractSystem()}) {
 		t.Fatal(args)
 	}
 	wantUser := "Recent turns for context (do not extract from these):\nuser: hi\nassistant: hey\n\nMessage from Hanz:\n\"\"\"\nI moved to Berlin\n\"\"\""

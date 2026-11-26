@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/jev"
+	"github.com/hanzpo/neopoke/apps/agent/internal/owner"
 	"github.com/hanzpo/neopoke/apps/agent/internal/vault"
 )
 
@@ -28,14 +29,14 @@ updated: %s
 
 # neo's memory
 
-What neo, Hanz's assistant, knows about him. neo reads these notes before it answers and writes to them when it learns something. Hanz's edits win.
+What neo, {{owner}}'s assistant, knows about them. neo reads these notes before it answers and writes to them when it learns something. {{owner}}'s edits win.
 
-- [[preferences]]: how Hanz likes things done
-- [[about]]: facts about Hanz
-- [[neo-goals]]: what he's working towards
+- [[preferences]]: how {{owner}} likes things done
+- [[about]]: facts about {{owner}}
+- [[neo-goals]]: what they're working towards
 - [[school]]: courses, terms, exams
-- [[people]]: people in his life
-- [[projects]]: things he builds or runs
+- [[people]]: people in their life
+- [[projects]]: things they build or run
 - [[for-now]]: true for days or weeks; each line expires
 - [[forgotten]]: things neo must not learn again
 
@@ -111,10 +112,10 @@ func (s *Service) create(ctx context.Context) error {
 		return err
 	}
 	if r.file == nil {
-		r.lines = strings.Split(fmt.Sprintf(readme, s.today()), "\n")
+		r.lines = strings.Split(owner.Fill(fmt.Sprintf(readme, s.today())), "\n")
 	}
 	if idx, err := b.doc("agents/INDEX.md"); err == nil && idx.file != nil && !strings.Contains(idx.text(), "neo/neo-overview") && !strings.Contains(idx.text(), "neo/README") {
-		idx.add("", "## neo", "", "- [neo's memory](neo/neo-overview.md): what Hanz's assistant knows about him, one note per topic")
+		idx.add("", "## neo", "", "- [neo's memory](neo/neo-overview.md): what "+owner.Name()+"'s assistant knows about them, one note per topic")
 	}
 	return b.commit(ctx, false)
 }
@@ -140,7 +141,7 @@ func (b *batch) doc(path string) (*doc, error) {
 		d = &doc{path: path, file: f, lines: strings.Split(f.Text, "\n")}
 	case errors.Is(err, vault.ErrNotFound) && strings.HasPrefix(path, NotesDir+"/"):
 		topic := topicOfFile(filepath.Base(path))
-		d = newDoc(path, titles[topic], b.s.today())
+		d = newDoc(path, owner.Fill(titles[topic]), b.s.today())
 	case errors.Is(err, vault.ErrNotFound):
 		d = &doc{path: path}
 	default:
@@ -321,7 +322,7 @@ func ForgottenQuestion(lines []string) jev.Question {
 	for i, l := range lines {
 		criteria[fmt.Sprintf("g%d", i+1)] = fmt.Sprintf("`new_fact` says the same thing as forgotten line %d: \"%s\"", i+1, l)
 	}
-	return jev.Choice("Hanz asked to forget each line in `forgotten`. Does `new_fact` say the same thing as one of them, even in other words? Choose `none` if it is about something else or adds real new information.", criteria)
+	return jev.Choice(owner.Name()+" asked to forget each line in `forgotten`. Does `new_fact` say the same thing as one of them, even in other words? Choose `none` if it is about something else or adds real new information.", criteria)
 }
 
 var forgottenKeyRe = regexp.MustCompile(`^g(\d+)$`)

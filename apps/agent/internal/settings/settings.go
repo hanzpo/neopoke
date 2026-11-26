@@ -35,7 +35,7 @@ func f(v float64) *float64 { return &v }
 
 // Catalogue is every known setting, in display order. Add here when a new tunable appears.
 var Catalogue = []Spec{
-	{Key: "profile.name", Label: "Your name", Type: "string", Default: "Hanz", Description: "What Home calls you"},
+	{Key: "profile.name", Label: "Your name", Type: "string", Default: "", Description: "What Home calls you (blank: the owner's name)"},
 	{Key: "model.gatekeeper", Label: "neo's model", Type: "string", Default: "", Description: "Model neo chats with, as provider/model (blank: models.yaml). New conversations pick it up"},
 	{Key: "model.ephemeral", Label: "Worker model", Type: "string", Default: "", Description: "Model for quick background workers (blank: models.yaml)"},
 	{Key: "model.extract", Label: "Memory model", Type: "string", Default: "", Description: "Model that turns messages into remembered facts (blank: models.yaml)"},
@@ -59,7 +59,7 @@ var Catalogue = []Spec{
 		"uwaterloo|uwaterloo.ca|https://uwaterloo.ca/final-examination-schedule/saml_login?destination=%2Ffinal-examination-schedule%2F%3Fcheck_logged_in%3D1|https://uwaterloo.ca",
 		"uwaterloo-learn|learn.uwaterloo.ca,outline.uwaterloo.ca|https://learn.uwaterloo.ca/d2l/login?target=%2fd2l%2fhome|https://learn.uwaterloo.ca|uwaterloo",
 	}, Description: "Sites neo can log into itself, as 'SITE|host1,host2|login URL|done origin|optional credential SITE'; credentials live in secrets/site-SITE.json"},
-	{Key: "jobs.sheet", Label: "Applications sheet", Type: "string", Default: "", Description: "Google Sheets link to the tab where Hanz tracks applications; pulled into Jobs every 15 minutes"},
+	{Key: "jobs.sheet", Label: "Applications sheet", Type: "string", Default: "", Description: "Google Sheets link to the tab where you track applications; pulled into Jobs every 15 minutes"},
 	{Key: "jobs.notify", Label: "New job alerts", Type: "boolean", Default: true, Description: "Send a phone notification for each new posting the watcher finds"},
 	{Key: "swejobs.enabled", Label: "Internship alerts", Type: "boolean", Default: true, Description: "Watch company boards for new SWE/quant internships every minute"},
 	{Key: "swejobs.allow", Label: "Always alert on", Type: "string[]", Default: []string{}, Description: "Extra companies to alert on even if not in the curated list or Jev says no, e.g. Rilla"},

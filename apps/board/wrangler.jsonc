@@ -1,7 +1,8 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // Static assets, plus a Worker for sign-in through auth.hanzpo.com. The data comes from
-  // the daemon over the tailnet, never through Cloudflare.
+  // Static assets, plus a Worker for sign-in through auth.hanzpo.com and the cells'
+  // control plane (pairing and check-ins in D1, the cell bundle in R2). The data itself
+  // comes straight from a daemon, never through Cloudflare.
   "name": "agents-board",
   "main": "worker/index.ts",
   "compatibility_date": "2026-10-01",
@@ -11,5 +12,7 @@
     { "pattern": "home.hanzpo.com", "custom_domain": true },
     { "pattern": "agents.hanzpo.com", "custom_domain": true },
   ],
+  "d1_databases": [{ "binding": "DB", "database_name": "hq-cells", "database_id": "749c966a-eafa-4720-a273-420acca56b2a", "migrations_dir": "migrations" }],
+  "r2_buckets": [{ "binding": "CELLS", "bucket_name": "hq-cells" }],
   "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": true },
 }

@@ -17,7 +17,9 @@ export function Palette({
   onOpenNote,
   onOpenProject,
   onNewTask,
+  viewOk,
 }: {
+  viewOk: (v: View) => boolean;
   api: Api;
   tasks: Task[];
   onClose: () => void;
@@ -52,7 +54,7 @@ export function Palette({
           ),
       });
     }
-    for (const v of Object.keys(TITLES) as View[]) {
+    for (const v of (Object.keys(TITLES) as View[]).filter(viewOk)) {
       if (!s || TITLES[v].toLowerCase().includes(s)) out.push({ key: `go-${v}`, icon: ICONS[v](15), label: `Go to ${TITLES[v]}`, run: () => onGo(v) });
     }
     const words = s.split(/\s+/).filter(Boolean);
@@ -80,7 +82,7 @@ export function Palette({
       out.push({ key: `note-${h.path}`, icon: <FileText size={15} />, label: h.path.split("/").pop()!.replace(/\.md$/, ""), hint: h.line ? h.text : h.path, run: () => onOpenNote(h.path) });
     }
     return out;
-  }, [q, tasks, hits, projects, api, onGo, onOpenTask, onOpenNote, onOpenProject, onNewTask]);
+  }, [q, tasks, hits, projects, api, onGo, onOpenTask, onOpenNote, onOpenProject, onNewTask, viewOk]);
 
   useEffect(() => setAt(0), [q]);
   useEffect(() => {

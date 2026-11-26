@@ -124,7 +124,7 @@ type Settings interface {
 // Ensure gives every channel a room: registers the main one and any a recipe already
 // posts to, creates the rest (createRoom should invite Hanz), and points the recipes'
 // settings at them. Idempotent.
-func Ensure(store *Store, settings Settings, mainRoom string, createRoom func(name, topic string) (string, error)) error {
+func Ensure(store *Store, settings Settings, mainRoom string, specs []Spec, createRoom func(name, topic string) (string, error)) error {
 	if mainRoom != "" {
 		main, err := store.ByKind("main")
 		if err != nil {
@@ -139,13 +139,13 @@ func Ensure(store *Store, settings Settings, mainRoom string, createRoom func(na
 	// Channels no longer in the list (swejobs moved to its own page) are
 	// dropped, so the chat stops showing them.
 	keep := []any{"main"}
-	for _, c := range Channels {
+	for _, c := range specs {
 		keep = append(keep, c.Kind)
 	}
 	if _, err := store.db.Exec("delete from channels where kind not in (?"+strings.Repeat(", ?", len(keep)-1)+")", keep...); err != nil {
 		return err
 	}
-	for i, c := range Channels {
+	for i, c := range specs {
 		have, err := store.ByKind(c.Kind)
 		if err != nil {
 			return err

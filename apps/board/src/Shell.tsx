@@ -78,6 +78,8 @@ export const ICONS: Record<View, (size: number, on?: boolean) => ReactNode> = {
 };
 const TABBAR: View[] = ["home", "agents", "todos", "chat"];
 const MOBILE_MORE: View[] = VIEWS.filter((v) => !TABBAR.includes(v));
+/** Pages that need the owner's own services (job boards, logins, Chrome, Miniflux); a cell has none of them. */
+const CELL_HIDDEN: View[] = ["reader", "jobs", "browsers"];
 export const PRODUCT = "HQ";
 type HostFilter = "all" | Host;
 
@@ -97,7 +99,11 @@ function initialMode(params: URLSearchParams): AgentsMode {
 }
 
 /** The signed-in app: sidebar (or the phone tab bar), the current view or an open task, the new-task dialog and ⌘K. */
-export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; onExpired: () => void }) {
+export function Shell({ api, auth, onExpired, cell = false }: { api: Api; auth: Auth | null; onExpired: () => void; cell?: boolean }) {
+  const viewOk = (v: View) => !cell || !CELL_HIDDEN.includes(v);
+  const main = MAIN.filter(viewOk);
+  const extra = EXTRA.filter(viewOk);
+  const mobileMore = MOBILE_MORE.filter(viewOk);
   const live = useLive(api);
   const { data: polled, error, refresh } = useResource(
     async (signal) => {
@@ -280,7 +286,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
       {(close) => (
         <>
           <MenuItem icon={<MagnifyingGlass size={14} />} label="Search" onClick={() => (setPalette(true), close())} />
-          {MOBILE_MORE.map((v) => (
+          {mobileMore.map((v) => (
             <MenuItem
               key={v}
               icon={ICONS[v](14)}
@@ -362,7 +368,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           </IconButton>
         </div>
         <nav className="nav">
-          {MAIN.map((v) => (
+          {main.map((v) => (
             <button
               key={v}
               className={`nav-item ${view === v ? "on" : ""}`}
@@ -377,13 +383,13 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           ))}
           <Menu
             button={(o, toggle) => {
-              const here = EXTRA.includes(view);
+              const here = extra.includes(view);
               return (
                 <button className={`nav-item ${here ? "on" : ""} ${o ? "open" : ""}`} onClick={toggle} aria-haspopup="menu">
                   {here ? ICONS[view](15) : <DotsThree size={15} weight="bold" />}
                   <span>{here ? TITLES[view] : "More"}</span>
-                  {!here && EXTRA.some((v) => badges[v]?.n) && (
-                    <span className="nav-badge warn">{EXTRA.reduce((n, v) => n + (badges[v]?.n ?? 0), 0)}</span>
+                  {!here && extra.some((v) => badges[v]?.n) && (
+                    <span className="nav-badge warn">{extra.reduce((n, v) => n + (badges[v]?.n ?? 0), 0)}</span>
                   )}
                 </button>
               );
@@ -391,7 +397,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           >
             {(close) => (
               <>
-                {EXTRA.map((v) => (
+                {extra.map((v) => (
                   <MenuItem
                     key={v}
                     icon={ICONS[v](14)}
@@ -533,8 +539,8 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             align="end"
             up
             button={(_o, toggle) => {
-              const moreBadge = MOBILE_MORE.reduce((n, v) => n + (badges[v]?.n ?? 0), 0);
-              const moreWarn = MOBILE_MORE.some((v) => badges[v]?.n && badges[v]?.warn);
+              const moreBadge = mobileMore.reduce((n, v) => n + (badges[v]?.n ?? 0), 0);
+              const moreWarn = mobileMore.some((v) => badges[v]?.n && badges[v]?.warn);
               return (
                 <button className={!TABBAR.includes(view) ? "on" : ""} onClick={toggle} aria-label="More">
                   {TABBAR.includes(view) ? <DotsThree size={22} weight="bold" /> : ICONS[view](22, true)}
@@ -545,7 +551,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           >
             {(close) => (
               <>
-                {MOBILE_MORE.map((v) => (
+                {mobileMore.map((v) => (
                   <MenuItem
                     key={v}
                     icon={ICONS[v](16)}
@@ -583,6 +589,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
       {settings && <SettingsDialog api={api} onClose={() => setSettings(false)} onChanged={refreshAgents} />}
       {palette && (
         <Palette
+          viewOk={viewOk}
           api={api}
           tasks={all}
           onClose={() => setPalette(false)}

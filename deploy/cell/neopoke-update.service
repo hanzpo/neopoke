@@ -1,0 +1,6 @@
+[Unit]
+Description=neopoke update: installs the newest cell bundle
+
+[Service]
+Type=oneshot
+ExecStart=/opt/neopoke/deploy/cell/update

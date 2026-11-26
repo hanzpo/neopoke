@@ -26,6 +26,7 @@ import (
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
 	"github.com/hanzpo/neopoke/apps/agent/internal/jev"
+	"github.com/hanzpo/neopoke/apps/agent/internal/owner"
 	"github.com/hanzpo/neopoke/apps/agent/internal/usage"
 )
 
@@ -161,8 +162,8 @@ func FirstPrompt(t *Task) string {
 		}
 	}
 	parts = append(parts,
-		fmt.Sprintf("\nYou are durable task #%d, started by neo (Hanz's assistant) from his chat. Hanz may attach to this terminal or send follow-ups through neo.", t.ID),
-		"When you are done, say so plainly with a short summary. If you need anything only Hanz can give (a decision, access, a credential), ask him directly and stop.",
+		fmt.Sprintf("\nYou are durable task #%[1]d, started by neo (%[2]s's assistant) from their chat. %[2]s may attach to this terminal or send follow-ups through neo.", t.ID, owner.Name()),
+		"When you are done, say so plainly with a short summary. If you need anything only "+owner.Name()+" can give (a decision, access, a credential), ask them directly and stop.",
 	)
 	return strings.Join(parts, "\n")
 }
@@ -824,12 +825,12 @@ func (d *DurableTasks) onStop(t *Task, last string) {
 			Goal        string `json:"goal"`
 			LastMessage string `json:"last_message"`
 		}{t.Goal, lastUTF16(last, 4000)}
-		res, err := d.d.Jev.Evaluate(context.Background(), state, StopQuestions)
+		res, err := d.d.Jev.Evaluate(context.Background(), state, StopQuestions())
 		if err != nil || res == nil {
 			verdict = fallback()
 		} else {
 			verdict = StopDecision(res.Answers)
-			d.d.Log.Record("durable.stop", state, StopQuestions, res, map[string]any{"task": t.ID, "verdict": verdict})
+			d.d.Log.Record("durable.stop", state, StopQuestions(), res, map[string]any{"task": t.ID, "verdict": verdict})
 		}
 	} else {
 		verdict = fallback()
@@ -889,7 +890,7 @@ func (d *DurableTasks) block(t *Task, question string) {
 	if cur := d.d.Store.Get(t.ID); cur != nil && cur.Status == Blocked {
 		return
 	}
-	if !d.d.Store.SetStatus(t.ID, Blocked, StatusFields{Progress: "waiting on Hanz: " + SliceUTF16(question, 200)}) {
+	if !d.d.Store.SetStatus(t.ID, Blocked, StatusFields{Progress: "waiting on " + owner.Name() + ": " + SliceUTF16(question, 200)}) {
 		return
 	}
 	if d.d.OnBlocked != nil {

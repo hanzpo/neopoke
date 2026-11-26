@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/hanzpo/neopoke/apps/agent/internal/owner"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tz"
 	"github.com/hanzpo/neopoke/apps/agent/internal/vault"
 )
@@ -21,7 +22,7 @@ const forgottenTopic = "forgotten"
 
 var titles = map[string]string{
 	"preferences": "Preferences",
-	"about":       "About Hanz",
+	"about":       "About {{owner}}",
 	"goals":       "Goals",
 	"school":      "School",
 	"people":      "People",
@@ -219,9 +220,10 @@ func similarity(a, b string) float64 {
 
 func overlap(a, b string) int {
 	wa, wb := words(a), words(b)
+	name := strings.ToLower(owner.Name())
 	n := 0
 	for w := range wa {
-		if len(w) > 3 && w != "hanz" && w != "hanz's" && wb[w] {
+		if len(w) > 3 && w != name && w != name+"'s" && wb[w] {
 			n++
 		}
 	}

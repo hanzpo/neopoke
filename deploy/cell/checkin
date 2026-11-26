@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+HQ=$(cat /etc/neopoke/hq)
+SECRET=$(cat /etc/neopoke/secret)
+host=$(curl -fsS --max-time 5 http://127.0.0.1:20241/quicktunnel | sed -n 's/.*"hostname":"\([^"]*\)".*/\1/p')
+[ -n "$host" ] || { echo "tunnel has no hostname yet" >&2; exit 1; }
+curl -fsS --max-time 10 -X POST "$HQ/.cell/checkin" \
+  -H "authorization: Bearer $SECRET" -H "content-type: application/json" \
+  --data "{\"url\":\"https://$host\"}" >/dev/null

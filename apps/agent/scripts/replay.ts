@@ -10,14 +10,19 @@
 //            --concurrency 3  --export <file.json|-> (write the turns and stop)
 import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const PERSONA = join(HERE, "..", "prompts", "neo.md");
+const OWNER = process.env.NEOPOKE_OWNER_NAME?.trim() || "Hanz";
+const OWNER_MD = join(process.env.NEOPOKE_HOME || join(homedir(), ".neopoke"), "owner.md");
+const PROFILE = existsSync(OWNER_MD) ? `## Who you're talking to\n\n${readFileSync(OWNER_MD, "utf8").trim()}` : "";
+const PERSONA = readFileSync(join(HERE, "..", "prompts", "neo.md"), "utf8")
+  .replace("{{owner_profile}}", PROFILE)
+  .replaceAll("{{owner}}", OWNER);
 const MANAGER_TOOLS = join(HERE, "..", "src", "manager", "tools.ts");
 
 export interface ReplayTurn {
@@ -137,11 +142,11 @@ function context(turn: ReplayTurn): string {
   const lines = [
     "## Session context",
     `- This is a replay of a past turn from ${turn.ts}; answer as you would have then.`,
-    "- Matrix room: replay. Owner: Hanz.",
+    `- Matrix room: replay. Owner: ${OWNER}.`,
   ];
   if (turn.recent.length) {
     lines.push("", "## Earlier in this conversation");
-    for (const t of turn.recent) lines.push(`${t.role === "user" ? "Hanz" : "neo"}: ${t.text.slice(0, 1500)}`);
+    for (const t of turn.recent) lines.push(`${t.role === "user" ? OWNER : "neo"}: ${t.text.slice(0, 1500)}`);
   }
   return lines.join("\n");
 }
@@ -248,7 +253,7 @@ function report(models: string[], turns: ReplayTurn[], results: RunResult[][]): 
     );
   }
   for (const [ti, t] of turns.entries()) {
-    out.push("", `## Turn ${t.id} (${t.ts.slice(0, 16)})`, "", "**Hanz:**", quote(t.prompt), "");
+    out.push("", `## Turn ${t.id} (${t.ts.slice(0, 16)})`, "", `**${OWNER}:**`, quote(t.prompt), "");
     if (t.reference) out.push("**Production reply:**", quote(t.reference), "");
     for (const r of results[ti]!) {
       out.push(`**${r.model}** (${(r.ms / 1000).toFixed(1)}s)${r.error ? ` ERROR: ${r.error}` : ""}`);

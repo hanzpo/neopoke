@@ -738,7 +738,7 @@ func TestHelpersScreenStatesPathQuotingHookSettings(t *testing.T) {
 func TestFirstPromptAndAttach(t *testing.T) {
 	ctx := "ctx"
 	got := FirstPrompt(&Task{ID: 3, Goal: "g", Context: &ctx})
-	want := "g\n\nContext from the conversation:\nctx\n\nYou are durable task #3, started by neo (Hanz's assistant) from his chat. Hanz may attach to this terminal or send follow-ups through neo.\nWhen you are done, say so plainly with a short summary. If you need anything only Hanz can give (a decision, access, a credential), ask him directly and stop."
+	want := "g\n\nContext from the conversation:\nctx\n\nYou are durable task #3, started by neo (Hanz's assistant) from their chat. Hanz may attach to this terminal or send follow-ups through neo.\nWhen you are done, say so plainly with a short summary. If you need anything only Hanz can give (a decision, access, a credential), ask them directly and stop."
 	if got != want {
 		t.Fatalf("first prompt = %q", got)
 	}

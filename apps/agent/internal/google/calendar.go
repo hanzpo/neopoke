@@ -21,7 +21,7 @@ import (
 const CalendarBase = "https://www.googleapis.com/calendar/v3/calendars/primary"
 
 // TZ is the zone events are written in.
-const TZ = tz.Name
+var TZ = tz.Name
 
 // EventInput is what POST /calendar/events takes.
 type EventInput struct {

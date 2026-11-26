@@ -1,0 +1,13 @@
+[Unit]
+Description=neopoke tunnel: publishes the board API so hq.hanzpo.com can reach this cell
+After=network-online.target neopoke.service
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:20241 --url http://127.0.0.1:7340
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

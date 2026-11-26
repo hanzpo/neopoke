@@ -150,7 +150,7 @@ func TestJudgeDecisions(t *testing.T) {
 	if KindDecisionWith(kind(0.3), 0.3) != Durable {
 		t.Fatal("kind threshold")
 	}
-	if KindQuestions["kind"].Type != "choice" || StopQuestions["state"].Type != "choice" || StuckQuestions["waiting"].Type != "noul" {
+	if KindQuestions()["kind"].Type != "choice" || StopQuestions()["state"].Type != "choice" || StuckQuestions["waiting"].Type != "noul" {
 		t.Fatal("question types")
 	}
 }

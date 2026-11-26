@@ -1,0 +1,28 @@
+[Unit]
+Description=neopoke daemon on a cell (board-only chat)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=neo
+Group=neopoke
+WorkingDirectory=/opt/neopoke/apps/agent
+Environment=HOME=/home/neo
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=NEOPOKE_HOME=/home/neo/.neopoke
+Environment=NEOPOKE_VAULT=/home/neo/vault
+Environment=NEOPOKE_REPO=/opt/neopoke
+Environment=NEOPOKE_CHAT=local
+Environment=NEOPOKE_WORKER_USER=neo-worker
+Environment=NEOPOKE_WORKER_HOME=/home/neo-worker
+Environment=PI_CODING_AGENT_DIR=/home/neo/.pi/agent
+EnvironmentFile=/home/neo/.neopoke/.env
+ExecStart=/opt/neopoke/bin/neopoke daemon
+Restart=always
+RestartSec=5
+UMask=0007
+StandardOutput=append:/home/neo/.neopoke/daemon.log
+StandardError=append:/home/neo/.neopoke/daemon.log
+
+[Install]
+WantedBy=multi-user.target

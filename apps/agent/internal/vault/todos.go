@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/hanzpo/neopoke/apps/agent/internal/owner"
 )
 
 // Todo is one checkbox line of the to-do note, as `nsync tasks --json` reports it.
@@ -209,7 +211,7 @@ func (v *Vault) Context(t Todo) string {
 	lines := strings.Split(f.Text, "\n")
 	var b strings.Builder
 	if len(t.Heading) > 0 {
-		fmt.Fprintf(&b, "From Hanz's to-do list, under %s.\n", strings.Join(t.Heading, " › "))
+		fmt.Fprintf(&b, "From %s's to-do list, under %s.\n", owner.Name(), strings.Join(t.Heading, " › "))
 	}
 	if t.Line < 1 || t.Line > len(lines) {
 		return b.String()

@@ -40,6 +40,7 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/memory"
 	"github.com/hanzpo/neopoke/apps/agent/internal/models"
 	"github.com/hanzpo/neopoke/apps/agent/internal/notices"
+	"github.com/hanzpo/neopoke/apps/agent/internal/owner"
 	"github.com/hanzpo/neopoke/apps/agent/internal/paths"
 	"github.com/hanzpo/neopoke/apps/agent/internal/pirpc"
 	"github.com/hanzpo/neopoke/apps/agent/internal/projects"
@@ -78,12 +79,32 @@ type room struct {
 }
 
 // relayBriefly is how neo should relay a finished task: the gist, with the full report one tap away.
-const relayBriefly = "Relay this to Hanz in your own words, briefly: one or two short sentences (under 40 words) on the outcome and anything he must decide. No lists, headings or details; a link to the full report is added after your message, so don't repeat it. If the agent is awaiting instructions, end by asking what's next."
+func relayBriefly() string {
+	return "Relay this to " + owner.Name() + " in your own words, briefly: one or two short sentences (under 40 words) on the outcome and anything they must decide. No lists, headings or details; a link to the full report is added after your message, so don't repeat it. If the agent is awaiting instructions, end by asking what's next."
+}
+
+// transport is how chat reaches the owner: a Matrix homeserver, or nothing on a cell.
+type transport interface {
+	OnMessage(matrix.MessageHandler)
+	OnInvite(matrix.InviteHandler)
+	Whoami(context.Context) (string, error)
+	JoinRoom(context.Context, string) (string, error)
+	CreateRoom(context.Context, matrix.CreateRoomOptions) (string, error)
+	SendText(context.Context, string, string) (string, error)
+	SendMedia(context.Context, string, []byte, matrix.MediaOptions) (string, error)
+	Download(context.Context, string, int64) ([]byte, error)
+	SetTyping(context.Context, string, bool)
+	MarkRead(context.Context, string, string)
+	Stop()
+	Resume(string)
+	OnSince(func(string))
+	Start(context.Context)
+}
 
 // Daemon is the running bridge.
 type Daemon struct {
 	cfg      *matrix.Config
-	mx       *matrix.Client
+	mx       transport
 	sqlDB    *sql.DB
 	jev      *jev.Client
 	decide   *jev.DecisionLog
@@ -161,7 +182,11 @@ func getenv(k, def string) string {
 func New(cfg *matrix.Config) (*Daemon, error) {
 	d := &Daemon{cfg: cfg, rooms: map[string]*room{}, jev: jev.New(), decide: jev.NewDecisionLog(jev.DefaultLogPath()), notices: notices.NewDefault()}
 	d.ctx, d.cancel = context.WithCancel(context.Background())
-	d.mx = matrix.New(cfg.Matrix)
+	if cfg.Local {
+		d.mx = matrix.NewLocal("@neo:local")
+	} else {
+		d.mx = matrix.New(cfg.Matrix)
+	}
 	if err := os.MkdirAll(cfg.Workspace, 0o755); err != nil {
 		return nil, err
 	}
@@ -238,6 +263,7 @@ func New(cfg *matrix.Config) (*Daemon, error) {
 	workerEnv := map[string]string{
 		"NEOPOKE_BROWSER_URL": getenv("NEOPOKE_BROWSER_URL", "http://127.0.0.1:7332"),
 		"NEOPOKE_ROLE":        "worker",
+		"NEOPOKE_OWNER_NAME":  owner.Name(),
 	}
 	workerUser := os.Getenv("NEOPOKE_WORKER_USER")
 	if workerUser != "" {
@@ -264,7 +290,7 @@ func New(cfg *matrix.Config) (*Daemon, error) {
 	}
 	d.sched = scheduler.New(schedStore, d.store, d.runner, getenv("NEOPOKE_SCRIPTS_DIR", filepath.Join(filepath.Dir(cfg.Workspace), "scripts")),
 		func(j *scheduler.Job, e string) {
-			d.relayToManager(d.errorsRoom(), fmt.Sprintf("[system] Scheduled job \"%s\" failed: %s\n\nIf it is still failing in 10 minutes, a fix task opens on its own and Hanz is told; don't start one yourself.", j.Name, e), nil, 0)
+			d.relayToManager(d.errorsRoom(), fmt.Sprintf("[system] Scheduled job \"%s\" failed: %s\n\nIf it is still failing in 10 minutes, a fix task opens on its own and "+owner.Name()+" is told; don't start one yourself.", j.Name, e), nil, 0)
 		})
 	d.usage = usage.New(cfg.Home)
 	hosts := tasks.HostConfigs(os.LookupEnv, func() int { return d.apiPort })
@@ -316,7 +342,7 @@ func New(cfg *matrix.Config) (*Daemon, error) {
 		Open:    d.openFixTask,
 		Message: func(id int64, text string) error { _, err := d.durable.Message(id, text, nil); return err },
 		Notify:  func(text string) { d.notifyErrors(text) },
-		Paused:  d.deploying,
+		Paused:  func() bool { return cfg.Local || d.deploying() },
 	}); err != nil {
 		return nil, err
 	}
@@ -776,13 +802,13 @@ func (d *Daemon) chooseKind(ctx context.Context, goal, context string) string {
 		return tasks.Ephemeral
 	}
 	state := map[string]string{"goal": goal, "message": context}
-	res, err := d.jev.Evaluate(ctx, state, tasks.KindQuestions)
+	res, err := d.jev.Evaluate(ctx, state, tasks.KindQuestions())
 	if err != nil {
 		d.report("jev", "Jev calls keep failing", err.Error(), 5, time.Hour)
 		return tasks.Ephemeral
 	}
 	kind := tasks.KindDecision(res.Answers)
-	d.decide.Record("tasks.kind", state, tasks.KindQuestions, res, map[string]any{"kind": kind})
+	d.decide.Record("tasks.kind", state, tasks.KindQuestions(), res, map[string]any{"kind": kind})
 	return kind
 }
 
@@ -871,7 +897,21 @@ func (d *Daemon) Run() error {
 	if mainRoom == "" {
 		mainRoom = d.history.Store.LatestUserRoom()
 	}
-	if err := channels.Ensure(d.channels, d.settings, mainRoom, func(name, topic string) (string, error) {
+	if mainRoom == "" && d.cfg.Local {
+		room, err := d.mx.CreateRoom(d.ctx, matrix.CreateRoomOptions{Name: "neo"})
+		if err != nil {
+			return err
+		}
+		if _, err := d.settings.Set("notify.room", room); err != nil {
+			return err
+		}
+		mainRoom = room
+	}
+	specs := channels.Channels
+	if d.cfg.Local {
+		specs = nil
+	}
+	if err := channels.Ensure(d.channels, d.settings, mainRoom, specs, func(name, topic string) (string, error) {
 		return d.mx.CreateRoom(d.ctx, matrix.CreateRoomOptions{Name: name, Topic: topic, Invite: d.cfg.Owners})
 	}); err != nil {
 		log.Printf("[channels] %v", err)
@@ -891,7 +931,9 @@ func (d *Daemon) Run() error {
 	d.every(time.Minute, d.checkSchedules)
 	d.every(time.Minute, d.incidents.Pump)
 	d.every(time.Minute, d.reapIdleRooms)
-	d.every(5*time.Minute, d.checkCI)
+	if !d.cfg.Local {
+		d.every(5*time.Minute, d.checkCI)
+	}
 	d.every(10*time.Minute, func() {
 		if _, err := d.projects.Sync(d.ctx); err != nil {
 			log.Printf("[projects] sync: %v", err)
@@ -1346,6 +1388,8 @@ func (d *Daemon) spawnManager(roomID string) *pirpc.Pi {
 		"NEOPOKE_DAEMON_URL": d.apiURL,
 		"NEOPOKE_ROOM_ID":    roomID,
 		"NEOPOKE_API_TOKEN":  d.apiToken,
+		"NEOPOKE_OWNER_NAME": owner.Name(),
+		"GITHUB_OWNER":       getenv("NEOPOKE_GITHUB_OWNER", projects.DefaultOwner),
 	}
 	if d.settings != nil {
 		if m := strings.TrimSpace(d.settings.String("model.gatekeeper")); m != "" {
@@ -1355,7 +1399,7 @@ func (d *Daemon) spawnManager(roomID string) *pirpc.Pi {
 	p, err := pirpc.Start(pirpc.Options{
 		Cwd:              d.cfg.Workspace,
 		SessionName:      "matrix:" + tasks.SliceUTF16(roomID, 12),
-		SystemPromptFile: personaFile,
+		SystemPromptFile: owner.Prompt(personaFile),
 		ContextText:      sessionContext(roomID, d.cfg),
 		Extensions:       []string{managerToolsFile},
 		// The manager gets exactly its own tools. Package tools (web search etc.) belong to
@@ -1513,7 +1557,7 @@ func (d *Daemon) onTaskFinished(t *tasks.Task) {
 		}
 		outcome = "failed: " + e
 	}
-	d.relayToManager(t.RoomID, fmt.Sprintf("[system] Task #%d (\"%s\") %s%s\n\n%s", t.ID, tasks.SliceUTF16(t.Goal, 120), outcome, artifactNote, relayBriefly), nil, t.ID)
+	d.relayToManager(t.RoomID, fmt.Sprintf("[system] Task #%d (\"%s\") %s%s\n\n%s", t.ID, tasks.SliceUTF16(t.Goal, 120), outcome, artifactNote, relayBriefly()), nil, t.ID)
 }
 
 // durableFinishedPush is the notification for a durable task that ended its turn. None
@@ -1572,7 +1616,7 @@ func (d *Daemon) onTaskBlocked(t *tasks.Task, question string) {
 		title = *t.Title
 	}
 	d.relayToManager(t.RoomID,
-		fmt.Sprintf("[system] Task #%d (\"%s\") is blocked and asks: %s\n\nPut the question to Hanz in a sentence or two, keeping only what he needs to answer; a link to the task is added after your message. When he answers, pass it back with message_task(%d, ...).", t.ID, tasks.SliceUTF16(t.Goal, 120), question, t.ID),
+		fmt.Sprintf("[system] Task #%d (\"%s\") is blocked and asks: %s\n\nPut the question to %s in a sentence or two, keeping only what they need to answer; a link to the task is added after your message. When they answer, pass it back with message_task(%d, ...).", t.ID, tasks.SliceUTF16(t.Goal, 120), question, owner.Name(), t.ID),
 		// One notification that opens the task, in place of the chat one for neo's relay.
 		func(reply string) push.Message {
 			return push.Message{Title: "Needs you: " + title, Body: reply, Thread: fmt.Sprintf("task-%d", t.ID), Data: map[string]any{"task": t.ID}}

@@ -10,6 +10,8 @@ import { formatScheduleHistory } from "../scheduler/history.ts";
 const DEFAULT_TIMEOUT_MS = 30_000;
 const PROJECTS_SYNC_TIMEOUT_MS = 90_000;
 const SITE_LOGIN_TIMEOUT_MS = 300_000;
+const OWNER = process.env.NEOPOKE_OWNER_NAME?.trim() || "Hanz";
+const GITHUB = process.env.GITHUB_OWNER?.trim() || "hanzpo";
 
 function clip(value: unknown, max: number): string {
   const s = String(value ?? "");
@@ -138,7 +140,7 @@ export default function managerTools(pi: ExtensionAPI) {
       repo: Type.Optional(
         Type.String({
           description:
-            "durable only: GitHub repository (short name like 'spendy' or 'hanzpo/spendy'). Auto-clones and creates an isolated git worktree.",
+            `durable only: GitHub repository (short name like 'notes' or '${GITHUB}/notes'). Auto-clones and creates an isolated git worktree.`,
         }),
       ),
       backlog: Type.Optional(
@@ -150,7 +152,7 @@ export default function managerTools(pi: ExtensionAPI) {
       agent: Type.Optional(
         StringEnum(["claude", "codex", "opencode"] as const, {
           description:
-            "durable only: which coding agent runs it. Only when Hanz names one; omit for his default. Agents turned off in settings are refused.",
+            "durable only: which coding agent runs it. Only when " + OWNER + " names one; omit for their default. Agents turned off in settings are refused.",
         }),
       ),
     }),
@@ -176,9 +178,9 @@ export default function managerTools(pi: ExtensionAPI) {
         return text(`saved task #${t.id} to backlog${t.repo ? ` on ${t.repo}` : ""} (${t.agent_name} on ${t.host}).`);
       if (t.kind === "durable")
         return text(
-          `started durable task #${t.id} (${t.agent_name} on ${t.host}${t.repo ? ` in ${t.repo}` : t.cwd ? ` in ${t.cwd}` : ""}). Attach: ${t.attach}\nTell Hanz it's running and that he can follow it on the agents board; you'll only be told if ${t.agent_name} needs him.`,
+          `started durable task #${t.id} (${t.agent_name} on ${t.host}${t.repo ? ` in ${t.repo}` : t.cwd ? ` in ${t.cwd}` : ""}). Attach: ${t.attach}\nTell ${OWNER} it's running and that they can follow it on the agents board; you'll only be told if ${t.agent_name} needs them.`,
         );
-      return text(`started task #${t.id}. Tell Hanz it's running; you'll be told when it finishes.`);
+      return text(`started task #${t.id}. Tell ${OWNER} it's running; you'll be told when it finishes.`);
     },
   });
 
@@ -230,7 +232,7 @@ export default function managerTools(pi: ExtensionAPI) {
     label: "Stop task",
     description: "Stop a running or queued background task.",
     promptSnippet: "Stop a background task",
-    promptGuidelines: ["Use stop_task immediately when Hanz says to stop, cancel, or kill something in progress."],
+    promptGuidelines: ["Use stop_task immediately when " + OWNER + " says to stop, cancel, or kill something in progress."],
     parameters: Type.Object({ id: Type.Number() }),
     async execute(_id, p, signal) {
       const r = await api("POST", `/tasks/${p.id}/stop`, undefined, { signal });
@@ -243,7 +245,7 @@ export default function managerTools(pi: ExtensionAPI) {
     label: "Message task",
     description: "Send an instruction to a running worker (it changes course mid-task) or answer a blocked worker's question.",
     promptSnippet: "Redirect a running task or answer its question",
-    promptGuidelines: ["Use message_task when Hanz changes his mind about work in progress, or answers a question a task asked."],
+    promptGuidelines: ["Use message_task when " + OWNER + " changes their mind about work in progress, or answers a question a task asked."],
     parameters: Type.Object({ id: Type.Number(), text: Type.String() }),
     async execute(_id, p, signal) {
       const r = await api("POST", `/tasks/${p.id}/message`, { text: p.text }, { signal });
@@ -269,7 +271,7 @@ export default function managerTools(pi: ExtensionAPI) {
       'Press keys in a durable task\'s pane: answer an interactive prompt ("y" then "enter", arrows to pick an option), interrupt with "ctrl+c", dismiss with "escape", or type text without submitting it. Each item is a key name (enter, escape, tab, up, down, ctrl+c, alt+x, f5) or literal text typed as it is; keys are pressed in order. Check task_screen first to see the prompt.',
     promptSnippet: "Press keys (Ctrl-C, Enter, arrows, y/n) in a durable task's pane",
     promptGuidelines: [
-      "Use task_keys, not message_task, when a durable task's screen shows an interactive prompt (a y/n question, a menu, a permission dialog) or when Hanz asks to press a key or send Ctrl-C to a pane.",
+      "Use task_keys, not message_task, when a durable task's screen shows an interactive prompt (a y/n question, a menu, a permission dialog) or when " + OWNER + " asks to press a key or send Ctrl-C to a pane.",
     ],
     parameters: Type.Object({
       id: Type.Number(),
@@ -314,7 +316,7 @@ export default function managerTools(pi: ExtensionAPI) {
   registerTool({
     name: "close_task",
     label: "Close task",
-    description: "Mark a durable task done and close its Rex window. Only when Hanz says he is done with it.",
+    description: "Mark a durable task done and close its Rex window. Only when " + OWNER + " says they are done with it.",
     promptSnippet: "Close a durable task's window",
     parameters: Type.Object({ id: Type.Number() }),
     async execute(_id, p, signal) {
@@ -383,18 +385,18 @@ export default function managerTools(pi: ExtensionAPI) {
     name: "remember",
     label: "Remember",
     description:
-      "Store a durable fact about Hanz for future conversations. Facts are also captured automatically; use this when he explicitly asks you to remember something or states something clearly worth keeping.",
-    promptSnippet: "Save a fact, preference, or goal about Hanz",
+      "Store a durable fact about " + OWNER + " for future conversations. Facts are also captured automatically; use this when they explicitly ask you to remember something or state something clearly worth keeping.",
+    promptSnippet: "Save a fact, preference, or goal about " + OWNER,
     promptGuidelines: [
-      "Use remember when Hanz says 'remember that ...' or states a lasting preference, fact, or goal. Write it as one self-contained third-person sentence.",
+      "Use remember when " + OWNER + " says 'remember that ...' or states a lasting preference, fact, or goal. Write it as one self-contained third-person sentence.",
     ],
     parameters: Type.Object({
-      text: Type.String({ description: "One self-contained sentence, e.g. 'Hanz prefers spaces over tabs.'" }),
+      text: Type.String({ description: "One self-contained sentence, e.g. '" + OWNER + " prefers spaces over tabs.'" }),
       kind: Type.Optional(StringEnum(["preference", "fact", "goal", "ephemeral"] as const)),
     }),
     async execute(_id, p, signal) {
       const f = await api("POST", "/memory", { text: p.text, kind: p.kind ?? "fact" }, { signal });
-      if (f.skipped === "forgotten") return text("not saved: Hanz asked you to forget this (it's in agents/neo/forgotten.md)");
+      if (f.skipped === "forgotten") return text("not saved: " + OWNER + " asked you to forget this (it's in agents/neo/forgotten.md)");
       return text(`remembered #${f.id}: ${f.text}`);
     },
   });
@@ -402,8 +404,8 @@ export default function managerTools(pi: ExtensionAPI) {
   registerTool({
     name: "recall",
     label: "Recall",
-    description: "Search stored facts about Hanz, or list recent ones.",
-    promptSnippet: "Look up what you know about Hanz",
+    description: "Search stored facts about " + OWNER + ", or list recent ones.",
+    promptSnippet: "Look up what you know about " + OWNER,
     parameters: Type.Object({ query: Type.Optional(Type.String({ description: "words to search for; omit to list recent facts" })) }),
     async execute(_id, p, signal) {
       const list: any[] = (await api("GET", p.query ? `/memory?q=${encodeURIComponent(p.query)}` : "/memory", undefined, { signal })) ?? [];
@@ -420,7 +422,7 @@ export default function managerTools(pi: ExtensionAPI) {
   registerTool({
     name: "forget",
     label: "Forget",
-    description: "Retire a stored fact by id (when Hanz says it's wrong or no longer true).",
+    description: "Retire a stored fact by id (when " + OWNER + " says it's wrong or no longer true).",
     promptSnippet: "Retire a stored fact",
     parameters: Type.Object({ id: Type.Number() }),
     async execute(_id, p, signal) {
@@ -433,10 +435,10 @@ export default function managerTools(pi: ExtensionAPI) {
     name: "search_history",
     label: "Search history",
     description:
-      "Search past conversations and worker reports (all threads, dated). Use when Hanz refers to something discussed or done earlier that is not in the current thread.",
+      "Search past conversations and worker reports (all threads, dated). Use when " + OWNER + " refers to something discussed or done earlier that is not in the current thread.",
     promptSnippet: "Find what was said or done in earlier conversations",
     promptGuidelines: [
-      "Use search_history when Hanz asks what was discussed, decided, or done before ('what did we say about X', 'that thing from last week', 'what did the worker do'). Facts in [memory] are summaries; search_history has the actual exchanges.",
+      "Use search_history when " + OWNER + " asks what was discussed, decided, or done before ('what did we say about X', 'that thing from last week', 'what did the worker do'). Facts in [memory] are summaries; search_history has the actual exchanges.",
     ],
     parameters: Type.Object({ query: Type.String({ description: "topic words to look for; names, tools, files, decisions" }) }),
     async execute(_id, p, signal) {
@@ -452,7 +454,7 @@ export default function managerTools(pi: ExtensionAPI) {
       "Read or change neo's runtime settings (reminder windows, monitored courses, idle timeout, worker limits...). Changes apply immediately; no deploy. `list` shows keys (pass `query` to filter or `verbose: true` for descriptions).",
     promptSnippet: "View or change a tunable setting (courses, reminder hours, timeouts)",
     promptGuidelines: [
-      "Use settings when Hanz wants a behaviour tuned rather than built: 'remind me 48h before', 'add CS 240 to the courses', 'reset after 30 minutes'. Run list first if unsure of the key.",
+      "Use settings when " + OWNER + " wants a behaviour tuned rather than built: 'remind me 48h before', 'add CS 240 to the courses', 'reset after 30 minutes'. Run list first if unsure of the key.",
     ],
     parameters: Type.Object({
       action: StringEnum(["list", "get", "set", "reset"] as const),
@@ -502,8 +504,8 @@ export default function managerTools(pi: ExtensionAPI) {
     name: "email_search",
     label: "Search email",
     description:
-      "Search Hanz's Gmail with Gmail query syntax (e.g. 'from:prof newer_than:7d', 'is:unread', 'subject:invoice'). Returns message ids, dates, senders, subjects, snippets.",
-    promptSnippet: "Search Hanz's inbox",
+      "Search " + OWNER + "'s Gmail with Gmail query syntax (e.g. 'from:prof newer_than:7d', 'is:unread', 'subject:invoice'). Returns message ids, dates, senders, subjects, snippets.",
+    promptSnippet: "Search " + OWNER + "'s inbox",
     promptGuidelines: [
       "Use Gmail search operators; default to recent mail (newer_than:7d) unless asked otherwise. Follow with email_read for the full text of anything that matters.",
     ],
@@ -548,10 +550,10 @@ export default function managerTools(pi: ExtensionAPI) {
     name: "email_draft",
     label: "Draft email",
     description:
-      "Create a Gmail draft for Hanz to review and send himself. This never sends. To reply in a thread, pass the original message id.",
-    promptSnippet: "Write a draft in Hanz's Gmail",
+      "Create a Gmail draft for " + OWNER + " to review and send themselves. This never sends. To reply in a thread, pass the original message id.",
+    promptSnippet: "Write a draft in " + OWNER + "'s Gmail",
     promptGuidelines: [
-      "Write drafts in Hanz's voice, plain text, no sign-off theatrics. Tell him the draft is in Gmail; never say it was sent.",
+      "Write drafts in " + OWNER + "'s voice, plain text, no sign-off theatrics. Tell them the draft is in Gmail; never say it was sent.",
     ],
     parameters: Type.Object({
       to: Type.String(),
@@ -572,8 +574,8 @@ export default function managerTools(pi: ExtensionAPI) {
   registerTool({
     name: "calendar_events",
     label: "Calendar",
-    description: "List events on Hanz's calendar in a time window (defaults to the next 7 days), optionally filtered by text.",
-    promptSnippet: "See what's on Hanz's calendar",
+    description: "List events on " + OWNER + "'s calendar in a time window (defaults to the next 7 days), optionally filtered by text.",
+    promptSnippet: "See what's on " + OWNER + "'s calendar",
     promptGuidelines: ["Times are America/Toronto. For 'today' pass from=start of today and to=end of today as ISO datetimes."],
     parameters: Type.Object({
       from: Type.Optional(Type.String({ description: "ISO datetime or YYYY-MM-DD; default now" })),
@@ -595,10 +597,10 @@ export default function managerTools(pi: ExtensionAPI) {
   registerTool({
     name: "calendar_add",
     label: "Add event",
-    description: "Create an event on Hanz's main calendar.",
-    promptSnippet: "Put something on Hanz's calendar",
+    description: "Create an event on " + OWNER + "'s main calendar.",
+    promptSnippet: "Put something on " + OWNER + "'s calendar",
     promptGuidelines: [
-      "Use ISO datetimes with the -04:00/-05:00 Toronto offset, or YYYY-MM-DD for all-day. If Hanz gave a time, don't make it all-day.",
+      "Use ISO datetimes with the -04:00/-05:00 Toronto offset, or YYYY-MM-DD for all-day. If " + OWNER + " gave a time, don't make it all-day.",
     ],
     parameters: Type.Object({
       summary: Type.String(),
@@ -636,7 +638,7 @@ export default function managerTools(pi: ExtensionAPI) {
   registerTool({
     name: "calendar_delete",
     label: "Delete event",
-    description: "Delete an event. Only after Hanz has confirmed which one, in this conversation.",
+    description: "Delete an event. Only after " + OWNER + " has confirmed which one, in this conversation.",
     promptSnippet: "Remove a calendar event (with confirmation)",
     parameters: Type.Object({ id: Type.String() }),
     async execute(_id, p, signal) {
@@ -650,7 +652,7 @@ export default function managerTools(pi: ExtensionAPI) {
     name: "site_login",
     label: "Log into site",
     description:
-      "Log neo's browser into a configured website (e.g. 'uwaterloo' for the exam schedule or 'learn.uwaterloo.ca' for D2L) using stored credentials. Duo texts Hanz a passcode; when he sends the code in chat, the daemon types it in by itself (you never see it). Only run this when Hanz asks or agrees. Runs even while automatic logins to the site are paused.",
+      "Log neo's browser into a configured website (e.g. 'uwaterloo' for the exam schedule or 'learn.uwaterloo.ca' for D2L) using stored credentials. Duo texts " + OWNER + " a passcode; when they send the code in chat, the daemon types it in by itself (you never see it). Only run this when " + OWNER + " asks or agrees. Runs even while automatic logins to the site are paused.",
     promptSnippet: "Re-login to a website whose session expired",
     parameters: Type.Object({ site: Type.String({ description: "site name or host, e.g. uwaterloo or learn.uwaterloo.ca" }) }),
     async execute(_id, p, signal) {
@@ -671,10 +673,10 @@ export default function managerTools(pi: ExtensionAPI) {
     name: "todos",
     label: "To-do list",
     description:
-      "Hanz's to-do list (to do.md in his notes), grouped under its headings, with each item's id, due date and linked agent task.",
-    promptSnippet: "Read Hanz's to-do list",
+      OWNER + "'s to-do list (to do.md in their notes), grouped under its headings, with each item's id, due date and linked agent task.",
+    promptSnippet: "Read " + OWNER + "'s to-do list",
     promptGuidelines: [
-      "This list is Hanz's own source of truth for what he has to do. Check it when he asks what's on his plate, and before adding something that may already be there.",
+      "This list is " + OWNER + "'s own source of truth for what they have to do. Check it when they ask what's on their plate, and before adding something that may already be there.",
     ],
     parameters: Type.Object({
       done: Type.Optional(Type.Boolean({ description: "include ticked items" })),
@@ -717,10 +719,10 @@ export default function managerTools(pi: ExtensionAPI) {
   registerTool({
     name: "todo_add",
     label: "Add to-do",
-    description: "Add an item to Hanz's to-do list, under one of its headings, optionally with a due date.",
-    promptSnippet: "Put something on Hanz's to-do list",
+    description: "Add an item to " + OWNER + "'s to-do list, under one of its headings, optionally with a due date.",
+    promptSnippet: "Put something on " + OWNER + "'s to-do list",
     promptGuidelines: [
-      "Add todos for things Hanz has to do himself: assignments you found, emails that need his reply, follow-ups he mentions. Keep the text short and in his voice, lower case like the rest of the list.",
+      "Add todos for things " + OWNER + " has to do themselves: assignments you found, emails that need their reply, follow-ups they mention. Keep the text short and in their voice, lower case like the rest of the list.",
     ],
     parameters: Type.Object({
       text: Type.String(),
@@ -736,11 +738,11 @@ export default function managerTools(pi: ExtensionAPI) {
     name: "todo_edit",
     label: "Edit to-do",
     description:
-      "Change one item on Hanz's to-do list: tick or untick it, reword it, set or clear a field such as due, move it under another heading, or delete it.",
+      "Change one item on " + OWNER + "'s to-do list: tick or untick it, reword it, set or clear a field such as due, move it under another heading, or delete it.",
     promptSnippet: "Tick, reword, move or remove a to-do",
     promptGuidelines: [
       "Address an item by its ^id from `todos`, or by `line N` when it has no id.",
-      "Tick an item once you see it is done (a submission confirmed, an email sent). Tell Hanz what you ticked.",
+      "Tick an item once you see it is done (a submission confirmed, an email sent). Tell " + OWNER + " what you ticked.",
     ],
     parameters: Type.Object({
       target: Type.String({ description: "^id or a line number" }),
@@ -767,7 +769,7 @@ export default function managerTools(pi: ExtensionAPI) {
     name: "todo_run",
     label: "Run to-do",
     description:
-      "Start a background agent on an item of Hanz's to-do list. The item becomes the goal, the notes under it the context, and the item links to the task and gets ticked when it's done.",
+      "Start a background agent on an item of " + OWNER + "'s to-do list. The item becomes the goal, the notes under it the context, and the item links to the task and gets ticked when it's done.",
     promptSnippet: "Hand a to-do to an agent",
     promptGuidelines: ["Use todo_run instead of delegate when the work is already an item on the list, so the list shows its progress."],
     parameters: Type.Object({
@@ -778,7 +780,7 @@ export default function managerTools(pi: ExtensionAPI) {
       cwd: Type.Optional(Type.String()),
       agent: Type.Optional(
         StringEnum(["claude", "codex", "opencode"] as const, {
-          description: "durable only: which coding agent runs it. Only when Hanz names one; omit for his default.",
+          description: "durable only: which coding agent runs it. Only when " + OWNER + " names one; omit for their default.",
         }),
       ),
     }),
@@ -793,9 +795,9 @@ export default function managerTools(pi: ExtensionAPI) {
     name: "notes_search",
     label: "Search notes",
     description:
-      "Search Hanz's notes vault (school, goals, projects, people, the agents knowledge base) by words. Returns matching notes and lines.",
-    promptSnippet: "Look something up in Hanz's notes",
-    promptGuidelines: ["Search his notes before asking Hanz something he may have written down: course details, plans, project notes."],
+      "Search " + OWNER + "'s notes vault (school, goals, projects, people, the agents knowledge base) by words. Returns matching notes and lines.",
+    promptSnippet: "Look something up in " + OWNER + "'s notes",
+    promptGuidelines: ["Search their notes before asking " + OWNER + " something they may have written down: course details, plans, project notes."],
     parameters: Type.Object({
       query: Type.String(),
       limit: Type.Optional(Type.Number({ description: "max hits (1..50, default 20)" })),
@@ -811,8 +813,8 @@ export default function managerTools(pi: ExtensionAPI) {
   registerTool({
     name: "note_read",
     label: "Read note",
-    description: "Read one note from Hanz's vault by its path, optionally sliced by start_line/max_lines.",
-    promptSnippet: "Open one of Hanz's notes",
+    description: "Read one note from " + OWNER + "'s vault by its path, optionally sliced by start_line/max_lines.",
+    promptSnippet: "Open one of " + OWNER + "'s notes",
     parameters: Type.Object({
       path: Type.String({ description: "vault-relative, e.g. areas/school/cs 241.md" }),
       start_line: Type.Optional(Type.Number({ description: "1-based starting line number" })),
@@ -841,11 +843,11 @@ export default function managerTools(pi: ExtensionAPI) {
     name: "note_write",
     label: "Write note",
     description:
-      "Create a note in Hanz's vault, or append to one. Use it for research results, briefs and anything Hanz should keep, instead of a long chat message.",
-    promptSnippet: "Save something to Hanz's notes",
+      "Create a note in " + OWNER + "'s vault, or append to one. Use it for research results, briefs and anything " + OWNER + " should keep, instead of a long chat message.",
+    promptSnippet: "Save something to " + OWNER + "'s notes",
     promptGuidelines: [
-      "Put long results (comparisons, research, plans) in a note under inbox/ and send Hanz a one-line summary with the note's path.",
-      "Never rewrite a note Hanz wrote; append to it instead.",
+      "Put long results (comparisons, research, plans) in a note under inbox/ and send " + OWNER + " a one-line summary with the note's path.",
+      "Never rewrite a note " + OWNER + " wrote; append to it instead.",
     ],
     parameters: Type.Object({
       path: Type.String({ description: "vault-relative path ending in .md" }),
@@ -868,8 +870,8 @@ export default function managerTools(pi: ExtensionAPI) {
   registerTool({
     name: "projects",
     label: "Projects",
-    description: "List Hanz's GitHub repos from the project index (optionally filtered by name/description) or refresh them from GitHub.",
-    promptSnippet: "List or sync Hanz's GitHub projects and open PRs",
+    description: "List " + OWNER + "'s GitHub repos from the project index (optionally filtered by name/description) or refresh them from GitHub.",
+    promptSnippet: "List or sync " + OWNER + "'s GitHub projects and open PRs",
     parameters: Type.Object({
       query: Type.Optional(Type.String({ description: "filter by repo name or description" })),
       sync: Type.Optional(Type.Boolean({ description: "refresh from GitHub before listing" })),
@@ -916,7 +918,7 @@ export default function managerTools(pi: ExtensionAPI) {
   registerTool({
     name: "project_create",
     label: "Create project repo",
-    description: "Create a new GitHub repository under hanzpo, optionally starting or backlogging a first coding-agent task on it.",
+    description: `Create a new GitHub repository under ${GITHUB}, optionally starting or backlogging a first coding-agent task on it.`,
     promptSnippet: "Create a new GitHub repository and optionally start an agent in it",
     parameters: Type.Object({
       name: Type.String({ description: "repository name, e.g. 'my-app'" }),

@@ -16,6 +16,8 @@ type Config struct {
 	Owners []string
 	// Workspace is the cwd for pi RPC sessions (a scratch workspace the agent can use).
 	Workspace string
+	// Local is a cell's chat: no homeserver, the board is the only way in.
+	Local bool
 }
 
 // LoadConfig reads ~/.neopoke/matrix.json (the bot login); NEOPOKE_OWNERS overrides
@@ -27,17 +29,23 @@ func LoadConfig() (*Config, error) {
 		home, _ := os.UserHomeDir()
 		dir = filepath.Join(home, ".neopoke")
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "matrix.json"))
-	if err != nil {
-		return nil, err
-	}
+	local := os.Getenv("NEOPOKE_CHAT") == "local"
 	var mx MatrixConfig
-	if err := json.Unmarshal(raw, &mx); err != nil {
-		return nil, err
+	if !local {
+		raw, err := os.ReadFile(filepath.Join(dir, "matrix.json"))
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, &mx); err != nil {
+			return nil, err
+		}
 	}
 	ownersEnv, ok := os.LookupEnv("NEOPOKE_OWNERS")
 	if !ok {
 		ownersEnv = "@hanz:hanzpo.com"
+		if local {
+			ownersEnv = LocalOwner
+		}
 	}
 	owners := []string{}
 	for _, s := range strings.Split(ownersEnv, ",") {
@@ -49,5 +57,8 @@ func LoadConfig() (*Config, error) {
 	if !ok {
 		workspace = filepath.Join(dir, "workspace")
 	}
-	return &Config{Home: dir, Matrix: mx, Owners: owners, Workspace: workspace}, nil
+	return &Config{Home: dir, Matrix: mx, Owners: owners, Workspace: workspace, Local: local}, nil
 }
+
+// LocalOwner is the sender of everything typed on a cell's board.
+const LocalOwner = "@owner:local"

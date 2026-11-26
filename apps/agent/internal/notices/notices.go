@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hanzpo/neopoke/apps/agent/internal/owner"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tz"
 )
@@ -86,7 +87,7 @@ func (q *Queue) Take(roomID string) string {
 	q.mu.Unlock()
 	lines := []string{
 		"[neo posted these into this room since your last message. They came from scheduled jobs, not from you,",
-		"but Hanz sees them as coming from you. If he refers to one, this is what he means.]",
+		"but " + owner.Name() + " sees them as coming from you. If they refer to one, this is what they mean.]",
 	}
 	for _, n := range queue {
 		lines = append(lines, "- "+tz.FmtClock(n.At)+": "+tasks.SliceUTF16(jsSpace.ReplaceAllString(n.Text, " "), 300))

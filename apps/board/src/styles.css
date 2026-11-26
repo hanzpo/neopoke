@@ -550,6 +550,36 @@ textarea:focus-visible {
 .welcome-choice span {
   color: var(--text-3);
 }
+.welcome-own {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.welcome-own:hover {
+  color: var(--text-1);
+}
+.signin-card.cell {
+  width: min(520px, 100%);
+}
+.signin-card.cell .code-copy {
+  margin-bottom: 8px;
+  text-align: left;
+}
+.signin-card.cell .code-copy code {
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+.cell-note {
+  font-size: 12px;
+}
+.cell-signout {
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.cell-signout:hover {
+  color: var(--text-1);
+}
 .signin .btn {
   height: 36px;
   padding: 0 16px;

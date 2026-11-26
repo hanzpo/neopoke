@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Builds the cell bundle: this commit's source without the iOS app, docs, CI and the
+# owner's box scripts, plus the daemon built for linux/amd64 and linux/arm64.
+#   deploy/cell/bundle [out-dir]
+set -euo pipefail
+root=$(git rev-parse --show-toplevel)
+out=${1:-$root/dist-cell}
+version=$(git -C "$root" rev-parse --short HEAD)
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+git -C "$root" archive HEAD | tar -x -C "$stage"
+rm -rf "$stage/apps/ios" "$stage/docs" "$stage/.github"
+find "$stage/deploy" -mindepth 1 -maxdepth 1 ! -name cell ! -name scripts -exec rm -rf {} +
+find "$stage/deploy/scripts" -mindepth 1 ! -name memory-consolidate -exec rm -rf {} +
+echo "$version" > "$stage/VERSION"
+mkdir -p "$stage/bin" "$out"
+for arch in amd64 arm64; do
+  (cd "$root/apps/agent" && CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-X main.sha=$version" -o "$stage/bin/neopoke-linux-$arch" ./cmd/neopoke)
+done
+tar -czf "$out/neopoke-cell.tar.gz" -C "$stage" .
+echo "$out/neopoke-cell.tar.gz ($version)"

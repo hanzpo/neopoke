@@ -34,4 +34,5 @@ jobs:
             echo "::warning::CLOUDFLARE_API_TOKEN is not set, so the board was built but not deployed. Create a token with the 'Edit Cloudflare Workers' template and run: gh secret set CLOUDFLARE_API_TOKEN -R hanzpo/neopoke"
             exit 0
           fi
+          npx wrangler d1 migrations apply hq-cells --remote
           npx wrangler deploy

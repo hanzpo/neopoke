@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/models"
+	"github.com/hanzpo/neopoke/apps/agent/internal/owner"
 )
 
 // Extracted is one fact sentence, its kind, and for plain facts the note it belongs in.
@@ -27,11 +28,13 @@ type Extracted struct {
 }
 
 // ExtractSystem is the extractor's system prompt.
-const ExtractSystem = `You extract durable facts about Hanz from one chat message.
+func ExtractSystem() string { return owner.Fill(extractSystem) }
+
+const extractSystem = `You extract durable facts about {{owner}} from one chat message.
 Output ONLY a JSON array of objects: {"text": string, "kind": "preference"|"fact"|"goal"|"ephemeral", "topic": "about"|"school"|"people"|"projects"}.
 Rules:
-- "topic" is "school" for courses, terms and exams, "people" for someone in his life, "projects" for things he builds or runs, else "about".
-- Each "text" is one self-contained third-person sentence about Hanz, understandable with no context, e.g. "Hanz prefers spaces over tabs."
+- "topic" is "school" for courses, terms and exams, "people" for someone in their life, "projects" for things they build or run, else "about".
+- Each "text" is one self-contained third-person sentence about {{owner}}, understandable with no context, e.g. "{{owner}} prefers spaces over tabs."
 - Only include things that would still be true and useful weeks from now, or mark them "ephemeral" if they expire within weeks.
 - Do not include questions, requests, opinions about the assistant, or restatements of the recent turns unless the message confirms them.
 - If nothing qualifies, output [].`
@@ -59,8 +62,8 @@ func ExtractArgs(model, prompt string, recent []Turn) []string {
 		}
 		ctx = "Recent turns for context (do not extract from these):\n" + strings.Join(lines, "\n") + "\n\n"
 	}
-	user := ctx + "Message from Hanz:\n\"\"\"\n" + prompt + "\n\"\"\""
-	return []string{"-p", "--no-tools", "--no-extensions", "--no-session", "--model", model, "--system-prompt", ExtractSystem, user}
+	user := ctx + "Message from " + owner.Name() + ":\n\"\"\"\n" + prompt + "\n\"\"\""
+	return []string{"-p", "--no-tools", "--no-extensions", "--no-session", "--model", model, "--system-prompt", ExtractSystem(), user}
 }
 
 // Extract returns the facts in prompt. It errors only when no model can be

@@ -20,7 +20,7 @@ func TestHandedOverOnceThenForgotten(t *testing.T) {
 	q := NewDefault()
 	q.Push(room, "⏰ in 25 min: CS 240: Assignment 1 due")
 	block := q.Take(room)
-	if !strings.Contains(block, "Assignment 1 due") || !strings.Contains(block, "If he refers to one") {
+	if !strings.Contains(block, "Assignment 1 due") || !strings.Contains(block, "If they refer to one") {
 		t.Fatal(block)
 	}
 	if q.Take(room) != "" {
@@ -93,7 +93,7 @@ func TestFormatAndLastAt(t *testing.T) {
 	}
 	block := q.Take(room)
 	want := "[neo posted these into this room since your last message. They came from scheduled jobs, not from you,\n" +
-		"but Hanz sees them as coming from you. If he refers to one, this is what he means.]\n" +
+		"but Hanz sees them as coming from you. If they refer to one, this is what they mean.]\n" +
 		"- 12:09 PM: a b\n[/posted]"
 	if block != want {
 		t.Fatalf("%q", block)

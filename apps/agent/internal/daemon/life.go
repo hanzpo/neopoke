@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanzpo/neopoke/apps/agent/internal/owner"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
 	"github.com/hanzpo/neopoke/apps/agent/internal/vault"
 )
@@ -447,6 +448,9 @@ func (bd *Board) today(ctx context.Context) map[string]any {
 	}
 	if d.Settings != nil {
 		out["name"] = d.Settings.String("profile.name")
+	}
+	if out["name"] == nil || out["name"] == "" {
+		out["name"] = owner.Name()
 	}
 	if d.Vault != nil {
 		if list, _, err := d.Vault.Todos(ctx); err == nil {

@@ -343,6 +343,36 @@ channel instead, at most once a day per error. Nothing is counted while `.deploy
 daemon is down and can't do any of this, the watchdog (`deploy/watch.sh`) starts the
 `durable.agent` agent in Rex itself (`deploy/autofix-daemon.sh`, at most once per 6 hours).
 
+### Cells: HQ for other people (`deploy/cell`, `apps/board/worker`)
+
+Anyone else who signs in at hq.hanzpo.com gets their own copy of the daemon, a **cell**,
+on an Ubuntu VM they own. Hanz's box is unchanged; a cell is the same daemon with a
+different env file.
+
+- **Control plane**: the board's Worker. D1 (`hq-cells`) maps each email to a pairing
+  code, a hashed cell secret and the cell's current URL. `/.auth/token` answers Hanz with
+  his token as before, and anyone else with their token plus their cell's state: its URL,
+  a pairing code to set one up, or offline (no check-in for 3 minutes).
+- **Install**: the board shows `curl -fsSL https://hq.hanzpo.com/install.sh | sudo bash -s
+  <code>`. The script pairs (`/.cell/pair` trades the code for a secret), asks for the
+  owner's name, time zone, GitHub username, OpenCode Go key and TypeSafe key, installs
+  Node, pnpm, pi, Rex, cloudflared, gh and Claude Code, sets up `neo`, `neo-worker` and
+  `ubuntu` like the box, and starts the units in `deploy/cell`.
+- **Bundle**: `deploy/cell/bundle` packs the source (no iOS app, docs, CI or box scripts)
+  with the daemon built for linux/amd64 and arm64. The `cell` workflow puts it in R2
+  (`hq-cells`) and the Worker serves it at `/cell/neopoke-cell.tar.gz`. Cells update
+  nightly (`neopoke-update.timer`).
+- **Reaching a cell**: a cloudflared quick tunnel publishes the board API (:7340).
+  `neopoke-checkin` tells `/.cell/checkin` the tunnel's URL every minute, and the board
+  talks to that URL. The daemon checks the same auth.hanzpo.com token, allowing only the
+  cell owner's email.
+- **What a cell leaves out** (`NEOPOKE_CHAT=local`): Matrix (chat lives in history and
+  the board is the only way in; `matrix.Local`), Google, recipes, the browser sidecar,
+  self-fix tasks and the CI watch. The board hides Reader, Jobs and Browsers there.
+- **Owner**: `NEOPOKE_OWNER_NAME` fills every prompt and message (`internal/owner`), with
+  an optional profile in `$NEOPOKE_HOME/owner.md`; `NEOPOKE_TZ` sets the time zone and
+  `NEOPOKE_GITHUB_OWNER` the account Projects lists.
+
 ## Security model
 
 Three principals on the box: `neo` runs the services and holds the secrets, `neo-worker`

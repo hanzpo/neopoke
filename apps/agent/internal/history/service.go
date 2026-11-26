@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/jev"
+	"github.com/hanzpo/neopoke/apps/agent/internal/owner"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tz"
 )
 
@@ -143,7 +144,7 @@ func (s *Service) Render(results []Result) string {
 		case System:
 			who = "system"
 		default:
-			who = "Hanz"
+			who = owner.Name()
 		}
 		var ctx []string
 		for _, t := range append(append([]*Turn{}, hit.Before...), hit.After...) {
@@ -216,7 +217,7 @@ func RenderRecent(turns []*Turn, perTurn, budget int) string {
 	used := 0
 	for i := len(turns) - 1; i >= 0; i-- {
 		t := turns[i]
-		who := "Hanz"
+		who := owner.Name()
 		switch t.Role {
 		case Assistant:
 			who = "neo"

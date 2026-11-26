@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Installs the newest cell bundle into /opt/neopoke and restarts what changed.
+set -euo pipefail
+HQ=$(cat /etc/neopoke/hq)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+curl -fsSL "$HQ/cell/neopoke-cell.tar.gz" -o "$tmp/cell.tar.gz"
+mkdir "$tmp/new"
+tar -xzf "$tmp/cell.tar.gz" -C "$tmp/new"
+new=$(cat "$tmp/new/VERSION")
+if [ -f /opt/neopoke/VERSION ] && [ "$(cat /opt/neopoke/VERSION)" = "$new" ] && [ "${1:-}" != "--force" ]; then
+  exit 0
+fi
+case "$(uname -m)" in aarch64 | arm64) arch=arm64 ;; *) arch=amd64 ;; esac
+mkdir -p /opt/neopoke
+rsync -a --delete --exclude node_modules --exclude bin "$tmp/new/" /opt/neopoke/
+mkdir -p /opt/neopoke/bin
+install -m 755 "$tmp/new/bin/neopoke-linux-$arch" /opt/neopoke/bin/neopoke.new
+mv /opt/neopoke/bin/neopoke.new /opt/neopoke/bin/neopoke
+chown -R neo:neopoke /opt/neopoke
+chmod -R o+rX /opt/neopoke
+sudo -u neo -H env HOME=/home/neo PATH=/usr/local/bin:/usr/bin:/bin bash -c "cd /opt/neopoke && CI=1 pnpm install --frozen-lockfile -s"
+install -o neo -g neopoke -m 755 /opt/neopoke/deploy/scripts/memory-consolidate /home/neo/.neopoke/scripts/
+cp /opt/neopoke/deploy/cell/*.service /opt/neopoke/deploy/cell/*.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl restart neopoke
+echo "neopoke $new"

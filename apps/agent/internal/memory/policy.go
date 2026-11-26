@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/jev"
+	"github.com/hanzpo/neopoke/apps/agent/internal/owner"
 )
 
 // Turn is one recent exchange line given to Jev and the extractor.
@@ -23,19 +24,21 @@ type Turn struct {
 // ---- write gate: does this message contain something worth remembering? ----
 
 // GateQuestions ask whether a message holds a durable fact, and what kind.
-var GateQuestions = jev.Questions{
-	"has_fact": jev.Noul(
-		"Does `prompt` tell us something about Hanz that will still be true weeks from now: a preference, a fact about his life, family, work, tools, or setup, a goal, or a decision? Any message where he asks to remember something counts as true.",
-		"`prompt` states a lasting preference, a personal fact (including about family or friends), a tool or setup he uses, a goal, or a decision; or he says 'remember', 'note that', or 'for future reference'.",
-		"`prompt` is only a question, a request for work, a reaction, small talk, or a state that lasts hours or days like being tired, busy, or hungry.",
-	),
-	"kind": jev.Choice("If `prompt` contains something to remember, what kind is it? Pick `none` when nothing durable is stated.", map[string]string{
-		"preference": "How Hanz likes things done, his tastes, his style rules.",
-		"fact":       "A stable fact about his life, work, tools, people, accounts, or setup.",
-		"goal":       "Something he is trying to achieve or a plan he has committed to.",
-		"ephemeral":  "True only for days or weeks: travel this week, a deadline this month, a current mood.",
-		"none":       "Nothing durable is stated.",
-	}),
+func GateQuestions() jev.Questions {
+	return jev.Questions{
+		"has_fact": jev.Noul(
+			"Does `prompt` tell us something about "+owner.Name()+" that will still be true weeks from now: a preference, a fact about their life, family, work, tools, or setup, a goal, or a decision? Any message where they ask to remember something counts as true.",
+			"`prompt` states a lasting preference, a personal fact (including about family or friends), a tool or setup they use, a goal, or a decision; or they say 'remember', 'note that', or 'for future reference'.",
+			"`prompt` is only a question, a request for work, a reaction, small talk, or a state that lasts hours or days like being tired, busy, or hungry.",
+		),
+		"kind": jev.Choice("If `prompt` contains something to remember, what kind is it? Pick `none` when nothing durable is stated.", map[string]string{
+			"preference": "How " + owner.Name() + " likes things done, their tastes, their style rules.",
+			"fact":       "A stable fact about their life, work, tools, people, accounts, or setup.",
+			"goal":       "Something they are trying to achieve or a plan they have committed to.",
+			"ephemeral":  "True only for days or weeks: travel this week, a deadline this month, a current mood.",
+			"none":       "Nothing durable is stated.",
+		}),
+	}
 }
 
 // GateDecision is the gate's verdict.
@@ -141,7 +144,7 @@ func RenderMemoryBlock(picks []RecallPick) string {
 	if len(picks) == 0 {
 		return ""
 	}
-	lines := []string{"[memory] Things you know about Hanz from earlier conversations:"}
+	lines := []string{"[memory] Things you know about " + owner.Name() + " from earlier conversations:"}
 	for _, p := range picks {
 		lines = append(lines, fmt.Sprintf("- (#%d) %s", p.Fact.ID, p.Fact.Text))
 	}

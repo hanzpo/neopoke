@@ -32,7 +32,7 @@ func TestEnsureChannels(t *testing.T) {
 		made = append(made, name)
 		return fmt.Sprintf("!new-%d", len(made)), nil
 	}
-	if err := Ensure(store, settings, "!main", create); err != nil {
+	if err := Ensure(store, settings, "!main", Channels, create); err != nil {
 		t.Fatal(err)
 	}
 	list, _ := store.List()
@@ -48,7 +48,7 @@ func TestEnsureChannels(t *testing.T) {
 	if !reflect.DeepEqual(made, []string{"Inbox", "School", "Errors"}) || settings["inbox.room"] != "!new-1" || settings["school.room"] != "!new-2" || settings["errors.room"] != "!new-3" {
 		t.Fatal(made, settings)
 	}
-	if err := Ensure(store, settings, "!main", create); err != nil || len(made) != 3 {
+	if err := Ensure(store, settings, "!main", Channels, create); err != nil || len(made) != 3 {
 		t.Fatal("a second boot creates nothing")
 	}
 		t.Fatal("a retired channel stayed")
@@ -82,7 +82,7 @@ func TestAddRepointsKind(t *testing.T) {
 	defer d2.Close()
 	s2, _ := New(d2)
 	n := 0
-	Ensure(s2, fakeSettings{}, "", func(string, string) (string, error) { n++; return fmt.Sprint("!", n), nil })
+	Ensure(s2, fakeSettings{}, "", Channels, func(string, string) (string, error) { n++; return fmt.Sprint("!", n), nil })
 	if c, _ := s2.ByKind("main"); c != nil || n != 3 {
 		t.Fatal(c, n)
 	}

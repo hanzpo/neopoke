@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
+	"github.com/hanzpo/neopoke/apps/agent/internal/owner"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
 )
 
@@ -524,6 +525,6 @@ func goal(summary, detail string, hits int, since, now time.Time) string {
 		"- Read docs/OPERATIONS.md first. The daemon, recipes and text shim are Go (apps/agent/cmd/neopoke, apps/agent/internal); what pi loads is TypeScript (packages/router, apps/agent/src).",
 		"- Evidence on the box: `sudo tail -n 300 /home/neo/.neopoke/daemon.log`; the daemon's API is http://127.0.0.1:7331 with `Authorization: Bearer $(sudo cat /home/neo/.neopoke/.api-token)` (e.g. /schedules, /schedules/<id>/runs, /tasks).",
 		"- Fix the cause, not the symptom, and add a test that would have caught it. In apps/agent run `gofmt -l .`, `go vet ./...` and `go test -race ./...` (and `pnpm typecheck && pnpm test` if you touch TypeScript). Commit with a conventional message and push to main; CI deploys. Then check on the box that the error has stopped.",
-		"- If it is not a code problem (an outside service down, a credential only Hanz can renew, a rate limit to wait out), don't change code to hide it: say plainly what it is and what Hanz has to do.",
+		"- If it is not a code problem (an outside service down, a credential only " + owner.Name() + " can renew, a rate limit to wait out), don't change code to hide it: say plainly what it is and what " + owner.Name() + " has to do.",
 	}, "\n")
 }

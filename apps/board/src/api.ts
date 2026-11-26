@@ -317,11 +317,11 @@ export type Pushed =
   | { type: "line"; id: number; line: string }
   | { type: "todos"; version: string };
 
-export function client(token: string) {
+export function client(token: string, base = API) {
   async function call<T>(method: string, path: string, body?: unknown, type = "application/json", signal?: AbortSignal): Promise<T> {
     let res: Response;
     try {
-      res = await fetch(API + path, {
+      res = await fetch(base + path, {
         method,
         headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": type } : {}) },
         body: body ? (typeof body === "string" ? body : JSON.stringify(body)) : undefined,
@@ -424,7 +424,7 @@ export function client(token: string) {
     /** `images` are base64 strings, at most four */
     say: (text: string, room?: string, images?: string[]) => call<{ ok: boolean }>("POST", "/api/chat", { text, room, images }),
     media: async (id: string): Promise<Blob> => {
-      const res = await fetch(`${API}/api/chat/media/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${token}` } });
+      const res = await fetch(`${base}/api/chat/media/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${token}` } });
       if (res.status === 401) throw new AuthError("signed out");
       if (!res.ok) throw new Error(`${res.status}`);
       return res.blob();
@@ -434,7 +434,7 @@ export function client(token: string) {
     logins: (signal?: AbortSignal) => call<Logins>("GET", "/api/logins", undefined, undefined, signal),
     /** the latest picture of the browser's login tab, null when there is none */
     loginShot: async (): Promise<Blob | null> => {
-      const res = await fetch(`${API}/api/logins/shot`, { headers: { authorization: `Bearer ${token}` }, cache: "no-store" });
+      const res = await fetch(`${base}/api/logins/shot`, { headers: { authorization: `Bearer ${token}` }, cache: "no-store" });
       if (res.status === 401) throw new AuthError("signed out");
       if (res.status === 404) return null;
       if (!res.ok) throw new Error(`${res.status}`);
@@ -481,7 +481,7 @@ export function client(token: string) {
     tabInput: (id: string, input: TabInput) => call<{ ok: boolean }>("POST", `/api/browser/tabs/${encodeURIComponent(id)}/input`, input),
     /** A live connection to a tab: frames and page state in, Hanz's input out. */
     termConn: (task: number, pane: number): TermConn => {
-      const ws = new WebSocket(`${API.replace(/^http/, "ws")}/api/tasks/${task}/term?pane=${pane}`, ["bearer", token]);
+      const ws = new WebSocket(`${base.replace(/^http/, "ws")}/api/tasks/${task}/term?pane=${pane}`, ["bearer", token]);
       ws.binaryType = "arraybuffer";
       let onMsg: (m: TermIn) => void = () => {};
       let onState: (open: boolean) => void = () => {};
@@ -504,7 +504,7 @@ export function client(token: string) {
       };
     },
     liveTab: (id: string): LiveTab => {
-      const ws = new WebSocket(`${API.replace(/^http/, "ws")}/api/browser/tabs/${encodeURIComponent(id)}/ws`, ["bearer", token]);
+      const ws = new WebSocket(`${base.replace(/^http/, "ws")}/api/browser/tabs/${encodeURIComponent(id)}/ws`, ["bearer", token]);
       let onMsg: (m: LiveIn) => void = () => {};
       let onState: (open: boolean) => void = () => {};
       ws.onmessage = (e) => {
@@ -528,7 +528,7 @@ export function client(token: string) {
   };
   async function sse<T>(path: string, on: (m: T) => void, signal: AbortSignal) {
     {
-      const res = await fetch(`${API}${path}`, { headers: { authorization: `Bearer ${token}` }, signal, cache: "no-store" });
+      const res = await fetch(`${base}${path}`, { headers: { authorization: `Bearer ${token}` }, signal, cache: "no-store" });
       if (res.status === 401) throw new AuthError("signed out");
       if (!res.ok || !res.body) throw new Error(`${res.status}`);
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();

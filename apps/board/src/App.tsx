@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { client, type Api } from "./api.ts";
-import { appToken, auth, signIn } from "./auth.ts";
+import { appToken, auth, signIn, type CellState } from "./auth.ts";
+import { CellSetup } from "./CellSetup.tsx";
 import mark from "./logo-mark.svg";
 import { Shell } from "./Shell.tsx";
 
@@ -17,7 +18,7 @@ export default function App() {
 
 type AuthState =
   | { status: "checking" }
-  | { status: "ready"; token: string }
+  | { status: "ready"; token: string; cell?: CellState }
   | { status: "signedOut"; login: string }
   | { status: "error"; message: string };
 
@@ -30,7 +31,7 @@ function Authed() {
     appToken().then(
       (r) => {
         if (!live) return;
-        setState("token" in r ? { status: "ready", token: r.token } : { status: "signedOut", login: r.login });
+        setState("token" in r ? { status: "ready", token: r.token, cell: r.cell } : { status: "signedOut", login: r.login });
       },
       (e: unknown) => {
         if (!live) return;
@@ -42,7 +43,9 @@ function Authed() {
     };
   }, [attempt]);
   const token = state.status === "ready" ? state.token : null;
-  const api = useMemo(() => (token ? client(token) : null), [token]);
+  const cell = state.status === "ready" ? state.cell : undefined;
+  const base = cell && "api" in cell ? cell.api : undefined;
+  const api = useMemo(() => (token && (!cell || base) ? client(token, base) : null), [token, cell, base]);
   const expired = useCallback(() => signIn(), []);
   const pair = new URLSearchParams(location.search).get("pair");
   if (state.status === "signedOut") return <Welcome login={state.login} />;
@@ -60,9 +63,10 @@ function Authed() {
       </main>
     );
   }
+  if (token && cell && !("api" in cell)) return <CellSetup cell={cell} onChange={(next) => setState({ status: "ready", token, cell: next })} />;
   if (!api) return <main className="signin" />;
   if (pair) return <Pair api={api} name={pair} />;
-  return <Shell api={api} auth={auth} onExpired={expired} />;
+  return <Shell api={api} auth={auth} onExpired={expired} cell={!!cell} />;
 }
 
 function Welcome({ login }: { login: string }) {
@@ -82,6 +86,9 @@ function Welcome({ login }: { login: string }) {
             <span>No</span>
             <a className="btn btn-secondary" href="/?demo">
               See demo data
+            </a>
+            <a className="welcome-own" href={login}>
+              Run your own
             </a>
           </div>
         </div>

@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hanzpo/neopoke/apps/agent/internal/owner"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tz"
 )
 
@@ -360,7 +361,7 @@ func (l *Login) attempt(ctx context.Context, spec Spec, asked bool) (Result, boo
 func (l *Login) run(ctx context.Context, spec Spec) (Result, bool, error) {
 	file := l.credFile(spec.CredentialsSite)
 	if _, err := os.Stat(file); err != nil {
-		return Result{OK: false, Message: fmt.Sprintf("no credentials for %s: Hanz has to create secrets/site-%s.json", spec.Site, spec.CredentialsSite)}, false, nil
+		return Result{OK: false, Message: fmt.Sprintf("no credentials for %s: %s has to create secrets/site-%s.json", spec.Site, owner.Name(), spec.CredentialsSite)}, false, nil
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {

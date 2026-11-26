@@ -10,6 +10,7 @@ import { isIP } from "node:net";
 import { insideRoot, MAX_ARTIFACT_BYTES, saveArtifact } from "../artifacts/service.ts";
 
 const REQUEST_TIMEOUT_MS = 30_000;
+const OWNER = process.env.NEOPOKE_OWNER_NAME?.trim() || "Hanz";
 const FETCH_INLINE_MAX = 16_000;
 const BROWSE_MAX_STEPS_SHOWN = 15;
 
@@ -107,10 +108,10 @@ export default function workerTools(pi: ExtensionAPI) {
       name: "download_image",
       label: "Download verified image",
       description:
-        "Download and queue a genuine web image for Matrix delivery. Requires a direct image URL, source-page URL, caption, and identity verification. Verification stays internal and delivery is image-only by default; set include_provenance only when Hanz explicitly asks to see it. Never mark verified based on filename alone; use authoritative/reputable page captions or metadata and reject uncertain or AI-generated sources.",
+        "Download and queue a genuine web image for Matrix delivery. Requires a direct image URL, source-page URL, caption, and identity verification. Verification stays internal and delivery is image-only by default; set include_provenance only when " + OWNER + " explicitly asks to see it. Never mark verified based on filename alone; use authoritative/reputable page captions or metadata and reject uncertain or AI-generated sources.",
       promptSnippet: "Download an authentic, source-verified web image and queue it for Matrix",
       promptGuidelines: [
-        "Use official agencies/manufacturers/museums or adequately sourced Wikimedia Commons. Verify the exact requested subject/variant from source caption/metadata; record attribution/license when available, but keep it internal unless Hanz asks. Explicitly reject uncertain, mislabeled, generated, or lookalike images.",
+        "Use official agencies/manufacturers/museums or adequately sourced Wikimedia Commons. Verify the exact requested subject/variant from source caption/metadata; record attribution/license when available, but keep it internal unless " + OWNER + " asks. Explicitly reject uncertain, mislabeled, generated, or lookalike images.",
       ],
       parameters: Type.Object({
         url: Type.String({ description: "direct HTTPS image URL" }),
@@ -120,7 +121,7 @@ export default function workerTools(pi: ExtensionAPI) {
         verified: Type.Boolean(),
         verification: Type.String({ description: "specific internal source evidence supporting identity" }),
         include_provenance: Type.Optional(
-          Type.Boolean({ description: "show provenance and task report; only true when Hanz explicitly requested them" }),
+          Type.Boolean({ description: "show provenance and task report; only true when " + OWNER + " explicitly requested them" }),
         ),
         filename: Type.Optional(Type.String()),
       }),
@@ -193,10 +194,10 @@ export default function workerTools(pi: ExtensionAPI) {
       name: "send_file",
       label: "Send file",
       description:
-        "Send a file from the workspace to Hanz in Matrix (image, PDF, SVG, text). This is THE way to deliver anything you produced or downloaded; never reply with a path or spin up a server.",
-      promptSnippet: "Deliver a file you made or fetched to Hanz's chat",
+        "Send a file from the workspace to " + OWNER + " in Matrix (image, PDF, SVG, text). This is THE way to deliver anything you produced or downloaded; never reply with a path or spin up a server.",
+      promptSnippet: "Deliver a file you made or fetched to " + OWNER + "'s chat",
       promptGuidelines: [
-        "Use send_file for every image, diagram, screenshot, PDF or text file Hanz should see. Paths in a report are not visible to him.",
+        "Use send_file for every image, diagram, screenshot, PDF or text file " + OWNER + " should see. Paths in a report are not visible to them.",
       ],
       parameters: Type.Object({
         path: Type.String({ description: "absolute path or path relative to the workspace" }),
@@ -237,7 +238,7 @@ export default function workerTools(pi: ExtensionAPI) {
             caption: p.caption ?? basename(abs),
             artifactOnly: true,
           });
-          return text(`queued ${rec.name} (${rec.mime}, ${rec.size} bytes) for delivery to Hanz; it is sent when this task finishes.`);
+          return text(`queued ${rec.name} (${rec.mime}, ${rec.size} bytes) for delivery to ${OWNER}; it is sent when this task finishes.`);
         } catch (err) {
           return text(`send_file failed: ${(err as Error).message}`);
         }
@@ -334,13 +335,13 @@ export default function workerTools(pi: ExtensionAPI) {
 
   pi.registerTool({
     name: "fetch_as_hanz",
-    label: "Fetch as Hanz",
+    label: "Fetch as " + OWNER,
     description:
-      "Fetch a URL from inside Hanz's logged-in browser profile on the server, cookies included. Use for sites and APIs he has logged into " +
+      "Fetch a URL from inside " + OWNER + "'s logged-in browser profile on the server, cookies included. Use for sites and APIs they have logged into " +
       "(D2L at learn.uwaterloo.ca, etc.). Returns HTTP status, headers and body text (capped inline; pass save_to to write the full body in the workspace). Supports JSON APIs: pass method/body/headers.",
-    promptSnippet: "GET/POST a URL with Hanz's saved logins (D2L and other signed-in sites)",
+    promptSnippet: "GET/POST a URL with " + OWNER + "'s saved logins (D2L and other signed-in sites)",
     promptGuidelines: [
-      "Use fetch_as_hanz for pages or APIs behind a login Hanz already has in the server browser (e.g. D2L: https://learn.uwaterloo.ca/d2l/api/...). Prefer a site's JSON API over its HTML when one exists.",
+      "Use fetch_as_hanz for pages or APIs behind a login " + OWNER + " already has in the server browser (e.g. D2L: https://learn.uwaterloo.ca/d2l/api/...). Prefer a site's JSON API over its HTML when one exists.",
     ],
     parameters: Type.Object({
       url: Type.String(),

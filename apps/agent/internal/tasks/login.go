@@ -1,6 +1,9 @@
 package tasks
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+)
 
 // AttachWindow is the command that opens a window of the agents' Rex session on host in
 // the Rex app on Hanz's Mac.
@@ -14,6 +17,9 @@ func AttachWindow(host, window string) string {
 func LoginCommand(host string) (string, error) {
 	switch host {
 	case "", HostEC2:
+		if os.Getenv("NEOPOKE_CHAT") == "local" {
+			return "sudo -iu ubuntu claude /login", nil
+		}
 		return `ssh -t neopoke 'bash -lc "claude /login"'`, nil
 	case HostMac:
 		return "claude /login", nil

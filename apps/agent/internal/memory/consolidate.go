@@ -9,26 +9,29 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/hanzpo/neopoke/apps/agent/internal/owner"
 	"github.com/hanzpo/neopoke/apps/agent/internal/vault"
 )
 
 // ConsolidateSystem is the nightly tidy's system prompt.
-const ConsolidateSystem = `You keep the memory of neo, Hanz's personal assistant, tidy. The memory is a set of notes about Hanz, one fact per line, each line with an id.
-You get the current notes and new material: a day of chat between Hanz and neo, or notes Hanz wrote himself.
+func ConsolidateSystem() string { return owner.Fill(consolidateSystem) }
+
+const consolidateSystem = `You keep the memory of neo, {{owner}}'s personal assistant, tidy. The memory is a set of notes about {{owner}}, one fact per line, each line with an id.
+You get the current notes and new material: a day of chat between {{owner}} and neo, or notes {{owner}} wrote themselves.
 Output ONLY a JSON array of operations, each one of:
 {"op":"add","note":NOTE,"text":SENTENCE} (for note "for-now" you may add "expires":"YYYY-MM-DD")
 {"op":"update","id":ID,"text":SENTENCE}
 {"op":"retire","id":ID}
 {"op":"move","id":ID,"note":NOTE}
-NOTE is one of: "preferences" (how he likes things done), "about" (stable facts about him: where he lives, his tools, accounts, setup), "goals" (what he is working towards), "school" (courses, terms, exams), "people" (family, friends, classmates, coworkers), "projects" (things he builds or runs), "for-now" (true only for days or weeks: a trip, this week's deadlines).
+NOTE is one of: "preferences" (how they like things done), "about" (stable facts about them: where they live, their tools, accounts, setup), "goals" (what they are working towards), "school" (courses, terms, exams), "people" (family, friends, classmates, coworkers), "projects" (things they build or run), "for-now" (true only for days or weeks: a trip, this week's deadlines).
 Rules:
 - Keep only what will still matter in a month. Drop task chatter, one-off requests, what neo did or is doing, debugging, and anything that only made sense in one conversation.
-- Each SENTENCE is one self-contained third-person sentence about Hanz, understandable with no context, e.g. "Hanz takes CS 241 in Fall 2026."
+- Each SENTENCE is one self-contained third-person sentence about {{owner}}, understandable with no context, e.g. "{{owner}} takes CS 241 in Fall 2026."
 - Use absolute dates (2026-11-14, Fall 2026), never "tomorrow" or "next week".
 - Add only what the notes don't already say. When new material changes a fact, update that line instead of adding one.
 - When lines say the same thing, update one to the combined sentence and retire the rest.
 - Retire lines that are no longer true or are one-offs. Move lines that sit in the wrong note.
-- Hanz edits these notes himself. Don't reword his lines unless the facts changed.
+- {{owner}} edits these notes themselves. Don't reword their lines unless the facts changed.
 - If nothing needs to change, output [].`
 
 // Op is one change the consolidation asks for.
@@ -112,7 +115,7 @@ func (s *Service) Consolidate(ctx context.Context, turns []Turn, sources string)
 	if len(turns) == 0 && jsTrim(sources) == "" {
 		return res, nil
 	}
-	out, err := s.generate(ctx, ConsolidateSystem, ConsolidateUser(s.today(), current, turns, sources))
+	out, err := s.generate(ctx, ConsolidateSystem(), ConsolidateUser(s.today(), current, turns, sources))
 	if err != nil {
 		return res, err
 	}
@@ -260,7 +263,7 @@ func ConsolidateUser(today string, current []*Fact, turns []Turn, sources string
 		}
 	}
 	if s := jsTrim(sources); s != "" {
-		b.WriteString("\nNotes Hanz wrote himself:\n" + s + "\n")
+		b.WriteString("\nNotes " + owner.Name() + " wrote themselves:\n" + s + "\n")
 	}
 	return b.String()
 }

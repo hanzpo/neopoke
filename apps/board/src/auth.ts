@@ -10,16 +10,15 @@ export const auth: Auth = {
   },
 };
 
-/** This board's token, or null after sending the page to sign in. */
-export async function appToken(): Promise<string | null> {
+/** This board's token, or the sign-in link when no one is signed in. */
+export async function appToken(): Promise<{ token: string } | { login: string }> {
   const res = await fetch(`/.auth/token?return=${encodeURIComponent(location.href)}`, { cache: "no-store" });
   const body = (await res.json().catch(() => ({}))) as { token?: string; login?: string };
   if (res.ok && body.token) {
     auth.email = emailOf(body.token);
-    return body.token;
+    return { token: body.token };
   }
-  location.href = body.login ?? `https://auth.hanzpo.com/login?return=${encodeURIComponent(location.href)}`;
-  return null;
+  return { login: body.login ?? `https://auth.hanzpo.com/login?return=${encodeURIComponent(location.href)}` };
 }
 
 /** Signed out of the daemon too: get a fresh sign-in. */

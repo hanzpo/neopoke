@@ -264,8 +264,10 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
     jobs: { n: reviewing || undefined },
   };
   const signOut = () => {
-    auth?.signOut();
+    if (auth) auth.signOut();
+    else location.href = "/";
   };
+  const signOutLabel = auth ? "Sign out" : "Exit demo";
   const more = (
     <Menu
       align="end"
@@ -288,7 +290,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
             />
           ))}
           <MenuItem icon={<GearSix size={14} />} label="Settings" onClick={() => (setSettings(true), close())} />
-          <MenuItem icon={<SignOut size={14} />} label="Sign out" onClick={signOut} />
+          <MenuItem icon={<SignOut size={14} />} label={signOutLabel} onClick={signOut} />
         </>
       )}
     </Menu>
@@ -345,7 +347,7 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
                 {auth?.email && <div className="menu-account">{auth.email}</div>}
                 <MenuItem icon={<GearSix size={14} />} label="Settings" hint="⌘," onClick={() => (close(), setSettings(true))} />
                 <div className="menu-sep" />
-                <MenuItem icon={<SignOut size={14} />} label="Sign out" onClick={signOut} />
+                <MenuItem icon={<SignOut size={14} />} label={signOutLabel} onClick={signOut} />
               </>
             )}
           </Menu>

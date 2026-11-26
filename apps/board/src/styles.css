@@ -526,6 +526,30 @@ textarea:focus-visible {
   margin-bottom: 16px;
   color: var(--text-3);
 }
+.welcome {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+}
+.welcome h1 {
+  margin-bottom: 24px;
+}
+.welcome-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.welcome-choice {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 4px 24px;
+}
+.welcome-choice + .welcome-choice {
+  border-left: 1px solid var(--line-2);
+}
+.welcome-choice span {
+  color: var(--text-3);
+}
 .signin .btn {
   height: 36px;
   padding: 0 16px;

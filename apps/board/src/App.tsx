@@ -4,12 +4,11 @@ import { appToken, auth, signIn } from "./auth.ts";
 import mark from "./logo-mark.svg";
 import { Shell } from "./Shell.tsx";
 
-const wantsDemo = import.meta.env.DEV && new URLSearchParams(location.search).has("demo");
+const wantsDemo = new URLSearchParams(location.search).has("demo");
 
 export default function App() {
   const [demo, setDemo] = useState<Api | null>(null);
   useEffect(() => {
-    // Dev-only preview with sample data; the import is dropped from production builds.
     if (wantsDemo) void import("./demo.ts").then((m) => setDemo(m.demoClient()));
   }, []);
   if (wantsDemo) return demo ? <Shell api={demo} auth={null} onExpired={() => {}} /> : null;
@@ -19,6 +18,7 @@ export default function App() {
 type AuthState =
   | { status: "checking" }
   | { status: "ready"; token: string }
+  | { status: "signedOut"; login: string }
   | { status: "error"; message: string };
 
 function Authed() {
@@ -28,9 +28,9 @@ function Authed() {
     let live = true;
     setState({ status: "checking" });
     appToken().then(
-      (token) => {
-        if (!live || !token) return;
-        setState({ status: "ready", token });
+      (r) => {
+        if (!live) return;
+        setState("token" in r ? { status: "ready", token: r.token } : { status: "signedOut", login: r.login });
       },
       (e: unknown) => {
         if (!live) return;
@@ -45,6 +45,7 @@ function Authed() {
   const api = useMemo(() => (token ? client(token) : null), [token]);
   const expired = useCallback(() => signIn(), []);
   const pair = new URLSearchParams(location.search).get("pair");
+  if (state.status === "signedOut") return <Welcome login={state.login} />;
   if (state.status === "error") {
     return (
       <main className="signin">
@@ -62,6 +63,31 @@ function Authed() {
   if (!api) return <main className="signin" />;
   if (pair) return <Pair api={api} name={pair} />;
   return <Shell api={api} auth={auth} onExpired={expired} />;
+}
+
+function Welcome({ login }: { login: string }) {
+  return (
+    <main className="signin">
+      <div className="welcome">
+        <img src={mark} alt="" className="mark-lg" />
+        <h1>Are you Hanz?</h1>
+        <div className="welcome-choices">
+          <div className="welcome-choice">
+            <span>Yes</span>
+            <a className="btn btn-primary" href={login}>
+              Sign in with Google
+            </a>
+          </div>
+          <div className="welcome-choice">
+            <span>No</span>
+            <a className="btn btn-secondary" href="/?demo">
+              See demo data
+            </a>
+          </div>
+        </div>
+      </div>
+    </main>
+  );
 }
 
 /** Pairing a device (the iOS app opens this in a Safari sheet): mint a device token and

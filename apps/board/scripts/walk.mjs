@@ -109,7 +109,7 @@ try {
     for (const view of ["home", "agents", "projects", "todos", "focus", "notes", "reader", "chat", "jobs", "browsers"]) {
       await step(view, () => open(`&view=${view}`));
     }
-    await step("project-detail", () => open("&view=projects&project=hanzpo%2Fspendy"));
+    await step("project-detail", () => open("&view=projects&project=alexk%2Fbudget"));
     await step("task", () => open("&task=71"));
 
     if (label === "laptop") {

@@ -1,5 +1,5 @@
-// Development only (`vite` with ?demo): a fake API with sample tasks, so the board can
-// be looked at without signing in or reaching the tailnet. Never bundled in production.
+// The public demo (?demo): a fake API with sample data for a made-up CS student, so the
+// board can be looked at without signing in or reaching the tailnet.
 import type { Api, BrowserTab, ReaderEntry, ReaderFeed, ReaderFilter, LiveIn, TermIn, Job, JobMove, JobProfile, Project, TabInput, TabMessage, LiveLogin, Logins, Setting, SiteLogin, Task, TranscriptEntry } from "./api.ts";
 
 const now = Date.now();
@@ -18,16 +18,16 @@ const base = {
   agent_name: "Claude" as string | undefined,
   cwd: null,
   progress: null,
-  attach: 'rex do session.select session_id="$(rex -S neopoke session inspect neopoke-agent --json | jq -r .session_id)" window_id=window:01a0003',
+  attach: 'rex do session.select session_id="$(rex -S devbox session inspect agent --json | jq -r .session_id)" window_id=window:01a0003',
 };
 
 let demoProjects: Project[] = [
   {
-    full_name: "hanzpo/neopoke",
-    owner: "hanzpo",
-    name: "neopoke",
-    description: "Hanz's personal assistant, neo, and HQ board",
-    homepage: "https://hq.hanzpo.com",
+    full_name: "alexk/hq",
+    owner: "alexk",
+    name: "hq",
+    description: "Personal assistant and task board",
+    homepage: "https://hq.example.com",
     default_branch: "main",
     private: true,
     archived: false,
@@ -35,7 +35,7 @@ let demoProjects: Project[] = [
     pushed_at: iso(12),
     ci_status: "passing",
     open_prs: [
-      { number: 14, title: "Usage panel on the board", url: "https://github.com/hanzpo/neopoke/pull/14", state: "draft", checks: "pending", branch: "usage-panel", updated_at: iso(10) },
+      { number: 14, title: "Usage panel on the board", url: "https://github.com/alexk/hq/pull/14", state: "draft", checks: "pending", branch: "usage-panel", updated_at: iso(10) },
     ],
     hosts: ["ec2", "mac"],
     pinned: true,
@@ -44,11 +44,11 @@ let demoProjects: Project[] = [
     synced_at: iso(2),
   },
   {
-    full_name: "hanzpo/spendy",
-    owner: "hanzpo",
-    name: "spendy",
-    description: "Web app over the hledger journal",
-    homepage: "https://spendy.hanzpo.com",
+    full_name: "alexk/budget",
+    owner: "alexk",
+    name: "budget",
+    description: "Web app over a plain-text budget journal",
+    homepage: "https://budget.example.com",
     default_branch: "main",
     private: true,
     archived: false,
@@ -56,7 +56,7 @@ let demoProjects: Project[] = [
     pushed_at: iso(240),
     ci_status: "passing",
     open_prs: [
-      { number: 9, title: "Auto-categorize recurring coffee shops", url: "https://github.com/hanzpo/spendy/pull/9", state: "open", checks: "passing", branch: "neo/task-61", updated_at: iso(90) },
+      { number: 9, title: "Auto-categorize recurring coffee shops", url: "https://github.com/alexk/budget/pull/9", state: "open", checks: "passing", branch: "neo/task-61", updated_at: iso(90) },
     ],
     hosts: ["ec2", "mac"],
     pinned: true,
@@ -65,11 +65,11 @@ let demoProjects: Project[] = [
     synced_at: iso(2),
   },
   {
-    full_name: "hanzpo/bubbletea-locator",
-    owner: "hanzpo",
-    name: "bubbletea-locator",
-    description: "Map of bubble tea shops from 24 chains",
-    homepage: "https://bubbletea.hanzpo.com",
+    full_name: "alexk/campus-map",
+    owner: "alexk",
+    name: "campus-map",
+    description: "Map of study spots on campus",
+    homepage: "https://map.example.com",
     default_branch: "main",
     private: false,
     archived: false,
@@ -84,9 +84,9 @@ let demoProjects: Project[] = [
     synced_at: iso(2),
   },
   {
-    full_name: "hanzpo/fitbyte",
-    owner: "hanzpo",
-    name: "fitbyte",
+    full_name: "alexk/macros",
+    owner: "alexk",
+    name: "macros",
     description: "iOS calorie and macro tracker",
     homepage: "",
     default_branch: "main",
@@ -107,13 +107,13 @@ let demoProjects: Project[] = [
 const demoFeeds: ReaderFeed[] = [
   { id: 1, title: "Simon Willison's Weblog", site_url: "https://simonwillison.net/", feed_url: "https://simonwillison.net/atom/everything/", parsing_error_count: 0, parsing_error_message: "" },
   { id: 2, title: "Dan Luu", site_url: "https://danluu.com/", feed_url: "https://danluu.com/atom.xml", parsing_error_count: 0, parsing_error_message: "" },
-  { id: 3, title: "Paul Graham: Essays", site_url: "http://www.paulgraham.com/", feed_url: "http://www.aaronsw.com/2002/feeds/pgessays.rss", parsing_error_count: 2, parsing_error_message: "Unable to fetch this resource (Status Code = 503)" },
+  { id: 3, title: "Julia Evans", site_url: "https://jvns.ca/", feed_url: "https://jvns.ca/atom.xml", parsing_error_count: 2, parsing_error_message: "Unable to fetch this resource (Status Code = 503)" },
 ];
 const para = "<p>Most of what makes a system feel fast is not the hot loop. It is the long tail of small waits that nobody owns: a DNS lookup here, a cold cache there, a lock held one call too long.</p>";
 let demoEntries: ReaderEntry[] = [
   ["Notes on running a feed reader on a small box", 1, 25, "unread", false],
   ["Latency is a product decision", 2, 140, "unread", true],
-  ["How to do great work, revisited", 3, 600, "unread", false],
+  ["Some notes on debugging DNS", 3, 600, "unread", false],
   ["What I learned from reading every postmortem for a year", 2, 1500, "read", false],
   ["Datasette plugins and the long tail of tools", 1, 3000, "read", true],
 ].map(([title, feed, min, status, starred], i) => ({
@@ -137,14 +137,14 @@ const tasks: Task[] = [
     kind: "durable",
     host: "ec2",
     status: "running",
-    repo: "hanzpo/neopoke",
+    repo: "alexk/hq",
     branch: "neo/task-71",
-    worktree: "/home/ubuntu/projects/.worktrees/neopoke/task-71",
+    worktree: "/home/ubuntu/projects/.worktrees/hq/task-71",
     worktree_state: "active",
     goal: "add a usage panel to the agents board: claude 5-hour and weekly limits from the status line, go spend from pi's usage",
-    cwd: "/home/ubuntu/projects/.worktrees/neopoke/task-71",
+    cwd: "/home/ubuntu/projects/.worktrees/hq/task-71",
     progress: "Claude is working",
-    pr: { url: "https://github.com/hanzpo/neopoke/pull/14", repo: "hanzpo/neopoke", number: 14, title: "Usage panel on the board", state: "draft", checks: "pending", branch: "usage-panel" },
+    pr: { url: "https://github.com/alexk/hq/pull/14", repo: "alexk/hq", number: 14, title: "Usage panel on the board", state: "draft", checks: "pending", branch: "usage-panel" },
     created_at: iso(14),
     started_at: iso(13),
   },
@@ -155,7 +155,7 @@ const tasks: Task[] = [
     kind: "durable",
     host: "ec2",
     status: "backlog",
-    repo: "hanzpo/spendy",
+    repo: "alexk/budget",
     goal: "fix learned payees duplicating when the inbox reloads twice quickly",
     window: null,
     attach: null,
@@ -165,16 +165,16 @@ const tasks: Task[] = [
   {
     ...base,
     id: 70,
-    title: "Deterministic swejobs retry backoff",
+    title: "Deterministic job scraper backoff",
     agent: "codex",
     agent_name: "Codex",
     kind: "durable",
     host: "mac",
     status: "blocked",
-    goal: "fix the flaky swejobs etag test and make the retry backoff deterministic",
-    cwd: "~/projects/neopoke",
+    goal: "fix the flaky job scraper etag test and make the retry backoff deterministic",
+    cwd: "~/projects/hq",
     progress:
-      "waiting on Hanz: should the 429 backoff reset after a success, or only after an hour of quiet? the current test assumes the first.",
+      "waiting on you: should the 429 backoff reset after a success, or only after an hour of quiet? the current test assumes the first.",
     created_at: iso(52),
     started_at: iso(50),
   },
@@ -187,8 +187,8 @@ const tasks: Task[] = [
     status: "awaiting",
     goal: "write me a quick react app that showcases the basics of react, commit and push to my github",
     cwd: "/home/ubuntu/projects/react-basics",
-    result: "The production build succeeds and the README lists each concept with its file. Opened a PR on github.com/hanzpo/react-basics.",
-    pr: { url: "https://github.com/hanzpo/react-basics/pull/1", repo: "hanzpo/react-basics", number: 1, title: "React basics showcase", state: "open", checks: "passing", branch: "basics" },
+    result: "The production build succeeds and the README lists each concept with its file. Opened a PR on github.com/alexk/react-basics.",
+    pr: { url: "https://github.com/alexk/react-basics/pull/1", repo: "alexk/react-basics", number: 1, title: "React basics showcase", state: "open", checks: "passing", branch: "basics" },
     progress: "Finished its turn; awaiting instructions",
     created_at: iso(30),
     started_at: iso(29),
@@ -199,7 +199,7 @@ const tasks: Task[] = [
     kind: "durable",
     host: "ec2",
     status: "queued",
-    goal: "port the econ371 study site's practice sets to the stat 231 site",
+    goal: "port the algorithms study site's practice sets to the stats course site",
     window: null,
     created_at: iso(2),
     started_at: null,
@@ -233,16 +233,16 @@ const tasks: Task[] = [
   {
     ...base,
     id: 72,
-    title: "STAT 231 midterm date and coverage",
+    title: "Stats midterm date and coverage",
     kind: "ephemeral",
     agent: null,
     agent_name: undefined,
     host: null,
     status: "running",
-    goal: "when is the stat 231 midterm and what does it cover",
+    goal: "when is the stats midterm and what does it cover",
     window: null,
     attach: null,
-    progress: "using fetch_as_hanz",
+    progress: "reading the course site",
     created_at: iso(1),
     started_at: iso(1),
   },
@@ -254,7 +254,7 @@ const tasks: Task[] = [
     agent_name: undefined,
     host: null,
     status: "done",
-    goal: "summarise the email from the co-op office about interview scheduling",
+    goal: "summarise the email from the career office about interview scheduling",
     window: null,
     attach: null,
     result: "interviews open monday at 9; you have two slots to book by friday.",
@@ -270,10 +270,10 @@ const tasks: Task[] = [
     agent_name: undefined,
     host: null,
     status: "done",
-    goal: "find the due date for econ 371 assignment 3",
+    goal: "find the due date for databases assignment 3",
     window: null,
     attach: null,
-    result: "friday oct 10, 11:59pm on learn.",
+    result: "friday oct 10, 11:59pm on the course site.",
     created_at: iso(130),
     started_at: iso(130),
     finished_at: iso(129),
@@ -285,7 +285,7 @@ const transcript: TranscriptEntry[] = [
     ts: iso(13),
     role: "user",
     kind: "text",
-    text: tasks[0]!.goal + "\n\nYou are durable task #71, started by neo (Hanz's assistant) from his chat.",
+    text: tasks[0]!.goal + "\n\nYou are durable task #71, started by neo from chat.",
   },
   {
     ts: iso(13),
@@ -295,7 +295,7 @@ const transcript: TranscriptEntry[] = [
   },
   { ts: iso(13), role: "user", kind: "text", text: "the usage card should look like this", images: ["demo.svg"] },
   { ts: iso(12), role: "assistant", kind: "tool", text: 'Read {"file_path":"apps/agent/src/daemon/board.ts"}' },
-  { ts: iso(12), role: "user", kind: "result", text: "// The agents board's API (hq.hanzpo.com)…" },
+  { ts: iso(12), role: "user", kind: "result", text: "// The agents board's API…" },
   { ts: iso(12), role: "assistant", kind: "tool", text: 'Grep {"pattern":"rate_limits","path":"apps"}' },
   { ts: iso(12), role: "user", kind: "result", text: "No matches found" },
   {
@@ -314,6 +314,63 @@ const transcript: TranscriptEntry[] = [
   { ts: iso(10), role: "user", kind: "result", text: "ok" },
   { ts: iso(9), role: "assistant", kind: "tool", text: 'Bash {"command":"pnpm test"}' },
 ];
+
+const chat = (minAgo: number, goal: string, steps: [TranscriptEntry["role"], TranscriptEntry["kind"], string][]): TranscriptEntry[] => [
+  { ts: iso(minAgo), role: "user", kind: "text", text: goal },
+  ...steps.map(([role, kind, text], i) => ({ ts: iso(Math.max(0, minAgo - 1 - i)), role, kind, text })),
+];
+
+const chats: Record<number, TranscriptEntry[]> = {
+  70: chat(50, "fix the flaky job scraper etag test and make the retry backoff deterministic", [
+    ["assistant", "text", "I'll run the etag test a few times to see how it fails."],
+    ["assistant", "tool", 'Bash {"command":"go test ./internal/jobscraper -run TestETag -count=20"}'],
+    ["user", "result", "--- FAIL: TestETag (0.02s)\n    etag_test.go:48: retry fired at 0s, want after 2s\nFAIL (3 of 20)"],
+    ["assistant", "tool", 'Read {"file_path":"apps/agent/internal/jobscraper/backoff.go"}'],
+    ["user", "result", "func (b *Backoff) Next() time.Duration { return b.base*time.Duration(1<<b.n) + jitter() }"],
+    [
+      "assistant",
+      "text",
+      "The test fails because the backoff adds random jitter and reads the wall clock. I can inject the clock and the jitter source so the test sets both.\n\nOne question first: **should the 429 backoff reset after one success, or only after an hour with no 429s?** The current test assumes the first.",
+    ],
+  ]),
+  73: chat(29, "write me a quick react app that showcases the basics of react, commit and push to my github", [
+    ["assistant", "text", "I'll make a Vite app with one page per concept: state, effects, props, lists and forms."],
+    ["assistant", "tool", 'Bash {"command":"pnpm create vite react-basics --template react-ts"}'],
+    ["user", "result", "Done. Now run: cd react-basics && pnpm install"],
+    ["assistant", "tool", 'Write {"file_path":"src/concepts/State.tsx"}'],
+    ["user", "result", "ok"],
+    ["assistant", "tool", 'Bash {"command":"pnpm build && gh pr create --fill"}'],
+    ["user", "result", "✓ built in 812ms\nhttps://github.com/alexk/react-basics/pull/1"],
+    ["assistant", "text", "The production build succeeds and the README lists each concept with its file. Opened a PR on github.com/alexk/react-basics."],
+  ]),
+  66: chat(298, "upgrade every repo's node pin to 26 and fix whatever breaks", [
+    ["assistant", "tool", 'Bash {"command":"grep -rl \"\\\"node\\\"\" */package.json */.nvmrc"}'],
+    ["user", "result", "hq/.nvmrc\nportfolio/.nvmrc\nreact-basics/package.json\nstudy/package.json"],
+    ["assistant", "text", "Four repos pin Node. I'll bump each one and run its tests."],
+    ["assistant", "tool", 'Bash {"command":"pnpm -r test"}'],
+    ["user", "result", "study: 1 failing (fetch is now global; the polyfill conflicts)"],
+    ["assistant", "tool", 'Edit {"file_path":"study/src/fetch.ts"}'],
+    ["user", "result", "ok"],
+    ["assistant", "text", "All four repos are on Node 26; CI is green."],
+  ]),
+  62: chat(890, "migrate the browser sidecar to playwright", [
+    ["assistant", "text", "I'll replace the Puppeteer calls in the sidecar with Playwright and keep the same HTTP API."],
+    ["assistant", "tool", 'Grep {"pattern":"puppeteer","path":"apps/agent"}'],
+    ["user", "result", "apps/agent/sidecar/browser.ts: 14 matches"],
+    ["assistant", "tool", 'Edit {"file_path":"apps/agent/sidecar/browser.ts"}'],
+    ["user", "result", "ok"],
+  ]),
+  68: chat(120, "summarise the email from the career office about interview scheduling", [
+    ["assistant", "tool", 'search_mail {"query":"from:careers interview scheduling"}'],
+    ["user", "result", "1 thread: Interview scheduling opens Monday"],
+    ["assistant", "text", "Interviews open Monday at 9. You have two slots to book by Friday."],
+  ]),
+  67: chat(400, "find the due date for databases assignment 3", [
+    ["assistant", "tool", 'fetch_page {"url":"https://courses.example.edu/databases/assignments"}'],
+    ["user", "result", "Assignment 3 · Due Fri Oct 10, 11:59 PM"],
+    ["assistant", "text", "Friday Oct 10, 11:59pm on the course site."],
+  ]),
+};
 
 const screen = `╭───────────────────────────────────────────────╮
 │ ✻ Welcome to Claude Code                      │
@@ -337,34 +394,34 @@ const ok = async (message: string) => ({ message });
 const sec = (minAgo: number) => (now - minAgo * 60_000) / 1000;
 const sites: SiteLogin[] = [
   {
-    site: "uwaterloo",
-    hosts: ["uwaterloo.ca"],
-    loginUrl: "https://uwaterloo.ca/final-examination-schedule/saml_login",
-    doneOrigin: "https://uwaterloo.ca",
-    credentialsSite: "uwaterloo",
+    site: "university",
+    hosts: ["portal.example.edu"],
+    loginUrl: "https://portal.example.edu/login",
+    doneOrigin: "https://portal.example.edu",
+    credentialsSite: "university",
     credentials: true,
     running: null,
     waitingForCode: false,
     pausedUntil: null,
-    last: { started: iso(185), finished: iso(184), ok: true, message: "logged into uwaterloo.ca (6.1s)", asked: false },
+    last: { started: iso(185), finished: iso(184), ok: true, message: "logged into portal.example.edu (6.1s)", asked: false },
     session: { loggedIn: true, at: iso(42), how: "check" },
   },
   {
-    site: "uwaterloo-learn",
-    hosts: ["learn.uwaterloo.ca", "outline.uwaterloo.ca"],
-    loginUrl: "https://learn.uwaterloo.ca/d2l/login?target=%2fd2l%2fhome",
-    doneOrigin: "https://learn.uwaterloo.ca",
-    credentialsSite: "uwaterloo",
+    site: "university-courses",
+    hosts: ["courses.example.edu"],
+    loginUrl: "https://courses.example.edu/d2l/login?target=%2fd2l%2fhome",
+    doneOrigin: "https://courses.example.edu",
+    credentialsSite: "university",
     credentials: true,
     running: iso(0.6),
     waitingForCode: true,
     pausedUntil: null,
-    last: { started: iso(400), finished: iso(396), ok: false, message: "login to learn.uwaterloo.ca failed: timed out waiting for the Duo passcode", asked: false },
+    last: { started: iso(400), finished: iso(396), ok: false, message: "login to courses.example.edu failed: timed out waiting for the Duo passcode", asked: false },
     session: { loggedIn: false, at: iso(0.7), how: "expired" },
   },
 ];
 const live: LiveLogin = {
-  site: "uwaterloo-learn",
+  site: "university-courses",
   url: sites[1]!.loginUrl,
   running: true,
   phase: "code",
@@ -374,9 +431,9 @@ const live: LiveLogin = {
   error: null,
   shot_at: sec(0.05),
   steps: [
-    { at: sec(0.6), text: "Opening learn.uwaterloo.ca/d2l/login" },
-    { at: sec(0.55), text: "On idp.uwaterloo.ca/idp/profile/SAML2/Redirect/SSO" },
-    { at: sec(0.54), text: "Typed the username (hpo)" },
+    { at: sec(0.6), text: "Opening courses.example.edu/d2l/login" },
+    { at: sec(0.55), text: "On sso.example.edu/idp/profile/SAML2/Redirect/SSO" },
+    { at: sec(0.54), text: "Typed the username (alexk)" },
     { at: sec(0.5), text: "Typed the password" },
     { at: sec(0.45), text: "On api-1234.duosecurity.com/frame/v4/auth/prompt" },
     { at: sec(0.42), text: "Duo texted you a passcode" },
@@ -387,9 +444,9 @@ function demoLogins(): Logins {
   if (codeAt && Date.now() - codeAt > 3000) {
     const s = sites[1]!;
     Object.assign(s, { running: null, waitingForCode: false, session: { loggedIn: true, at: new Date().toISOString(), how: "login" } });
-    s.last = { started: s.last!.started, finished: new Date().toISOString(), ok: true, message: "logged into learn.uwaterloo.ca (41s)", asked: true };
+    s.last = { started: s.last!.started, finished: new Date().toISOString(), ok: true, message: "logged into courses.example.edu (41s)", asked: true };
     if (live.running) {
-      live.steps.push({ at: Date.now() / 1000, text: "Signed in, on learn.uwaterloo.ca/d2l/home" });
+      live.steps.push({ at: Date.now() / 1000, text: "Signed in, on courses.example.edu/d2l/home" });
       Object.assign(live, { running: false, phase: "done", ok: true, finished_at: Date.now() / 1000, shot_at: Date.now() / 1000 });
     }
   }
@@ -400,7 +457,7 @@ const loginShot = (done: boolean) =>
     [
       `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" font-family="Helvetica, Arial, sans-serif"><rect width="800" height="600" fill="#f4f5f7"/>` +
         (done
-          ? `<rect width="800" height="56" fill="#1f2a44"/><text x="24" y="35" fill="#fff" font-size="18">LEARN · Home</text><rect x="24" y="84" width="752" height="120" rx="8" fill="#fff"/><text x="44" y="124" font-size="16" fill="#333">My courses</text><rect x="44" y="144" width="200" height="40" rx="4" fill="#dfe6f3"/><rect x="264" y="144" width="200" height="40" rx="4" fill="#dfe6f3"/>`
+          ? `<rect width="800" height="56" fill="#1f2a44"/><text x="24" y="35" fill="#fff" font-size="18">Courses · Home</text><rect x="24" y="84" width="752" height="120" rx="8" fill="#fff"/><text x="44" y="124" font-size="16" fill="#333">My courses</text><rect x="44" y="144" width="200" height="40" rx="4" fill="#dfe6f3"/><rect x="264" y="144" width="200" height="40" rx="4" fill="#dfe6f3"/>`
           : `<rect x="200" y="90" width="400" height="400" rx="10" fill="#fff" stroke="#dde1e6"/><text x="400" y="160" text-anchor="middle" font-size="22" fill="#222">Enter your passcode</text><text x="400" y="196" text-anchor="middle" font-size="14" fill="#666">We sent a text to ••• ••• 1234</text><rect x="250" y="236" width="300" height="48" rx="6" fill="#fff" stroke="#9aa3ad"/><rect x="250" y="310" width="300" height="46" rx="6" fill="#1a6ed8"/><text x="400" y="339" text-anchor="middle" font-size="16" fill="#fff">Verify</text><text x="400" y="410" text-anchor="middle" font-size="13" fill="#1a6ed8">Other options</text>`) +
         `</svg>`,
     ],
@@ -414,28 +471,28 @@ tags: [personal]
 # To do
 
 ## now
-- [ ] cs 240 assignment [due:: ${day(2)}] ^c240a
+- [ ] algorithms assignment [due:: ${day(2)}] ^alga
   - [ ] read the spec
   - [x] set up the repo
-- [ ] study for stat midterm [due:: ${day(4)}]
-- [ ] apply to treehacks [agent:: 73] ^thack
-- [ ] look for vc fellowships and such (pearvc, 8vc, neo)
-- [x] sequoia poker bot event signup
+- [ ] study for stats midterm [due:: ${day(4)}]
+- [ ] sign up for the spring hackathon [agent:: 73] ^hack
+- [ ] book office hours for the databases project
+- [x] renew library books
 
 ## this term
-- [ ] finish reading DDIA
-- [ ] learn pytorch, build a small gpt and train it on paul graham
-- [ ] lisp interpreter: work on the dfa (scanning, tokenizing)
+- [ ] read a systems design book
+- [ ] build a small neural net from scratch
+- [ ] toy interpreter: finish the tokenizer
 
-## career, before summer 2027
-- [ ] do leetcode
-- [ ] update website: add a blog and project gallery
+## career
+- [ ] practice interview problems
+- [ ] update portfolio site
 `,
-  "areas/goals.md": "# Goals\n\n## This term\n\n- Get above 85 in CS 241 and CS 251\n- Ship the [[neopoke router neosimplify]] work\n- Land a summer 2027 internship\n\n## Habits\n\n- Gym four times a week\n- Read 30 minutes before bed\n",
-  "areas/school/cs 241.md": "# CS 241\n\nFoundations of sequential programs.\n\n- Midterm: Oct 30, 7pm, MC 2066\n- Assignments due Fridays at 5pm\n- Late policy: 2 slip days per term\n\nSee [[goals]] for targets.\n",
-  "areas/school/stat 231.md": "# STAT 231\n\nStatistics.\n\n- Quizzes on Learn every second week\n",
-  "projects/neopoke router neosimplify.md": "# neopoke router: neosimplify\n\nRoute cheap turns to the small model, keep the big one for work.\n\n```ts\nconst pick = (turn) => (turn.length < 400 ? small : big);\n```\n",
-  "inbox/flights toronto beijing.md": "# Flights Toronto to Beijing, Dec 22 to Jan 2\n\n| Airline | Price | Stops |\n|---|---|---|\n| Air Canada | $1,480 | 0 |\n| Air China | $1,210 | 0 |\n| United | $1,390 | 1 |\n",
+  "areas/goals.md": "# Goals\n\n## This term\n\n- Get above 85 in algorithms and databases\n- Ship the [[model router]] side project\n- Land a summer internship\n\n## Habits\n\n- Gym three times a week\n- Read 30 minutes before bed\n",
+  "areas/school/algorithms.md": "# Algorithms\n\nDesign and analysis of algorithms.\n\n- Midterm: Oct 30, 7pm, Room 101\n- Assignments due Fridays at 5pm\n- Late policy: 2 slip days per term\n\nSee [[goals]] for targets.\n",
+  "areas/school/statistics.md": "# Statistics\n\n- Quizzes on the course site every second week\n",
+  "projects/model router.md": "# Model router\n\nRoute cheap turns to the small model, keep the big one for work.\n\n```ts\nconst pick = (turn) => (turn.length < 400 ? small : big);\n```\n",
+  "inbox/winter break flights.md": "# Flights home for winter break, Dec 22 to Jan 2\n\n| Airline | Price | Stops |\n|---|---|---|\n| Airline A | $480 | 0 |\n| Airline B | $410 | 1 |\n| Airline C | $520 | 0 |\n",
 };
 
 function day(n: number) {
@@ -477,7 +534,7 @@ function demoTodos() {
 
 let layout: import("./api.ts").Layout = {
   cards: {},
-  groups: [{ id: "g-neopoke", name: "neopoke", x: 24, y: 24, w: 680, h: 420 }],
+  groups: [{ id: "g-hq", name: "hq", x: 24, y: 24, w: 680, h: 420 }],
 };
 
 function demoMove(target: string, list?: string, before?: string) {
@@ -523,8 +580,8 @@ function demoJob(id: number, company: string, title: string, location: string, s
 const demoReport = {
   at: new Date().toISOString(), url: "https://jobs.lever.co/stripe/123/apply", classifier: "jev", steps: ["opened the form", "found 14 fields"], filled: 11, check: 1, needs: 2,
   rows: [
-    { label: "Full name", required: true, status: "filled", key: "Full name", value: "Hanz Po", confidence: 0.99, reason: "" },
-    { label: "Email", required: true, status: "filled", key: "Email", value: "hanz@example.com", confidence: 0.99, reason: "" },
+    { label: "Full name", required: true, status: "filled", key: "Full name", value: "Alex Kim", confidence: 0.99, reason: "" },
+    { label: "Email", required: true, status: "filled", key: "Email", value: "alex@example.com", confidence: 0.99, reason: "" },
     { label: "Resume/CV", required: true, status: "filled", key: "Resume", value: "resume.pdf", confidence: 1, reason: "" },
     { label: "Expected graduation", required: true, status: "uncertain", key: "Graduation date", value: "April 2029", confidence: 0.62, reason: "" },
     { label: "Why Stripe?", required: true, status: "skip", key: "", value: "", confidence: null, reason: "unrecognized field" },
@@ -532,13 +589,13 @@ const demoReport = {
   ],
 };
 let demoJobs: Job[] = [
-  { ...demoJob(12, "Stripe", "Software Engineer Intern, Summer 2027", "Toronto, ON", "review", 3, "https://jobs.lever.co/stripe/123"), tab: "t1", fill_report: JSON.stringify(demoReport), starred: true },
+  { ...demoJob(12, "Stripe", "Software Engineer Intern, Summer 2027", "San Francisco, CA", "review", 3, "https://jobs.lever.co/stripe/123"), tab: "t1", fill_report: JSON.stringify(demoReport), starred: true },
   demoJob(11, "Jane Street", "Software Engineer Intern", "New York, NY", "new", 1),
   demoJob(10, "Ramp", "Software Engineer Intern", "New York, NY", "new", 5, "https://jobs.ashbyhq.com/ramp/abc"),
   demoJob(9, "Nvidia", "Performance Engineering Intern", "Santa Clara, CA", "saved", 20, "https://nvidia.wd5.myworkdayjobs.com/External/job/1"),
   { ...demoJob(8, "Figma", "Software Engineer Intern", "San Francisco, CA", "fill_failed", 30), fill_error: "Workday sent a verification email; verify it, then fill again", tab: "t-closed" },
   demoJob(7, "Databricks", "Software Engineering Intern", "San Francisco, CA", "applied", 70),
-  demoJob(6, "Shopify", "Dev Degree Intern", "Toronto, ON", "interviewing", 200),
+  demoJob(6, "Shopify", "Software Engineer Intern", "Remote", "interviewing", 200),
   demoJob(5, "Meta", "Production Engineering Intern", "Menlo Park, CA", "rejected", 400),
   demoJob(4, "Palantir", "Software Engineer Intern", "New York, NY", "skipped", 90, "https://jobs.lever.co/palantir/1"),
 ];
@@ -546,7 +603,7 @@ const jobHistory: Record<number, JobMove[]> = {
   12: [{ from: "new", to: "filling", note: "", at: new Date(Date.now() - 3600_000).toISOString() }, { from: "filling", to: "review", note: "filled 11, 1 to check, 2 need you", at: new Date(Date.now() - 3500_000).toISOString() }],
 };
 let demoProfile: JobProfile = {
-  profile: { first_name: "Hanz", last_name: "Po", email: "hanz@example.com", school: "University of Waterloo", degree: "Bachelor of Computer Science", major: "Computer Science", graduation_year: "2029" },
+  profile: { first_name: "Alex", last_name: "Kim", email: "alex@example.com", school: "State University", degree: "Bachelor of Science", major: "Computer Science", graduation_year: "2029" },
   customAnswers: [{ question: "How did you hear about us?", answer: "LinkedIn" }],
   workAuth: [{ country: "Canada", sponsorship: "No" }],
   files: { resume: { name: "resume.pdf", type: "application/pdf", size: 98213 } },
@@ -555,7 +612,7 @@ let demoProfile: JobProfile = {
 
 let demoTabs: BrowserTab[] = [
   { id: "t1", url: "https://jobs.lever.co/stripe/123/apply", title: "Stripe - Software Engineer Intern, Summer 2027", type: "page", holder: { by: "job:12", label: "Ready to review: Stripe", since: new Date().toISOString() }, yours: true },
-  { id: "t2", url: "https://learn.uwaterloo.ca/d2l/home", title: "Homepage - University of Waterloo", type: "page" },
+  { id: "t2", url: "https://courses.example.edu/d2l/home", title: "Homepage - State University", type: "page" },
   { id: "t3", url: "about:blank", title: "about:blank", type: "page" },
 ];
 export const demoInputs: TabInput[] = [];
@@ -594,10 +651,10 @@ const demoSettings: Setting[] = [
   { key: "memory.recall_max", label: "Facts per turn", type: "number", value: 5, default: 5, min: 0, max: 20, overridden: false, description: "Max remembered facts injected per turn (0 disables recall)" },
   { key: "brief.enabled", label: "Morning brief", type: "boolean", value: true, default: true, overridden: false, description: "Post the 8am brief (today's events, deadlines, mail needing action)" },
   { key: "email.urgent_interrupt", label: "Urgent email right away", type: "boolean", value: true, default: true, overridden: false, description: "Post right away when an email needs action now (else it waits for the morning brief)" },
-  { key: "d2l.courses", label: "D2L courses", type: "string[]", value: ["CS 240", "STAT 231"], default: [], overridden: true, description: "D2L course name prefixes to monitor, e.g. ECON 371" },
+  { key: "d2l.courses", label: "D2L courses", type: "string[]", value: ["CS 301", "STAT 210"], default: [], overridden: true, description: "D2L course name prefixes to monitor, e.g. CS 301" },
   { key: "swejobs.enabled", label: "Internship alerts", type: "boolean", value: true, default: true, overridden: false, description: "Watch company boards for new SWE/quant internships every minute" },
   { key: "notify.room", label: "Notification room", type: "string", value: "", default: "", overridden: false, description: "Matrix room id where recipes post (defaults to the owner DM)" },
-  { key: "sites.logins", label: "Site logins", type: "string[]", value: ["uwaterloo|uwaterloo.ca|…"], default: [], overridden: false, description: "Sites neo can log into itself" },
+  { key: "sites.logins", label: "Site logins", type: "string[]", value: ["university|portal.example.edu|…"], default: [], overridden: false, description: "Sites neo can log into itself" },
 ];
 
 export function demoClient(): Api {
@@ -626,17 +683,17 @@ export function demoClient(): Api {
         ? transcript
         : id === 72
           ? [
-              { ts: iso(1), role: "user", kind: "text", text: "when is the stat 231 midterm and what does it cover" },
+              { ts: iso(1), role: "user", kind: "text", text: "when is the stats midterm and what does it cover" },
               {
                 ts: iso(1),
                 role: "assistant",
                 kind: "tool",
-                text: 'fetch_as_hanz {"url":"https://learn.uwaterloo.ca/d2l/api/le/1.7/123/content/toc"}',
+                text: 'fetch_page {"url":"https://courses.example.edu/d2l/api/le/1.7/123/content/toc"}',
               },
               { ts: iso(1), role: "user", kind: "result", text: '{"Modules":[{"Title":"Course outline"}]}' },
             ]
-          : [],
-    screen: async (_id, pane) => ({ screen: pane === 0 ? screen : pane === 1 ? "ubuntu@neopoke:~/work/neopoke$ " : "" }),
+          : (chats[id] ?? []),
+    screen: async (_id, pane) => ({ screen: pane === 0 ? screen : pane === 1 ? "ubuntu@devbox:~/work/hq$ " : "" }),
     create: async (b) => {
       const t: Task = {
         ...tasks[2]!,
@@ -696,8 +753,8 @@ export function demoClient(): Api {
     syncProjects: async () => demoProjects.map((p) => ({ ...p })),
     createProject: async (b) => {
       const p: Project = {
-        full_name: `hanzpo/${b.name}`,
-        owner: "hanzpo",
+        full_name: `alexk/${b.name}`,
+        owner: "alexk",
         name: b.name,
         description: b.description ?? "",
         homepage: "",
@@ -794,14 +851,14 @@ export function demoClient(): Api {
       }, 1200);
       return { job: { ...j } };
     },
-    jobProfile: async () => ({ profile: structuredClone(demoProfile), accounts: [{ host: "nvidia.wd5.myworkdayjobs.com", email: "hanz@example.com", password: "Xq7!kP2m#Rt9wLz4", created_at: new Date().toISOString() }] }),
+    jobProfile: async () => ({ profile: structuredClone(demoProfile), accounts: [{ host: "nvidia.wd5.myworkdayjobs.com", email: "alex@example.com", password: "Xq7!kP2m#Rt9wLz4", created_at: new Date().toISOString() }] }),
     saveJobProfile: async (p: JobProfile) => {
       demoProfile = { ...p, files: Object.fromEntries(Object.entries(p.files).map(([k, f]) => [k, { name: f.name, type: f.type, size: f.data ? f.data.length : f.size }])) };
       return { profile: structuredClone(demoProfile) };
     },
     termConn: (_task: number, pane: number) => {
       let on: (m: TermIn) => void = () => {};
-      let text = (pane === 0 ? screen : pane === 1 ? "ubuntu@neopoke:~/work/neopoke$ " : "").replace(/\n/g, "\r\n");
+      let text = (pane === 0 ? screen : pane === 1 ? "ubuntu@devbox:~/work/hq$ " : "").replace(/\n/g, "\r\n");
       return {
         send: (m: { t: string; data?: string }) => {
           if (m.t !== "input" || !m.data) return;
@@ -883,7 +940,7 @@ export function demoClient(): Api {
       on({ type: "frame", data: demoFrame(t?.title ?? ""), w: 1120, h: 780 });
       await new Promise<void>((r) => signal.addEventListener("abort", () => r()));
     },
-    openLogin: async (host: string) => ({ command: host === "mac" ? "claude /login" : `ssh -t neopoke 'bash -lc "claude /login"'` }),
+    openLogin: async (host: string) => ({ command: host === "mac" ? "claude /login" : `ssh -t devbox 'bash -lc "claude /login"'` }),
     setSetting: async (key: string, value: unknown) => {
       const x = demoSettings.find((s) => s.key === key);
       if (!x) throw new Error("unknown setting");
@@ -917,7 +974,7 @@ export function demoClient(): Api {
             turns:
               room === "!jobs"
                 ? [
-                    { id: 11, role: "system" as const, text: "[recipe:swejobs] 🚨 **Tenstorrent** — AI SW Intern, Infrastructure\nToronto · posted 4m ago", ts: iso(90) },
+                    { id: 11, role: "system" as const, text: "[recipe:swejobs] 🚨 **Tenstorrent** — AI SW Intern, Infrastructure\nAustin, TX · posted 4m ago", ts: iso(90) },
                     { id: 12, role: "system" as const, text: "[recipe:swejobs] 🚨 **Cloudflare** — Software Engineer Intern (2027)\nIn-Office · posted 1m ago", ts: iso(14) },
                     { id: 13, role: "user" as const, text: "skip tenstorrent from now on", ts: iso(3) },
                   ]
@@ -929,13 +986,13 @@ export function demoClient(): Api {
       room: "!demo",
       busy: false,
       turns: [
-        { id: 1, role: "user", text: "can you check on the CI pipeline for neopoke", ts: iso(20) },
+        { id: 1, role: "user", text: "can you check on the CI pipeline for my portfolio site", ts: iso(20) },
         { id: 2, role: "assistant", text: "Started a Claude task on the Mac for it (#64). I'll tell you what it finds.", ts: iso(20) },
         { id: 3, role: "user", text: "whats running right now?", ts: iso(2), images: ["demo.svg"] },
         {
           id: 4,
           role: "assistant",
-          text: "Two things:\n\n- **#71** Claude is adding the usage panel to the board.\n- **#72** a quick job is looking up the STAT 231 midterm.\n\n#70 is waiting on you about the swejobs backoff.",
+          text: "Two things:\n\n- **#71** Claude is adding the usage panel to the board.\n- **#72** a quick job is looking up the stats midterm.\n\n#70 is waiting on you about the job scraper backoff.",
           ts: iso(2),
         },
       ],
@@ -1089,18 +1146,18 @@ export function demoClient(): Api {
     saveCanvas: async (l) => (layout = l),
     today: async () => ({
       deadlines: [
-        { course: "CS 240", kind: "assignment", title: "Assignment 4", due: new Date(now + 2 * 86400_000 + 3600_000).toISOString(), url: "" },
-        { course: "STAT 231", kind: "quiz", title: "Quiz 5", due: new Date(now + 5 * 86400_000).toISOString(), url: "" },
+        { course: "Algorithms", kind: "assignment", title: "Assignment 4", due: new Date(now + 2 * 86400_000 + 3600_000).toISOString(), url: "" },
+        { course: "Statistics", kind: "quiz", title: "Quiz 5", due: new Date(now + 5 * 86400_000).toISOString(), url: "" },
       ],
       events: [
-        { id: "e1", summary: "CS 241 lecture", start: new Date(now + 2 * 3600_000).toISOString(), end: new Date(now + 3.3 * 3600_000).toISOString(), allDay: false, location: "MC 2066", link: "" },
+        { id: "e1", summary: "Algorithms lecture", start: new Date(now + 2 * 3600_000).toISOString(), end: new Date(now + 3.3 * 3600_000).toISOString(), allDay: false, location: "Room 101", link: "" },
         { id: "e2", summary: "Gym", start: new Date(now + 6 * 3600_000).toISOString(), end: new Date(now + 7 * 3600_000).toISOString(), allDay: false, location: "", link: "" },
-        { id: "e3", summary: "Dinner with Sam", start: new Date(now + 26 * 3600_000).toISOString(), end: new Date(now + 28 * 3600_000).toISOString(), allDay: false, location: "Kinton Ramen", link: "" },
+        { id: "e3", summary: "Study group", start: new Date(now + 26 * 3600_000).toISOString(), end: new Date(now + 28 * 3600_000).toISOString(), allDay: false, location: "Library", link: "" },
       ],
       inbox: [{ id: "m1", from: "recruiting@example.com", subject: "Offer deadline extended to Friday", snippet: "We can give you until Friday to decide.", received: iso(90) }],
       todos: demoTodos().filter((t) => !t.done && (t.fields.due || t.heading.at(-1) === "now")),
       waiting: tasks.filter((t) => t.status === "blocked" || t.status === "awaiting"),
-      name: "Hanz",
+      name: "Alex",
       can_archive: false,
     }),
     stream: (on, signal) =>

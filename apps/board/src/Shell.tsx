@@ -342,7 +342,9 @@ export function Shell({ api, auth, onExpired }: { api: Api; auth: Auth | null; o
           >
             {(close) => (
               <>
+                {auth?.email && <div className="menu-account">{auth.email}</div>}
                 <MenuItem icon={<GearSix size={14} />} label="Settings" hint="⌘," onClick={() => (close(), setSettings(true))} />
+                <div className="menu-sep" />
                 <MenuItem icon={<SignOut size={14} />} label="Sign out" onClick={signOut} />
               </>
             )}

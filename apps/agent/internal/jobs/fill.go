@@ -54,6 +54,8 @@ type Filler struct {
 	Changed func()
 	// NoAccounts stops at a Workday sign-up instead of making an account.
 	NoAccounts bool
+	// Reviewer checks and corrects each fill with Claude; nil keeps the first pass.
+	Reviewer *Reviewer
 
 	slotsOnce sync.Once
 	slots     chan struct{}
@@ -106,7 +108,11 @@ func (f *Filler) Start(id int64) (*Job, error) {
 	go func() {
 		f.slots <- struct{}{}
 		defer func() { <-f.slots }()
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+		limit := 4 * time.Minute
+		if f.Reviewer != nil {
+			limit = 25 * time.Minute
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
 		defer cancel()
 		report, tab, err := f.fill(ctx, j, p)
 		set := map[string]any{"tab": tab}
@@ -281,6 +287,10 @@ func (f *Filler) fill(ctx context.Context, j *Job, p Profile) (*Report, string, 
 	var scan struct {
 		Count    int               `json:"count"`
 		Requests []json.RawMessage `json:"requests"`
+		Job      struct {
+			Title string `json:"title"`
+		} `json:"job"`
+		Facts json.RawMessage `json:"facts"`
 	}
 	for attempt := 0; ; attempt++ {
 		if err := check(); err != nil {
@@ -347,7 +357,74 @@ func (f *Filler) fill(ctx context.Context, j *Job, p Profile) (*Report, string, 
 			report.Needs++
 		}
 	}
+	if f.Reviewer != nil {
+		f.review(ctx, conn, j, p, tab, report, scan.Job.Title, scan.Facts, step)
+	}
 	return report, tab, nil
+}
+
+func (f *Filler) review(ctx context.Context, conn *cdp.Conn, j *Job, p Profile, tab string, report *Report, title string, facts json.RawMessage, step func(string, ...any)) {
+	if f.Tabs.HanzHas(tab) {
+		return
+	}
+	step("asking Claude to check every field")
+	mark := fmt.Sprintf("[neopoke-fill-%d]", j.ID)
+	conn.Eval(ctx, fmt.Sprintf("__arielMark(%s)", jsonOf(mark)), nil)
+	defer conn.Eval(context.Background(), "__arielMark(null)", nil)
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		t := time.NewTicker(2 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-rctx.Done():
+				return
+			case <-t.C:
+				if f.Tabs.HanzHas(tab) {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	if title == "" {
+		title = j.Title
+	}
+	start := time.Now()
+	out, err := f.Reviewer.Review(rctx, reviewInput{
+		JobID: j.ID, Mark: mark, Company: j.Company, Title: title, URL: report.URL,
+		Facts: facts, Profile: p, Rows: report.Rows,
+	})
+	if err != nil {
+		if f.Tabs.HanzHas(tab) {
+			step("stopped checking: you took the tab over")
+		} else {
+			step("Claude could not check the form: %v", err)
+		}
+		return
+	}
+	step("Claude checked %d fields in %s", len(out.Rows), time.Since(start).Round(time.Second))
+	if out.Notes != "" {
+		step("%s", out.Notes)
+	}
+	report.Rows = out.Rows
+	report.Classifier = "claude"
+	report.Filled, report.Check, report.Needs = 0, 0, 0
+	for _, r := range out.Rows {
+		switch {
+		case r.Status == "filled":
+			report.Filled++
+		case r.Status == "uncertain" || r.Status == "failed":
+			report.Check++
+		case r.Status == "skip" && r.Required:
+			report.Needs++
+		}
+	}
+	var where string
+	if conn.Eval(ctx, "location.href", &where) == nil && where != "" {
+		report.URL = where
+	}
 }
 
 func jsonOf(v any) string {

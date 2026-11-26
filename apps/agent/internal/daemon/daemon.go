@@ -546,14 +546,15 @@ func (d *Daemon) startBoard() error {
 	d.mu.Lock()
 	d.devices = devs
 	d.mu.Unlock()
-	d.browsers = NewBrowsers(cdp.New(getenv("NEOPOKE_CHROME_URL", "http://127.0.0.1:9222")))
+	chromeURL := getenv("NEOPOKE_CHROME_URL", "http://127.0.0.1:9222")
+	d.browsers = NewBrowsers(cdp.New(chromeURL))
 	if d.jobs, err = jobs.Open(d.sqlDB); err != nil {
 		return err
 	}
 	d.jobs.Unstick()
 	d.browsers.Jobs = d.jobs.Tabs
 	d.browsers.LoadOpened(filepath.Join(d.cfg.Home, "board-tabs.json"))
-	d.filler = &jobs.Filler{Store: d.jobs, Chrome: d.browsers.Chrome, Tabs: d.browsers, Jev: jobs.JevFromEnv()}
+	d.filler = &jobs.Filler{Store: d.jobs, Chrome: d.browsers.Chrome, Tabs: d.browsers, Jev: jobs.JevFromEnv(), Reviewer: jobs.ReviewerFromEnv(chromeURL)}
 	go d.importJobs(d.ctx)
 	canvas, err := NewCanvas(d.sqlDB)
 	if err != nil {

@@ -379,5 +379,5 @@
     });
   }
 
-  root.JAF_CLASSIFY = { heuristicKey, buildJevRequests, parseJevResponse, decide, describeField, isOptionField, NONE };
+  root.JAF_CLASSIFY = { applicantState, heuristicKey, buildJevRequests, parseJevResponse, decide, describeField, isOptionField, NONE };
 })(typeof globalThis !== "undefined" ? globalThis : this);

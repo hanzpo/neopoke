@@ -64,11 +64,12 @@ REX_CHANGED=""
 for u in $REX_UNITS; do
   cmp -s "$REPO_DIR/deploy/systemd/$u.service" "/etc/systemd/system/$u.service" || REX_CHANGED="$REX_CHANGED $u"
 done
-# sudoers: the daemon may run pi as neo-worker, and drive ubuntu's Rex for durable tasks.
+# sudoers: the daemon may run pi as neo-worker, drive ubuntu's Rex for durable tasks, and run
+# ubuntu's Claude Code to check job applications it fills.
 # umask_override: workers create group-readable files (artifacts) the daemon can deliver.
 # The rex rule is effectively ubuntu's shell (durable tasks run their coding agent as ubuntu);
 # accepted by Hanz 2026-10-05 (see the security model in docs/ARCHITECTURE.md).
-printf 'Defaults:neo umask_override, umask=0007\nneo ALL=(neo-worker) NOPASSWD:SETENV: /usr/local/bin/pi\nneo ALL=(ubuntu) NOPASSWD: /usr/bin/rex, /usr/bin/cat, /usr/bin/ls -1p /home/ubuntu/projects\n' | sudo tee /etc/sudoers.d/neopoke.new >/dev/null
+printf 'Defaults:neo umask_override, umask=0007\nneo ALL=(neo-worker) NOPASSWD:SETENV: /usr/local/bin/pi\nneo ALL=(ubuntu) NOPASSWD: /usr/bin/rex, /usr/bin/cat, /usr/bin/ls -1p /home/ubuntu/projects, /home/ubuntu/.local/bin/claude\n' | sudo tee /etc/sudoers.d/neopoke.new >/dev/null
 sudo chmod 440 /etc/sudoers.d/neopoke.new
 sudo visudo -cf /etc/sudoers.d/neopoke.new >/dev/null && sudo mv /etc/sudoers.d/neopoke.new /etc/sudoers.d/neopoke
 for old in neopoke-tmux neopoke-rex-cloud; do

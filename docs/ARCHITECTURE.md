@@ -207,7 +207,12 @@ Pages (Browsers and Settings sit under More):
   machine (`internal/fsm`: one conditional update per move, logged in `job_moves`). Fill
   opens the job in the box's Chrome and runs the Job Form Autofill extension's scanner,
   classifier and filler (`internal/jobs/autofill`, copied from that repo) with Jev on the
-  daemon's key; on Workday it signs in or makes an account (`job_accounts`). It never
+  daemon's key; on Workday it signs in or makes an account (`job_accounts`). Then
+  `jobs.Reviewer` runs ubuntu's Claude Code headless (`claude -p`, sudo rule in `deploy.sh`)
+  on the same tab through `chrome-devtools-mcp`: it checks every field against the profile
+  and resume, fixes wrong answers, fills what the facts settle, and its rows replace the
+  first pass's report. It has only the browser tools (no script evaluation, no navigation)
+  and a Read of the resume. It never
   submits: the job waits in Review with its tab held for Hanz to take over in Browsers.
 - **Browsers** (`/api/browser`, `daemon/browser.go`, `internal/cdp`): the box's Chrome tabs,
   each viewable live (Chrome's screencast over server-sent events) and drivable with Hanz's

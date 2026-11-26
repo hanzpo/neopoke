@@ -20,7 +20,8 @@
     globalThis.__arielState = { fields, job };
     const pending = fields.filter((f) => !f.hasValue);
     const requests = pending.length && data.useJev ? JAF_CLASSIFY.buildJevRequests(pending, data, { title: document.title, url: location.href }, job) : [];
-    return { count: fields.length, job, requests };
+    const facts = JAF_CLASSIFY.applicantState(data, { title: document.title, url: location.href }, job, pending);
+    return { count: fields.length, job, requests, facts };
   };
 
   globalThis.__arielFill = async (data, replies) => {
@@ -125,6 +126,16 @@
   };
 
   // A job page whose form sits behind an Apply button: press it once.
+  globalThis.__arielMark = (mark) => {
+    if (mark) {
+      globalThis.__arielTitle ??= document.title;
+      document.title = `${mark} ${globalThis.__arielTitle}`;
+    } else if (globalThis.__arielTitle !== undefined) {
+      document.title = globalThis.__arielTitle;
+      delete globalThis.__arielTitle;
+    }
+  };
+
   globalThis.__arielOpenForm = () => {
     const el = byText(/^(apply|apply now|apply for this (job|position|role)|i'?m interested)$/i);
     if (!el) return false;

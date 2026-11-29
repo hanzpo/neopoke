@@ -47,9 +47,6 @@ extension Demo {
             }
             profile = p
             return ["profile": profile]
-            let d = req["day"] as? String ?? dayISO(0)
-            let note = req["note"] as? String ?? ""
-            }
         case ("GET", "settings"):
             return settings
         case ("POST", "settings"):

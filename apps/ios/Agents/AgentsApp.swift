@@ -204,7 +204,6 @@ enum AppSection {
         ("projects", "Projects", "folder.fill"),
         ("notes", "Notes", "doc.text.fill"),
         ("jobs", "Jobs", "briefcase.fill"),
-        ("drop.fill"),
         ("browsers", "Browsers", "globe"),
         ("settings", "Settings", "gearshape.fill"),
     ]

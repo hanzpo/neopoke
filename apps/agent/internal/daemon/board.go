@@ -190,7 +190,7 @@ type BoardDeps struct {
 	Browsers *Browsers
 	// Reader is Miniflux, the feed reader.
 	Reader *Reader
-	Today    TodayDeps
+	Today  TodayDeps
 	// Settings are the daemon's tunables, for the board's settings dialog.
 	Settings *settings.Store
 }

@@ -256,7 +256,6 @@ are debuggable.
   company and title folded by `NormCompany`/`NormTitle` within 21 days. Short links
   (`go.vansh.nyc`) are followed to the real job URL first.
 
-
 Recipes are separate processes, so they reach the daemon through its API
 (`apps/agent/internal/recipes/shared.go`) rather than sharing objects with it.
 

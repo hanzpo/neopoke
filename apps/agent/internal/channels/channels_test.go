@@ -48,9 +48,11 @@ func TestEnsureChannels(t *testing.T) {
 	if !reflect.DeepEqual(made, []string{"Inbox", "School", "Errors"}) || settings["inbox.room"] != "!new-1" || settings["school.room"] != "!new-2" || settings["errors.room"] != "!new-3" {
 		t.Fatal(made, settings)
 	}
+	store.Add("news", "!old-news", "News", 9)
 	if err := Ensure(store, settings, "!main", create); err != nil || len(made) != 3 {
 		t.Fatal("a second boot creates nothing")
 	}
+	if c, _ := store.ByKind("news"); c != nil {
 		t.Fatal("a retired channel stayed")
 	}
 	if ok, _ := store.SetMuted("!new-1", true); !ok {

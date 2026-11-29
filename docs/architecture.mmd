@@ -18,7 +18,7 @@ flowchart TB
         end
 
         subgraph worker_user["user: neo-worker — no secrets, no sudo"]
-            workers["<b>workers</b>, one pi session per task<br/>file · shell · browse · fetch_as_hanz · send_file"]
+            workers["<b>workers</b>, one pi session per task<br/>file · shell · browse · fetch_as_user · send_file"]
             ws[("workspace/")]
         end
     end

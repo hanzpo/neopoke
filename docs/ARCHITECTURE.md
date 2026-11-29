@@ -22,7 +22,7 @@ Matrix room ──► daemon (apps/agent, Go) ──► manager pi session (one 
                    │                                    │ delegate / tasks / stop / message
                    │                                    ▼
                    │                              worker pi sessions (user: neo-worker)
-                   │                                    │ browse / fetch_as_hanz / send_file
+                   │                                    │ browse / fetch_as_user / send_file
                    │                                    ▼
                    ├──► loopback API :7331 ◄──────  browser sidecar :7332 ──► headless Chrome
                    │        ▲                                                  (Hanz's logins)

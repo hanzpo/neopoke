@@ -67,7 +67,7 @@ func TestLogOrderAndLimit(t *testing.T) {
 	s := newStore(t)
 	tk, _ := s.Create("!room", "find the due date", "", CreateOptions{})
 	s.AppendLog(tk.ID, "user", "text", "find the due date")
-	s.AppendLog(tk.ID, "assistant", "tool", `fetch_as_hanz {"url":"x"}`)
+	s.AppendLog(tk.ID, "assistant", "tool", `fetch_as_user {"url":"x"}`)
 	s.AppendLog(tk.ID, "assistant", "text", "Friday.")
 	var got [][2]string
 	for _, e := range s.Log(tk.ID, 400) {

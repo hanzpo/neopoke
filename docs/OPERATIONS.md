@@ -100,6 +100,14 @@ through neo's `settings` tool or the daemon API and applies immediately. A
 workers may do these without review. **Code** is a push with green typecheck,
 vet and tests. Don't solve a settings problem with code.
 
+The manager's prompt has two layers. `apps/agent/prompts/neo.md` is the system
+prompt: how neo works, the same for everyone. `~/.neopoke/user.md` is the user
+prompt: who the owner is and how they want to be talked to. It is not in the
+repo. When it is missing, the manager starts with `prompts/onboarding.md`
+instead, asks the owner about themselves in chat, and saves the answer with its
+`save_user_prompt` tool (`PUT /user-prompt`). Edit the file by hand or ask neo
+to change it; new conversations pick it up.
+
 ## 7. Privilege split
 
 Provisioned once by `deploy/provision.sh` (run as ubuntu). Three principals:
@@ -127,7 +135,7 @@ neo keeps its own browser sessions (LEARN/D2L today). Two mechanisms, in this or
 2. **Login on demand**: on 401/403 the sidecar asks the daemon (`POST /sites/relogin`,
    or `/sites/login` when it needs to wait) to log in with the credentials in
    `~neo/.neopoke/secrets/site-<site>.json`, then retries once. The D2L recipe and
-   `fetch_as_hanz` both go through this, so an expired session self-heals in ~6s.
+   `fetch_as_user` both go through this, so an expired session self-heals in ~6s.
 
 Hanz is only messaged if a login is still running after 15s, which means Duo is actually
 waiting on him. These automatic logins can each text him a Duo passcode, so after one fails the

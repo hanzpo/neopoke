@@ -10,7 +10,7 @@
 //            --concurrency 3  --export <file.json|-> (write the turns and stop)
 import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -146,6 +146,11 @@ function context(turn: ReplayTurn): string {
   return lines.join("\n");
 }
 
+function userSection(): string[] {
+  const file = join(process.env.NEOPOKE_HOME ?? join(homedir(), ".neopoke"), "user.md");
+  return existsSync(file) ? ["--append-system-prompt", "# About the user\n\n" + readFileSync(file, "utf8").trim()] : [];
+}
+
 function runOne(model: string, turn: ReplayTurn, stubUrl: string, room: string, calls: Map<string, string[]>): Promise<RunResult> {
   const args = [
     "-p",
@@ -158,6 +163,7 @@ function runOne(model: string, turn: ReplayTurn, stubUrl: string, room: string, 
     MANAGER_TOOLS,
     "--append-system-prompt",
     PERSONA,
+    ...userSection(),
     "--append-system-prompt",
     context(turn),
     "--model",

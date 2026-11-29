@@ -56,6 +56,7 @@ func newAPI(t *testing.T) *apiFixture {
 		Google:     auth, Gmail: google.NewGmail(auth), Calendar: google.NewCalendar(auth),
 		Sites: sites.New(sites.Options{SecretsDir: filepath.Join(home, "secrets"), Settings: st, Sidecar: "http://127.0.0.1:1"}),
 		Alert: func(string) {},
+		Home:  home,
 		Notify: func(room, text, source string) error {
 			f.mu.Lock()
 			f.notified = append(f.notified, room+"|"+text+"|"+source)

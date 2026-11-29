@@ -51,6 +51,7 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tz"
 	"github.com/hanzpo/neopoke/apps/agent/internal/usage"
+	"github.com/hanzpo/neopoke/apps/agent/internal/userprompt"
 	"github.com/hanzpo/neopoke/apps/agent/internal/vault"
 )
 
@@ -146,6 +147,7 @@ type Daemon struct {
 var (
 	personaFile      = filepath.Join(paths.Agent(), "prompts", "neo.md")
 	workerFile       = filepath.Join(paths.Agent(), "prompts", "worker.md")
+	onboardingFile   = filepath.Join(paths.Agent(), "prompts", "onboarding.md")
 	managerToolsFile = filepath.Join(paths.Agent(), "src", "manager", "tools.ts")
 	workerToolsFile  = filepath.Join(paths.Agent(), "src", "worker", "tools.ts")
 )
@@ -849,6 +851,7 @@ func (d *Daemon) Run() error {
 		Notify:     d.postNotice,
 		Alert:      func(t string) { go d.notifyErrors(t) },
 		Report:     d.incidents.Report,
+		Home:       d.cfg.Home,
 	}, apiPort)
 	if err != nil {
 		return err
@@ -1357,7 +1360,7 @@ func (d *Daemon) spawnManager(roomID string) *pirpc.Pi {
 		Cwd:              d.cfg.Workspace,
 		SessionName:      "matrix:" + tasks.SliceUTF16(roomID, 12),
 		SystemPromptFile: personaFile,
-		ContextText:      sessionContext(roomID, d.cfg),
+		ContextText:      joinNonEmpty([]string{userSection(d.cfg.Home), sessionContext(roomID, d.cfg)}, "\n\n"),
 		Extensions:       []string{managerToolsFile},
 		// The manager gets exactly its own tools. Package tools (web search etc.) belong to
 		// workers; the manager extension pins its own tool set at session_start, and the
@@ -1707,6 +1710,11 @@ func newThreadID() string {
 	id := strconv.FormatInt(time.Now().UnixMilli(), 36) + "-" + strconv.FormatInt(threadSeq, 36)
 	threadSeq++
 	return id
+}
+
+func userSection(home string) string {
+	onboarding, _ := os.ReadFile(onboardingFile)
+	return userprompt.Section(home, string(onboarding))
 }
 
 // sessionContext is live facts pi can't know on its own, appended after the persona at session start.

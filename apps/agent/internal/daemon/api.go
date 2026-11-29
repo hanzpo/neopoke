@@ -28,6 +28,7 @@ import (
 	"github.com/hanzpo/neopoke/apps/agent/internal/settings"
 	"github.com/hanzpo/neopoke/apps/agent/internal/sites"
 	"github.com/hanzpo/neopoke/apps/agent/internal/tasks"
+	"github.com/hanzpo/neopoke/apps/agent/internal/userprompt"
 	"github.com/hanzpo/neopoke/apps/agent/internal/vault"
 )
 
@@ -61,6 +62,7 @@ type APIDeps struct {
 	Notify func(roomID, text, source string) error
 	// Report hands an error to the incident tracker (POST /incidents, for recipes).
 	Report func(incidents.Report)
+	Home   string
 }
 
 // API is the loopback API's handler.
@@ -349,6 +351,25 @@ func (a *API) handle(r *http.Request, send func(int, any)) error {
 				send(200, map[string]string{"screen": s})
 				return nil
 			}
+		}
+	case "user-prompt":
+		if len(parts) != 1 {
+			break
+		}
+		if r.Method == http.MethodGet {
+			send(200, map[string]string{"text": userprompt.Load(d.Home), "path": userprompt.Path(d.Home)})
+			return nil
+		}
+		if r.Method == http.MethodPut {
+			b, err := body()
+			if err != nil {
+				return err
+			}
+			if err := userprompt.Save(d.Home, str(b["text"])); err != nil {
+				return errMsg(400, err.Error())
+			}
+			send(200, map[string]string{"path": userprompt.Path(d.Home)})
+			return nil
 		}
 	case "memory":
 		if r.Method == http.MethodPost && len(parts) == 1 {

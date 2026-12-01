@@ -468,6 +468,25 @@ func TestCatalogueFollowsMovedBoards(t *testing.T) {
 	for name := range moved {
 		t.Errorf("%s missing from the catalogue", name)
 	}
+
+	// Merged away: the old board is gone and its roles are on the parent's.
+	merged := map[string]string{"xAI": "SpaceX"}
+	for _, b := range cat.Boards {
+		if _, ok := merged[b.Name]; ok {
+			t.Errorf("%s still polls %s", b.Name, BoardID(b))
+		}
+	}
+	for name, parent := range merged {
+		found := false
+		for _, a := range cat.Aliases {
+			if a[0] == name && a[1] == parent {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s is not an alias of %s", name, parent)
+		}
+	}
 }
 
 // A paged Eightfold board ranked by relevance needs every page each poll to catch a new

@@ -38,6 +38,8 @@ type boards struct {
 	sessions      int    // Eightfold sessions handed out
 	wdSessions    int    // Workday sessions handed out
 	deadSession   string // a Workday session cookie the board now refuses
+	cfColdBlocks  int    // Cloudflare challenges this many more visitors without a good __cf_bm
+	cfBots        int    // bot __cf_bm cookies handed out
 	srv           *fakeServer
 }
 
@@ -96,6 +98,17 @@ func newBoards(t *testing.T) *boards {
 				h = map[string]string{"Set-Cookie": fmt.Sprintf("PLAY_SESSION=w%d; Path=/", b.wdSessions)}
 			}
 			return 200, `{"jobPostings":[{"title":"Software Engineering Intern","externalPath":"/job/X_1","postedOn":"Posted Today"}]}`, h
+		case "adobe.wd5.myworkdayjobs.com/wday/cxs/adobe/Site/jobs":
+			// Cloudflare passes a __cf_bm it set on a served page and challenges any other,
+			// handing out a new bot cookie each time.
+			if cookie := r.Header.Get("cookie"); cookie != "__cf_bm=good" {
+				if cookie != "" || b.cfColdBlocks > 0 {
+					b.cfColdBlocks--
+					b.cfBots++
+					return 429, "<!DOCTYPE html>", map[string]string{"cf-mitigated": "challenge", "Set-Cookie": fmt.Sprintf("__cf_bm=bot%d; Path=/", b.cfBots)}
+				}
+			}
+			return 200, `{"jobPostings":[]}`, map[string]string{"Set-Cookie": "__cf_bm=good; Path=/"}
 		case "community.workday.com/maintenance-page":
 			return 302, "", map[string]string{"Location": "https://static.community.workday.com/maintenance-page.html"}
 		case "static.community.workday.com/maintenance-page.html":
@@ -605,6 +618,37 @@ func TestWorkdayStartsANewSessionWhenTheStoredOneIsRefused(t *testing.T) {
 	}
 	if got := session(); got != "PLAY_SESSION=w2" {
 		t.Fatalf("stored cookies after refused session: %q", got)
+	}
+}
+
+func TestWorkdayDropsCloudflareChallengeCookies(t *testing.T) {
+	w := newSwejobsWorld(t)
+	cat, err := ParseCatalogue([]byte(`{"boards":[{"name":"Adobe","ats":"workday","url":"https://adobe.wd5.myworkdayjobs.com/wday/cxs/adobe/Site/jobs"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.cat = cat
+	state := func() (string, string) {
+		return w.te.str(t, "select coalesce(last_error, 'ok') from swejobs_sources where source = 'workday:adobe'"),
+			w.te.str(t, "select coalesce(cookies, '') from swejobs_sources where source = 'workday:adobe'")
+	}
+	w.b.set(func(b *boards) { b.cfColdBlocks = 1 })
+	w.runAt(0)
+	if e, c := state(); e != cloudflareChallenge || c != "" {
+		t.Fatalf("challenged first visit: %s, cookies %q", e, c)
+	}
+	// Not a rate limit: tried again the next minute, as a new visitor.
+	w.runAt(1)
+	if e, c := state(); e != "ok" || c != "__cf_bm=good" {
+		t.Fatalf("run at +1m: %s, cookies %q", e, c)
+	}
+	// A challenge to the stored session drops it and tries once as a new visitor.
+	if _, err := w.te.DB.Exec("update swejobs_sources set cookies = '__cf_bm=bot0' where source = 'workday:adobe'"); err != nil {
+		t.Fatal(err)
+	}
+	w.runAt(2)
+	if e, c := state(); e != "ok" || c != "__cf_bm=good" {
+		t.Fatalf("run at +2m: %s, cookies %q", e, c)
 	}
 }
 

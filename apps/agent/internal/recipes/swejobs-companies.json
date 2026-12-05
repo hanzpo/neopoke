@@ -38,7 +38,8 @@
     "Qube Research & Technologies",
     "Headlands Technologies",
     "Aquatic Capital",
-    "Hyperliquid"
+    "Hyperliquid",
+    "Cursor"
   ],
   "aliases": {
     "HRT": "Hudson River Trading",
@@ -294,11 +295,6 @@
       "name": "Cohere",
       "ats": "ashby",
       "slug": "cohere"
-    },
-    {
-      "name": "Cursor",
-      "ats": "ashby",
-      "slug": "cursor"
     },
     {
       "name": "Sierra",

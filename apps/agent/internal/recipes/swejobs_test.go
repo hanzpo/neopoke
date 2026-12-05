@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -498,6 +499,20 @@ func TestCatalogueFollowsMovedBoards(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%s is not an alias of %s", name, parent)
+		}
+	}
+
+	// Closed: the board is gone and nothing replaced it, but community list postings
+	// still need the name to pass the bar.
+	closed := []string{"Cursor"}
+	for _, b := range cat.Boards {
+		if slices.Contains(closed, b.Name) {
+			t.Errorf("%s still polls %s", b.Name, BoardID(b))
+		}
+	}
+	for _, name := range closed {
+		if !slices.Contains(cat.Top, name) {
+			t.Errorf("%s is not in the top list", name)
 		}
 	}
 }

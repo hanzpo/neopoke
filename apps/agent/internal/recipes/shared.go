@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/hanzpo/neopoke/apps/agent/internal/chrometls"
 	"github.com/hanzpo/neopoke/apps/agent/internal/db"
 	"github.com/hanzpo/neopoke/apps/agent/internal/envfile"
 	"github.com/hanzpo/neopoke/apps/agent/internal/jev"
@@ -66,6 +67,9 @@ type Env struct {
 	// HTTP carries every outbound request: daemon, sidecar, course sites, job boards,
 	// Matrix. Tests swap its Transport to reach fake servers.
 	HTTP *http.Client
+	// Boards carries swejobs' job-board requests over a Chrome TLS handshake, which
+	// Cloudflare's bot check lets through; nil means HTTP.
+	Boards *http.Client
 	// Now is the recipe's clock (SQL defaults still use SQLite's own).
 	Now            func() time.Time
 	Stdout, Stderr io.Writer
@@ -94,6 +98,7 @@ func DefaultEnv() *Env {
 		D2LLE:      envOr("NEOPOKE_D2L_LE", "1.97"),
 		D2LLP:      envOr("NEOPOKE_D2L_LP", "1.63"),
 		HTTP:       &http.Client{},
+		Boards:     &http.Client{Transport: &chrometls.Transport{}},
 		Now:        time.Now,
 		Stdout:     os.Stdout,
 		Stderr:     os.Stderr,
@@ -150,6 +155,17 @@ const (
 
 // do sends req, mapping transport failures to fetch's messages. timeout 0 means none.
 func (e *Env) do(req *http.Request, timeout time.Duration) (*http.Response, []byte, error) {
+	return e.doWith(e.HTTP, req, timeout)
+}
+
+func (e *Env) doBoard(req *http.Request, timeout time.Duration) (*http.Response, []byte, error) {
+	if e.Boards != nil {
+		return e.doWith(e.Boards, req, timeout)
+	}
+	return e.do(req, timeout)
+}
+
+func (e *Env) doWith(client *http.Client, req *http.Request, timeout time.Duration) (*http.Response, []byte, error) {
 	ctx := req.Context()
 	if timeout > 0 {
 		var cancel context.CancelFunc
@@ -157,7 +173,6 @@ func (e *Env) do(req *http.Request, timeout time.Duration) (*http.Response, []by
 		defer cancel()
 		req = req.WithContext(ctx)
 	}
-	client := e.HTTP
 	if client == nil {
 		client = http.DefaultClient
 	}

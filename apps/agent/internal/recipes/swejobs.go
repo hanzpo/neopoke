@@ -164,7 +164,7 @@ func (s *swejobs) get(url string, etag *string, method, body string, extra [][2]
 	for _, h := range extra {
 		req.Header.Set(h[0], h[1])
 	}
-	res, data, err := s.env.do(req, fetchTimeout8s)
+	res, data, err := s.env.doBoard(req, fetchTimeout8s)
 	if err != nil {
 		return fetched{}, err
 	}

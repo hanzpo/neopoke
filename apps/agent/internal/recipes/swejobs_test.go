@@ -667,6 +667,33 @@ func TestWorkdayDropsCloudflareChallengeCookies(t *testing.T) {
 	}
 }
 
+// via marks each request it carries, to show which client sent it.
+type via struct{ next http.RoundTripper }
+
+func (v via) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("X-Via", "boards")
+	return v.next.RoundTrip(req)
+}
+
+// Job boards are fetched with Env.Boards, the Chrome-handshake client that Cloudflare
+// lets through.
+func TestBoardsAreFetchedWithTheBoardsClient(t *testing.T) {
+	w := newSwejobsWorld(t)
+	w.b.set(func(b *boards) { b.workday = 200 })
+	w.te.Boards = &http.Client{Transport: via{rewrite{target: mustURL(w.b.srv.URL)}}}
+	w.runAt(0)
+	reqs := w.b.srv.requests()
+	if len(reqs) == 0 {
+		t.Fatal("no board requests")
+	}
+	for _, r := range reqs {
+		if r.Header.Get("X-Via") != "boards" && r.Host != "go.vansh.nyc" {
+			t.Errorf("%s%s sent without the boards client", r.Host, r.Path)
+		}
+	}
+}
+
 func TestMergeCookies(t *testing.T) {
 	set := []*http.Cookie{{Name: "b", Value: "3"}, {Name: "c", Value: "4"}, {Name: "a", MaxAge: -1}}
 	if got := mergeCookies("a=1; b=2", set); got != "b=3; c=4" {
